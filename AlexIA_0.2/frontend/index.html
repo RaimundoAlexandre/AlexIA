@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171717"><title>AlexIA</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><div class="logo">A</div><div><strong>AlexIA</strong><small>Inteligência pessoal</small></div></div>
+    <button id="new-chat" class="new-chat" type="button">＋ Nova conversa</button>
+    <div class="side-label">HISTÓRICO</div><div id="conversation-list" class="conversation-list"></div>
+    <div class="sidebar-bottom">
+      <div class="status"><span class="dot"></span><span>Servidor local</span><b id="server-status">Verificando...</b></div>
+      <button id="settings-toggle" class="settings-button" type="button">⚙ Configurações</button>
+      <small>AlexIA 0.2 · Dados locais</small>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="top-left">
+      <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
+      <span class="top-title">Assistente</span><span class="mode-pill">DEMONSTRAÇÃO</span>
+    </div><button id="delete-chat" class="icon-button" type="button">Excluir</button></header>
+    <section id="welcome" class="welcome">
+      <div class="welcome-mark">A</div><h1>Como posso ajudar?</h1>
+      <p>Esta é a primeira interface funcional da AlexIA.</p>
+      <div class="notice"><strong>Modo demonstração ativo</strong><br>
+      As respostas são geradas por uma rotina de teste, não por uma IA real. Nenhuma mensagem é enviada a serviços externos.</div>
+    </section>
+    <section id="messages" class="messages" aria-live="polite"></section>
+    <form id="composer" class="composer">
+      <textarea id="message-input" rows="1" maxlength="20000" placeholder="Envie uma mensagem para a AlexIA..." aria-label="Mensagem"></textarea>
+      <div class="composer-footer"><span>Enter para enviar · Shift + Enter para nova linha</span><button id="send-button" type="submit">Enviar ↑</button></div>
+    </form>
+    <div class="fine-print">A AlexIA ainda está em desenvolvimento. Confira as respostas antes de utilizá-las.</div>
+  </main>
+  <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="settings-card">
+      <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>
+      <label>Modo de operação<select id="mode-select"><option value="local">Local</option><option value="hybrid">Híbrido</option></select></label>
+      <label>Provedor preferencial<select id="provider-select">
+        <option value="demo">Demonstração (ativo nesta versão)</option><option value="local">Modelo local (futuro)</option>
+        <option value="openai">OpenAI (futuro)</option><option value="gemini">Google Gemini (futuro)</option><option value="claude">Anthropic Claude (futuro)</option>
+      </select></label>
+      <p class="settings-note">A seleção salva somente sua preferência. As respostas continuam em demonstração. Nenhuma chave de API é solicitada ou armazenada.</p>
+      <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
+      <p id="settings-feedback" class="feedback" aria-live="polite"></p>
+    </div>
+  </div>
+</div>
+<script src="/assets/app.js"></script>
+</body></html>

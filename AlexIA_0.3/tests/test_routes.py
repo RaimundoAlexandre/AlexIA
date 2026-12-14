@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -129,6 +130,75 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertEqual(caught.exception.status_code, 404)
         self.assertEqual(self.message_count(), 0)
+
+    def test_local_generations_from_different_conversations_follow_global_fifo_queue(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Segunda conversa','now')"
+            )
+
+        first_started = threading.Event()
+        release_first = threading.Event()
+        execution_order = []
+        worker_errors = []
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            content = history[-1]["content"]
+            execution_order.append(content)
+            if content == "primeira":
+                first_started.set()
+                if not release_first.wait(timeout=4):
+                    raise RuntimeError("O teste não liberou a primeira geração.")
+            return f"Resposta: {content}"
+
+        def send(conversation_id, content):
+            try:
+                routes.send_message(conversation_id, MessageInput(content=content))
+            except Exception as exc:
+                worker_errors.append(exc)
+
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            first_worker = threading.Thread(target=send, args=(1, "primeira"))
+            first_worker.start()
+            self.assertTrue(first_started.wait(timeout=2))
+
+            second_worker = threading.Thread(target=send, args=(2, "segunda"))
+            second_worker.start()
+
+            deadline = time.monotonic() + 2
+            status = routes.local_queue_status(2)
+            while time.monotonic() < deadline and status["state"] != "queued":
+                time.sleep(0.01)
+                status = routes.local_queue_status(2)
+
+            self.assertEqual(status["state"], "queued")
+            self.assertEqual(status["position"], 1)
+            self.assertEqual(execution_order, ["primeira"])
+
+            with self.assertRaises(HTTPException) as caught:
+                routes.delete_conversation(2)
+            self.assertEqual(caught.exception.status_code, 409)
+
+            release_first.set()
+            first_worker.join(timeout=4)
+            second_worker.join(timeout=4)
+
+        self.assertFalse(first_worker.is_alive())
+        self.assertFalse(second_worker.is_alive())
+        self.assertEqual(worker_errors, [])
+        self.assertEqual(execution_order, ["primeira", "segunda"])
+        self.assertEqual(routes.local_queue_status(2)["state"], "idle")
+
+    def test_local_model_cannot_be_stopped_while_a_generation_is_active_or_waiting(self):
+        with patch.object(routes.local_generation_queue, "is_busy", return_value=True), \\
+             patch.object(routes, "stop_local_server") as stop_server:
+            with self.assertRaises(HTTPException) as caught:
+                routes.local_stop()
+
+        self.assertEqual(caught.exception.status_code, 409)
+        stop_server.assert_not_called()
 
     def test_local_provider_receives_memory_and_persists_source_references(self):
         db = sqlite3.connect(self.db_path)

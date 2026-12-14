@@ -152,6 +152,35 @@ class LearningStoreTests(unittest.TestCase):
             "google",
         )
 
+    def test_learned_memory_and_performance_survive_source_chat_deletion(self):
+        record_user_observation(
+            self.db, 1, 11, "Prefiro respostas com exemplos práticos."
+        )
+        record_user_observation(
+            self.db, 1, 12, "Vou anotar para futuras correções."
+        )
+        record_feedback(self.db, 10, 1)
+        record_research_event(self.db, 1, 11, 10, "culinaria", "ddgs:auto", 4, True, 500)
+
+        self.db.execute("DELETE FROM conversations WHERE id=1")
+
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM learned_preferences").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM learning_observations").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM research_events").fetchone()[0],
+            1,
+        )
+
     def test_research_performance_is_recorded_without_query_text(self):
         record_research_event(
             self.db, 1, 11, 10, "web", "ddgs", 5, True, 840

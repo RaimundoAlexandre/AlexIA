@@ -268,6 +268,16 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(event["evidence_type"], "user_decision_rule")
         self.assertEqual(event["source_message_id"], approval_id)
 
+        context = build_memory_context(
+            self.db,
+            1,
+            history + [{"id": approval_id, "role": "user", "content": approval_text}],
+            "Vamos continuar.",
+        )
+        self.assertIn("ORIGEM=ALEXIA | CONFIRMED", context)
+        self.assertIn("ATOR=USUÁRIO", context)
+        self.assertIn("Aprovo a exportação CSV", context)
+
     def test_memory_context_includes_original_message_evidence(self):
         source_text = "Quero uma aplicação web com Python no back-end e SQLite."
         source_id = self.db.execute(
@@ -282,6 +292,7 @@ class ConversationMemoryTests(unittest.TestCase):
         )
         self.assertIn(f"mensagem #{source_id}", context)
         self.assertIn("EVIDÊNCIA=", context)
+        self.assertIn("ATOR=USUÁRIO", context)
         self.assertIn("Quero uma aplicação web", context)
 
     def test_assistant_factual_mentions_are_not_recorded_as_suggestions(self):

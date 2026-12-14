@@ -169,10 +169,11 @@ def extract_general_user_statements(content: str) -> list[MemoryCandidate]:
 
 
 def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
-    """Extract a small set of explicit, supported project facts from user text.
+    """Extract explicit project facts plus general user preferences and decisions.
 
-    This is intentionally conservative. Unknown statements are left in the chat
-    history instead of being guessed and promoted to memory.
+    Domain-specific rules remain conservative. A separate rule layer preserves
+    short, explicit user preferences, decisions, constraints, and goals across
+    topics without inferring facts from questions or uncertain statements.
     """
     if not isinstance(content, str) or not content.strip():
         return []

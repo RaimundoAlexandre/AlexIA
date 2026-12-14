@@ -32,3 +32,43 @@
 .resource-detail{font-size:11px;color:#999;margin:9px 0 0;overflow-wrap:anywhere}
 .resources-footnote{font-size:10px;line-height:1.6;color:#888;margin:14px 0 0}
 @media(max-width:520px){.resources-grid{grid-template-columns:1fr}.resource-card-wide{grid-column:auto}.resources-card{padding:16px}}
+
+
+/* Refinamento do layout do chat: rolagem independente e composer ancorado. */
+html,body{width:100%;height:100%;overflow:hidden}
+.app{width:100%;height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.sidebar{height:100%;min-height:0;overflow:hidden}
+.conversation-list{min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}
+.main{height:100%;min-height:0;overflow:hidden}
+.topbar{flex:0 0 62px}
+.welcome{flex:1 1 auto;min-height:0}
+.messages{width:min(860px,calc(100% - 48px));min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scroll-behavior:smooth;scrollbar-gutter:stable;padding:26px 0 32px;align-items:stretch}
+.message{width:100%;flex:0 0 auto}
+.message.assistant .avatar{display:none}
+.message.assistant .message-content{max-width:100%;padding-top:0}
+.message.assistant .message-role{display:none}
+.message.user{justify-content:flex-end}
+.message.user .avatar{display:none}
+.message.user .message-content{flex:0 1 auto;width:auto;max-width:min(76%,680px);padding:10px 15px;background:#2868bd;color:#fff;border-radius:18px 18px 4px 18px;line-height:1.6}
+.message.user .message-role{display:none}
+.message.user .message-body{white-space:pre-wrap;overflow-wrap:anywhere}
+.message.user .message-body a{color:#fff;text-decoration:underline}
+.composer{flex:0 0 auto;width:min(860px,calc(100% - 48px));margin:10px auto 0}
+.fine-print{flex:0 0 auto;padding:8px 12px 12px}
+.messages::-webkit-scrollbar,.conversation-list::-webkit-scrollbar{width:8px}
+.messages::-webkit-scrollbar-thumb,.conversation-list::-webkit-scrollbar-thumb{background:#454545;border-radius:10px}
+.messages::-webkit-scrollbar-track,.conversation-list::-webkit-scrollbar-track{background:transparent}
+.composer:focus-within{border-color:#777}
+.icon-button:focus-visible,.new-chat:focus-visible,.settings-button:focus-visible,.conversation:focus-visible,.composer button:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
+@media(max-width:700px){
+  .sidebar{height:100dvh}
+  .messages,.composer{width:calc(100% - 28px)}
+  .messages{padding-top:20px}
+  .message.user .message-content{max-width:88%}
+  .fine-print{font-size:9px}
+}
+@media(max-height:520px){
+  .topbar{flex-basis:54px;height:54px}
+  .fine-print{display:none}
+  .composer{margin-top:6px}
+}

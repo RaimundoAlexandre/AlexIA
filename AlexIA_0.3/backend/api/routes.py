@@ -23,6 +23,7 @@ from backend.providers.local import (
 )
 from backend.providers.generation_queue import (
     GenerationQueueFull,
+    GenerationQueueShuttingDown,
     GenerationTicket,
     local_generation_queue,
 )
@@ -106,7 +107,7 @@ def system_resources():
 
 @router.post("/local/stop")
 def local_stop():
-    if local_generation_queue.is_busy():
+    if not local_generation_queue.begin_shutdown():
         raise HTTPException(
             status_code=409,
             detail=(
@@ -114,8 +115,11 @@ def local_stop():
                 "em andamento ou aguardando na fila. Tente novamente quando a fila estiver vazia."
             ),
         )
-    stop_local_server()
-    return {"stopped": True}
+    try:
+        stop_local_server()
+        return {"stopped": True}
+    finally:
+        local_generation_queue.finish_shutdown()
 
 
 @router.get("/messages/{message_id}")
@@ -229,6 +233,8 @@ def send_message(conversation_id: int, payload: MessageInput):
                 ticket = local_generation_queue.enqueue(conversation_id)
             except GenerationQueueFull as exc:
                 raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except GenerationQueueShuttingDown as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         try:
             return _send_message(

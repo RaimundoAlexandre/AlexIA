@@ -10,6 +10,14 @@ from typing import Any, Callable
 import psutil
 
 
+# Establish the first CPU sampling baseline now, so the first API snapshot
+# reports a real interval instead of psutil's initial placeholder value.
+try:
+    psutil.cpu_percent(interval=None)
+except (psutil.Error, OSError):
+    pass
+
+
 # The dashboard polls every few seconds. Reusing one snapshot avoids repeating
 # operating-system queries and launching nvidia-smi for every API request.
 RESOURCE_CACHE_TTL_SECONDS = 6.0

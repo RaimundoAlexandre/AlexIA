@@ -474,11 +474,16 @@ def _upsert_candidate(
     ).fetchone()
     if memory_row is not None and source_message_id is not None:
         event_type = f"status_{candidate.status}"
-        evidence_type = (
-            "assistant_suggestion_rule"
-            if candidate.origin == "assistant"
-            else "user_statement_rule"
-        )
+        source_row = db.execute(
+            "SELECT role FROM messages WHERE id=?", (source_message_id,)
+        ).fetchone()
+        source_role = source_row["role"] if source_row is not None else None
+        if candidate.origin == "assistant" and source_role == "user":
+            evidence_type = "user_decision_rule"
+        elif candidate.origin == "assistant":
+            evidence_type = "assistant_suggestion_rule"
+        else:
+            evidence_type = "user_statement_rule"
         db.execute(
             """
             INSERT OR IGNORE INTO conversation_memory_events (

@@ -58,6 +58,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("índice do histórico", _SYSTEM_PROMPT.lower())
         self.assertIn("evidência", _SYSTEM_PROMPT.lower())
         self.assertIn("origem original", _SYSTEM_PROMPT.lower())
+        self.assertIn("ator e evidência", _SYSTEM_PROMPT.lower())
 
     def test_generate_reply_includes_structured_memory_as_system_context(self):
         class FakeResponse:

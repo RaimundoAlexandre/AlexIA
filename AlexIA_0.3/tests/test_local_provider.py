@@ -479,7 +479,7 @@ class LocalProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(answer, "Resposta completa")
-        self.assertEqual(budgets, [700, 1050])
+        self.assertEqual(budgets, [700, 1536])
 
     def test_generate_reply_rejects_message_retrieval_when_finish_reason_is_missing(self):
         class FakeResponse:

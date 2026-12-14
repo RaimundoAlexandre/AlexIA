@@ -56,6 +56,8 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertTrue(service.should_research("Pesquise receitas de bolo de cenoura."))
         self.assertTrue(service.should_research("Encontre um vídeo sobre Python."))
         self.assertFalse(service.should_research("Oi, tudo bem?"))
+        self.assertFalse(service.should_research("Como posso buscar dados com Python?"))
+        self.assertTrue(service.should_research("Você pode pesquisar receitas de bolo?"))
 
     def test_infers_youtube_news_and_general_web(self):
         self.assertEqual(service.infer_search_scope("Encontre vídeos de Python"), "youtube")

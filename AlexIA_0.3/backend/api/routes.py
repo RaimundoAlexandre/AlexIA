@@ -2,6 +2,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.memory.conversation_memory import (
+    build_memory_context,
+    persist_memory_from_history,
+)
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.providers.local import (
     LocalModelError,
@@ -111,7 +115,7 @@ def send_message(conversation_id: int, payload: MessageInput):
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
-    # Consulta a conversa e o histórico sem persistir a mensagem nova ainda.
+    # Lê o histórico e monta a memória sem persistir a nova pergunta ainda.
     with connect() as db:
         conversation = db.execute(
             "SELECT id FROM conversations WHERE id=?", (conversation_id,)
@@ -119,29 +123,37 @@ def send_message(conversation_id: int, payload: MessageInput):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         rows = db.execute(
-            "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id",
+            "SELECT id,role,content FROM messages WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()
         history = [dict(row) for row in rows]
+        memory_context = build_memory_context(
+            db, conversation_id, history, content
+        )
 
-    history.append({"role": "user", "content": content})
+    model_history = history + [{"role": "user", "content": content}]
     provider = get_config().get("provider", "demo")
     try:
         if provider == "local":
-            answer = generate_local_reply(history)
+            answer = generate_local_reply(
+                model_history,
+                memory_context=memory_context,
+            )
         else:
             answer = generate_demo_reply(content)
     except LocalModelError as exc:
-        # Não grava uma pergunta se o modelo não conseguiu produzir a resposta.
+        # Não grava a pergunta nem a memória se o modelo não conseguiu responder.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Persiste pergunta e resposta juntas, somente depois de resposta válida.
+    # Persiste pergunta, resposta e memória juntas, somente após resposta válida.
     with connect() as db:
-        db.execute(
+        user_cursor = db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "user", content),
         )
-        if not history[:-1]:
+        user_message_id = user_cursor.lastrowid
+
+        if not history:
             title = content[:48] + ("…" if len(content) > 48 else "")
             db.execute(
                 "UPDATE conversations SET title=?,updated_at=datetime('now','localtime') WHERE id=?",
@@ -150,6 +162,13 @@ def send_message(conversation_id: int, payload: MessageInput):
         db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "assistant", answer),
+        )
+        persist_memory_from_history(
+            db,
+            conversation_id,
+            history,
+            user_message_id,
+            content,
         )
         db.execute(
             "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",

@@ -34,6 +34,7 @@ MAX_QUERY_LENGTH = 500
 MAX_RESULTS = 10
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT = 8
+DEFAULT_REGION = "br-pt"
 
 
 def should_research(text: str) -> bool:
@@ -275,15 +276,18 @@ def search_web(
         try:
             if selected_scope == "youtube":
                 raw_results = client.videos(
-                    clean_query, max_results=safe_limit, backend=candidate
+                    clean_query, region=DEFAULT_REGION,
+                    max_results=safe_limit, backend=candidate
                 )
             elif selected_scope == "news":
                 raw_results = client.news(
-                    clean_query, max_results=safe_limit, backend=candidate
+                    clean_query, region=DEFAULT_REGION,
+                    max_results=safe_limit, backend=candidate
                 )
             else:
                 raw_results = client.text(
-                    clean_query, max_results=safe_limit, backend=candidate
+                    clean_query, region=DEFAULT_REGION,
+                    max_results=safe_limit, backend=candidate
                 )
         except Exception as exc:
             errors.append(f"{candidate}: {exc}")

@@ -50,6 +50,7 @@ MAX_QUERY_LENGTH = 500
 MAX_RESULTS = 10
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT = 8
+DEFAULT_PAGE_TIMEOUT = 10
 DEFAULT_REGION = "br-pt"
 
 
@@ -423,29 +424,51 @@ def enrich_research_results(
     results: list[dict[str, Any]],
     scope: str,
     max_pages: int = 2,
+    max_attempts: int = 4,
+    time_budget_seconds: float = 15.0,
 ) -> list[dict[str, Any]]:
-    """Lê algumas páginas públicas para aprofundar buscas de texto/notícias.
+    """Lê páginas públicas com limites de sucesso, tentativas e tempo total.
 
-    A leitura é limitada por quantidade e tamanho. Vídeos continuam representados
-    pelos metadados fornecidos pelo mecanismo, sem baixar arquivos de mídia.
+    Vídeos permanecem representados pelos metadados, sem baixar arquivos de mídia.
+    Cada leitura recebe somente o tempo restante do orçamento global.
     """
     if scope == "youtube" or trafilatura is None:
         return results
 
+    page_limit = max(0, int(max_pages))
+    attempt_limit = max(0, int(max_attempts))
+    time_budget = max(0.0, float(time_budget_seconds))
+    if page_limit == 0 or attempt_limit == 0 or time_budget == 0:
+        return [dict(item) for item in results]
+
     enriched = [dict(item) for item in results]
     read_count = 0
+    attempt_count = 0
+    deadline = time.perf_counter() + time_budget
+
     for item in enriched:
-        if read_count >= max_pages:
+        if read_count >= page_limit or attempt_count >= attempt_limit:
             break
+
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            break
+
+        attempt_count += 1
         try:
-            page = read_web_page(item["url"])
+            page = read_web_page(
+                item["url"],
+                timeout=min(DEFAULT_PAGE_TIMEOUT, remaining),
+            )
         except ResearchError:
             continue
+
         item["page_title"] = page.get("title") or item.get("title")
         item["author"] = page.get("author")
         item["page_date"] = page.get("date")
         item["page_text"] = page.get("text") or ""
         read_count += 1
+
     return enriched
 
 
@@ -507,10 +530,14 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, newurl)
 
 
-def read_web_page(url: str) -> dict[str, Any]:
-    """Lê o texto principal de uma página pública, com limite de tamanho."""
+def read_web_page(
+    url: str,
+    timeout: float = DEFAULT_PAGE_TIMEOUT,
+) -> dict[str, Any]:
+    """Lê uma página pública com limite de tamanho e timeout configurável."""
     if trafilatura is None:
         raise ResearchError("A biblioteca Trafilatura não está instalada.")
+    safe_timeout = max(0.1, min(float(timeout), DEFAULT_PAGE_TIMEOUT))
     _validate_public_url(url)
 
     request = urllib.request.Request(
@@ -522,7 +549,7 @@ def read_web_page(url: str) -> dict[str, Any]:
     )
     opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
-        with opener.open(request, timeout=10) as response:
+        with opener.open(request, timeout=safe_timeout) as response:
             content_type = response.headers.get_content_type()
             if content_type not in {"text/html", "application/xhtml+xml"}:
                 raise ResearchError("O endereço não retornou uma página HTML.")

@@ -184,6 +184,68 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertTrue(service.contains_sensitive_query("Pesquise este e-mail alex@example.com"))
         self.assertFalse(service.contains_sensitive_query("Pesquise o canal Alexandre Galdino"))
 
+    def test_enrichment_stops_after_attempt_limit_when_pages_fail(self):
+        results = [
+            {
+                "id": index,
+                "title": f"Fonte {index}",
+                "source": "example.org",
+                "url": f"https://example.org/{index}",
+                "snippet": "Trecho de teste.",
+            }
+            for index in range(6)
+        ]
+        with (
+            patch.object(service, "trafilatura", object()),
+            patch.object(
+                service,
+                "read_web_page",
+                side_effect=service.ResearchError("falha simulada"),
+            ) as read_page,
+        ):
+            enriched = service.enrich_research_results(
+                results,
+                "web",
+                max_pages=2,
+                max_attempts=3,
+                time_budget_seconds=5,
+            )
+
+        self.assertEqual(read_page.call_count, 3)
+        self.assertEqual(enriched, results)
+        for call in read_page.call_args_list:
+            self.assertGreater(call.kwargs["timeout"], 0)
+            self.assertLessEqual(call.kwargs["timeout"], 5)
+
+    def test_enrichment_respects_remaining_time_budget(self):
+        results = [{
+            "id": 1,
+            "title": "Fonte",
+            "source": "example.org",
+            "url": "https://example.org/article",
+            "snippet": "Trecho de teste.",
+        }]
+        with (
+            patch.object(service, "trafilatura", object()),
+            patch.object(
+                service,
+                "read_web_page",
+                return_value={"title": "Fonte", "author": None, "date": None, "text": "Conteúdo"},
+            ) as read_page,
+        ):
+            enriched = service.enrich_research_results(
+                results,
+                "web",
+                max_pages=1,
+                max_attempts=1,
+                time_budget_seconds=1.5,
+            )
+
+        self.assertEqual(enriched[0]["page_text"], "Conteúdo")
+        timeout = read_page.call_args.kwargs["timeout"]
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, 1.5)
+
     def test_research_context_marks_web_content_as_untrusted(self):
         context = service.build_research_context([
             {

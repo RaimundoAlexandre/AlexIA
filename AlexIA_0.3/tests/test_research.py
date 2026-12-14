@@ -51,6 +51,24 @@ class FakeDDGS:
         ]
 
 
+class FallbackDDGS:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    def text(self, query, max_results=5, backend="auto"):
+        if backend == "auto":
+            raise RuntimeError("mecanismo primário indisponível")
+        return [
+            {
+                "title": f"Resultado {backend} {index}",
+                "href": f"https://{backend}.example.org/{index}",
+                "body": "Resultado de teste.",
+                "source": backend,
+            }
+            for index in range(1, max_results + 1)
+        ]
+
+
 class ResearchServiceTests(unittest.TestCase):
     def test_detects_explicit_research_requests(self):
         self.assertTrue(service.should_research("Pesquise receitas de bolo de cenoura."))
@@ -58,6 +76,28 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertFalse(service.should_research("Oi, tudo bem?"))
         self.assertFalse(service.should_research("Como posso buscar dados com Python?"))
         self.assertTrue(service.should_research("Você pode pesquisar receitas de bolo?"))
+
+    def test_cleans_polite_research_request(self):
+        self.assertEqual(
+            service.clean_search_query("Você pode pesquisar o canal Alexandre Galdino?"),
+            "o canal Alexandre Galdino",
+        )
+        self.assertTrue(
+            service.should_research("Você pode pesquisar o canal Alexandre Galdino?")
+        )
+
+    def test_detects_unaccented_current_information_request(self):
+        self.assertTrue(service.should_research("Quais são as ultimas noticias de tecnologia?"))
+        self.assertTrue(service.should_research("Qual é o preço atual do Bitcoin?"))
+
+    def test_search_uses_fallback_when_primary_backend_fails(self):
+        with patch.object(service, "DDGS", FallbackDDGS):
+            result = service.search_web("Pesquise documentação Python", limit=3)
+
+        self.assertEqual(result["backends_used"], ["google"])
+        self.assertEqual(result["count"], 3)
+        self.assertEqual(result["backend_metrics"][0]["success"], False)
+        self.assertEqual(result["backend_metrics"][1]["success"], True)
 
     def test_infers_youtube_news_and_general_web(self):
         self.assertEqual(service.infer_search_scope("Encontre vídeos de Python"), "youtube")
@@ -130,6 +170,10 @@ class ResearchServiceTests(unittest.TestCase):
     def test_non_http_urls_are_rejected(self):
         with self.assertRaises(service.ResearchError):
             service._validate_public_url("file:///C:/Windows/win.ini")
+
+    def test_invalid_port_is_rejected_as_controlled_error(self):
+        with self.assertRaises(service.ResearchError):
+            service._validate_public_url("https://example.org:invalid/path")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,12 @@ _CHARACTER_WINDOW = re.compile(
     re.IGNORECASE,
 )
 
+_NEGATED_LITERAL_REQUEST_CUE = re.compile(
+    r"\\b(?:não|nao)\\s+(?:reproduza|apresente|mostre|exiba|retorne|copie|inclua)"
+    r"\\b.{0,120}\\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?)\\b",
+    re.IGNORECASE,
+)
+
 
 def _all_requested_ids(content: str) -> list[int]:
     if not content or not _REFERENCE_CUE.search(content):
@@ -96,6 +102,11 @@ def build_literal_message_reply(
     """
     all_ids = _all_requested_ids(user_content)
     if not all_ids:
+        return None
+
+    # A negated instruction such as 'não reproduza integralmente' must
+    # never activate the literal-output path, especially in analysis asks.
+    if _NEGATED_LITERAL_REQUEST_CUE.search(user_content):
         return None
 
     window_match = _CHARACTER_WINDOW.search(user_content)

@@ -7,6 +7,7 @@ of truth; source messages and state-change events remain available for verificat
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 import unicodedata
@@ -86,6 +87,85 @@ def ensure_memory_schema(db: sqlite3.Connection) -> None:
 def _normalize(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
+
+
+def extract_general_user_statements(content: str) -> list[MemoryCandidate]:
+    """Capture explicit preferences, decisions, constraints, and goals across topics.
+
+    This rule-based layer stores the user's own short statements verbatim. It does
+    not infer facts from questions, uncertain language, or assistant messages.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return []
+
+    candidates: dict[str, MemoryCandidate] = {}
+    segments = re.split(r"[\r\n]+|(?<=[.!?])\s+", content)
+    uncertain = re.compile(
+        r"\b(ainda nao|nao sei se|talvez|estou pensando|em avaliacao|"
+        r"nao decidi|nao escolhi|nao tenho certeza|pode ser que)\b"
+    )
+    rules = (
+        (
+            "user_preference",
+            re.compile(
+                r"\b(prefiro|gosto de|nao gosto de|minha preferencia|"
+                r"eu valorizo|para mim e importante|e importante para mim)\b"
+            ),
+            "Preferência declarada: ",
+        ),
+        (
+            "user_decision",
+            re.compile(
+                r"\b(decidi|escolhi|optei por|vamos usar|vou usar|"
+                r"fica definido|esta definido|confirmo a escolha|"
+                r"decidi nao usar|decidi nao incluir)\b"
+            ),
+            "Decisão declarada: ",
+        ),
+        (
+            "user_constraint",
+            re.compile(
+                r"\b(nao quero|nao pode|nao devem?|nao devera|"
+                r"e obrigatorio|precisa ser|tem que ser|deve ser|"
+                r"sem autorizacao|somente com autorizacao)\b"
+            ),
+            "Restrição declarada: ",
+        ),
+        (
+            "user_goal",
+            re.compile(
+                r"\b(meu objetivo e|quero aprender|estou desenvolvendo|"
+                r"estou construindo|meu projeto e|pretendo desenvolver)\b"
+            ),
+            "Objetivo declarado: ",
+        ),
+    )
+
+    for raw_segment in segments:
+        statement = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw_segment).strip()
+        statement = statement.strip(" \t-•\"'")
+        if len(statement) < 18 or len(statement) > 320 or statement.endswith("?"):
+            continue
+
+        normalized = _normalize(statement)
+        if uncertain.search(normalized):
+            continue
+
+        for key_category, pattern, label in rules:
+            if not pattern.search(normalized):
+                continue
+            digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+            key = f"general.{key_category}.{digest}"
+            candidates[key] = MemoryCandidate(
+                memory_key=key,
+                category=key_category,
+                content=label + statement,
+                status="confirmed",
+                origin="user",
+            )
+            break
+
+    return list(candidates.values())
 
 
 def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
@@ -231,6 +311,10 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
             "Interpretação de humor e personalidade: proposta futura, adiada para avaliação posterior.",
             "deferred",
         )
+
+    # Preserve explicit user-authored preferences and decisions across domains.
+    for candidate in extract_general_user_statements(content):
+        candidates[candidate.memory_key] = candidate
 
     return list(candidates.values())
 
@@ -685,6 +769,7 @@ def build_memory_context(
         records.values(),
         key=lambda item: (
             -relevance(item),
+            -(item.source_message_id or 0),
             priority.get(item.status, 9),
             0 if item.origin == "user" else 1,
             item.memory_key,
@@ -699,6 +784,8 @@ def build_memory_context(
         "Não atribua ao usuário sugestões registradas com origem ALEXIA.",
         "Não invente sugestões anteriores. Se não houver registro, diga que não há informação.",
         "Se uma mensagem recente do usuário corrigir uma informação, priorize a correção.",
+        "Quando registros explícitos do usuário entrarem em conflito, dê prioridade à evidência da mensagem mais recente.",
+        "Registros general.user_* preservam declarações explícitas; não amplie seu significado além do texto citado.",
     ]
     for item in ordered:
         origin_label = "USUÁRIO" if item.origin == "user" else "ALEXIA"

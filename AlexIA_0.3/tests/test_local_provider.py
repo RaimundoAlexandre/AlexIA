@@ -305,12 +305,12 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_context_budget_preserves_requested_message_as_separate_data_message(self):
         reference_context = (
-            "REFERÊNCIAS EXATAS DO HISTÓRICO\\n"
-            "MENSAGEM #72\\n"
+            "REFERÊNCIAS EXATAS DO HISTÓRICO\n"
+            "MENSAGEM #72\n"
             'CONTEUDO_ORIGINAL_JSON: "' + ("conteúdo original " * 5) + '"'
         )
         memory_context = (
-            "CONTEXTO ESTRUTURADO\\n"
+            "CONTEXTO ESTRUTURADO\n"
             + "- [LOW_PRIORITY] "
             + ("registro antigo " * 8)
         )

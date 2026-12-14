@@ -722,12 +722,20 @@ def _send_message(
                     if research_payload else []
                 )
                 if backend_metrics:
+                    any_backend_succeeded = any(
+                        metric["success"] for metric in backend_metrics
+                    )
                     for metric in backend_metrics:
+                        feedback_message_id = (
+                            assistant_message_id
+                            if metric["success"] or not any_backend_succeeded
+                            else None
+                        )
                         record_research_event(
                             db,
                             conversation_id,
                             user_message_id,
-                            assistant_message_id,
+                            feedback_message_id,
                             research_category,
                             f"ddgs:{metric['backend']}",
                             metric["result_count"],

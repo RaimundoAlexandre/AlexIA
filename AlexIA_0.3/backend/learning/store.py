@@ -388,7 +388,7 @@ def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str
     quality_notes = db.execute(
         """
         SELECT content FROM learning_observations
-        WHERE observation_type='quality_note' AND status='pending'
+        WHERE observation_type='quality_note' AND status IN ('pending','confirmed')
         ORDER BY created_at DESC, id DESC
         LIMIT 5
         """

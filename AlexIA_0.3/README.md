@@ -53,6 +53,8 @@ Os resultados podem conter títulos, sites ou canais, datas, descrições, autor
 
 A seleção de mecanismos pode considerar avaliações anteriores. Uma preferência só é adotada depois de acumular pelo menos três avaliações associadas à categoria e ao mecanismo. Sem histórico suficiente, a AlexIA utiliza a seleção automática do DDGS. Para vídeos, a integração atual utiliza DuckDuckGo; outros provedores poderão ser adicionados futuramente.
 
+**Limitações da pesquisa:** DDGS é uma biblioteca de metabusca, não uma API oficial do Google, Bing ou YouTube. Os mecanismos agregados podem aplicar limites, bloquear consultas, mudar suas páginas ou deixar de responder. A AlexIA tenta até três alternativas por pesquisa, mas não existe garantia de disponibilidade, cobertura ou classificação dos resultados. Os links devem ser abertos e conferidos antes de decisões importantes. O uso dos mecanismos também permanece sujeito aos termos e limites dos respectivos serviços.
+
 ## Aprendizagem e memória — versão 0.4
 
 A aprendizagem é local e supervisionada. Nesta versão, ela inclui:

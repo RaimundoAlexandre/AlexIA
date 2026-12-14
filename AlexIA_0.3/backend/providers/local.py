@@ -581,7 +581,7 @@ def generate_reply(
                 )
 
             # Refit the prompt for the larger completion budget. Exact message
-            # references remain in the protected system-context header.
+            # references remain in a separate protected context message.
             retry_messages = fit_prompt(retry_budget)
             answer, finish_reason = request_completion(retry_messages, retry_budget)
 

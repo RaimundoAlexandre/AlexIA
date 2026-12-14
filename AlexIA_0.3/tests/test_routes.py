@@ -232,8 +232,10 @@ class MessagePersistenceTests(unittest.TestCase):
             history,
             memory_context=None,
             referenced_message_characters=0,
+            referenced_message_context=None,
         ):
             captured["memory_context"] = memory_context
+            captured["referenced_message_context"] = referenced_message_context
             captured["referenced_message_characters"] = referenced_message_characters
             return "Mensagens consultadas."
 
@@ -246,11 +248,11 @@ class MessagePersistenceTests(unittest.TestCase):
             result = routes.send_message(1, MessageInput(content=request))
 
         self.assertEqual(result["assistant_message"], "Mensagens consultadas.")
-        self.assertIn("Mensagem original #72", captured["memory_context"])
-        self.assertIn("Conteúdo integral da primeira mensagem.", captured["memory_context"])
-        self.assertIn("Mensagem original #76", captured["memory_context"])
-        self.assertIn("Conteúdo integral da segunda mensagem.", captured["memory_context"])
-        self.assertNotIn("SEGREDO DE OUTRA CONVERSA", captured["memory_context"])
+        self.assertIn("Mensagem original #72", captured["referenced_message_context"])
+        self.assertIn("Conteúdo integral da primeira mensagem.", captured["referenced_message_context"])
+        self.assertIn("Mensagem original #76", captured["referenced_message_context"])
+        self.assertIn("Conteúdo integral da segunda mensagem.", captured["referenced_message_context"])
+        self.assertNotIn("SEGREDO DE OUTRA CONVERSA", captured["referenced_message_context"])
         self.assertEqual(
             captured["referenced_message_characters"],
             len("Mensagem original #72\nConteúdo integral da primeira mensagem.")
@@ -281,7 +283,7 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertIn(
             "IDs não encontrados nesta conversa: #999",
-            captured["memory_context"],
+            captured["referenced_message_context"],
         )
         self.assertGreater(captured["referenced_message_characters"], 0)
         self.assertEqual(

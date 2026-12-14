@@ -89,8 +89,8 @@ class MessagePersistenceTests(unittest.TestCase):
             except Exception as exc:
                 worker_errors.append(exc)
 
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "demo"}), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
              patch.object(routes, "generate_demo_reply", side_effect=slow_reply):
             worker = threading.Thread(target=run_generation)
             worker.start()
@@ -121,8 +121,8 @@ class MessagePersistenceTests(unittest.TestCase):
                 db.close()
             return "Resposta que não deve ser salva"
 
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "demo"}), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
              patch.object(routes, "generate_demo_reply", side_effect=delete_during_generation):
             with self.assertRaises(HTTPException) as caught:
                 routes.send_message(1, MessageInput(content="Mensagem em processamento"))

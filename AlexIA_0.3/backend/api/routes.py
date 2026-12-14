@@ -12,6 +12,7 @@ from backend.learning.store import (
     record_research_event,
     record_user_observation,
     get_preferred_search_backend,
+    review_learning_observation,
 )
 from backend.research.service import (
     ResearchError,
@@ -104,6 +105,10 @@ class ResearchReadInput(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 
 
+class LearningObservationReviewInput(BaseModel):
+    status: str = Field(pattern="^(confirmed|rejected)$")
+
+
 @router.get("/health")
 def health():
     return {"status": "ok", "app": "AlexIA", "version": "0.4.0"}
@@ -171,6 +176,82 @@ def message_feedback(message_id: int, payload: FeedbackInput):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"saved": True, **result}
+
+
+@router.get("/learning/observations")
+def learning_observations(status: str = Query(default="pending", pattern="^(pending|confirmed|rejected)$")):
+    """Lista observações de aprendizagem para revisão explícita."""
+    with connect() as db:
+        rows = db.execute(
+            """
+            SELECT id, observation_type, content, status, created_at, updated_at
+            FROM learning_observations
+            WHERE status=?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100
+            """,
+            (status,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@router.put("/learning/observations/{observation_id}")
+def review_observation(
+    observation_id: int,
+    payload: LearningObservationReviewInput,
+):
+    """Confirma ou rejeita uma correção pendente, sem promoção automática."""
+    try:
+        with connect() as db:
+            result = review_learning_observation(
+                db, observation_id, payload.status
+            )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"saved": True, **result}
+
+
+@router.get("/learning/tool-performance")
+def learning_tool_performance(category: str | None = Query(default=None, max_length=40)):
+    """Mostra métricas agregadas, sem expor as consultas privadas."""
+    with connect() as db:
+        if category:
+            rows = db.execute(
+                """
+                SELECT re.category, re.provider,
+                       COUNT(*) AS searches,
+                       SUM(re.success) AS successful,
+                       ROUND(AVG(re.latency_ms), 1) AS average_latency_ms,
+                       ROUND(AVG(f.rating), 3) AS average_user_rating,
+                       COUNT(f.rating) AS rated_answers
+                FROM research_events AS re
+                LEFT JOIN assistant_feedback AS f
+                  ON f.assistant_message_id=re.assistant_message_id
+                WHERE re.category=?
+                GROUP BY re.category,re.provider
+                ORDER BY average_user_rating DESC, successful DESC
+                """,
+                (category,),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                """
+                SELECT re.category, re.provider,
+                       COUNT(*) AS searches,
+                       SUM(re.success) AS successful,
+                       ROUND(AVG(re.latency_ms), 1) AS average_latency_ms,
+                       ROUND(AVG(f.rating), 3) AS average_user_rating,
+                       COUNT(f.rating) AS rated_answers
+                FROM research_events AS re
+                LEFT JOIN assistant_feedback AS f
+                  ON f.assistant_message_id=re.assistant_message_id
+                GROUP BY re.category,re.provider
+                ORDER BY re.category, average_user_rating DESC
+                """
+            ).fetchall()
+    return [dict(row) for row in rows]
 
 
 @router.get("/learning/summary")

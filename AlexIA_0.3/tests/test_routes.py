@@ -161,8 +161,8 @@ class MessagePersistenceTests(unittest.TestCase):
             except Exception as exc:
                 worker_errors.append(exc)
 
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
             first_worker = threading.Thread(target=send, args=(1, "primeira"))
             first_worker.start()
@@ -196,7 +196,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(routes.local_queue_status(2)["state"], "idle")
 
     def test_local_model_cannot_be_stopped_while_a_generation_is_active_or_waiting(self):
-        with patch.object(routes.local_generation_queue, "begin_shutdown", return_value=False), \\
+        with patch.object(routes.local_generation_queue, "begin_shutdown", return_value=False), \
              patch.object(routes, "stop_local_server") as stop_server:
             with self.assertRaises(HTTPException) as caught:
                 routes.local_stop()
@@ -205,7 +205,7 @@ class MessagePersistenceTests(unittest.TestCase):
         stop_server.assert_not_called()
 
     def test_full_local_generation_queue_returns_http_429(self):
-        with patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+        with patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(
                  routes.local_generation_queue,
                  "enqueue",
@@ -217,7 +217,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 429)
 
     def test_local_generation_is_rejected_while_model_shutdown_is_reserved(self):
-        with patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+        with patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(
                  routes.local_generation_queue,
                  "enqueue",

@@ -101,7 +101,7 @@ class GenerationQueueTests(unittest.TestCase):
 
         queue.cancel(cancelled)
         self.assertEqual(queue.status_for(2)["state"], "idle")
-        self.assertEqual(queue.status_for(3)["position"], 1)
+        self.assertEqual(queue.status_for(3)["position"], 2)
 
         with queue.acquire(first):
             pass

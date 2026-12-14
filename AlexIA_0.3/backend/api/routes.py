@@ -1,3 +1,6 @@
+import threading
+from contextlib import contextmanager
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -16,6 +19,35 @@ from backend.providers.local import (
 )
 
 router = APIRouter()
+
+# One operation per conversation prevents deletion or another generation from
+# racing with an in-flight response. This guard is process-local; the database
+# transaction below provides a final integrity check as well.
+_CONVERSATION_OPERATIONS: dict[int, str] = {}
+_CONVERSATION_OPERATIONS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _conversation_operation(conversation_id: int, operation: str):
+    with _CONVERSATION_OPERATIONS_LOCK:
+        current = _CONVERSATION_OPERATIONS.get(conversation_id)
+        if current is not None:
+            if operation == "deletion" and current == "generation":
+                detail = (
+                    "Esta conversa está sendo usada para gerar uma resposta. "
+                    "Aguarde a conclusão antes de excluí-la."
+                )
+            else:
+                detail = "Já existe uma operação em andamento nesta conversa."
+            raise HTTPException(status_code=409, detail=detail)
+        _CONVERSATION_OPERATIONS[conversation_id] = operation
+
+    try:
+        yield
+    finally:
+        with _CONVERSATION_OPERATIONS_LOCK:
+            if _CONVERSATION_OPERATIONS.get(conversation_id) == operation:
+                _CONVERSATION_OPERATIONS.pop(conversation_id, None)
 
 
 class MessageInput(BaseModel):
@@ -154,17 +186,23 @@ def get_conversation(conversation_id: int):
 
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation(conversation_id: int):
-    with connect() as db:
-        cursor = db.execute(
-            "DELETE FROM conversations WHERE id=?", (conversation_id,)
-        )
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+    with _conversation_operation(conversation_id, "deletion"):
+        with connect() as db:
+            cursor = db.execute(
+                "DELETE FROM conversations WHERE id=?", (conversation_id,)
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Conversa não encontrada")
     return {"deleted": True}
 
 
 @router.post("/conversations/{conversation_id}/messages")
 def send_message(conversation_id: int, payload: MessageInput):
+    with _conversation_operation(conversation_id, "generation"):
+        return _send_message(conversation_id, payload)
+
+
+def _send_message(conversation_id: int, payload: MessageInput):
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
@@ -199,8 +237,21 @@ def send_message(conversation_id: int, payload: MessageInput):
         # Não grava a pergunta nem a memória se o modelo não conseguiu responder.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Persiste pergunta, resposta e memória juntas, somente após resposta válida.
+    # Acquire the SQLite write reservation before checking existence. This
+    # serializes persistence against deletions from another process and avoids
+    # leaving a response tied to a conversation that no longer exists.
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        conversation = db.execute(
+            "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+        ).fetchone()
+        if conversation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="A conversa foi excluída antes de a resposta ser salva.",
+            )
+
+        # Persiste pergunta, resposta e memória juntas, somente após resposta válida.
         user_cursor = db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "user", content),

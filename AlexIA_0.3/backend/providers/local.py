@@ -18,7 +18,7 @@ _DEFAULTS = {
     "host": "127.0.0.1",
     "port": 8081,
     "context_size": 4096,
-    "gpu_layers": 16,
+    "gpu_layers": 20,
     "threads": 0,
     "max_tokens": 700,
     "temperature": 0.7,

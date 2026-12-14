@@ -36,7 +36,11 @@
 - Reconstrução única da memória de conversas anteriores, sem exigir migração destrutiva.
 - Processamento apenas das mensagens novas em cada interação.
 - Preservação da origem, evidências e decisões sobre sugestões da AlexIA.
-- Testes para garantir que sugestões possam ser aprovadas em mensagens posteriores.
+- Extração determinística de preferências, decisões, restrições e objetivos explícitos em diferentes assuntos.
+- Declarações incertas e perguntas não são promovidas automaticamente a decisões.
+- Priorização de declarações mais recentes quando registros explícitos entram em conflito.
+- Testes para garantir que sugestões possam ser aprovadas em mensagens posteriores e que a extração geral respeite a evidência.
+- Recuperação de mensagens antigas diretamente pelo ID, integrada ao contexto do modelo, permanece pendente para uma etapa posterior.
 
 ## Próximas etapas
 - Generalizar a extração determinística para fatos e preferências sem ficar limitada a exemplos de um projeto específico.

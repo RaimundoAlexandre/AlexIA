@@ -154,6 +154,30 @@ class MessageRetrievalTests(unittest.TestCase):
             (72, 76),
         )
 
+    def test_analysis_with_original_content_does_not_activate_literal_retrieval(self):
+        requests = (
+            "Compare o texto original das mensagens #72 e #76.",
+            "Analise as mensagens #72 e #76 e compare o conteúdo original de cada uma.",
+            "Analise o conteúdo integral da mensagem #72 e explique seu significado.",
+            "Analise os últimos 12 caracteres da mensagem #72.",
+        )
+
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertIsNone(
+                    build_literal_message_reply(self.db, 1, request)
+                )
+
+    def test_literal_retrieval_requires_output_action_and_fidelity_request(self):
+        request = (
+            "Recupere a mensagem #72 e apresente o conteúdo exatamente "
+            "como está armazenado."
+        )
+        reply = build_literal_message_reply(self.db, 1, request)
+
+        self.assertIsNotNone(reply)
+        self.assertIn("Conteúdo integral da mensagem setenta e dois.", reply)
+
     def test_literal_retrieval_does_not_override_analysis_when_literal_output_is_negated(self):
         request = (
             "Analise as mensagens #72 e #76. Compare os assuntos abordados, "

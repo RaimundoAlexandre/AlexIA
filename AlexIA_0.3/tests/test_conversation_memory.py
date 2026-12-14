@@ -307,6 +307,30 @@ class ConversationMemoryTests(unittest.TestCase):
         )
         self.assertEqual(suggestions, [])
 
+    def test_memory_context_prioritizes_evidence_relevant_to_current_question(self):
+        history = [
+            {
+                "id": 20,
+                "role": "assistant",
+                "content": (
+                    "## Sugestões pendentes\n"
+                    "- Categorias para classificar gastos.\n"
+                    "- Exportação de dados CSV/Excel.\n"
+                    "- Alertas de gastos."
+                ),
+            }
+        ]
+        context = build_memory_context(
+            self.db,
+            1,
+            history,
+            "Verifique a proposta de exportação CSV.",
+        )
+        self.assertLess(
+            context.index("Exportação de dados"),
+            context.index("Categorias"),
+        )
+
     def test_context_labels_assistant_ideas_as_unapproved_suggestions(self):
         history = [
             {

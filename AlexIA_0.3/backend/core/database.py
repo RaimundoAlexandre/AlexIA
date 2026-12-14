@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import contextmanager
 
 from backend.core.paths import DB_PATH, ensure_directories
+from backend.memory.conversation_memory import ensure_memory_schema
 
 
 @contextmanager
@@ -22,7 +23,7 @@ def connect():
 
 def initialize_database() -> None:
     with connect() as db:
-        db.executescript('''
+        db.executescript("""
         CREATE TABLE IF NOT EXISTS conversations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
@@ -41,7 +42,7 @@ def initialize_database() -> None:
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
-        ''')
+        """)
         defaults = {
             "mode": "hybrid",
             "provider": "demo",
@@ -52,3 +53,4 @@ def initialize_database() -> None:
                 "INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
                 (key, value),
             )
+        ensure_memory_schema(db)

@@ -149,7 +149,7 @@ def build_literal_message_reply(
     # "sem resumir" e "sem resumo" são exigências de fidelidade,
     # não pedidos para que o modelo produza um resumo.
     analysis_text = re.sub(
-        r"\\bsem\\s+(?:resumir|resumo)\\b",
+        r"\bsem\s+(?:resumir|resumo)\b",
         "",
         user_content,
         flags=re.IGNORECASE,

@@ -209,7 +209,7 @@ def search_web(
     limit: int = 5,
     backend: str = "auto",
 ) -> dict[str, Any]:
-    """Executa uma busca e devolve resultados uniformes, prontos para validação."""
+    """Pesquisa em até três backends e usa alternativas quando faltam resultados."""
     if DDGS is None:
         raise ResearchError(
             "O mecanismo de pesquisa DDGS não está instalado. "
@@ -229,47 +229,98 @@ def search_web(
     if backend not in allowed_backends[selected_scope]:
         raise ResearchError("Mecanismo de busca não permitido para esta categoria.")
 
-    try:
-        client = DDGS(timeout=DEFAULT_TIMEOUT)
-        if selected_scope == "youtube":
-            raw_results = client.videos(
-                clean_query, max_results=safe_limit, backend=backend
-            )
-        elif selected_scope == "news":
-            raw_results = client.news(
-                clean_query, max_results=safe_limit, backend=backend
-            )
-        else:
-            raw_results = client.text(
-                clean_query, max_results=safe_limit, backend=backend
-            )
-    except Exception as exc:
-        raise ResearchError(f"Não foi possível concluir a pesquisa externa: {exc}") from exc
+    fallback_backends = {
+        "web": ("auto", "google", "bing", "brave", "duckduckgo"),
+        "news": ("auto", "bing", "yahoo", "duckduckgo"),
+        "youtube": ("duckduckgo",),
+    }
+    candidates = [backend]
+    candidates.extend(
+        item for item in fallback_backends[selected_scope]
+        if item not in candidates
+    )
+    candidates = candidates[:3]
 
+    client = DDGS(timeout=DEFAULT_TIMEOUT)
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for item in raw_results or []:
-        if not isinstance(item, dict):
+    backend_metrics: list[dict[str, Any]] = []
+    errors: list[str] = []
+    minimum_results = min(3, safe_limit)
+
+    for candidate in candidates:
+        try:
+            if selected_scope == "youtube":
+                raw_results = client.videos(
+                    clean_query, max_results=safe_limit, backend=candidate
+                )
+            elif selected_scope == "news":
+                raw_results = client.news(
+                    clean_query, max_results=safe_limit, backend=candidate
+                )
+            else:
+                raw_results = client.text(
+                    clean_query, max_results=safe_limit, backend=candidate
+                )
+        except Exception as exc:
+            errors.append(f"{candidate}: {exc}")
+            backend_metrics.append({
+                "backend": candidate,
+                "result_count": 0,
+                "success": False,
+            })
             continue
-        normalized = _normalize_result(item, len(results) + 1, selected_scope)
-        if normalized is None:
-            continue
-        canonical = normalized["url"].split("#", 1)[0]
-        if canonical in seen:
-            continue
-        seen.add(canonical)
-        results.append(normalized)
-        if len(results) >= safe_limit:
+
+        added = 0
+        for item in raw_results or []:
+            if not isinstance(item, dict):
+                continue
+            normalized = _normalize_result(item, len(results) + 1, selected_scope)
+            if normalized is None:
+                continue
+            canonical = normalized["url"].split("#", 1)[0]
+            if canonical in seen:
+                continue
+            seen.add(canonical)
+            normalized["backend"] = candidate
+            results.append(normalized)
+            added += 1
+            if len(results) >= safe_limit:
+                break
+
+        backend_metrics.append({
+            "backend": candidate,
+            "result_count": added,
+            "success": added > 0,
+        })
+        if len(results) >= minimum_results or len(results) >= safe_limit:
             break
+
+    if not results and errors:
+        raise ResearchError(
+            "Nenhum mecanismo conseguiu concluir a pesquisa. "
+            + " | ".join(errors[:3])[:700]
+        )
+
+    successful_backends = [
+        item["backend"] for item in backend_metrics if item["success"]
+    ]
+    primary_backend = max(
+        backend_metrics,
+        key=lambda item: item["result_count"],
+        default={"backend": backend},
+    )["backend"]
 
     return {
         "query": clean_query,
         "scope": selected_scope,
         "provider": "ddgs",
-        "backend": backend,
+        "backend": primary_backend,
+        "backends_used": successful_backends,
+        "backend_metrics": backend_metrics,
         "category": classify_research_category(clean_query),
-        "results": results,
-        "count": len(results),
+        "results": results[:safe_limit],
+        "count": len(results[:safe_limit]),
     }
 
 

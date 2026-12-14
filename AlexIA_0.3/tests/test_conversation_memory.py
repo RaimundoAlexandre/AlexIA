@@ -326,10 +326,16 @@ class ConversationMemoryTests(unittest.TestCase):
             history,
             "Verifique a proposta de exportação CSV.",
         )
-        self.assertLess(
-            context.index("Exportação de dados"),
-            context.index("Categorias"),
+        context_lines = context.splitlines()
+        export_record = next(
+            index for index, line in enumerate(context_lines)
+            if line.endswith("AlexIA mencionou exportação de dados, por exemplo CSV/Excel.")
         )
+        categories_record = next(
+            index for index, line in enumerate(context_lines)
+            if line.endswith("AlexIA sugeriu classificar gastos por categorias.")
+        )
+        self.assertLess(export_record, categories_record)
 
     def test_context_labels_assistant_ideas_as_unapproved_suggestions(self):
         history = [

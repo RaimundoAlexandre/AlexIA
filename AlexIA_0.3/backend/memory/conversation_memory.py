@@ -374,6 +374,70 @@ def extract_assistant_suggestions(content: str) -> list[MemoryCandidate]:
     return list(captured.values())
 
 
+def extract_user_suggestion_decisions(
+    content: str,
+    available_suggestions: dict[str, MemoryCandidate],
+) -> list[MemoryCandidate]:
+    """Track explicit user approval, rejection, or deferral of known AlexIA suggestions."""
+    if not isinstance(content, str) or not content.strip() or not available_suggestions:
+        return []
+
+    text = _normalize(content)
+    if re.search(
+        r"\\b(nao quero|nao aprovo|rejeito|descarto|nao vamos|nao incluir|"
+        r"nao incluiria|nao aceito)\\b",
+        text,
+    ):
+        status = "rejected"
+    elif re.search(
+        r"\\b(deixar para depois|deixo para depois|adiar|adiamos|nao agora|"
+        r"mais tarde|futuramente|em outro momento)\\b",
+        text,
+    ):
+        status = "deferred"
+    elif re.search(
+        r"\\b(aprovo|aceito|confirmo|vamos incluir|vamos usar|quero incluir|"
+        r"quero usar|pode incluir|pode adicionar|pode fazer|decidi incluir|"
+        r"decidi usar|vamos implementar)\\b",
+        text,
+    ):
+        status = "confirmed"
+    else:
+        return []
+
+    topic_terms = {
+        "assistant_suggestion.frontend": ("front-end", "frontend", "html", "css", "javascript"),
+        "assistant_suggestion.framework": ("flask", "fastapi", "framework"),
+        "assistant_suggestion.initial_features": ("adicionar", "visualizar", "listar", "gastos"),
+        "assistant_suggestion.categories": ("categoria", "categorias"),
+        "assistant_suggestion.filters": ("filtrar", "filtro", "filtros"),
+        "assistant_suggestion.charts": ("grafico", "graficos", "chart.js"),
+        "assistant_suggestion.export": ("csv", "excel", "exportacao", "exportar"),
+        "assistant_suggestion.currency": ("formatacao de valores", "moeda", "r$"),
+        "assistant_suggestion.validation": ("validacao", "validacoes"),
+        "assistant_suggestion.reports": ("relatorio", "relatorios"),
+        "assistant_suggestion.alerts": ("alerta", "alertas"),
+        "assistant_suggestion.goals": ("metas financeiras", "meta financeira"),
+        "assistant_suggestion.card_api": ("api de cartoes", "apis de cartoes", "cartoes"),
+        "assistant_suggestion.login": ("login", "autenticacao"),
+    }
+
+    decisions = []
+    for memory_key, suggestion in available_suggestions.items():
+        terms = topic_terms.get(memory_key, ())
+        if terms and any(term in text for term in terms):
+            decisions.append(
+                MemoryCandidate(
+                    memory_key=suggestion.memory_key,
+                    category=suggestion.category,
+                    content=suggestion.content,
+                    status=status,
+                    origin="assistant",
+                )
+            )
+    return decisions
+
+
 def _upsert_candidate(
     db: sqlite3.Connection,
     conversation_id: int,
@@ -461,14 +525,21 @@ def build_memory_context(
             evidence_excerpt=(row["source_content"] or "")[:160],
         )
 
-    # Backfill facts and suggestions from the existing conversation history.
+    # Replay the conversation in order so user decisions update only suggestions
+    # that AlexIA had already presented in that conversation.
+    available_suggestions: dict[str, MemoryCandidate] = {}
     for message in history:
         role = message.get("role")
         message_content = message.get("content", "")
-        if role == "user":
-            candidates = extract_user_memory_candidates(message_content)
-        elif role == "assistant":
+        if role == "assistant":
             candidates = extract_assistant_suggestions(message_content)
+            for candidate in candidates:
+                available_suggestions[candidate.memory_key] = candidate
+        elif role == "user":
+            candidates = extract_user_memory_candidates(message_content)
+            candidates.extend(
+                extract_user_suggestion_decisions(message_content, available_suggestions)
+            )
         else:
             continue
         for candidate in candidates:
@@ -482,7 +553,11 @@ def build_memory_context(
                 evidence_excerpt=str(message_content)[:160],
             )
 
-    for candidate in extract_user_memory_candidates(current_user_content):
+    current_candidates = extract_user_memory_candidates(current_user_content)
+    current_candidates.extend(
+        extract_user_suggestion_decisions(current_user_content, available_suggestions)
+    )
+    for candidate in current_candidates:
         records[candidate.memory_key] = MemoryCandidate(
             memory_key=candidate.memory_key,
             category=candidate.category,
@@ -542,21 +617,31 @@ def persist_memory_from_history(
     current_assistant_message_id: int | None = None,
     current_assistant_content: str = "",
 ) -> None:
-    """Persist user facts and assistant suggestions after a valid response exists."""
+    """Persist facts, suggestions, and explicit user decisions about known suggestions."""
+    available_suggestions: dict[str, MemoryCandidate] = {}
     for message in history:
         message_id = message.get("id")
         role = message.get("role")
         message_content = message.get("content", "")
-        if role == "user":
-            candidates = extract_user_memory_candidates(message_content)
-        elif role == "assistant":
+        if role == "assistant":
             candidates = extract_assistant_suggestions(message_content)
+            for candidate in candidates:
+                available_suggestions[candidate.memory_key] = candidate
+        elif role == "user":
+            candidates = extract_user_memory_candidates(message_content)
+            candidates.extend(
+                extract_user_suggestion_decisions(message_content, available_suggestions)
+            )
         else:
             continue
         for candidate in candidates:
             _upsert_candidate(db, conversation_id, message_id, candidate)
 
-    for candidate in extract_user_memory_candidates(current_user_content):
+    current_candidates = extract_user_memory_candidates(current_user_content)
+    current_candidates.extend(
+        extract_user_suggestion_decisions(current_user_content, available_suggestions)
+    )
+    for candidate in current_candidates:
         _upsert_candidate(db, conversation_id, current_user_message_id, candidate)
 
     if current_assistant_message_id is not None and current_assistant_content:

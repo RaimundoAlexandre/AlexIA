@@ -10,6 +10,17 @@ _REFERENCE_CUE = re.compile(
 _MESSAGE_ID = re.compile(r"(?<![#\w])#\s*(\d{1,10})(?!\d)")
 _MAX_REFERENCED_IDS = 10
 
+_LITERAL_REQUEST_CUE = re.compile(
+    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|"
+    r"exatamente|sem\s+(?:resumir|alterar|corrigir|reformular))\b",
+    re.IGNORECASE,
+)
+_CHARACTER_WINDOW = re.compile(
+    r"\b(?P<side>últimos?|ultimos?|finais?|primeiros?|iniciais?)"
+    r"\s+(?P<count>\d{1,6})\s+caracteres?\b",
+    re.IGNORECASE,
+)
+
 
 def _all_requested_ids(content: str) -> list[int]:
     if not content or not _REFERENCE_CUE.search(content):
@@ -30,6 +41,122 @@ def extract_requested_message_ids(content: str) -> tuple[int, ...]:
     return tuple(_all_requested_ids(content)[:_MAX_REFERENCED_IDS])
 
 
+def _load_requested_rows(
+    db: Any,
+    conversation_id: int,
+    requested_ids: list[int],
+) -> dict[int, Any]:
+    if not requested_ids:
+        return {}
+    placeholders = ",".join("?" for _ in requested_ids)
+    rows = db.execute(
+        "SELECT id, role, content FROM messages "
+        f"WHERE conversation_id=? AND id IN ({placeholders})",
+        (conversation_id, *requested_ids),
+    ).fetchall()
+    return {int(row["id"]): row for row in rows}
+
+
+def _literal_character_window(user_content: str, original_content: str) -> tuple[str, str]:
+    match = _CHARACTER_WINDOW.search(user_content)
+    if match is None:
+        return original_content, "CONTEÚDO INTEGRAL"
+
+    requested_count = int(match.group("count"))
+    count = min(requested_count, len(original_content))
+    side = match.group("side").casefold()
+    if side.startswith(("últim", "ultim", "final")):
+        excerpt = original_content[-count:] if count else ""
+        label = f"ÚLTIMOS {count} CARACTERES"
+    else:
+        excerpt = original_content[:count]
+        label = f"PRIMEIROS {count} CARACTERES"
+    return excerpt, label
+
+
+def _safe_code_fence(content: str) -> str:
+    backtick = chr(96)
+    longest_run = max(
+        (len(run) for run in re.findall(backtick + r"+", content)),
+        default=0,
+    )
+    return backtick * max(3, longest_run + 1)
+
+
+def build_literal_message_reply(
+    db: Any,
+    conversation_id: int,
+    user_content: str,
+) -> str | None:
+    """
+    Build exact-content responses in Python, bypassing LLM generation.
+
+    Returns None unless the user explicitly requests literal, complete, or
+    character-window reproduction of one or more #ID references.
+    """
+    all_ids = _all_requested_ids(user_content)
+    if not all_ids:
+        return None
+
+    window_match = _CHARACTER_WINDOW.search(user_content)
+    if not _LITERAL_REQUEST_CUE.search(user_content) and window_match is None:
+        return None
+
+    requested_ids = all_ids[:_MAX_REFERENCED_IDS]
+    found = _load_requested_rows(db, conversation_id, requested_ids)
+    parts = [
+        "RECUPERAÇÃO LITERAL DO HISTÓRICO",
+        "Fonte: registros originais do SQLite da conversa atual.",
+        "O conteúdo entre os delimitadores foi inserido diretamente pelo backend, sem geração ou reescrita pelo modelo.",
+    ]
+
+    for message_id in requested_ids:
+        row = found.get(message_id)
+        if row is None:
+            parts.append(
+                f"MENSAGEM #{message_id} | NÃO ENCONTRADA NESTA CONVERSA."
+            )
+            continue
+
+        original_content = str(row["content"])
+        excerpt, excerpt_label = _literal_character_window(
+            user_content, original_content
+        )
+        fence = _safe_code_fence(excerpt)
+        parts.extend(
+            [
+                (
+                    f"MENSAGEM #{message_id} | AUTOR={row['role']} | "
+                    f"CARACTERES_ORIGINAIS={len(original_content)} | "
+                    f"CARACTERES_EXIBIDOS={len(excerpt)}"
+                ),
+                f"{excerpt_label}:",
+                fence,
+                excerpt,
+                fence,
+            ]
+        )
+
+    missing_ids = [message_id for message_id in requested_ids if message_id not in found]
+    if missing_ids:
+        parts.append(
+            "IDs não encontrados nesta conversa: "
+            + ", ".join(f"#{message_id}" for message_id in missing_ids)
+            + ". Nenhuma outra conversa foi consultada."
+        )
+
+    if len(all_ids) > _MAX_REFERENCED_IDS:
+        skipped_ids = all_ids[_MAX_REFERENCED_IDS:]
+        parts.append(
+            f"Limite de {_MAX_REFERENCED_IDS} referências por solicitação. "
+            "IDs adicionais não consultados: "
+            + ", ".join(f"#{message_id}" for message_id in skipped_ids)
+            + "."
+        )
+
+    return "\n".join(parts)
+
+
 def build_requested_message_context(
     db: Any,
     conversation_id: int,
@@ -47,13 +174,7 @@ def build_requested_message_context(
         return "", 0
 
     requested_ids = all_ids[:_MAX_REFERENCED_IDS]
-    placeholders = ",".join("?" for _ in requested_ids)
-    rows = db.execute(
-        "SELECT id, role, content FROM messages "
-        f"WHERE conversation_id=? AND id IN ({placeholders})",
-        (conversation_id, *requested_ids),
-    ).fetchall()
-    found = {int(row["id"]): row for row in rows}
+    found = _load_requested_rows(db, conversation_id, requested_ids)
 
     parts = [
         "REFERÊNCIAS EXATAS DO HISTÓRICO SOLICITADAS PELO USUÁRIO",

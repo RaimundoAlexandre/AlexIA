@@ -410,7 +410,7 @@ def extract_user_suggestion_decisions(
     topic_terms = {
         "assistant_suggestion.frontend": ("front-end", "frontend", "html", "css", "javascript"),
         "assistant_suggestion.framework": ("flask", "fastapi", "framework"),
-        "assistant_suggestion.initial_features": ("adicionar", "visualizar", "listar", "gastos"),
+        "assistant_suggestion.initial_features": ("adicionar", "visualizar", "listar"),
         "assistant_suggestion.categories": ("categoria", "categorias"),
         "assistant_suggestion.filters": ("filtrar", "filtro", "filtros"),
         "assistant_suggestion.charts": ("grafico", "graficos", "chart.js"),
@@ -420,7 +420,7 @@ def extract_user_suggestion_decisions(
         "assistant_suggestion.reports": ("relatorio", "relatorios"),
         "assistant_suggestion.alerts": ("alerta", "alertas"),
         "assistant_suggestion.goals": ("metas financeiras", "meta financeira"),
-        "assistant_suggestion.card_api": ("api de cartoes", "apis de cartoes", "cartoes"),
+        "assistant_suggestion.card_api": ("api de cartoes", "apis de cartoes"),
         "assistant_suggestion.login": ("login", "autenticacao"),
     }
 

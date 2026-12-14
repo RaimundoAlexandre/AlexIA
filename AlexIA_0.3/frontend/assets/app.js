@@ -157,10 +157,17 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-function addMessage(role, content, messageId = null) {
+function addMessage(
+  role,
+  content,
+  messageId = null,
+  generationStatus = "completed",
+  generationError = null,
+  canRetry = true
+) {
   const row = document.createElement("article");
-  row.className = `message ${role}`;
-  if (messageId !== null && messageId !== undefined) row.id = `message-${messageId}`;
+  row.className = \`message \${role}\`;
+  if (messageId !== null && messageId !== undefined) row.id = \`message-\${messageId}\`;
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   avatar.textContent = role === "user" ? "V" : "A";
@@ -174,6 +181,28 @@ function addMessage(role, content, messageId = null) {
   if (role === "assistant") renderMarkdown(body, content);
   else body.textContent = content;
   wrapper.append(label, body);
+
+  if (role === "user" && generationStatus === "failed") {
+    const status = document.createElement("div");
+    status.className = "message-generation-status";
+    status.textContent = \`Falha na geração: \${generationError || "Não foi possível concluir a resposta."}\`;
+    wrapper.appendChild(status);
+
+    if (canRetry && messageId !== null && messageId !== undefined) {
+      const retryButton = document.createElement("button");
+      retryButton.type = "button";
+      retryButton.className = "retry-message-button";
+      retryButton.textContent = "Tentar novamente";
+      retryButton.addEventListener("click", () => retryMessage(messageId));
+      wrapper.appendChild(retryButton);
+    }
+  } else if (role === "user" && generationStatus === "pending") {
+    const status = document.createElement("div");
+    status.className = "message-generation-status";
+    status.textContent = "A geração ainda está em andamento.";
+    wrapper.appendChild(status);
+  }
+
   row.append(avatar, wrapper);
   $("messages").appendChild(row);
   row.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -208,7 +237,16 @@ async function openConversation(id) {
   activeId = id;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
-  data.messages.forEach((m) => addMessage(m.role, m.content, m.id));
+  data.messages.forEach((m, index) => {
+    addMessage(
+      m.role,
+      m.content,
+      m.id,
+      m.generation_status,
+      m.generation_error,
+      index === data.messages.length - 1
+    );
+  });
   await loadConversations();
   $("sidebar").classList.remove("open");
 }
@@ -319,8 +357,34 @@ async function sendMessage(event) {
     await loadConversations();
   } catch (error) {
     pending?.remove();
-    if (requestConversationId === null || activeId === requestConversationId) {
-      addMessage("assistant", `Não foi possível responder: ${error.message}`);
+    let savedRequest = false;
+
+    if (requestConversationId !== null) {
+      try {
+        const data = await api(\`/conversations/\${requestConversationId}\`);
+        const lastMessage = data.messages[data.messages.length - 1];
+        savedRequest = Boolean(
+          lastMessage &&
+          lastMessage.role === "user" &&
+          lastMessage.content === content &&
+          ["pending", "failed", "completed"].includes(lastMessage.generation_status)
+        );
+
+        if (activeId === requestConversationId) {
+          await openConversation(requestConversationId);
+        }
+      } catch {
+        // A falha de consulta nao deve ocultar o erro original.
+      }
+    }
+
+    if (!savedRequest &&
+        (requestConversationId === null || activeId === requestConversationId)) {
+      addMessage("assistant", \`Não foi possível responder: \${error.message}\`);
+      if (!input.value.trim()) {
+        input.value = content;
+        input.style.height = "auto";
+      }
     }
     await loadConversations().catch(() => {});
   } finally {
@@ -330,6 +394,56 @@ async function sendMessage(event) {
     $("delete-chat").disabled = !activeId;
     $("delete-chat").title = "Excluir esta conversa";
     input.focus();
+  }
+}
+
+async function retryMessage(messageId) {
+  if (busy || !activeId) return;
+
+  const conversationId = activeId;
+  let pending = null;
+  busy = true;
+  $("send-button").disabled = true;
+  $("delete-chat").disabled = true;
+  $("delete-chat").title = "Aguarde a nova tentativa terminar.";
+
+  try {
+    showWelcome(false);
+    pending = document.createElement("article");
+    pending.className = "message assistant pending";
+    const text = document.createElement("div");
+    text.className = "message-content";
+    text.textContent = "AlexIA está tentando gerar a resposta novamente...";
+    pending.appendChild(text);
+    $("messages").appendChild(pending);
+
+    if (selectedProvider === "local") {
+      startQueueStatusPolling(conversationId, text);
+    }
+
+    await api(
+      \`/conversations/\${conversationId}/messages/\${messageId}/retry\`,
+      { method: "POST" }
+    );
+    pending.remove();
+
+    if (activeId === conversationId) {
+      await openConversation(conversationId);
+    }
+    await loadConversations();
+  } catch (error) {
+    pending?.remove();
+    if (activeId === conversationId) {
+      await openConversation(conversationId).catch(() => {});
+    }
+    alert(\`Não foi possível tentar novamente: \${error.message}\`);
+  } finally {
+    stopQueueStatusPolling();
+    busy = false;
+    $("send-button").disabled = false;
+    $("delete-chat").disabled = !activeId;
+    $("delete-chat").title = "Excluir esta conversa";
+    $("message-input").focus();
   }
 }
 

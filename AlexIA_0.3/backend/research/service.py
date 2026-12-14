@@ -178,7 +178,8 @@ def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str,
         "source": str(source).strip()[:120],
         "published": str(published).strip()[:80] if published else None,
         "duration": str(item.get("duration")).strip()[:40] if item.get("duration") else None,
-        "thumbnail": item.get("image") or item.get("thumbnail") or None,
+        "thumbnail": item.get("image") or item.get("thumbnail") or (item.get("images") or {}).get("medium") if isinstance(item.get("images"), dict) else item.get("image") or item.get("thumbnail"),
+        "author": item.get("uploader") or item.get("author") or None,
         "scope": scope,
         "provider": "ddgs",
     }
@@ -201,13 +202,14 @@ def search_web(
     selected_scope = infer_search_scope(clean_query, scope)
     safe_limit = max(1, min(int(limit), MAX_RESULTS))
     allowed_backends = {
-        "auto", "all", "bing", "brave", "duckduckgo", "google",
-        "mojeek", "startpage", "yandex", "yahoo", "wikipedia",
+        "web": {"auto", "all", "bing", "brave", "duckduckgo", "google", "mojeek", "startpage", "yandex", "yahoo", "wikipedia"},
+        "news": {"auto", "all", "bing", "duckduckgo", "yahoo"},
+        "youtube": {"duckduckgo"},
     }
     if selected_scope == "youtube":
         backend = "duckduckgo"
-    if backend not in allowed_backends:
-        raise ResearchError("Mecanismo de busca não permitido.")
+    if backend not in allowed_backends[selected_scope]:
+        raise ResearchError("Mecanismo de busca não permitido para esta categoria.")
 
     try:
         client = DDGS(timeout=DEFAULT_TIMEOUT)

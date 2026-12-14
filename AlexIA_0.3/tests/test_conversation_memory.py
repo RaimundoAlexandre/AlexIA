@@ -1,6 +1,7 @@
 import sqlite3
 import unittest
 from unittest.mock import patch
+from unittest.mock import patch
 
 from backend.memory.conversation_memory import (
     build_memory_context,

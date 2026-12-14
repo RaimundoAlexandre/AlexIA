@@ -17,12 +17,14 @@
 - Comportamento generalista e adaptativo.
 - Memória estruturada por conversa, com origem, evidências e estados de aprovação.
 - Busca no histórico e navegação até mensagens por ID.
+- Recuperação explícita de mensagens por `#ID`, restrita à conversa atual e com conteúdo original no contexto do modelo.
+- Proteção contra respostas interrompidas: uma nova tentativa após `finish_reason=length` e recusa de persistência se a geração continuar incompleta.
 - Renderização segura de Markdown.
 - Monitoramento de CPU, RAM, GPU e VRAM com cache compartilhado.
 - Meta flexível de reserva de 20% para recursos do sistema.
 
 ## Próximas etapas
-- Auditoria e correções de segurança, concorrência e integridade de dados.
+- Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.
 - Otimização de consultas SQLite e busca textual.
 - Redução de chamadas repetidas de tokenização e melhor gestão do contexto.

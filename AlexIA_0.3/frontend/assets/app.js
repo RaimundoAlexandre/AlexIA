@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
 let searchRequest = 0;
+let resourceTimer = null;
+let resourcesLoading = false;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -323,6 +325,93 @@ async function runMessageSearch(event) {
   }
 }
 
+function formatResourceMemory(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "--";
+  return amount >= 1024 ? (amount / 1024).toFixed(1) + " GB" : Math.round(amount) + " MB";
+}
+
+function setResourceMeter(id, value) {
+  const amount = Number(value);
+  const safeValue = Number.isFinite(amount) ? Math.max(0, Math.min(100, amount)) : 0;
+  const bar = $(id);
+  bar.style.width = safeValue + "%";
+  bar.parentElement.setAttribute("aria-valuenow", String(Math.round(safeValue)));
+}
+
+async function refreshSystemResources() {
+  if (resourcesLoading || $("resources-panel").classList.contains("hidden")) return;
+  resourcesLoading = true;
+  try {
+    const snapshot = await api("/system/resources");
+    const cpu = snapshot.cpu || {};
+    const memory = snapshot.memory || {};
+    const gpu = snapshot.gpu;
+
+    const cpuUsage = Number(cpu.usage_percent);
+    $("cpu-usage-value").textContent = Number.isFinite(cpuUsage) ? cpuUsage.toFixed(1) + "%" : "Indisponível";
+    $("cpu-detail").textContent = "Núcleos: " + (cpu.physical_cores ?? "--") + " físicos · " + (cpu.logical_cores ?? "--") + " lógicos";
+    setResourceMeter("cpu-usage-bar", cpuUsage);
+
+    const memoryUsage = Number(memory.used_percent);
+    $("memory-usage-value").textContent = Number.isFinite(memoryUsage) ? memoryUsage.toFixed(1) + "%" : "Indisponível";
+    $("memory-detail").textContent = formatResourceMemory(memory.available_mb) + " disponíveis de " + formatResourceMemory(memory.total_mb);
+    setResourceMeter("memory-usage-bar", memoryUsage);
+
+    if (gpu && gpu.available) {
+      const gpuUsage = Number(gpu.utilization_percent);
+      const vramTotal = Number(gpu.memory_total_mb);
+      const vramUsed = Number(gpu.memory_used_mb);
+      const vramFree = Number(gpu.memory_free_mb);
+      const vramUsage = vramTotal > 0 ? (vramUsed / vramTotal) * 100 : NaN;
+      $("gpu-name").textContent = gpu.name || "GPU detectada";
+      $("gpu-usage-value").textContent = Number.isFinite(gpuUsage) ? gpuUsage.toFixed(1) + "%" : "Indisponível";
+      $("gpu-memory-usage-value").textContent = Number.isFinite(vramUsage) ? vramUsage.toFixed(1) + "%" : "Indisponível";
+      $("gpu-memory-detail").textContent = formatResourceMemory(vramUsed) + " usados · " + formatResourceMemory(vramFree) + " livres de " + formatResourceMemory(vramTotal);
+      setResourceMeter("gpu-usage-bar", gpuUsage);
+      setResourceMeter("gpu-memory-usage-bar", vramUsage);
+    } else {
+      $("gpu-name").textContent = "GPU não detectada ou nvidia-smi indisponível";
+      $("gpu-usage-value").textContent = "Indisponível";
+      $("gpu-memory-usage-value").textContent = "Indisponível";
+      $("gpu-memory-detail").textContent = "O monitoramento de CPU e RAM continua disponível.";
+      setResourceMeter("gpu-usage-bar", 0);
+      setResourceMeter("gpu-memory-usage-bar", 0);
+    }
+
+    const active = snapshot.monitoring || {};
+    const enabled = ["CPU", "RAM", "GPU"].filter((name) =>
+      name === "CPU" ? active.cpu : name === "RAM" ? active.memory : active.gpu
+    );
+    $("resources-status").textContent = "Atualizado às " +
+      new Date().toLocaleTimeString("pt-BR") + " · Monitoramento ativo: " +
+      (enabled.length ? enabled.join(", ") : "nenhum");
+  } catch (error) {
+    $("resources-status").textContent = "Não foi possível atualizar os recursos: " + error.message;
+  } finally {
+    resourcesLoading = false;
+  }
+}
+
+function stopResourceMonitoring() {
+  if (resourceTimer !== null) {
+    window.clearInterval(resourceTimer);
+    resourceTimer = null;
+  }
+}
+
+function openResources() {
+  $("resources-panel").classList.remove("hidden");
+  refreshSystemResources();
+  stopResourceMonitoring();
+  resourceTimer = window.setInterval(refreshSystemResources, 5000);
+}
+
+function closeResources() {
+  $("resources-panel").classList.add("hidden");
+  stopResourceMonitoring();
+}
+
 async function refreshLocalStatus() {
   try {
     const status = await api("/local/status");
@@ -353,6 +442,11 @@ async function api(path, options = {}) {
   return data;
 }
 
+$("resources-toggle").addEventListener("click", openResources);
+$("close-resources").addEventListener("click", closeResources);
+$("resources-panel").addEventListener("click", (event) => {
+  if (event.target === $("resources-panel")) closeResources();
+});
 $("new-chat").addEventListener("click", newConversation);
 $("search-toggle").addEventListener("click", openSearch);
 $("close-search").addEventListener("click", closeSearch);
@@ -364,8 +458,9 @@ window.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
     event.preventDefault();
     openSearch();
-  } else if (event.key === "Escape" && !$("search-panel").classList.contains("hidden")) {
-    closeSearch();
+  } else if (event.key === "Escape") {
+    if (!$("search-panel").classList.contains("hidden")) closeSearch();
+    else if (!$("resources-panel").classList.contains("hidden")) closeResources();
   }
 });
 $("composer").addEventListener("submit", sendMessage);

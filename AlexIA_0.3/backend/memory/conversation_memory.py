@@ -20,6 +20,8 @@ class MemoryCandidate:
     content: str
     status: str = "confirmed"
     origin: str = "user"
+    source_message_id: int | None = None
+    evidence_excerpt: str = ""
 
 
 def ensure_memory_schema(db: sqlite3.Connection) -> None:
@@ -45,6 +47,28 @@ def ensure_memory_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_conversation_memory_lookup
             ON conversation_memory(conversation_id, status);
+
+        CREATE TABLE IF NOT EXISTS conversation_memory_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            memory_id INTEGER NOT NULL,
+            conversation_id INTEGER NOT NULL,
+            memory_key TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK(origin IN ('user', 'assistant')),
+            status TEXT NOT NULL CHECK(
+                status IN ('confirmed', 'pending', 'rejected', 'deferred')
+            ),
+            content TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            evidence_type TEXT NOT NULL,
+            source_message_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(memory_id) REFERENCES conversation_memory(id) ON DELETE CASCADE,
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE SET NULL,
+            UNIQUE(memory_id, source_message_id, status, content, origin)
+        );
+        CREATE INDEX IF NOT EXISTS idx_memory_events_lookup
+            ON conversation_memory_events(conversation_id, memory_key, created_at);
         """
     )
 
@@ -380,6 +404,36 @@ def _upsert_candidate(
         ),
     )
 
+    memory_row = db.execute(
+        "SELECT id FROM conversation_memory WHERE conversation_id=? AND memory_key=?",
+        (conversation_id, candidate.memory_key),
+    ).fetchone()
+    if memory_row is not None and source_message_id is not None:
+        event_type = {
+            "confirmed": "asserted_or_confirmed",
+            "pending": "proposed_or_unresolved",
+            "deferred": "deferred",
+            "rejected": "rejected",
+        }.get(candidate.status, "observed")
+        evidence_type = (
+            "assistant_suggestion_rule"
+            if candidate.origin == "assistant"
+            else "user_statement_rule"
+        )
+        db.execute(
+            """
+            INSERT OR IGNORE INTO conversation_memory_events (
+                memory_id, conversation_id, memory_key, origin, status, content,
+                event_type, evidence_type, source_message_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                memory_row["id"], conversation_id, candidate.memory_key,
+                candidate.origin, candidate.status, candidate.content,
+                event_type, evidence_type, source_message_id,
+            ),
+        )
+
 
 def build_memory_context(
     db: sqlite3.Connection,
@@ -393,9 +447,11 @@ def build_memory_context(
 
     rows = db.execute(
         """
-        SELECT memory_key, category, content, status, origin
-        FROM conversation_memory
-        WHERE conversation_id=?
+        SELECT cm.memory_key, cm.category, cm.content, cm.status, cm.origin,
+               cm.source_message_id, m.role AS source_role, m.content AS source_content
+        FROM conversation_memory AS cm
+        LEFT JOIN messages AS m ON m.id = cm.source_message_id
+        WHERE cm.conversation_id=?
         """,
         (conversation_id,),
     ).fetchall()
@@ -406,6 +462,8 @@ def build_memory_context(
             content=row["content"],
             status=row["status"],
             origin=row["origin"],
+            source_message_id=row["source_message_id"],
+            evidence_excerpt=(row["source_content"] or "")[:160],
         )
 
     # Backfill facts and suggestions from the existing conversation history.
@@ -419,10 +477,25 @@ def build_memory_context(
         else:
             continue
         for candidate in candidates:
-            records[candidate.memory_key] = candidate
+            records[candidate.memory_key] = MemoryCandidate(
+                memory_key=candidate.memory_key,
+                category=candidate.category,
+                content=candidate.content,
+                status=candidate.status,
+                origin=candidate.origin,
+                source_message_id=message.get("id"),
+                evidence_excerpt=str(message_content)[:160],
+            )
 
     for candidate in extract_user_memory_candidates(current_user_content):
-        records[candidate.memory_key] = candidate
+        records[candidate.memory_key] = MemoryCandidate(
+            memory_key=candidate.memory_key,
+            category=candidate.category,
+            content=candidate.content,
+            status=candidate.status,
+            origin=candidate.origin,
+            evidence_excerpt=current_user_content[:160],
+        )
 
     if not records:
         return ""
@@ -448,8 +521,15 @@ def build_memory_context(
     ]
     for item in ordered:
         origin_label = "USUÁRIO" if item.origin == "user" else "ALEXIA"
+        source_label = (
+            f"mensagem #{item.source_message_id}"
+            if item.source_message_id is not None
+            else "mensagem atual do usuário"
+        )
+        excerpt = " ".join(item.evidence_excerpt.split())[:160]
+        evidence_label = f' | EVIDÊNCIA={source_label}: "{excerpt}"' if excerpt else ""
         lines.append(
-            f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}] {item.content}"
+            f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}{evidence_label}] {item.content}"
         )
         if sum(len(line) + 1 for line in lines) >= max_chars:
             break

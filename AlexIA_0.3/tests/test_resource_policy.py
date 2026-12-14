@@ -44,6 +44,13 @@ class ResourcePolicyTests(unittest.TestCase):
         self.assertFalse(result["allowed"])
         self.assertIn("CPU", result["blockers"][0])
 
+    def test_gpu_mode_is_blocked_when_vram_cannot_be_monitored(self):
+        snapshot = self._snapshot()
+        snapshot["gpu"] = None
+        result = evaluate_resource_reserve(snapshot, require_gpu_monitoring=True)
+        self.assertFalse(result["allowed"])
+        self.assertTrue(any("VRAM" in item for item in result["blockers"]))
+
     def test_cpu_only_mode_does_not_invent_vram_measurements(self):
         snapshot = self._snapshot()
         snapshot["gpu"] = None

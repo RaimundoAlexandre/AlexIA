@@ -12,6 +12,7 @@ from backend.providers.local import (
     _estimate_prompt_tokens,
     _fit_messages_to_context,
     LocalModelError,
+    _TokenizationUnavailable,
     load_local_config,
     generate_reply,
 )
@@ -173,6 +174,39 @@ class LocalProviderTests(unittest.TestCase):
                 safety_margin=30,
                 token_counter=lambda items: sum(len(item["content"]) for item in items),
             )
+
+    def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{"message": {"content": "Resposta de teste"}}]
+                }).encode("utf-8")
+
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local.ensure_local_server"), \
+             patch(
+                 "backend.providers.local._count_prompt_tokens",
+                 side_effect=_TokenizationUnavailable("endpoint não disponível"),
+             ), \
+             patch(
+                 "backend.providers.local.urllib.request.urlopen",
+                 return_value=FakeResponse(),
+             ) as mocked_open:
+            answer = generate_reply(
+                [{"role": "user", "content": "Pergunta atual."}],
+                memory_context="",
+            )
+
+        self.assertEqual(answer, "Resposta de teste")
+        request = mocked_open.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["messages"][-1]["content"], "Pergunta atual.")
 
     def test_generate_reply_includes_memory_and_counts_context_before_generation(self):
         class FakeResponse:

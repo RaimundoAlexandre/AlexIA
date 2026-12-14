@@ -1,5 +1,7 @@
 import json
 import unittest
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import patch
 from pathlib import Path
 
@@ -125,7 +127,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("origem original", _SYSTEM_PROMPT.lower())
         self.assertIn("ator e evidência", _SYSTEM_PROMPT.lower())
 
-    def test_token_counter_uses_llama_template_and_tokenizer_endpoints(self):
+    def test_token_counter_prefers_dedicated_chat_input_tokens_endpoint(self):
         class FakeResponse:
             def __init__(self, payload):
                 self.payload = payload
@@ -139,12 +141,56 @@ class LocalProviderTests(unittest.TestCase):
             def read(self):
                 return json.dumps(self.payload).encode("utf-8")
 
+        messages = [
+            {"role": "system", "content": "Instruções da AlexIA."},
+            {"role": "user", "content": "Explique o que é Python."},
+        ]
         with patch(
             "backend.providers.local.urllib.request.urlopen",
-            side_effect=[
-                FakeResponse({"prompt": "<|im_start|>user\nOlá<|im_end|>"}),
-                FakeResponse({"tokens": [11, 12, 13, 14]}),
-            ],
+            return_value=FakeResponse({"object": "response.input_tokens", "input_tokens": 27}),
+        ) as mocked_open:
+            count = _count_prompt_tokens(messages, port=8081)
+
+        self.assertEqual(count, 27)
+        mocked_open.assert_called_once()
+        request = mocked_open.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/v1/chat/completions/input_tokens"))
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["model"], "Qwen3-8B-GGUF")
+        self.assertEqual(payload["messages"], messages)
+        self.assertIn("charset=utf-8", request.get_header("Content-type"))
+
+    def test_token_counter_falls_back_to_template_and_tokenizer_when_direct_route_is_missing(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        requested_paths = []
+
+        def fake_urlopen(request, timeout):
+            requested_paths.append(request.full_url)
+            if request.full_url.endswith("/v1/chat/completions/input_tokens"):
+                raise HTTPError(
+                    request.full_url, 404, "Not Found", {}, BytesIO(b"route not found")
+                )
+            if request.full_url.endswith("/apply-template"):
+                return FakeResponse({"prompt": "<|im_start|>user\\nOlá<|im_end|>"})
+            if request.full_url.endswith("/tokenize"):
+                return FakeResponse({"tokens": [11, 12, 13, 14]})
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=fake_urlopen,
         ) as mocked_open:
             count = _count_prompt_tokens(
                 [{"role": "user", "content": "Olá"}],
@@ -152,8 +198,41 @@ class LocalProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(count, 4)
-        self.assertTrue(mocked_open.call_args_list[0].args[0].full_url.endswith("/apply-template"))
-        self.assertTrue(mocked_open.call_args_list[1].args[0].full_url.endswith("/tokenize"))
+        self.assertEqual(mocked_open.call_count, 3)
+        self.assertTrue(requested_paths[0].endswith("/v1/chat/completions/input_tokens"))
+        self.assertTrue(requested_paths[1].endswith("/apply-template"))
+        self.assertTrue(requested_paths[2].endswith("/tokenize"))
+
+    def test_token_counter_does_not_hide_bad_request_as_missing_endpoint(self):
+        class TrackedHTTPError(HTTPError):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.was_closed = False
+
+            def close(self):
+                self.was_closed = True
+                super().close()
+
+        error = TrackedHTTPError(
+            "http://127.0.0.1:8081/v1/chat/completions/input_tokens",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b'{"error":{"message":"invalid chat request"}}'),
+        )
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=error,
+        ) as mocked_open:
+            with self.assertRaisesRegex(LocalModelError, "HTTP 400"):
+                _count_prompt_tokens(
+                    [{"role": "user", "content": "Olá"}],
+                    port=8081,
+                )
+
+        mocked_open.assert_called_once()
+        self.assertTrue(error.was_closed, "A resposta HTTP de erro deve ser fechada.")
 
     def test_context_budget_removes_old_turns_but_preserves_current_question(self):
         history = [
@@ -270,10 +349,8 @@ class LocalProviderTests(unittest.TestCase):
                 return json.dumps(self.payload).encode("utf-8")
 
         def fake_urlopen(request, timeout):
-            if request.full_url.endswith("/apply-template"):
-                return FakeResponse({"prompt": "<|im_start|>prompt<|im_end|>"})
-            if request.full_url.endswith("/tokenize"):
-                return FakeResponse({"tokens": [1, 2, 3]})
+            if request.full_url.endswith("/v1/chat/completions/input_tokens"):
+                return FakeResponse({"input_tokens": 3})
             if request.full_url.endswith("/v1/chat/completions"):
                 return FakeResponse({
                     "choices": [{"message": {"content": "Resposta de teste"}}]
@@ -293,7 +370,17 @@ class LocalProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(answer, "Resposta de teste")
-        self.assertEqual(mocked_open.call_count, 3)
+        self.assertEqual(mocked_open.call_count, 2)
+        self.assertTrue(
+            mocked_open.call_args_list[0].args[0].full_url.endswith(
+                "/v1/chat/completions/input_tokens"
+            )
+        )
+        self.assertTrue(
+            mocked_open.call_args_list[1].args[0].full_url.endswith(
+                "/v1/chat/completions"
+            )
+        )
         request = mocked_open.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["messages"][0]["role"], "system")

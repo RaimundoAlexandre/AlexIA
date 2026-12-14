@@ -10,9 +10,37 @@ _REFERENCE_CUE = re.compile(
 _MESSAGE_ID = re.compile(r"(?<![#\w])#\s*(\d{1,10})(?!\d)")
 _MAX_REFERENCED_IDS = 10
 
-_LITERAL_REQUEST_CUE = re.compile(
-    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|originais?|"
-    r"exatamente|sem\s+(?:resumir|alterar|corrigir|reformular))\b",
+_LITERAL_OUTPUT_ACTION = re.compile(
+    r"\b(?:apresente|mostre|exiba|retorne|reproduza|copie|transcreva|"
+    r"recupere|extraia|traga|imprima|forneça|forneca)\b",
+    re.IGNORECASE,
+)
+_LITERAL_TARGET_AND_FIDELITY = re.compile(
+    r"(?:"
+    r"\b(?:conte[uú]do|textos?|mensagens?|registros?)\b.{0,100}"
+    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|"
+    r"sem\s+(?:resumir|alterar|corrigir|reformular)|"
+    r"exatamente\s+como\s+(?:está|esta|foi)\s+"
+    r"(?:armazenad[oa]s?|registrad[oa]s?|salv[oa]s?|escrit[oa]s?))\b"
+    r"|"
+    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|"
+    r"sem\s+(?:resumir|alterar|corrigir|reformular)|"
+    r"exatamente\s+como\s+(?:está|esta|foi)\s+"
+    r"(?:armazenad[oa]s?|registrad[oa]s?|salv[oa]s?|escrit[oa]s?))\b.{0,100}"
+    r"\b(?:conte[uú]do|textos?|mensagens?|registros?)\b"
+    r")",
+    re.IGNORECASE | re.DOTALL,
+)
+_ANALYSIS_REQUEST_CUE = re.compile(
+    r"\b(?:analise|analisar|compare|comparar|comparação|comparacao|"
+    r"resuma|resumir|resumo|explique|explicar|interprete|interpretar|"
+    r"interpretação|interpretacao|avalie|avaliar|diferenças|diferencas|"
+    r"significa|significado|sintetize|sintetizar|identifique|identificar|"
+    r"contraste)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_REPRODUCTION_ACTION = re.compile(
+    r"\b(?:reproduza|reproduzir|copie|copiar|transcreva|transcrever)\b",
     re.IGNORECASE,
 )
 _CHARACTER_WINDOW = re.compile(
@@ -110,7 +138,32 @@ def build_literal_message_reply(
         return None
 
     window_match = _CHARACTER_WINDOW.search(user_content)
-    if not _LITERAL_REQUEST_CUE.search(user_content) and window_match is None:
+    output_actions = list(_LITERAL_OUTPUT_ACTION.finditer(user_content))
+    if not output_actions:
+        return None
+
+    # Palavras isoladas como "original", "integral" ou "exatamente" aparecem
+    # também em pedidos de análise. Só tratamos como reprodução literal quando
+    # há uma ação de saída explícita associada ao conteúdo e a um pedido de
+    # fidelidade. Pedidos analíticos continuam sendo enviados ao modelo.
+    has_analysis_intent = bool(_ANALYSIS_REQUEST_CUE.search(user_content))
+    has_explicit_reproduction = bool(
+        _EXPLICIT_REPRODUCTION_ACTION.search(user_content)
+    )
+    if has_analysis_intent and not has_explicit_reproduction:
+        return None
+
+    has_literal_window = (
+        window_match is not None
+        and any(action.start() < window_match.start() for action in output_actions)
+    )
+    has_literal_content = any(
+        _LITERAL_TARGET_AND_FIDELITY.search(
+            user_content[action.end():action.end() + 240]
+        )
+        for action in output_actions
+    )
+    if not has_literal_window and not has_literal_content:
         return None
 
     requested_ids = all_ids[:_MAX_REFERENCED_IDS]

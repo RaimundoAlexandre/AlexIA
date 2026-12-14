@@ -22,8 +22,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AlexIA API",
-    version="0.3.0",
-    description="API local da AlexIA com provider demonstrativo e llama.cpp local.",
+    version="0.4.0",
+    description="API local da AlexIA com pesquisa externa controlada, aprendizagem persistente e llama.cpp.",
     lifespan=lifespan,
 )
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")

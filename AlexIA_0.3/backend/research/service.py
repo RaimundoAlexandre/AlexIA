@@ -43,8 +43,9 @@ def should_research(text: str) -> bool:
 
     normalized = _normalize(text)
     candidate = re.sub(
-        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?(você\s+)?"
-        r"(pode|poderia|consegue|quero que|gostaria que)\s+",
+        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?"
+        r"(?:(?:você\s+)?(?:pode|poderia|consegue)|"
+        r"(?:quero que|gostaria que)(?:\s+(?:você|a alexia|alexia))?)\s+",
         "",
         normalized,
     )
@@ -130,8 +131,9 @@ def clean_search_query(text: str) -> str:
     """Remove introduções educadas e verbos de pesquisa sem perder o assunto."""
     query = text.strip()
     query = re.sub(
-        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?(você\s+)?"
-        r"(pode|poderia|consegue|vou|vamos|quero que|gostaria que)\s+",
+        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?"
+        r"(?:(?:você\s+)?(?:pode|poderia|consegue|vou|vamos)|"
+        r"(?:quero que|gostaria que)(?:\s+(?:você|a alexia|alexia))?)\s+",
         "",
         query,
         flags=re.IGNORECASE,

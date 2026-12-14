@@ -183,9 +183,10 @@ def _check_resource_reserve(
     *,
     check_cpu_load: bool = True,
     require_gpu_monitoring: bool = False,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Measure the Windows reserve target and warn without blocking execution."""
-    snapshot = get_system_resources()
+    snapshot = get_system_resources(force_refresh=force_refresh)
     assessment = evaluate_resource_reserve(
         snapshot,
         check_cpu_load=check_cpu_load,
@@ -363,6 +364,7 @@ def ensure_local_server() -> None:
         _check_resource_reserve(
             check_cpu_load=True,
             require_gpu_monitoring=require_gpu_monitoring,
+            force_refresh=True,
         )
 
         executable = _runtime_executable(config)
@@ -425,6 +427,7 @@ def ensure_local_server() -> None:
                 _check_resource_reserve(
                     check_cpu_load=False,
                     require_gpu_monitoring=require_gpu_monitoring,
+                    force_refresh=True,
                 )
                 return
             if _process.poll() is not None:

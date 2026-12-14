@@ -409,6 +409,51 @@ class ConversationMemoryTests(unittest.TestCase):
 
 
 
+    def test_incremental_sync_keeps_assistant_suggestions_for_later_user_decisions(self):
+        assistant_text = "## Sugestões pendentes\n- Exportação de dados CSV/Excel."
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+
+        self.assertEqual(sync_conversation_memory(self.db, 1), assistant_id)
+        pending = self.db.execute(
+            "SELECT status, origin, source_message_id FROM conversation_memory "
+            "WHERE conversation_id=1 AND memory_key='assistant_suggestion.export'"
+        ).fetchone()
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["origin"], "assistant")
+        self.assertEqual(pending["source_message_id"], assistant_id)
+
+        approval_text = "Aprovo a exportação CSV."
+        approval_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (approval_text,),
+        ).lastrowid
+        self.assertEqual(sync_conversation_memory(self.db, 1), approval_id)
+
+        confirmed = self.db.execute(
+            "SELECT status, origin, source_message_id FROM conversation_memory "
+            "WHERE conversation_id=1 AND memory_key='assistant_suggestion.export'"
+        ).fetchone()
+        self.assertEqual(confirmed["status"], "confirmed")
+        self.assertEqual(confirmed["origin"], "assistant")
+        self.assertEqual(confirmed["source_message_id"], approval_id)
+
+        events = self.db.execute(
+            "SELECT status, origin, source_message_id FROM conversation_memory_events "
+            "WHERE conversation_id=1 AND memory_key='assistant_suggestion.export' "
+            "ORDER BY id"
+        ).fetchall()
+        self.assertEqual(
+            [(row["status"], row["origin"], row["source_message_id"]) for row in events],
+            [
+                ("pending", "assistant", assistant_id),
+                ("confirmed", "assistant", approval_id),
+            ],
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()

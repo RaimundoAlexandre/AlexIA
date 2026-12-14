@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from backend.memory.conversation_memory import (
     build_memory_context,
@@ -8,6 +9,7 @@ from backend.memory.conversation_memory import (
     extract_assistant_suggestions,
     extract_user_suggestion_decisions,
     persist_memory_from_history,
+    sync_conversation_memory,
 )
 
 
@@ -70,9 +72,19 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(facts["future.mood_personality"].status, "deferred")
 
     def test_assistant_suggestions_are_tracked_with_assistant_origin(self):
+        assistant_text = "Recomendo Flask e HTML."
+        user_text = "Ainda não escolhi Flask nem FastAPI."
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+        user_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (user_text,),
+        ).lastrowid
         history = [
-            {"id": 1, "role": "assistant", "content": "Recomendo Flask e HTML."},
-            {"id": 2, "role": "user", "content": "Ainda não escolhi Flask nem FastAPI."},
+            {"id": assistant_id, "role": "assistant", "content": assistant_text},
+            {"id": user_id, "role": "user", "content": user_text},
         ]
         context = build_memory_context(self.db, 1, history, "Vamos comparar as opções.")
         self.assertIn("ORIGEM=ALEXIA", context)
@@ -308,18 +320,17 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(suggestions, [])
 
     def test_memory_context_prioritizes_evidence_relevant_to_current_question(self):
-        history = [
-            {
-                "id": 20,
-                "role": "assistant",
-                "content": (
-                    "## Sugestões pendentes\n"
-                    "- Categorias para classificar gastos.\n"
-                    "- Exportação de dados CSV/Excel.\n"
-                    "- Alertas de gastos."
-                ),
-            }
-        ]
+        assistant_text = (
+            "## Sugestões pendentes\n"
+            "- Categorias para classificar gastos.\n"
+            "- Exportação de dados CSV/Excel.\n"
+            "- Alertas de gastos."
+        )
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+        history = [{"id": assistant_id, "role": "assistant", "content": assistant_text}]
         context = build_memory_context(
             self.db,
             1,
@@ -338,18 +349,63 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertLess(export_record, categories_record)
 
     def test_context_labels_assistant_ideas_as_unapproved_suggestions(self):
-        history = [
-            {
-                "id": 10,
-                "role": "assistant",
-                "content": "## Propostas futuras\n- Alertas de gastos e metas financeiras.",
-            }
-        ]
+        assistant_text = "## Propostas futuras\n- Alertas de gastos e metas financeiras."
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+        history = [{"id": assistant_id, "role": "assistant", "content": assistant_text}]
         context = build_memory_context(self.db, 1, history, "Vamos continuar.")
         self.assertIn("ORIGEM=ALEXIA", context)
         self.assertIn("PENDING", context)
         self.assertIn("alertas de gastos", context.lower())
         self.assertNotIn("ORIGEM=USUÁRIO | CONFIRMED", context)
+
+    def test_memory_progress_processes_only_messages_after_last_checkpoint(self):
+        first_text = "Quero uma aplicação web com Python no back-end e SQLite."
+        first_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (first_text,),
+        ).lastrowid
+
+        self.assertEqual(sync_conversation_memory(self.db, 1), first_id)
+        first_record = self.db.execute(
+            "SELECT content, source_message_id FROM conversation_memory "
+            "WHERE conversation_id=1 AND memory_key='technology.backend'"
+        ).fetchone()
+        self.assertEqual(first_record["source_message_id"], first_id)
+
+        with patch(
+            "backend.memory.conversation_memory.extract_user_memory_candidates",
+            wraps=extract_user_memory_candidates,
+        ) as extraction:
+            self.assertEqual(sync_conversation_memory(self.db, 1), first_id)
+            extraction.assert_not_called()
+
+        second_text = "Sem sistema de login nesta primeira versão."
+        second_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (second_text,),
+        ).lastrowid
+        with patch(
+            "backend.memory.conversation_memory.extract_user_memory_candidates",
+            wraps=extract_user_memory_candidates,
+        ) as extraction:
+            self.assertEqual(sync_conversation_memory(self.db, 1), second_id)
+            self.assertEqual(extraction.call_count, 1)
+
+        progress = self.db.execute(
+            "SELECT last_processed_message_id FROM conversation_memory_progress "
+            "WHERE conversation_id=1"
+        ).fetchone()
+        self.assertEqual(progress["last_processed_message_id"], second_id)
+        login_record = self.db.execute(
+            "SELECT status, source_message_id FROM conversation_memory "
+            "WHERE conversation_id=1 AND memory_key='constraint.login'"
+        ).fetchone()
+        self.assertEqual(login_record["status"], "confirmed")
+        self.assertEqual(login_record["source_message_id"], second_id)
+
 
 
 

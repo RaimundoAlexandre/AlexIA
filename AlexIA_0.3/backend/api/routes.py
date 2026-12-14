@@ -1,0 +1,163 @@
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from backend.core.database import connect
+from backend.providers.demo import generate_reply as generate_demo_reply
+from backend.providers.local import (
+    LocalModelError,
+    generate_reply as generate_local_reply,
+    get_local_status,
+    stop_local_server,
+)
+
+router = APIRouter()
+
+
+class MessageInput(BaseModel):
+    content: str = Field(min_length=1, max_length=20000)
+
+
+class ConfigInput(BaseModel):
+    mode: str = Field(pattern="^(local|hybrid)$")
+    provider: str = Field(pattern="^(demo|local)$")
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok", "app": "AlexIA", "version": "0.3.0"}
+
+
+@router.get("/config")
+def get_config():
+    with connect() as db:
+        rows = db.execute("SELECT key,value FROM settings").fetchall()
+    return {row["key"]: row["value"] for row in rows}
+
+
+@router.put("/config")
+def update_config(payload: ConfigInput):
+    with connect() as db:
+        db.execute("UPDATE settings SET value=? WHERE key='mode'", (payload.mode,))
+        db.execute("UPDATE settings SET value=? WHERE key='provider'", (payload.provider,))
+    return get_config()
+
+
+@router.get("/local/status")
+def local_status():
+    return get_local_status()
+
+
+@router.post("/local/stop")
+def local_stop():
+    stop_local_server()
+    return {"stopped": True}
+
+
+@router.get("/conversations")
+def list_conversations():
+    with connect() as db:
+        rows = db.execute(
+            "SELECT c.id,c.title,c.created_at,c.updated_at,"
+            "(SELECT content FROM messages WHERE conversation_id=c.id "
+            "ORDER BY id DESC LIMIT 1) AS last_message "
+            "FROM conversations c ORDER BY c.updated_at DESC,c.id DESC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@router.post("/conversations")
+def create_conversation():
+    with connect() as db:
+        cursor = db.execute(
+            "INSERT INTO conversations(title) VALUES(?)", ("Nova conversa",)
+        )
+        conversation_id = cursor.lastrowid
+    return get_conversation(conversation_id)
+
+
+@router.get("/conversations/{conversation_id}")
+def get_conversation(conversation_id: int):
+    with connect() as db:
+        conversation = db.execute(
+            "SELECT * FROM conversations WHERE id=?", (conversation_id,)
+        ).fetchone()
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        messages = db.execute(
+            "SELECT id,role,content,created_at FROM messages "
+            "WHERE conversation_id=? ORDER BY id",
+            (conversation_id,),
+        ).fetchall()
+    return {
+        "conversation": dict(conversation),
+        "messages": [dict(row) for row in messages],
+    }
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: int):
+    with connect() as db:
+        cursor = db.execute(
+            "DELETE FROM conversations WHERE id=?", (conversation_id,)
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+    return {"deleted": True}
+
+
+@router.post("/conversations/{conversation_id}/messages")
+def send_message(conversation_id: int, payload: MessageInput):
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
+
+    # Consulta a conversa e o histórico sem persistir a mensagem nova ainda.
+    with connect() as db:
+        conversation = db.execute(
+            "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+        ).fetchone()
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        rows = db.execute(
+            "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id",
+            (conversation_id,),
+        ).fetchall()
+        history = [dict(row) for row in rows]
+
+    history.append({"role": "user", "content": content})
+    provider = get_config().get("provider", "demo")
+    try:
+        if provider == "local":
+            answer = generate_local_reply(history)
+        else:
+            answer = generate_demo_reply(content)
+    except LocalModelError as exc:
+        # Não grava uma pergunta se o modelo não conseguiu produzir a resposta.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # Persiste pergunta e resposta juntas, somente depois de resposta válida.
+    with connect() as db:
+        db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+            (conversation_id, "user", content),
+        )
+        if not history[:-1]:
+            title = content[:48] + ("…" if len(content) > 48 else "")
+            db.execute(
+                "UPDATE conversations SET title=?,updated_at=datetime('now','localtime') WHERE id=?",
+                (title, conversation_id),
+            )
+        db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+            (conversation_id, "assistant", answer),
+        )
+        db.execute(
+            "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
+            (conversation_id,),
+        )
+
+    return {
+        "user_message": content,
+        "assistant_message": answer,
+        "provider": provider,
+    }

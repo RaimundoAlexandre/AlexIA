@@ -1,0 +1,61 @@
+# AlexIA 0.3 — Integração com modelo local
+
+**Inteligência pessoal. Privacidade. Liberdade.**
+
+A AlexIA 0.3 adiciona integração com o motor `llama.cpp` e suporte ao modelo `Qwen3-8B-Q4_K_M.gguf`. O aplicativo mantém a interface web, API FastAPI e histórico SQLite.
+
+> **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
+
+## Requisitos
+- Windows 10/11 x64.
+- Python 3.10 ou superior no PATH.
+- Driver NVIDIA compatível com o runtime CUDA 12.4.
+- Pelo menos 8 GB livres na unidade de instalação.
+- Internet para baixar o runtime e o modelo.
+
+O primeiro instalador foi preparado para Windows x64 com GPU NVIDIA. A arquitetura e os parâmetros são configuráveis; suporte a CPU, Vulkan, AMD e outros sistemas será ampliado posteriormente. A AlexIA não ficará limitada ao hardware atual.
+
+## Instalação
+1. Mantenha a AlexIA 0.2 intacta como versão de segurança.
+2. Extraia este ZIP em uma pasta nova, por exemplo `AlexIA_0.3`, preferencialmente no SSD externo.
+3. Execute `Instalar_Modelo_AlexIA.bat`.
+4. O instalador procura a release oficial mais recente do `llama.cpp` que contenha os pacotes Windows x64 CUDA 12.4 e cudart, baixa os dois e verifica os hashes quando publicados pelo GitHub.
+5. O instalador baixa o Qwen3 8B Q4_K_M do repositório oficial Qwen e verifica o SHA-256 do arquivo.
+6. Se o download do modelo for interrompido, execute novamente o instalador. O arquivo `.partial` será retomado.
+7. Execute `Iniciar_AlexIA.bat`, abra Configurações, escolha `Modelo local (llama.cpp)` e salve.
+8. Envie uma mensagem. O servidor do modelo será iniciado sob demanda.
+
+O modelo ocupa cerca de 5,03 GB. A unidade precisa usar NTFS ou exFAT; FAT32 não aceita um arquivo individual maior que 4 GB. O instalador verifica FAT32 e espaço livre, sem formatar nem apagar unidades. Não formate uma unidade sem backup.
+
+## Histórico da versão 0.2
+O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
+1. Encerre a AlexIA 0.2.
+2. Faça uma cópia de `AlexIA_0.2/data/alexia.sqlite3`.
+3. Copie essa cópia para `AlexIA_0.3/data/alexia.sqlite3` antes da primeira inicialização da 0.3.
+4. Não copie `.venv`, logs ou modelos.
+
+## Ajustes do modelo
+Edite `Configuracoes/local_model.json`:
+- `context_size`: contexto inicial de 4096 tokens.
+- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 16).
+- `threads`: `0` detecta uma configuração conservadora automaticamente; um inteiro positivo fixa o valor.
+- `max_tokens`: limite de geração por resposta.
+
+Se ocorrer falta de VRAM, reduza `gpu_layers` para 12 ou 8. Se o sistema estiver estável e houver VRAM livre, aumente gradualmente. Faça uma alteração por vez. Esses valores são um ponto de partida, não uma garantia para todos os computadores.
+
+O histórico completo continua no SQLite, mas somente as mensagens recentes são enviadas ao modelo, respeitando o orçamento de contexto. A memória inteligente e a sumarização automática serão etapas futuras.
+
+## Encerrar
+Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.
+
+## Endereços locais
+- Interface: `http://127.0.0.1:8765`
+- Documentação da API: `http://127.0.0.1:8765/docs`
+- Servidor do modelo: `http://127.0.0.1:8081` (somente localhost)
+
+## Privacidade e limitações
+As conversas com o modelo local são processadas no computador. O download inicial exige internet. Esta versão não conecta OpenAI, Gemini ou Claude e não envia mensagens a esses serviços. Ainda não há seleção automática de vários modelos, streaming, memória semântica, pesquisa web ou execução de ferramentas.
+
+## Fontes oficiais
+- llama.cpp: https://github.com/ggml-org/llama.cpp/releases
+- Qwen3-8B-GGUF: https://huggingface.co/Qwen/Qwen3-8B-GGUF

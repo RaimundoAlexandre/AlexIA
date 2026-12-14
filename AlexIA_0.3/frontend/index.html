@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171717"><title>AlexIA</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><div class="logo">A</div><div><strong>AlexIA</strong><small>Inteligência pessoal</small></div></div>
+    <button id="new-chat" class="new-chat" type="button">＋ Nova conversa</button>
+    <div class="side-label">HISTÓRICO</div><div id="conversation-list" class="conversation-list"></div>
+    <div class="sidebar-bottom">
+      <div class="status"><span class="dot"></span><span>Servidor local</span><b id="server-status">Verificando...</b></div>
+      <button id="settings-toggle" class="settings-button" type="button">⚙ Configurações</button>
+      <small>AlexIA 0.3 · Dados locais</small>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="top-left">
+      <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
+      <span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span>
+    </div><button id="delete-chat" class="icon-button" type="button">Excluir</button></header>
+    <section id="welcome" class="welcome">
+      <div class="welcome-mark">A</div><h1>Como posso ajudar?</h1>
+      <p>Seu assistente pessoal está pronto.</p>
+      <div class="notice"><strong>Escolha o provedor nas configurações</strong><br>
+      Demonstração não usa um modelo real. O Modelo local exige que você instale o llama.cpp e o arquivo GGUF pelo instalador incluído.</div>
+    </section>
+    <section id="messages" class="messages" aria-live="polite"></section>
+    <form id="composer" class="composer">
+      <textarea id="message-input" rows="1" maxlength="20000" placeholder="Envie uma mensagem para a AlexIA..." aria-label="Mensagem"></textarea>
+      <div class="composer-footer"><span>Enter para enviar · Shift + Enter para nova linha</span><button id="send-button" type="submit">Enviar ↑</button></div>
+    </form>
+    <div class="fine-print">As conversas são armazenadas localmente. Confira as respostas antes de utilizá-las.</div>
+  </main>
+  <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="settings-card">
+      <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>
+      <label>Modo de operação<select id="mode-select"><option value="local">Local</option><option value="hybrid">Híbrido</option></select></label>
+      <label>Provedor preferencial<select id="provider-select">
+        <option value="demo">Demonstração</option><option value="local">Modelo local (llama.cpp)</option>
+      </select></label>
+      <div class="local-status" id="local-status">Verificando instalação do modelo local...</div>
+      <p class="settings-note">OpenAI, Gemini e Claude serão adicionados em uma etapa futura. Nenhum dado é enviado a esses serviços nesta versão.</p>
+      <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
+      <p id="settings-feedback" class="feedback" aria-live="polite"></p>
+    </div>
+  </div>
+</div>
+<script src="/assets/app.js"></script>
+</body></html>

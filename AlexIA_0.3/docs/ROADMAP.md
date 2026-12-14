@@ -1,28 +1,40 @@
 # Roteiro de desenvolvimento da AlexIA
 
-## 0.2 — concluída e testada pelo usuário
+## 0.2 — concluída e testada
 - Interface web responsiva.
 - API FastAPI.
 - Histórico SQLite.
 - Preferências de modo e provedor.
-- Resposta demonstrativa identificada.
+- Provedor de demonstração identificado.
 
-## 0.3 — integração inicial com IA local
+## 0.3 — base local funcional
 - llama.cpp como servidor local.
 - Qwen3 8B GGUF Q4_K_M.
 - Instalador separado para runtime, DLLs CUDA e modelo.
-- Download retomável e verificação SHA-256.
-- Inicialização sob demanda e encerramento controlado.
-- Perfil ajustável de GPU, contexto e CPU.
-- Modo de demonstração mantido como alternativa.
+- Download retomável e verificação SHA-256 do modelo.
+- Inicialização sob demanda e encerramento do servidor local.
+- Configuração de GPU, contexto e CPU.
+- Comportamento generalista e adaptativo.
+- Memória estruturada por conversa, com origem, evidências e estados de aprovação.
+- Busca no histórico e navegação até mensagens por ID.
+- Renderização segura de Markdown.
+- Monitoramento de CPU, RAM, GPU e VRAM com cache compartilhado.
+- Meta flexível de reserva de 20% para recursos do sistema.
 
 ## Próximas etapas
-- Testar a execução real no computador do usuário.
-- Ajustar camadas GPU, contexto e threads.
+- Auditoria e correções de segurança, concorrência e integridade de dados.
+- Processamento incremental e mais generalista da memória.
+- Otimização de consultas SQLite e busca textual.
+- Redução de chamadas repetidas de tokenização e melhor gestão do contexto.
+- Benchmarks reproduzíveis de qualidade, latência e consumo.
+- Streaming, cancelamento e continuação de respostas.
+- Ajustes adaptativos de CPU, RAM, VRAM e armazenamento.
+- Processamento de tarefas longas com checkpoints e recuperação.
+- RAG, embeddings e indexação de documentos.
+- Seleção e gerenciamento de múltiplos modelos.
+- Pesquisa web e integrações externas somente quando gratuitas, com consentimento para dados privados.
+- Ferramentas autorizadas e execução controlada.
+- Atualizações incrementais com aprovação, backup e rollback.
+- Recursos de voz, imagens e documentos.
 - Ampliar compatibilidade para CPU, Vulkan, AMD e outros sistemas.
-- Melhorar streaming, cancelamento e telemetria.
-- Implementar seleção e gerenciamento de múltiplos modelos.
-- Implementar provedores online com consentimento específico.
-- Criar memória configurável, pesquisa web e ferramentas autorizadas.
-- Desenvolver atualizações incrementais com aprovação, backup e rollback.
 - Preparar publicação pública e gratuita com revisão de licenças.

@@ -9,6 +9,10 @@ from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
 )
+from backend.memory.message_retrieval import (
+    build_literal_message_reply,
+    build_requested_message_context,
+)
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.system.resources import get_system_resources
 from backend.providers.local import (
@@ -219,6 +223,17 @@ def _send_message(conversation_id: int, payload: MessageInput):
             (conversation_id,),
         ).fetchall()
         history = [dict(row) for row in rows]
+        literal_message_reply = build_literal_message_reply(
+            db, conversation_id, content
+        )
+        if literal_message_reply is None:
+            referenced_message_context, referenced_message_characters = (
+                build_requested_message_context(db, conversation_id, content)
+            )
+        else:
+            # Exact reproduction is deterministic: the LLM must not copy or
+            # reinterpret archived text, which could introduce omissions.
+            referenced_message_context, referenced_message_characters = "", 0
         memory_context = build_memory_context(
             db, conversation_id, history, content
         )
@@ -226,11 +241,23 @@ def _send_message(conversation_id: int, payload: MessageInput):
     model_history = history + [{"role": "user", "content": content}]
     provider = get_config().get("provider", "demo")
     try:
-        if provider == "local":
-            answer = generate_local_reply(
-                model_history,
-                memory_context=memory_context,
-            )
+        if literal_message_reply is not None:
+            answer = literal_message_reply
+        elif provider == "local":
+            if referenced_message_context:
+                answer = generate_local_reply(
+                    model_history,
+                    memory_context=memory_context,
+                    # A nonzero sentinel selects the compact reference prompt even
+                    # when every requested ID is missing from this conversation.
+                    referenced_message_characters=max(referenced_message_characters, 1),
+                    referenced_message_context=referenced_message_context,
+                )
+            else:
+                answer = generate_local_reply(
+                    model_history,
+                    memory_context=memory_context,
+                )
         else:
             answer = generate_demo_reply(content)
     except LocalModelError as exc:
@@ -289,4 +316,5 @@ def _send_message(conversation_id: int, payload: MessageInput):
         "assistant_message": answer,
         "assistant_message_id": assistant_message_id,
         "provider": provider,
+        "source": "sqlite" if literal_message_reply is not None else provider,
     }

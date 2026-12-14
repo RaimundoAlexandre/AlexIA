@@ -202,6 +202,119 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
+
+    def test_analysis_of_requested_messages_is_sent_to_local_provider(self):
+        db = sqlite3.connect(self.db_path)
+        try:
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
+                ("Mensagem original #72\nConteúdo integral da primeira mensagem.",),
+            )
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(76,1,'assistant',?)",
+                ("Mensagem original #76\nConteúdo integral da segunda mensagem.",),
+            )
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')"
+            )
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(77,2,'assistant',?)",
+                ("SEGREDO DE OUTRA CONVERSA",),
+            )
+            first, second = 72, 76
+            db.commit()
+        finally:
+            db.close()
+
+        captured = {}
+
+        def fake_local_reply(
+            history,
+            memory_context=None,
+            referenced_message_characters=0,
+            referenced_message_context=None,
+        ):
+            captured["memory_context"] = memory_context
+            captured["referenced_message_context"] = referenced_message_context
+            captured["referenced_message_characters"] = referenced_message_characters
+            return "Mensagens consultadas."
+
+        request = f"Analise as mensagens #{first} e #{second} e compare o conteúdo entre elas."
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(1, MessageInput(content=request))
+
+        self.assertEqual(result["assistant_message"], "Mensagens consultadas.")
+        self.assertIn("Mensagem original #72", captured["referenced_message_context"])
+        self.assertIn("Conteúdo integral da primeira mensagem.", captured["referenced_message_context"])
+        self.assertIn("Mensagem original #76", captured["referenced_message_context"])
+        self.assertIn("Conteúdo integral da segunda mensagem.", captured["referenced_message_context"])
+        self.assertNotIn("SEGREDO DE OUTRA CONVERSA", captured["referenced_message_context"])
+        self.assertEqual(
+            captured["referenced_message_characters"],
+            len("Mensagem original #72\nConteúdo integral da primeira mensagem.")
+            + len("Mensagem original #76\nConteúdo integral da segunda mensagem."),
+        )
+
+    def test_missing_message_id_is_reported_to_local_model_without_cross_conversation_lookup(self):
+        captured = {}
+
+        def fake_local_reply(
+            history,
+            memory_context=None,
+            referenced_message_characters=0,
+            referenced_message_context=None,
+        ):
+            captured["memory_context"] = memory_context
+            captured["referenced_message_context"] = referenced_message_context
+            captured["referenced_message_characters"] = referenced_message_characters
+            return "Não encontrei essa mensagem nesta conversa."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Analise a mensagem #999 e informe se há informação suficiente."),
+            )
+
+        self.assertIn(
+            "IDs não encontrados nesta conversa: #999",
+            captured["referenced_message_context"],
+        )
+        self.assertGreater(captured["referenced_message_characters"], 0)
+        self.assertEqual(
+            result["assistant_message"],
+            "Não encontrei essa mensagem nesta conversa.",
+        )
+
+    def test_interrupted_local_generation_is_not_persisted(self):
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=LocalModelError(
+                    "A resposta foi interrompida pelo limite de tokens e não foi salva."
+                ),
+            ),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(
+                    1,
+                    MessageInput(content="Responda com bastante detalhes."),
+                )
+
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("não foi salva", caught.exception.detail)
+        self.assertEqual(self.message_count(), 0)
+
     def test_message_location_returns_owning_conversation(self):
         db = sqlite3.connect(self.db_path)
         cursor = db.execute(
@@ -258,6 +371,85 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
         self.assertEqual(count, 0)
+
+
+
+    def test_literal_message_retrieval_bypasses_model_and_preserves_sqlite_content(self):
+        original = (
+            "Resumo antigo\n"
+            "### Sugestões ainda não aprovadas\n"
+            "- Exportação CSV\n"
+            "Final armazenado: Pend"
+        )
+        db = sqlite3.connect(self.db_path)
+        db.execute(
+            "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
+            (original,),
+        )
+        db.commit()
+        db.close()
+
+        request = (
+            "Recupere a mensagem #72 diretamente do banco de dados desta conversa. "
+            "Apresente o conteúdo integral, o autor e o número de caracteres, "
+            "sem resumir ou alterar."
+        )
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError("A reprodução literal não deve chamar o modelo."),
+            ),
+        ):
+            result = routes.send_message(1, MessageInput(content=request))
+
+        self.assertIn(original, result["assistant_message"])
+        self.assertIn("MENSAGEM #72 | AUTOR=assistant", result["assistant_message"])
+        self.assertIn(f"CARACTERES_ORIGINAIS={len(original)}", result["assistant_message"])
+        self.assertEqual(result["source"], "sqlite")
+        self.assertEqual(result["provider"], "local")
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            stored_reply = db.execute(
+                "SELECT content FROM messages WHERE id=?",
+                (result["assistant_message_id"],),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(stored_reply, result["assistant_message"])
+
+    def test_literal_character_window_bypasses_model_and_returns_exact_tail(self):
+        original = "INÍCIO-" + ("0123456789" * 20) + "-FIM"
+        db = sqlite3.connect(self.db_path)
+        db.execute(
+            "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
+            (original,),
+        )
+        db.commit()
+        db.close()
+
+        request = (
+            "Recupere a mensagem #72 e apresente somente os últimos 100 caracteres "
+            "exatamente como estão armazenados no banco de dados."
+        )
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError("A janela literal não deve chamar o modelo."),
+            ),
+        ):
+            result = routes.send_message(1, MessageInput(content=request))
+
+        self.assertIn(original[-100:], result["assistant_message"])
+        self.assertNotIn(original[:-100], result["assistant_message"])
+        self.assertIn("CARACTERES_EXIBIDOS=100", result["assistant_message"])
+        self.assertEqual(result["source"], "sqlite")
 
 
 if __name__ == "__main__":

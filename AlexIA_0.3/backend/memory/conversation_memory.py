@@ -328,8 +328,28 @@ def extract_assistant_suggestions(content: str) -> list[MemoryCandidate]:
         ),
     ]
 
+    active_fence_character = None
+    active_fence_length = 0
+    fence_pattern = re.compile(
+        "^(" + re.escape(chr(96)) + "{3,}|~{3,})"
+    )
     for raw_line in lines:
         line = raw_line.strip()
+        fence_match = fence_pattern.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if active_fence_character is None:
+                active_fence_character = marker[0]
+                active_fence_length = len(marker)
+            elif (
+                marker[0] == active_fence_character
+                and len(marker) >= active_fence_length
+            ):
+                active_fence_character = None
+                active_fence_length = 0
+            continue
+        if active_fence_character is not None:
+            continue
         normalized = _normalize(line)
         if not normalized:
             continue

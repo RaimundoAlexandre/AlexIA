@@ -353,5 +353,24 @@ class ConversationMemoryTests(unittest.TestCase):
 
 
 
+
+    def test_archived_suggestions_inside_fenced_content_are_not_reindexed(self):
+        outer_fence = chr(96) * 4
+        inner_fence = chr(96) * 3
+        archived_content = (
+            "RECUPERAÇÃO LITERAL DO HISTÓRICO\n"
+            + outer_fence + "\n"
+            + "## Sugestões pendentes\n"
+            + "- Exportação de dados CSV/Excel.\n"
+            + inner_fence + "\n"
+            + "O texto arquivado continua dentro do bloco externo.\n"
+            + outer_fence
+        )
+
+        suggestions = extract_assistant_suggestions(archived_content)
+
+        self.assertEqual(suggestions, [])
+
+
 if __name__ == "__main__":
     unittest.main()

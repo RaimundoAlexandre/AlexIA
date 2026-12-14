@@ -18,8 +18,12 @@ try {
     if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
         $statusCode = [int]$_.Exception.Response.StatusCode
     }
-    if ($statusCode -eq 409) {
-        Write-Warning "Há uma geração em andamento ou aguardando na fila. Aguarde a conclusão e tente encerrar novamente."
+    if ($_.Exception.Response) {
+        if ($statusCode -eq 409) {
+            Write-Warning "Há uma geração em andamento ou aguardando na fila. Aguarde a conclusão e tente encerrar novamente."
+        } else {
+            Write-Warning "O backend respondeu com HTTP $statusCode e não confirmou o encerramento. Nenhum processo será encerrado."
+        }
         exit 1
     }
 }

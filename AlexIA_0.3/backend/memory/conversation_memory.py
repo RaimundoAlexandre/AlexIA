@@ -766,11 +766,18 @@ def build_memory_context(
         record_terms = set(re.findall(r"[a-z0-9]+", searchable))
         return len(query_terms.intersection(record_terms))
 
+    def recency(item: MemoryCandidate) -> float:
+        # The current user message is not persisted yet, so it has no message ID.
+        # Treat it as newer than every persisted record for conflict resolution.
+        if item.source_message_id is None and item.source_role == "user":
+            return float("inf")
+        return float(item.source_message_id or 0)
+
     ordered = sorted(
         records.values(),
         key=lambda item: (
             -relevance(item),
-            -(item.source_message_id or 0),
+            -recency(item),
             priority.get(item.status, 9),
             0 if item.origin == "user" else 1,
             item.memory_key,
@@ -788,6 +795,9 @@ def build_memory_context(
         "Quando registros explícitos do usuário entrarem em conflito, dê prioridade à evidência da mensagem mais recente.",
         "Registros general.user_* preservam declarações explícitas; não amplie seu significado além do texto citado.",
     ]
+    included_evidence: set[tuple[str, int]] = set()
+    current_evidence_included = False
+
     for item in ordered:
         origin_label = "USUÁRIO" if item.origin == "user" else "ALEXIA"
         source_label = (
@@ -801,10 +811,26 @@ def build_memory_context(
             else "NÃO IDENTIFICADO"
         )
         excerpt = " ".join(item.evidence_excerpt.split())[:160]
-        evidence_label = (
-            f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
-            if excerpt else ""
-        )
+        evidence_label = ""
+        if item.source_message_id is not None:
+            evidence_key = ("message", item.source_message_id)
+            if evidence_key not in included_evidence:
+                evidence_label = (
+                    f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
+                    if excerpt
+                    else f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
+                )
+                included_evidence.add(evidence_key)
+            else:
+                evidence_label = f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
+        elif excerpt and not current_evidence_included:
+            evidence_label = (
+                f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
+            )
+            current_evidence_included = True
+        elif item.source_role == "user":
+            evidence_label = f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
+
         record_line = (
             f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}{evidence_label}] {item.content}"
         )

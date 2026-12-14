@@ -110,7 +110,7 @@ class GenerationQueueTests(unittest.TestCase):
         self.assertFalse(queue.is_busy())
 
     def test_full_queue_rejects_additional_waiting_requests(self):
-        queue = GenerationQueue(max_waiting=1)
+        queue = GenerationQueue(max_waiting=2)
         first = queue.enqueue(1)
         second = queue.enqueue(2)
 
@@ -120,6 +120,28 @@ class GenerationQueueTests(unittest.TestCase):
         queue.cancel(first)
         queue.cancel(second)
         self.assertFalse(queue.is_busy())
+
+    def test_shutdown_guard_rejects_new_requests_until_shutdown_finishes(self):
+        queue = GenerationQueue(max_waiting=2)
+        self.assertTrue(queue.begin_shutdown())
+        self.assertTrue(queue.is_busy())
+
+        with self.assertRaises(Exception) as caught:
+            queue.enqueue(1)
+        self.assertEqual(type(caught.exception).__name__, "GenerationQueueShuttingDown")
+
+        queue.finish_shutdown()
+        self.assertFalse(queue.is_busy())
+        ticket = queue.enqueue(1)
+        queue.cancel(ticket)
+
+    def test_shutdown_cannot_begin_while_requests_are_waiting(self):
+        queue = GenerationQueue(max_waiting=2)
+        first = queue.enqueue(1)
+        self.assertFalse(queue.begin_shutdown())
+        queue.cancel(first)
+        self.assertTrue(queue.begin_shutdown())
+        queue.finish_shutdown()
 
     def test_queue_slot_is_released_when_generation_raises(self):
         queue = GenerationQueue(max_waiting=2)

@@ -10,7 +10,7 @@ class DatabaseSchemaTests(unittest.TestCase):
     def test_message_conversation_index_is_created_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "alexia-test.sqlite3"
-            with patch.object(database, "DB_PATH", database_path), \\
+            with patch.object(database, "DB_PATH", database_path), \
                  patch.object(database, "ensure_directories"):
                 database.initialize_database()
                 database.initialize_database()

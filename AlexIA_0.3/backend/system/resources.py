@@ -1,14 +1,62 @@
+import copy
 import csv
 import io
 import shutil
 import subprocess
-from typing import Any
+import threading
+import time
+from typing import Any, Callable
 
 import psutil
 
 
+# The dashboard polls every few seconds. Reusing one snapshot avoids repeating
+# operating-system queries and launching nvidia-smi for every API request.
+RESOURCE_CACHE_TTL_SECONDS = 6.0
+
+
+class _ResourceSnapshotCache:
+    """Thread-safe cache shared by the API and the local model resource policy."""
+
+    def __init__(
+        self,
+        ttl_seconds: float = RESOURCE_CACHE_TTL_SECONDS,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._ttl_seconds = max(0.0, float(ttl_seconds))
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._snapshot: dict[str, Any] | None = None
+        self._sampled_at = 0.0
+
+    def get(
+        self,
+        collector: Callable[[], dict[str, Any]],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        # Keep collection inside the lock so simultaneous requests share one
+        # refresh instead of running duplicate GPU and system queries.
+        with self._lock:
+            now = self._clock()
+            is_fresh = (
+                self._snapshot is not None
+                and now - self._sampled_at < self._ttl_seconds
+            )
+            if is_fresh and not force_refresh:
+                return copy.deepcopy(self._snapshot)
+
+            snapshot = collector()
+            self._snapshot = copy.deepcopy(snapshot)
+            self._sampled_at = self._clock()
+            return copy.deepcopy(self._snapshot)
+
+
+_resource_cache = _ResourceSnapshotCache()
+
+
 def _read_gpu_metrics() -> dict[str, Any] | None:
-    """Read NVIDIA GPU metrics through nvidia-smi when available."""
+    """Read NVIDIA GPU metrics through the driver-provided nvidia-smi utility."""
     executable = shutil.which("nvidia-smi")
     if not executable:
         return None
@@ -45,10 +93,13 @@ def _read_gpu_metrics() -> dict[str, Any] | None:
         return None
 
 
-def get_system_resources() -> dict[str, Any]:
-    """Return a best-effort snapshot of CPU, RAM and NVIDIA GPU resources."""
+def _collect_system_resources() -> dict[str, Any]:
+    """Collect one best-effort snapshot from the OS and NVIDIA driver."""
     virtual_memory = psutil.virtual_memory()
-    cpu_percent = psutil.cpu_percent(interval=0.1)
+
+    # interval=None uses psutil's non-blocking delta sampler. The previous
+    # interval=0.1 call paused the API thread for 100 ms on every refresh.
+    cpu_percent = psutil.cpu_percent(interval=None)
     gpu = _read_gpu_metrics()
 
     return {
@@ -69,3 +120,15 @@ def get_system_resources() -> dict[str, Any]:
             "gpu": gpu is not None,
         },
     }
+
+
+def get_system_resources(*, force_refresh: bool = False) -> dict[str, Any]:
+    """Return a shared CPU/RAM/GPU snapshot without blocking for CPU sampling.
+
+    Set force_refresh=True when a fresh reading is important, for example
+    immediately before starting the local model.
+    """
+    return _resource_cache.get(
+        _collect_system_resources,
+        force_refresh=force_refresh,
+    )

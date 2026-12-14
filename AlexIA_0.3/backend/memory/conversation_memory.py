@@ -21,6 +21,7 @@ class MemoryCandidate:
     status: str = "confirmed"
     origin: str = "user"
     source_message_id: int | None = None
+    source_role: str | None = None
     evidence_excerpt: str = ""
 
 
@@ -527,6 +528,7 @@ def build_memory_context(
             status=row["status"],
             origin=row["origin"],
             source_message_id=row["source_message_id"],
+            source_role=row["source_role"],
             evidence_excerpt=(row["source_content"] or "")[:160],
         )
 
@@ -555,6 +557,7 @@ def build_memory_context(
                 status=candidate.status,
                 origin=candidate.origin,
                 source_message_id=message.get("id"),
+                source_role=role,
                 evidence_excerpt=str(message_content)[:160],
             )
 
@@ -569,6 +572,7 @@ def build_memory_context(
             content=candidate.content,
             status=candidate.status,
             origin=candidate.origin,
+            source_role="user",
             evidence_excerpt=current_user_content[:160],
         )
 
@@ -601,8 +605,16 @@ def build_memory_context(
             if item.source_message_id is not None
             else "mensagem atual do usuário"
         )
+        source_actor = (
+            "USUÁRIO" if item.source_role == "user"
+            else "ALEXIA" if item.source_role == "assistant"
+            else "NÃO IDENTIFICADO"
+        )
         excerpt = " ".join(item.evidence_excerpt.split())[:160]
-        evidence_label = f' | EVIDÊNCIA={source_label}: "{excerpt}"' if excerpt else ""
+        evidence_label = (
+            f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
+            if excerpt else ""
+        )
         lines.append(
             f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}{evidence_label}] {item.content}"
         )

@@ -92,11 +92,25 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
             text,
         ) is not None
     )
+    login_is_included = (
+        not login_is_excluded
+        and re.search(
+            r"\b(?:quero|decidi|vou|vamos|vai|incluir|inclua|teremos|tera|com)\b"
+            r".{0,50}\blogin\b",
+            text,
+        ) is not None
+    )
     if login_is_excluded:
         add(
             "constraint.login",
             "constraint",
             "Restrição confirmada: não haverá sistema de login na primeira versão.",
+        )
+    elif login_is_included:
+        add(
+            "constraint.login",
+            "constraint",
+            "Decisão atualizada: o sistema de login está previsto para a primeira versão.",
         )
 
     not_approved = re.search(
@@ -106,8 +120,8 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
         text,
     ) is not None
     explicitly_selected = re.search(
-        r"\b(?:escolhi|escolhemos|decidi usar|vamos usar|quero usar|"
-        r"confirmo|aprovo|fica definido)\b",
+        r"\b(?:escolho|escolhi|escolhemos|decidimos usar|decidi usar|"
+        r"vamos usar|quero usar|confirmo|aprovo|fica definido)\b",
         text,
     ) is not None
 
@@ -129,20 +143,33 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
 
     flask_mentioned = "flask" in text
     fastapi_mentioned = "fastapi" in text
-    if flask_mentioned or fastapi_mentioned:
-        if not_approved or (flask_mentioned and fastapi_mentioned and not explicitly_selected):
+    framework_selection = re.search(
+        r"\b(?:escolho|escolhi|escolhemos|decidi usar|decidimos usar|"
+        r"vou usar|vamos usar|quero usar|confirmo|aprovo)\s+(?:o )?(flask|fastapi)\b",
+        text,
+    )
+    if framework_selection:
+        selected = "FastAPI" if framework_selection.group(1) == "fastapi" else "Flask"
+        add(
+            "technology.backend_framework",
+            "technology",
+            f"Framework Python confirmado pelo usuário: {selected}.",
+        )
+    elif flask_mentioned or fastapi_mentioned:
+        framework_pending = (
+            not_approved
+            or (flask_mentioned and fastapi_mentioned)
+            or any(
+                phrase in text
+                for phrase in ("sugestao", "sugeriu", "em avaliacao", "nao foi escolhido")
+            )
+        )
+        if framework_pending:
             add(
                 "technology.backend_framework",
                 "technology",
                 "Framework Python ainda não escolhido; Flask e FastAPI permanecem em avaliação.",
                 "pending",
-            )
-        elif explicitly_selected:
-            selected = "FastAPI" if fastapi_mentioned else "Flask"
-            add(
-                "technology.backend_framework",
-                "technology",
-                f"Framework Python confirmado pelo usuário: {selected}.",
             )
 
     add_feature_terms = re.search(r"\b(adicionar|adicao|incluir|inclusao)\b", text)

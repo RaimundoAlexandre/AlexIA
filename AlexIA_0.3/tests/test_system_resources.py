@@ -14,10 +14,15 @@ class SystemResourceTests(unittest.TestCase):
         self.cache_patch = patch.object(
             resources,
             "_resource_cache",
-            resources._ResourceSnapshotCache(ttl_seconds=6),
+            resources._ResourceSnapshotCache(ttl_seconds=resources.RESOURCE_CACHE_TTL_SECONDS),
         )
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
+
+
+    def test_cache_ttl_is_shorter_than_dashboard_refresh_interval(self):
+        # The frontend refreshes the resource panel every 5 seconds.
+        self.assertLess(resources.RESOURCE_CACHE_TTL_SECONDS, 5.0)
 
     def test_resource_snapshot_reports_cpu_and_memory(self):
         memory = SimpleNamespace(
@@ -90,7 +95,7 @@ class SystemResourceTests(unittest.TestCase):
         ])
 
         first = cache.get(collector)
-        current_time[0] += 6.1
+        current_time[0] += resources.RESOURCE_CACHE_TTL_SECONDS + 0.1
         second = cache.get(collector)
 
         self.assertEqual(first["cpu"]["usage_percent"], 10)

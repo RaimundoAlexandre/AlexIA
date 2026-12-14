@@ -65,7 +65,7 @@ class ResearchServiceTests(unittest.TestCase):
     def test_cleans_only_the_search_verb(self):
         self.assertEqual(
             service.clean_search_query("Por favor, pesquise receitas de bolo"),
-            "Por favor, pesquise receitas de bolo",
+            "receitas de bolo",
         )
         self.assertEqual(
             service.clean_search_query("Pesquise receitas de bolo na internet"),

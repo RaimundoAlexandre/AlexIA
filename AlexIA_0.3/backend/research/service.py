@@ -42,12 +42,13 @@ def should_research(text: str) -> bool:
         return False
 
     normalized = _normalize(text)
+    candidate = re.sub(r"^\s*claro[,!\s]+", "", normalized)
+    candidate = re.sub(r"^\s*por favor[,!\s]+", "", candidate)
     candidate = re.sub(
-        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?"
-        r"(?:(?:você\s+)?(?:pode|poderia|consegue)|"
+        r"^\s*(?:(?:você\s+)?(?:pode|poderia|consegue|vou|vamos)|"
         r"(?:quero que|gostaria que)(?:\s+(?:você|a alexia|alexia))?)\s+",
         "",
-        normalized,
+        candidate,
     )
     candidate = re.sub(r"^\s*(vou|vamos)\s+", "", candidate)
 
@@ -130,9 +131,10 @@ def infer_search_scope(query: str, requested_scope: str = "auto") -> str:
 def clean_search_query(text: str) -> str:
     """Remove introduções educadas e verbos de pesquisa sem perder o assunto."""
     query = text.strip()
+    query = re.sub(r"^\s*claro[,!\s]+", "", query, flags=re.IGNORECASE)
+    query = re.sub(r"^\s*por favor[,!\s]+", "", query, flags=re.IGNORECASE)
     query = re.sub(
-        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?"
-        r"(?:(?:você\s+)?(?:pode|poderia|consegue|vou|vamos)|"
+        r"^\s*(?:(?:você\s+)?(?:pode|poderia|consegue|vou|vamos)|"
         r"(?:quero que|gostaria que)(?:\s+(?:você|a alexia|alexia))?)\s+",
         "",
         query,

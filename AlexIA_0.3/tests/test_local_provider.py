@@ -146,7 +146,8 @@ class LocalProviderTests(unittest.TestCase):
             {"role": "user", "content": "pergunta em português"},
         ]
         estimate = _estimate_prompt_tokens(messages)
-        self.assertGreaterEqual(estimate, (sum(len(item["content"]) for item in messages) + 1) // 2)
+        utf8_bytes = sum(len(item["content"].encode("utf-8")) for item in messages)
+        self.assertGreaterEqual(estimate, utf8_bytes)
 
     def test_context_budget_reports_when_current_question_cannot_fit(self):
         with self.assertRaisesRegex(LocalModelError, "pergunta atual"):

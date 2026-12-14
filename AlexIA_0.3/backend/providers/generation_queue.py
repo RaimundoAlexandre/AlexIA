@@ -14,6 +14,10 @@ class GenerationQueueFull(RuntimeError):
     """Raised when the bounded local-generation queue is full."""
 
 
+class GenerationQueueShuttingDown(RuntimeError):
+    """Raised while the local model is being shut down."""
+
+
 @dataclass(frozen=True, eq=False)
 class GenerationTicket:
     ticket_id: int
@@ -33,9 +37,14 @@ class GenerationQueue:
         self._waiting: deque[GenerationTicket] = deque()
         self._active: GenerationTicket | None = None
         self._next_ticket_id = 1
+        self._shutting_down = False
 
     def enqueue(self, conversation_id: int) -> GenerationTicket:
         with self._condition:
+            if self._shutting_down:
+                raise GenerationQueueShuttingDown(
+                    "O modelo local está sendo encerrado. Tente novamente em instantes."
+                )
             if len(self._waiting) >= self._max_waiting:
                 raise GenerationQueueFull(
                     "A fila de respostas locais está cheia. "
@@ -116,9 +125,26 @@ class GenerationQueue:
                 "queued_count": len(self._waiting),
             }
 
+    def begin_shutdown(self) -> bool:
+        """Atomically reserve the idle queue for a model shutdown operation."""
+        with self._condition:
+            if self._shutting_down or self._active is not None or self._waiting:
+                return False
+            self._shutting_down = True
+            return True
+
+    def finish_shutdown(self) -> None:
+        with self._condition:
+            self._shutting_down = False
+            self._condition.notify_all()
+
     def is_busy(self) -> bool:
         with self._condition:
-            return self._active is not None or bool(self._waiting)
+            return (
+                self._shutting_down
+                or self._active is not None
+                or bool(self._waiting)
+            )
 
 
 local_generation_queue = GenerationQueue()

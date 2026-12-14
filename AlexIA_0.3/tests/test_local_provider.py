@@ -11,6 +11,7 @@ from backend.providers.local import (
     _count_prompt_tokens,
     _estimate_prompt_tokens,
     _fit_messages_to_context,
+    LocalModelError,
     load_local_config,
     generate_reply,
 )
@@ -129,7 +130,7 @@ class LocalProviderTests(unittest.TestCase):
             base_system_prompt="system",
             memory_context=memory,
             history=[{"role": "user", "content": "pergunta atual"}],
-            context_size=170,
+            context_size=210,
             max_tokens=20,
             safety_margin=20,
             token_counter=lambda items: sum(len(item["content"]) for item in items),
@@ -139,8 +140,16 @@ class LocalProviderTests(unittest.TestCase):
         self.assertNotIn("M" * 45, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], "pergunta atual")
 
+    def test_estimated_token_count_is_conservative(self):
+        messages = [
+            {"role": "system", "content": "instruções da AlexIA"},
+            {"role": "user", "content": "pergunta em português"},
+        ]
+        estimate = _estimate_prompt_tokens(messages)
+        self.assertGreaterEqual(estimate, (sum(len(item["content"]) for item in messages) + 1) // 2)
+
     def test_context_budget_reports_when_current_question_cannot_fit(self):
-        with self.assertRaisesRegex(Exception, "pergunta atual"):
+        with self.assertRaisesRegex(LocalModelError, "pergunta atual"):
             _fit_messages_to_context(
                 base_system_prompt="S" * 100,
                 memory_context="",

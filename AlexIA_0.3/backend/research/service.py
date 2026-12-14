@@ -40,33 +40,35 @@ def should_research(text: str) -> bool:
     """Detecta pedidos explícitos e solicitações claras de informação atual."""
     if not isinstance(text, str):
         return False
+
     normalized = _normalize(text)
-    explicit_at_start = re.match(
-        r"^\s*(por favor[,\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
-        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar)\b",
+    candidate = re.sub(
+        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?(você\s+)?"
+        r"(pode|poderia|consegue|quero que|gostaria que)\s+",
+        "",
         normalized,
     )
-    delegated_request = re.search(
-        r"\b(pode|poderia|consegue|quero que)\b.{0,35}"
-        r"\b(pesquisar|pesquise|procurar|procure|encontrar|encontre|buscar|busque|localizar|localize)\b",
-        normalized,
+    candidate = re.sub(r"^\s*(vou|vamos)\s+", "", candidate)
+
+    explicit_at_start = re.match(
+        r"^\s*(pesquise|pesquisar|pesquisa|procure|procurar|"
+        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar|"
+        r"pesquisasse|procurasse|encontrasse|buscasse)\b",
+        candidate,
     )
     specific_results = re.search(
-        r"\b(me mostre|me encontre|me traga|quero ver)\b.{0,60}"
+        r"\b(me mostre|me encontre|me traga|quero ver|procure por)\b.{0,60}"
         r"\b(vídeo|vídeos|video|videos|canal|site|link|notícia|notícias|artigo|tutorial)\b",
-        normalized,
+        candidate,
     )
     freshness_request = re.search(
-        r"\b(últimas? notícias|notícias recentes|informações atualizadas|"
-        r"mais recente|atualmente|hoje em dia)\b",
-        normalized,
+        r"\b(últimas? notícias|ultimas? noticias|notícias recentes|noticias recentes|"
+        r"informações atualizadas|informacoes atualizadas|mais recente|mais recentes|"
+        r"atual|atualizado|atualizada|atualmente|hoje|ontem|nesta semana|"
+        r"este mês|este mes|este ano|preço atual|preco atual|cotação|cotacao)\b",
+        candidate,
     )
-    return bool(
-        explicit_at_start
-        or delegated_request
-        or specific_results
-        or freshness_request
-    )
+    return bool(explicit_at_start or specific_results or freshness_request)
 
 
 def contains_sensitive_query(query: str) -> bool:
@@ -125,12 +127,21 @@ def infer_search_scope(query: str, requested_scope: str = "auto") -> str:
 
 
 def clean_search_query(text: str) -> str:
-    """Remove apenas verbos introdutórios; preserva o assunto pesquisado."""
+    """Remove introduções educadas e verbos de pesquisa sem perder o assunto."""
+    query = text.strip()
     query = re.sub(
-        r"^\s*(por favor[,\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
-        r"encontre|encontrar|busque|buscar|ache|achar|localize|localizar)\s+",
+        r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?(você\s+)?"
+        r"(pode|poderia|consegue|quero que|gostaria que)\s+",
         "",
-        text.strip(),
+        query,
+        flags=re.IGNORECASE,
+    )
+    query = re.sub(
+        r"^\s*(pesquise|pesquisar|pesquisa|procure|procurar|"
+        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar|"
+        r"pesquisasse|procurasse|encontrasse|buscasse)\s+",
+        "",
+        query,
         flags=re.IGNORECASE,
     )
     query = re.sub(r"\s+(na internet|na web|no google)\s*[?.!]*$", "", query, flags=re.IGNORECASE)

@@ -338,7 +338,10 @@ def get_preferred_search_backend(
             else ("google", "bing", "brave", "startpage", "mojeek", "yahoo")
         )
         return next(
-            (backend for backend in alternatives if backend not in reviewed),
+            (
+                backend for backend in alternatives
+                if reviewed.get(backend, (0, 0))[0] < 3
+            ),
             "auto",
         )
 

@@ -204,18 +204,26 @@ class LocalProviderTests(unittest.TestCase):
         self.assertTrue(requested_paths[2].endswith("/tokenize"))
 
     def test_token_counter_does_not_hide_bad_request_as_missing_endpoint(self):
-        def reject_request(request, timeout):
-            raise HTTPError(
-                request.full_url,
-                400,
-                "Bad Request",
-                {},
-                BytesIO(b'{"error":{"message":"invalid chat request"}}'),
-            )
+        class TrackedHTTPError(HTTPError):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.was_closed = False
+
+            def close(self):
+                self.was_closed = True
+                super().close()
+
+        error = TrackedHTTPError(
+            "http://127.0.0.1:8081/v1/chat/completions/input_tokens",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b'{"error":{"message":"invalid chat request"}}'),
+        )
 
         with patch(
             "backend.providers.local.urllib.request.urlopen",
-            side_effect=reject_request,
+            side_effect=error,
         ) as mocked_open:
             with self.assertRaisesRegex(LocalModelError, "HTTP 400"):
                 _count_prompt_tokens(
@@ -224,6 +232,7 @@ class LocalProviderTests(unittest.TestCase):
                 )
 
         mocked_open.assert_called_once()
+        self.assertTrue(error.was_closed, "A resposta HTTP de erro deve ser fechada.")
 
     def test_context_budget_removes_old_turns_but_preserves_current_question(self):
         history = [

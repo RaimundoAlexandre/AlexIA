@@ -255,7 +255,7 @@ def search_web(
     }
 
 
-def build_research_context(results: list[dict[str, Any]], max_chars: int = 6500) -> str:
+def build_research_context(results: list[dict[str, Any]], max_chars: int = 3600) -> str:
     """Converte os resultados em contexto; a página é sempre dado não confiável."""
     if not results:
         return ""

@@ -536,6 +536,46 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertLess(short_position, detailed_position)
 
 
+    def test_compact_evidence_keeps_all_facts_from_one_long_message(self):
+        original = (
+            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\n"
+            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\n"
+            "Sem sistema de login nesta primeira versão."
+        )
+        message_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (original,),
+        ).lastrowid
+
+        context = build_memory_context(self.db, 1, [], "Vamos continuar.")
+        self.assertIn("Banco de dados: SQLite", context)
+        self.assertIn("Back-end: Python", context)
+        self.assertIn("não haverá sistema de login", context)
+        self.assertIn(f"mensagem #{message_id}", context)
+        self.assertEqual(context.count("Estou planejando desenvolver um aplicativo"), 1)
+
+    def test_current_user_preference_overrides_an_older_conflicting_preference(self):
+        old_text = "Prefiro respostas detalhadas."
+        old_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (old_text,),
+        ).lastrowid
+        sync_conversation_memory(self.db, 1)
+
+        current_text = "Prefiro respostas curtas."
+        context = build_memory_context(
+            self.db,
+            1,
+            [{"id": old_id, "role": "user", "content": old_text}],
+            current_text,
+        )
+
+        self.assertLess(
+            context.index("Preferência declarada: Prefiro respostas curtas."),
+            context.index("Preferência declarada: Prefiro respostas detalhadas."),
+        )
+
+
 
 
 if __name__ == "__main__":

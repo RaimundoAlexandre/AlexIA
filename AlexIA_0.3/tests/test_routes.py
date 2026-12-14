@@ -206,21 +206,22 @@ class MessagePersistenceTests(unittest.TestCase):
     def test_local_provider_receives_exact_requested_messages_from_current_conversation(self):
         db = sqlite3.connect(self.db_path)
         try:
-            first = db.execute(
-                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
-                ("Mensagem original #72\nConteúdo integral da primeira mensagem.",),
-            ).lastrowid
-            second = db.execute(
-                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
-                ("Mensagem original #76\nConteúdo integral da segunda mensagem.",),
-            ).lastrowid
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
+                ("Mensagem original #72\\nConteúdo integral da primeira mensagem.",),
+            )
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(76,1,'assistant',?)",
+                ("Mensagem original #76\\nConteúdo integral da segunda mensagem.",),
+            )
             db.execute(
                 "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')"
             )
             db.execute(
-                "INSERT INTO messages(conversation_id,role,content) VALUES(2,'assistant',?)",
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(77,2,'assistant',?)",
                 ("SEGREDO DE OUTRA CONVERSA",),
             )
+            first, second = 72, 76
             db.commit()
         finally:
             db.close()

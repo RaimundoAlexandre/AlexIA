@@ -256,7 +256,11 @@ def search_web(
     )
     candidates = candidates[:3]
 
-    client = DDGS(timeout=DEFAULT_TIMEOUT)
+    try:
+        client = DDGS(timeout=DEFAULT_TIMEOUT)
+    except Exception as exc:
+        raise ResearchError(f"Não foi possível inicializar o mecanismo de pesquisa: {exc}") from exc
+
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
     backend_metrics: list[dict[str, Any]] = []
@@ -492,14 +496,17 @@ def read_web_page(url: str) -> dict[str, Any]:
     except UnicodeDecodeError:
         html = raw.decode(errors="replace")
 
-    extracted = trafilatura.extract(
-        html,
-        url=final_url,
-        output_format="json",
-        with_metadata=True,
-        include_comments=False,
-        include_tables=True,
-    )
+    try:
+        extracted = trafilatura.extract(
+            html,
+            url=final_url,
+            output_format="json",
+            with_metadata=True,
+            include_comments=False,
+            include_tables=True,
+        )
+    except Exception as exc:
+        raise ResearchError(f"Não foi possível extrair o conteúdo da página: {exc}") from exc
     if not extracted:
         raise ResearchError("Não foi possível extrair o conteúdo principal da página.")
 

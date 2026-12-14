@@ -27,7 +27,7 @@ class MessagePersistenceTests(unittest.TestCase):
         try:
             db.executescript("""
                 CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT, updated_at TEXT);
-                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now');
+                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now', generation_status TEXT NOT NULL DEFAULT 'completed', generation_error TEXT);
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)
@@ -58,14 +58,58 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_failed_local_model_does_not_persist_orphan_user_message(self):
+    def test_failed_local_model_persists_user_message_as_failed(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \
-             patch.object(routes, "generate_local_reply", side_effect=LocalModelError("modelo indisponível")):
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=LocalModelError("modelo indisponível"),
+             ):
             with self.assertRaises(HTTPException) as caught:
                 routes.send_message(1, MessageInput(content="Teste de falha"))
+
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(self.message_count(), 0)
+        self.assertEqual(self.message_count(), 1)
+        with self.connect_test_db() as db:
+            message = db.execute(
+                "SELECT role,content,generation_status,generation_error FROM messages"
+            ).fetchone()
+        self.assertEqual(message["role"], "user")
+        self.assertEqual(message["content"], "Teste de falha")
+        self.assertEqual(message["generation_status"], "failed")
+        self.assertEqual(message["generation_error"], "modelo indisponível")
+
+    def test_retry_reuses_failed_user_message_without_duplicating_it(self):
+        with self.connect_test_db() as db:
+            cursor = db.execute(
+                "INSERT INTO messages("
+                "conversation_id,role,content,generation_status,generation_error"
+                ") VALUES(1,'user','Pergunta que falhou','failed','Erro anterior')"
+            )
+            message_id = cursor.lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(
+                 routes, "generate_demo_reply", return_value="Resposta recuperada"
+             ):
+            result = routes.retry_message(1, message_id)
+
+        self.assertEqual(result["user_message_id"], message_id)
+        self.assertEqual(result["assistant_message"], "Resposta recuperada")
+        self.assertEqual(self.message_count(), 2)
+        with self.connect_test_db() as db:
+            rows = db.execute(
+                "SELECT id,role,content,generation_status,generation_error "
+                "FROM messages ORDER BY id"
+            ).fetchall()
+        self.assertEqual(rows[0]["id"], message_id)
+        self.assertEqual(rows[0]["role"], "user")
+        self.assertEqual(rows[0]["generation_status"], "completed")
+        self.assertIsNone(rows[0]["generation_error"])
+        self.assertEqual(rows[1]["role"], "assistant")
+        self.assertEqual(rows[1]["content"], "Resposta recuperada")
 
     def test_successful_demo_response_persists_both_messages(self):
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -398,7 +442,7 @@ class MessagePersistenceTests(unittest.TestCase):
             "Não encontrei essa mensagem nesta conversa.",
         )
 
-    def test_interrupted_local_generation_is_not_persisted(self):
+    def test_interrupted_local_generation_is_persisted_as_failed(self):
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(routes, "get_config", return_value={"provider": "local"}),
@@ -415,10 +459,15 @@ class MessagePersistenceTests(unittest.TestCase):
                     1,
                     MessageInput(content="Responda com bastante detalhes."),
                 )
-
         self.assertEqual(caught.exception.status_code, 503)
         self.assertIn("não foi salva", caught.exception.detail)
-        self.assertEqual(self.message_count(), 0)
+        self.assertEqual(self.message_count(), 1)
+        with self.connect_test_db() as db:
+            message = db.execute(
+                "SELECT generation_status,generation_error FROM messages"
+            ).fetchone()
+        self.assertEqual(message["generation_status"], "failed")
+        self.assertIn("não foi salva", message["generation_error"])
 
     def test_message_location_returns_owning_conversation(self):
         db = sqlite3.connect(self.db_path)

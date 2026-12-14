@@ -91,7 +91,7 @@ class MessagePersistenceTests(unittest.TestCase):
         def fake_local_reply(history, memory_context=None):
             captured["history"] = history
             captured["memory_context"] = memory_context
-            return "Sugestões pendentes:\n- Exportação de dados CSV/Excel."
+            return "## Sugestões pendentes:\n- Exportação de dados CSV/Excel."
 
         correction = "Ainda não escolhi entre Flask e FastAPI; essa decisão continua pendente."
         with patch.object(routes, "connect", self.connect_test_db), \

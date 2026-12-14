@@ -10,7 +10,12 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from backend.api import routes
-from backend.api.routes import MessageInput
+from backend.api.routes import (
+    FeedbackInput,
+    MessageInput,
+    ResearchInput,
+    ResearchReadInput,
+)
 from backend.providers.local import LocalModelError
 from backend.providers.generation_queue import (
     GenerationQueueFull,
@@ -541,6 +546,54 @@ class MessagePersistenceTests(unittest.TestCase):
         with patch.object(routes, "connect", self.connect_test_db):
             with self.assertRaises(HTTPException) as caught:
                 routes.search_messages(q="a")
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_message_feedback_route_persists_rating(self):
+        with self.connect_test_db() as db:
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta para avaliar')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            result = routes.message_feedback(
+                assistant_id, FeedbackInput(rating=1, comment="Boa resposta.")
+            )
+
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["rating"], 1)
+        with self.connect_test_db() as db:
+            saved = db.execute(
+                "SELECT rating,comment FROM assistant_feedback "
+                "WHERE assistant_message_id=?",
+                (assistant_id,),
+            ).fetchone()
+        self.assertEqual(saved["rating"], 1)
+        self.assertEqual(saved["comment"], "Boa resposta.")
+
+    def test_research_search_blocks_personal_identifiers(self):
+        with patch.object(
+            routes,
+            "search_web",
+            side_effect=AssertionError("A busca externa não deve ser chamada."),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.research_search(
+                    ResearchInput(query="Pesquise meu CPF 123.456.789-00")
+                )
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertIn("não enviou", caught.exception.detail)
+
+    def test_research_read_blocks_personal_data_in_url(self):
+        with patch.object(
+            routes,
+            "read_web_page",
+            side_effect=AssertionError("A página externa não deve ser lida."),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.research_read(
+                    ResearchReadInput(url="https://example.com/?email=alex@example.com")
+                )
         self.assertEqual(caught.exception.status_code, 422)
 
     def test_failed_local_model_does_not_persist_memory(self):

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -85,6 +86,8 @@ Ajuste a profundidade, o tom e a apresentação à tarefa atual. Sua personalida
 deve ser consistente, mas nunca limitar sua capacidade de atuar em assuntos diferentes.
 
  /no_think"""
+
+logger = logging.getLogger(__name__)
 
 _process: subprocess.Popen | None = None
 _process_lock = threading.RLock()
@@ -176,26 +179,25 @@ def _effective_threads(config: dict[str, Any]) -> int:
     return effective_thread_count(configured, logical_cores)
 
 
-def _assert_resource_reserve(
+def _check_resource_reserve(
     *,
     check_cpu_load: bool = True,
     require_gpu_monitoring: bool = False,
 ) -> dict[str, Any]:
-    """Stop model startup/use when the 30% Windows resource reserve is unavailable."""
+    """Measure the Windows reserve target and warn without blocking execution."""
     snapshot = get_system_resources()
     assessment = evaluate_resource_reserve(
         snapshot,
         check_cpu_load=check_cpu_load,
         require_gpu_monitoring=require_gpu_monitoring,
     )
-    if not assessment["allowed"]:
-        details = " ".join(assessment["blockers"])
-        raise LocalModelError(
-            "A AlexIA não iniciará/continuará o modelo local para preservar pelo menos "
-            f"{assessment['reserve_percent']}% dos recursos do sistema para o Windows. {details}"
+    for warning in assessment.get("warnings", []):
+        logger.warning(
+            "Meta de reserva de %s%% não atendida: %s",
+            assessment["reserve_percent"],
+            warning,
         )
     return assessment
-
 
 def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[str, str]]:
     """Trim old history while always preserving the newest valid message intact."""
@@ -340,32 +342,25 @@ def ensure_local_server() -> None:
     config = load_local_config()
     port = int(config["port"])
     require_gpu_monitoring = int(config.get("gpu_layers", 0)) > 0
+
     if _health_ok(port):
-        try:
-            _assert_resource_reserve(
-                check_cpu_load=False,
-                require_gpu_monitoring=require_gpu_monitoring,
-            )
-        except LocalModelError:
-            stop_local_server()
-            raise
+        _check_resource_reserve(
+            check_cpu_load=False,
+            require_gpu_monitoring=require_gpu_monitoring,
+        )
         return
 
     with _process_lock:
         if _health_ok(port):
-            try:
-                _assert_resource_reserve(
-                    check_cpu_load=False,
-                    require_gpu_monitoring=require_gpu_monitoring,
-                )
-            except LocalModelError:
-                stop_local_server()
-                raise
+            _check_resource_reserve(
+                check_cpu_load=False,
+                require_gpu_monitoring=require_gpu_monitoring,
+            )
             return
 
-        # Admission control: do not load a model when Windows has less than
-        # 30% reserve or the machine is already under heavy CPU load.
-        _assert_resource_reserve(
+        # Resource limits are advisory. Attempt startup even below the target;
+        # Windows remains responsible for paging and system memory management.
+        _check_resource_reserve(
             check_cpu_load=True,
             require_gpu_monitoring=require_gpu_monitoring,
         )
@@ -425,15 +420,12 @@ def ensure_local_server() -> None:
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout_seconds:
             if _health_ok(port):
-                try:
-                    # Confirm the model's real allocation did not consume Windows' reserve.
-                    _assert_resource_reserve(
-                        check_cpu_load=False,
-                        require_gpu_monitoring=require_gpu_monitoring,
-                    )
-                except LocalModelError:
-                    stop_local_server()
-                    raise
+                # Recheck after allocation, but never stop a responsive model only
+                # because the soft reserve target has been crossed.
+                _check_resource_reserve(
+                    check_cpu_load=False,
+                    require_gpu_monitoring=require_gpu_monitoring,
+                )
                 return
             if _process.poll() is not None:
                 exit_code = _process.returncode

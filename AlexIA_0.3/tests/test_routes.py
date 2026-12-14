@@ -133,9 +133,10 @@ class MessagePersistenceTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(export_event[0], "assistant")
             self.assertEqual(export_event[1], "pending")
-            self.assertEqual(export_event[2], assistant_message_id := db.execute(
+            assistant_message_id = db.execute(
                 "SELECT id FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1"
-            ).fetchone()[0])
+            ).fetchone()[0]
+            self.assertEqual(export_event[2], assistant_message_id)
             self.assertTrue(export_event[3])
         finally:
             db.close()

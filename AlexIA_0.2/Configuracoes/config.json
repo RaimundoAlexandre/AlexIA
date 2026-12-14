@@ -1,7 +1,0 @@
-{
-  "version": "0.2.0",
-  "default_mode": "hybrid",
-  "default_provider": "demo",
-  "host": "127.0.0.1",
-  "port": 8765
-}

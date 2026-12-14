@@ -114,6 +114,10 @@ class LocalModelError(RuntimeError):
     """Erro controlado na inicialização ou consulta ao modelo local."""
 
 
+class PromptBudgetError(LocalModelError):
+    """The requested output budget leaves too little room for the prompt."""
+
+
 class _TokenizationUnavailable(LocalModelError):
     """The installed llama.cpp server does not expose a usable tokenization API."""
 
@@ -362,7 +366,7 @@ def _fit_messages_to_context(
     """Fit the request while preserving the current user message and complete turns."""
     prompt_budget = context_size - max_tokens - safety_margin
     if prompt_budget <= 0:
-        raise LocalModelError(
+        raise PromptBudgetError(
             "A configuração de contexto não deixa espaço para a pergunta e a resposta. "
             "Revise context_size, max_tokens e context_safety_margin_tokens."
         )
@@ -409,7 +413,7 @@ def _fit_messages_to_context(
             # Memory records are ordered by relevance; discard least relevant last.
             memory_records.pop()
         else:
-            raise LocalModelError(
+            raise PromptBudgetError(
                 "A pergunta atual e as instruções essenciais excedem o espaço disponível "
                 f"({prompt_budget} tokens para o prompt). Reduza a pergunta ou ajuste "
                 "o contexto do modelo."
@@ -637,20 +641,25 @@ def generate_reply(
                 max_tokens,
                 min(context_size // 2, context_size - safety_margin - 512),
             )
-            retry_budget = min(
-                maximum_retry_budget,
-                max(max_tokens + 256, int(max_tokens * 1.5)),
-            )
-            if retry_budget <= max_tokens:
+            retry_budget = maximum_retry_budget
+            retry_messages = None
+
+            # Try the largest safe completion first. If the prompt no longer
+            # fits, reduce the completion budget until both fit in the context.
+            while retry_budget > max_tokens:
+                try:
+                    retry_messages = fit_prompt(retry_budget)
+                    break
+                except PromptBudgetError:
+                    retry_budget = max(max_tokens, retry_budget - 256)
+
+            if retry_messages is None:
                 raise LocalModelError(
-                    "A resposta foi interrompida pelo limite de tokens. "
-                    "Não foi salva para evitar registrar um conteúdo incompleto. "
-                    "Revise o orçamento de saída ou divida a solicitação."
+                    "A resposta foi interrompida pelo limite de tokens e não há "
+                    "espaço de contexto suficiente para uma nova tentativa segura. "
+                    "Divida a solicitação ou ajuste o contexto do modelo."
                 )
 
-            # Refit the prompt for the larger completion budget. Exact message
-            # references remain in a separate protected context message.
-            retry_messages = fit_prompt(retry_budget)
             answer, finish_reason = request_completion(retry_messages, retry_budget)
 
         if finish_reason == "length":

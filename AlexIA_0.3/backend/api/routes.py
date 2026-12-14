@@ -226,10 +226,6 @@ def _send_message(conversation_id: int, payload: MessageInput):
         memory_context = build_memory_context(
             db, conversation_id, history, content
         )
-        if referenced_message_context:
-            memory_context = "\n\n".join(
-                part for part in (referenced_message_context, memory_context) if part
-            )
 
     model_history = history + [{"role": "user", "content": content}]
     provider = get_config().get("provider", "demo")
@@ -242,6 +238,7 @@ def _send_message(conversation_id: int, payload: MessageInput):
                     # A nonzero sentinel selects the compact reference prompt even
                     # when every requested ID is missing from this conversation.
                     referenced_message_characters=max(referenced_message_characters, 1),
+                    referenced_message_context=referenced_message_context,
                 )
             else:
                 answer = generate_local_reply(

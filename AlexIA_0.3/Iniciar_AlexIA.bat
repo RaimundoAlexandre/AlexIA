@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title AlexIA 0.3
+title AlexIA 0.4
 where python >nul 2>nul
 if errorlevel 1 (
   echo Python 3.10 ou superior nao foi encontrado no PATH.

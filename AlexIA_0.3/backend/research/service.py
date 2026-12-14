@@ -37,18 +37,36 @@ DEFAULT_TIMEOUT = 8
 
 
 def should_research(text: str) -> bool:
-    """Detecta pedidos explícitos de pesquisa e solicitações claramente atuais."""
+    """Detecta pedidos explícitos e solicitações claras de informação atual."""
     if not isinstance(text, str):
         return False
     normalized = _normalize(text)
-    triggers = (
-        r"\b(pesquise|pesquisar|pesquisa|procure|procurar|encontre|encontrar|"
-        r"busque|buscar|busca|ache|achar|localize|localizar)\b",
-        r"\b(últimas? notícias|notícias recentes|informações atualizadas|"
-        r"mais recente|atualmente|hoje em dia)\b",
-        r"\b(me mostre|mostre|encontre)\b.{0,50}\b(vídeo|vídeos|canal|site|link)\b",
+    explicit_at_start = re.match(
+        r"^\\s*(por favor[,\\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
+        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar)\\b",
+        normalized,
     )
-    return any(re.search(pattern, normalized) for pattern in triggers)
+    delegated_request = re.search(
+        r"\\b(pode|poderia|consegue|quero que)\\b.{0,35}"
+        r"\\b(pesquisar|pesquise|procurar|procure|encontrar|encontre|buscar|busque|localizar|localize)\\b",
+        normalized,
+    )
+    specific_results = re.search(
+        r"\\b(me mostre|me encontre|me traga|quero ver)\\b.{0,60}"
+        r"\\b(vídeo|vídeos|video|videos|canal|site|link|notícia|notícias|artigo|tutorial)\\b",
+        normalized,
+    )
+    freshness_request = re.search(
+        r"\\b(últimas? notícias|notícias recentes|informações atualizadas|"
+        r"mais recente|atualmente|hoje em dia)\\b",
+        normalized,
+    )
+    return bool(
+        explicit_at_start
+        or delegated_request
+        or specific_results
+        or freshness_request
+    )
 
 
 def contains_sensitive_query(query: str) -> bool:

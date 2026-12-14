@@ -392,8 +392,8 @@ def extract_user_suggestion_decisions(
     ):
         status = "rejected"
     elif re.search(
-        r"\b(deixar para depois|deixo para depois|adiar|adiamos|nao agora|"
-        r"mais tarde|futuramente|em outro momento)\b",
+        r"\b(deixar|deixo|deixamos|vamos deixar)\b.{0,100}\bpara depois\b"
+        r"|\b(adiar|adiamos|nao agora|mais tarde|futuramente|em outro momento)\b",
         text,
     ):
         status = "deferred"

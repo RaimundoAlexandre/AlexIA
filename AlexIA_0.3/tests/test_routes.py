@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from backend.api import routes
 from backend.api.routes import MessageInput
 from backend.providers.local import LocalModelError
+from backend.memory.conversation_memory import ensure_memory_schema
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -23,6 +24,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT);
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
+            ensure_memory_schema(db)
             db.commit()
         finally:
             db.close()
@@ -66,6 +68,75 @@ class MessagePersistenceTests(unittest.TestCase):
             result = routes.send_message(1, MessageInput(content="Olá"))
         self.assertEqual(result["assistant_message"], "Resposta de teste")
         self.assertEqual(self.message_count(), 2)
+
+    def test_local_provider_receives_memory_and_persists_source_references(self):
+        db = sqlite3.connect(self.db_path)
+        initial_message = (
+            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\\n"
+            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\\n"
+            "Sem sistema de login nesta primeira versão."
+        )
+        try:
+            cursor = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                (initial_message,),
+            )
+            initial_message_id = cursor.lastrowid
+            db.commit()
+        finally:
+            db.close()
+
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None):
+            captured["history"] = history
+            captured["memory_context"] = memory_context
+            return "Resposta local de teste"
+
+        correction = "Ainda não escolhi entre Flask e FastAPI; essa decisão continua pendente."
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            result = routes.send_message(1, MessageInput(content=correction))
+
+        self.assertEqual(result["assistant_message"], "Resposta local de teste")
+        self.assertIn("Back-end: Python", captured["memory_context"])
+        self.assertIn("Banco de dados: SQLite", captured["memory_context"])
+        self.assertIn("não haverá sistema de login", captured["memory_context"])
+        self.assertIn("Framework Python ainda não escolhido", captured["memory_context"])
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            records = {
+                row[0]: (row[1], row[2], row[3])
+                for row in db.execute(
+                    "SELECT memory_key, status, origin, source_message_id FROM conversation_memory"
+                )
+            }
+        finally:
+            db.close()
+
+        self.assertEqual(records["constraint.login"][0], "confirmed")
+        self.assertEqual(records["constraint.login"][1], "user")
+        self.assertEqual(records["constraint.login"][2], initial_message_id)
+        self.assertEqual(records["technology.backend_framework"][0], "pending")
+
+    def test_failed_local_model_does_not_persist_memory(self):
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+             patch.object(routes, "generate_local_reply", side_effect=LocalModelError("modelo indisponível")):
+            with self.assertRaises(HTTPException):
+                routes.send_message(
+                    1,
+                    MessageInput(content="Quero um aplicativo web de controle de gastos pessoais."),
+                )
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            count = db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(count, 0)
 
 
 if __name__ == "__main__":

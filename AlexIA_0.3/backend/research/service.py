@@ -135,6 +135,8 @@ def _domain(url: str) -> str:
 
 def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str, Any] | None:
     url = item.get("href") or item.get("url") or item.get("link")
+    if not url and scope == "youtube":
+        url = item.get("content") or item.get("embed_url")
     if not _is_http_url(url):
         return None
 
@@ -158,6 +160,7 @@ def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str,
         "source": str(source).strip()[:120],
         "published": str(published).strip()[:80] if published else None,
         "duration": str(item.get("duration")).strip()[:40] if item.get("duration") else None,
+        "thumbnail": item.get("image") or item.get("thumbnail") or None,
         "scope": scope,
         "provider": "ddgs",
     }
@@ -224,19 +227,53 @@ def build_research_context(results: list[dict[str, Any]], max_chars: int = 6500)
     ]
     used = len("\n".join(parts))
     for result in results:
+        page_text = result.get("page_text") or result.get("snippet") or "Trecho não fornecido pelo mecanismo."
+        author = result.get("author")
+        published = result.get("page_date") or result.get("published")
         block = (
             f"\n[FONTE {result['id']}]\n"
-            f"Título: {result['title']}\n"
+            f"Título: {result.get('page_title') or result['title']}\n"
             f"Site/canal: {result['source']}\n"
-            f"Data: {result.get('published') or 'não informada'}\n"
+            f"Autor: {author or 'não identificado'}\n"
+            f"Data: {published or 'não informada'}\n"
             f"URL: {result['url']}\n"
-            f"Trecho: {result['snippet'] or 'Trecho não fornecido pelo mecanismo.'}"
+            f"Conteúdo: {str(page_text)[:2200]}"
         )
         if used + len(block) > max_chars:
             break
         parts.append(block)
         used += len(block)
     return "\n".join(parts)
+
+
+def enrich_research_results(
+    results: list[dict[str, Any]],
+    scope: str,
+    max_pages: int = 2,
+) -> list[dict[str, Any]]:
+    """Lê algumas páginas públicas para aprofundar buscas de texto/notícias.
+
+    A leitura é limitada por quantidade e tamanho. Vídeos continuam representados
+    pelos metadados fornecidos pelo mecanismo, sem baixar arquivos de mídia.
+    """
+    if scope == "youtube" or trafilatura is None:
+        return results
+
+    enriched = [dict(item) for item in results]
+    read_count = 0
+    for item in enriched:
+        if read_count >= max_pages:
+            break
+        try:
+            page = read_web_page(item["url"])
+        except ResearchError:
+            continue
+        item["page_title"] = page.get("title") or item.get("title")
+        item["author"] = page.get("author")
+        item["page_date"] = page.get("date")
+        item["page_text"] = page.get("text") or ""
+        read_count += 1
+    return enriched
 
 
 def format_sources_markdown(results: list[dict[str, Any]]) -> str:
@@ -247,8 +284,9 @@ def format_sources_markdown(results: list[dict[str, Any]]) -> str:
     for result in results:
         title = re.sub(r"[\r\n\[\]]+", " ", result["title"]).strip() or "Abrir fonte"
         source = re.sub(r"[\r\n]+", " ", result["source"]).strip()
-        published = result.get("published")
-        metadata = " — ".join(part for part in (source, published) if part)
+        published = result.get("page_date") or result.get("published")
+        author = result.get("author")
+        metadata = " — ".join(part for part in (source, author, published) if part)
         lines.append(f"- [{title}]({result['url']})" + (f" — {metadata}" if metadata else ""))
     return "\n".join(lines)
 

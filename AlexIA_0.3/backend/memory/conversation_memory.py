@@ -71,6 +71,14 @@ def ensure_memory_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_memory_events_lookup
             ON conversation_memory_events(conversation_id, memory_key, created_at);
+
+        CREATE TABLE IF NOT EXISTS conversation_memory_progress (
+            conversation_id INTEGER PRIMARY KEY,
+            last_processed_message_id INTEGER NOT NULL DEFAULT 0
+                CHECK(last_processed_message_id >= 0),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
         """
     )
 
@@ -501,6 +509,104 @@ def _upsert_candidate(
         )
 
 
+def _load_available_suggestions(
+    db: sqlite3.Connection,
+    conversation_id: int,
+) -> dict[str, MemoryCandidate]:
+    """Load previously presented assistant suggestions without replaying chat history."""
+    rows = db.execute(
+        """
+        SELECT memory_key, category, content, status, origin, source_message_id
+        FROM conversation_memory
+        WHERE conversation_id=?
+          AND memory_key LIKE 'assistant_suggestion.%'
+          AND origin='assistant'
+        """,
+        (conversation_id,),
+    ).fetchall()
+    return {
+        row["memory_key"]: MemoryCandidate(
+            memory_key=row["memory_key"],
+            category=row["category"],
+            content=row["content"],
+            status=row["status"],
+            origin=row["origin"],
+            source_message_id=row["source_message_id"],
+        )
+        for row in rows
+    }
+
+
+def sync_conversation_memory(
+    db: sqlite3.Connection,
+    conversation_id: int,
+) -> int:
+    """Process only messages newer than this conversation's durable memory checkpoint.
+
+    When no checkpoint exists, all persisted messages are processed once. This
+    also backfills conversations created before incremental memory was added.
+    Call this inside the same SQLite transaction used for related writes.
+    """
+    progress = db.execute(
+        """
+        SELECT last_processed_message_id
+        FROM conversation_memory_progress
+        WHERE conversation_id=?
+        """,
+        (conversation_id,),
+    ).fetchone()
+    last_processed_id = (
+        int(progress["last_processed_message_id"]) if progress is not None else 0
+    )
+
+    messages = db.execute(
+        """
+        SELECT id, role, content
+        FROM messages
+        WHERE conversation_id=? AND id>?
+        ORDER BY id
+        """,
+        (conversation_id, last_processed_id),
+    ).fetchall()
+
+    available_suggestions = _load_available_suggestions(db, conversation_id)
+    for message in messages:
+        message_id = int(message["id"])
+        role = message["role"]
+        content = message["content"] or ""
+
+        if role == "assistant":
+            candidates = extract_assistant_suggestions(content)
+            for candidate in candidates:
+                _upsert_candidate(db, conversation_id, message_id, candidate)
+                available_suggestions[candidate.memory_key] = candidate
+        elif role == "user":
+            candidates = extract_user_memory_candidates(content)
+            candidates.extend(
+                extract_user_suggestion_decisions(content, available_suggestions)
+            )
+            for candidate in candidates:
+                _upsert_candidate(db, conversation_id, message_id, candidate)
+
+        last_processed_id = message_id
+
+    db.execute(
+        """
+        INSERT INTO conversation_memory_progress (
+            conversation_id, last_processed_message_id
+        ) VALUES (?, ?)
+        ON CONFLICT(conversation_id) DO UPDATE SET
+            last_processed_message_id=MAX(
+                conversation_memory_progress.last_processed_message_id,
+                excluded.last_processed_message_id
+            ),
+            updated_at=datetime('now','localtime')
+        """,
+        (conversation_id, last_processed_id),
+    )
+    return last_processed_id
+
+
 def build_memory_context(
     db: sqlite3.Connection,
     conversation_id: int,
@@ -508,7 +614,14 @@ def build_memory_context(
     current_user_content: str,
     max_chars: int = 2400,
 ) -> str:
-    """Build compact memory with clear provenance and approval state."""
+    """Build compact memory from persisted records and the current user message.
+
+    The history argument remains in the signature for compatibility with existing
+    callers, but persisted memory progress is authoritative. The history is never
+    replayed here; sync_conversation_memory processes only message IDs after the
+    checkpoint.
+    """
+    sync_conversation_memory(db, conversation_id)
     records: dict[str, MemoryCandidate] = {}
 
     rows = db.execute(
@@ -533,35 +646,11 @@ def build_memory_context(
             evidence_excerpt=(row["source_content"] or "")[:160],
         )
 
-    # Replay the conversation in order so user decisions update only suggestions
-    # that AlexIA had already presented in that conversation.
-    available_suggestions: dict[str, MemoryCandidate] = {}
-    for message in history:
-        role = message.get("role")
-        message_content = message.get("content", "")
-        if role == "assistant":
-            candidates = extract_assistant_suggestions(message_content)
-            for candidate in candidates:
-                available_suggestions[candidate.memory_key] = candidate
-        elif role == "user":
-            candidates = extract_user_memory_candidates(message_content)
-            candidates.extend(
-                extract_user_suggestion_decisions(message_content, available_suggestions)
-            )
-        else:
-            continue
-        for candidate in candidates:
-            records[candidate.memory_key] = MemoryCandidate(
-                memory_key=candidate.memory_key,
-                category=candidate.category,
-                content=candidate.content,
-                status=candidate.status,
-                origin=candidate.origin,
-                source_message_id=message.get("id"),
-                source_role=role,
-                evidence_excerpt=str(message_content)[:160],
-            )
-
+    available_suggestions = {
+        key: item
+        for key, item in records.items()
+        if key.startswith("assistant_suggestion.") and item.origin == "assistant"
+    }
     current_candidates = extract_user_memory_candidates(current_user_content)
     current_candidates.extend(
         extract_user_suggestion_decisions(current_user_content, available_suggestions)
@@ -588,8 +677,6 @@ def build_memory_context(
     }
 
     def relevance(item: MemoryCandidate) -> int:
-        # The evidence excerpt can contain several suggestions from one assistant
-        # message. Do not let unrelated neighboring suggestions inflate relevance.
         searchable = _normalize(" ".join((item.memory_key, item.content)))
         record_terms = set(re.findall(r"[a-z0-9]+", searchable))
         return len(query_terms.intersection(record_terms))
@@ -650,38 +737,10 @@ def persist_memory_from_history(
     current_assistant_message_id: int | None = None,
     current_assistant_content: str = "",
 ) -> None:
-    """Persist facts, suggestions, and explicit user decisions about known suggestions."""
-    available_suggestions: dict[str, MemoryCandidate] = {}
-    for message in history:
-        message_id = message.get("id")
-        role = message.get("role")
-        message_content = message.get("content", "")
-        if role == "assistant":
-            candidates = extract_assistant_suggestions(message_content)
-            for candidate in candidates:
-                available_suggestions[candidate.memory_key] = candidate
-        elif role == "user":
-            candidates = extract_user_memory_candidates(message_content)
-            candidates.extend(
-                extract_user_suggestion_decisions(message_content, available_suggestions)
-            )
-        else:
-            continue
-        for candidate in candidates:
-            _upsert_candidate(db, conversation_id, message_id, candidate)
+    """Compatibility wrapper that syncs only messages past the durable checkpoint.
 
-    current_candidates = extract_user_memory_candidates(current_user_content)
-    current_candidates.extend(
-        extract_user_suggestion_decisions(current_user_content, available_suggestions)
-    )
-    for candidate in current_candidates:
-        _upsert_candidate(db, conversation_id, current_user_message_id, candidate)
-
-    if current_assistant_message_id is not None and current_assistant_content:
-        for candidate in extract_assistant_suggestions(current_assistant_content):
-            _upsert_candidate(
-                db,
-                conversation_id,
-                current_assistant_message_id,
-                candidate,
-            )
+    All supplied message IDs must already have been inserted into messages.
+    The checkpoint makes this safe to call after every response without replaying
+    the conversation's earlier turns.
+    """
+    sync_conversation_memory(db, conversation_id)

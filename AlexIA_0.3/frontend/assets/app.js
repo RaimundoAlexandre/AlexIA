@@ -36,7 +36,7 @@ function appendInline(parent, source) {
           const internalMessageLink =
             url.origin === window.location.origin &&
             url.pathname === window.location.pathname &&
-            /^#\\d+$/.test(url.hash);
+            /^#\d+$/.test(url.hash);
           if (internalMessageLink) {
             node.addEventListener("click", (event) => {
               event.preventDefault();
@@ -423,6 +423,8 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     await loadConversations();
     await loadSettings();
     showWelcome(true);
+    const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
+    if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
   } catch (error) {
     $("server-status").textContent = "Offline";
     $("welcome").querySelector("p").textContent =

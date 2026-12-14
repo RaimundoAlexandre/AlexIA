@@ -245,3 +245,30 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+
+
+/* Os quatro indicadores permanecem presentes na barra superior em qualquer largura. */
+.top-actions{min-width:0;flex:0 1 auto}
+.system-telemetry{
+  display:flex!important;
+  flex:0 0 auto;
+  flex-shrink:0;
+  visibility:visible!important;
+  opacity:1!important;
+  position:relative;
+}
+.telemetry-item{display:flex!important;visibility:visible!important;opacity:1!important;flex-shrink:0}
+.telemetry-item span,.telemetry-item strong{visibility:visible!important;opacity:1!important}
+@media(max-width:700px){
+  .topbar{gap:6px}
+  .top-left{flex:0 0 auto;min-width:0}
+  .top-actions{flex:0 1 auto;min-width:0}
+  .system-telemetry{flex-shrink:0;transform:none}
+  .telemetry-item{flex-shrink:0}
+}
+@media(max-width:390px){
+  .system-telemetry{transform:none}
+  .telemetry-item{min-width:29px;padding:3px 2px}
+  .telemetry-item span{display:block!important}
+  .telemetry-item strong{display:block!important}
+}

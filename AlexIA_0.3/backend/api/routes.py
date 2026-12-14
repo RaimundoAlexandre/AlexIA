@@ -7,6 +7,7 @@ from backend.memory.conversation_memory import (
     persist_memory_from_history,
 )
 from backend.providers.demo import generate_reply as generate_demo_reply
+from backend.system.resources import get_system_resources
 from backend.providers.local import (
     LocalModelError,
     generate_reply as generate_local_reply,
@@ -49,6 +50,12 @@ def update_config(payload: ConfigInput):
 @router.get("/local/status")
 def local_status():
     return get_local_status()
+
+
+@router.get("/system/resources")
+def system_resources():
+    """Retorna uma leitura pontual dos recursos disponíveis no computador."""
+    return get_system_resources()
 
 
 @router.post("/local/stop")

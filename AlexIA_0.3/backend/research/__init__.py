@@ -2,6 +2,7 @@
 
 from backend.research.service import (
     ResearchError,
+    contains_sensitive_query,
     infer_search_scope,
     search_web,
     should_research,
@@ -9,6 +10,7 @@ from backend.research.service import (
 
 __all__ = [
     "ResearchError",
+    "contains_sensitive_query",
     "infer_search_scope",
     "search_web",
     "should_research",

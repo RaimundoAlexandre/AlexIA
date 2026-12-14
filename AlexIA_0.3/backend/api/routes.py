@@ -9,6 +9,7 @@ from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
 )
+from backend.memory.message_retrieval import build_requested_message_context
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.system.resources import get_system_resources
 from backend.providers.local import (
@@ -219,18 +220,32 @@ def _send_message(conversation_id: int, payload: MessageInput):
             (conversation_id,),
         ).fetchall()
         history = [dict(row) for row in rows]
+        referenced_message_context, referenced_message_characters = (
+            build_requested_message_context(db, conversation_id, content)
+        )
         memory_context = build_memory_context(
             db, conversation_id, history, content
         )
+        if referenced_message_context:
+            memory_context = "\n\n".join(
+                part for part in (referenced_message_context, memory_context) if part
+            )
 
     model_history = history + [{"role": "user", "content": content}]
     provider = get_config().get("provider", "demo")
     try:
         if provider == "local":
-            answer = generate_local_reply(
-                model_history,
-                memory_context=memory_context,
-            )
+            if referenced_message_characters:
+                answer = generate_local_reply(
+                    model_history,
+                    memory_context=memory_context,
+                    referenced_message_characters=referenced_message_characters,
+                )
+            else:
+                answer = generate_local_reply(
+                    model_history,
+                    memory_context=memory_context,
+                )
         else:
             answer = generate_demo_reply(content)
     except LocalModelError as exc:

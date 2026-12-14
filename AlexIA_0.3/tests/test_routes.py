@@ -94,8 +94,8 @@ class MessagePersistenceTests(unittest.TestCase):
             return "Resposta local de teste"
 
         correction = "Ainda não escolhi entre Flask e FastAPI; essa decisão continua pendente."
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
             result = routes.send_message(1, MessageInput(content=correction))
 
@@ -122,8 +122,8 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(records["technology.backend_framework"][0], "pending")
 
     def test_failed_local_model_does_not_persist_memory(self):
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(routes, "generate_local_reply", side_effect=LocalModelError("modelo indisponível")):
             with self.assertRaises(HTTPException):
                 routes.send_message(

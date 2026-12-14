@@ -162,6 +162,69 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertIn("previsto", updated_login.content)
 
 
+    def test_memory_events_preserve_each_source_and_status_transition(self):
+        assistant_text = "## Sugestões\n- Recomendo Flask para o back-end."
+        pending_text = "Ainda não escolhi entre Flask e FastAPI."
+        confirmed_text = "Decidi usar FastAPI."
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+        pending_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (pending_text,),
+        ).lastrowid
+        confirmed_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (confirmed_text,),
+        ).lastrowid
+        history = [
+            {"id": assistant_id, "role": "assistant", "content": assistant_text},
+            {"id": pending_id, "role": "user", "content": pending_text},
+        ]
+
+        persist_memory_from_history(
+            self.db, 1, history, confirmed_id, confirmed_text
+        )
+
+        events = self.db.execute(
+            "SELECT origin, status, source_message_id, evidence_type "
+            "FROM conversation_memory_events WHERE memory_key='technology.backend_framework' "
+            "ORDER BY id"
+        ).fetchall()
+        self.assertEqual(
+            [(row["origin"], row["status"], row["source_message_id"]) for row in events],
+            [
+                ("assistant", "pending", assistant_id),
+                ("user", "pending", pending_id),
+                ("user", "confirmed", confirmed_id),
+            ],
+        )
+        self.assertTrue(all(row["evidence_type"] for row in events))
+
+        current = self.db.execute(
+            "SELECT status, source_message_id FROM conversation_memory "
+            "WHERE memory_key='technology.backend_framework'"
+        ).fetchone()
+        self.assertEqual(current["status"], "confirmed")
+        self.assertEqual(current["source_message_id"], confirmed_id)
+
+    def test_memory_context_includes_original_message_evidence(self):
+        source_text = "Quero uma aplicação web com Python no back-end e SQLite."
+        source_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (source_text,),
+        ).lastrowid
+        context = build_memory_context(
+            self.db,
+            1,
+            [{"id": source_id, "role": "user", "content": source_text}],
+            "Vamos continuar.",
+        )
+        self.assertIn(f"mensagem #{source_id}", context)
+        self.assertIn("EVIDÊNCIA=", context)
+        self.assertIn("Quero uma aplicação web", context)
+
     def test_assistant_factual_mentions_are_not_recorded_as_suggestions(self):
         suggestions = extract_assistant_suggestions(
             "Flask é um framework web Python. HTML é uma linguagem de marcação."

@@ -278,7 +278,7 @@ def build_research_context(results: list[dict[str, Any]], max_chars: int = 3600)
             f"Autor: {author or 'não identificado'}\n"
             f"Data: {published or 'não informada'}\n"
             f"URL: {result['url']}\n"
-            f"Conteúdo: {str(page_text)[:2200]}"
+            f"Conteúdo: {str(page_text)[:1400]}"
         )
         if used + len(block) > max_chars:
             break

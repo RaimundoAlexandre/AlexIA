@@ -29,7 +29,7 @@ class FakeDDGS:
             },
         ][:max_results]
 
-    def videos(self, query, max_results=5):
+    def videos(self, query, max_results=5, backend="auto"):
         return [
             {
                 "title": "Python tutorial",

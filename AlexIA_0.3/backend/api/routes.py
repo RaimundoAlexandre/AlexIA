@@ -200,7 +200,7 @@ def get_conversation(conversation_id: int):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         messages = db.execute(
-            "SELECT id,role,content,created_at FROM messages "
+            "SELECT id,role,content,created_at,generation_status,generation_error FROM messages "
             "WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()
@@ -249,46 +249,124 @@ def send_message(conversation_id: int, payload: MessageInput):
                 local_generation_queue.cancel(ticket)
 
 
+def _mark_generation_failed(message_id: int, error: str) -> None:
+    detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
+    with connect() as db:
+        db.execute(
+            "UPDATE messages SET generation_status='failed',generation_error=? "
+            "WHERE id=? AND role='user'",
+            (detail, message_id),
+        )
+
+
 def _send_message(
     conversation_id: int,
     payload: MessageInput,
     *,
     provider: str,
     queue_ticket: GenerationTicket | None,
+    retry_message_id: int | None = None,
 ):
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
-    # Lê o histórico e monta a memória sem persistir a nova pergunta ainda.
-    with connect() as db:
-        conversation = db.execute(
-            "SELECT id FROM conversations WHERE id=?", (conversation_id,)
-        ).fetchone()
-        if conversation is None:
-            raise HTTPException(status_code=404, detail="Conversa não encontrada")
-        rows = db.execute(
-            "SELECT id,role,content FROM messages WHERE conversation_id=? ORDER BY id",
-            (conversation_id,),
-        ).fetchall()
-        history = [dict(row) for row in rows]
-        literal_message_reply = build_literal_message_reply(
-            db, conversation_id, content
-        )
-        if literal_message_reply is None:
-            referenced_message_context, referenced_message_characters = (
-                build_requested_message_context(db, conversation_id, content)
-            )
-        else:
-            # Exact reproduction is deterministic: the LLM must not copy or
-            # reinterpret archived text, which could introduce omissions.
-            referenced_message_context, referenced_message_characters = "", 0
-        memory_context = build_memory_context(
-            db, conversation_id, history, content
-        )
+    # Persiste a pergunta primeiro, de forma independente da geração.
+    if retry_message_id is None:
+        with connect() as db:
+            conversation = db.execute(
+                "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+            ).fetchone()
+            if conversation is None:
+                raise HTTPException(status_code=404, detail="Conversa não encontrada")
 
-    model_history = history + [{"role": "user", "content": content}]
+            rows = db.execute(
+                "SELECT id,role,content FROM messages "
+                "WHERE conversation_id=? ORDER BY id",
+                (conversation_id,),
+            ).fetchall()
+            history = [dict(row) for row in rows]
+
+            cursor = db.execute(
+                "INSERT INTO messages("
+                "conversation_id,role,content,generation_status"
+                ") VALUES(?,?,?,'pending')",
+                (conversation_id, "user", content),
+            )
+            user_message_id = cursor.lastrowid
+
+            if not history:
+                title = content[:48] + ("…" if len(content) > 48 else "")
+                db.execute(
+                    "UPDATE conversations SET title=?,"
+                    "updated_at=datetime('now','localtime') WHERE id=?",
+                    (title, conversation_id),
+                )
+    else:
+        # Retry reutiliza a pergunta anterior, sem duplicá-la.
+        with connect() as db:
+            conversation = db.execute(
+                "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+            ).fetchone()
+            if conversation is None:
+                raise HTTPException(status_code=404, detail="Conversa não encontrada")
+
+            saved = db.execute(
+                "SELECT id,role,content,generation_status FROM messages "
+                "WHERE id=? AND conversation_id=?",
+                (retry_message_id, conversation_id),
+            ).fetchone()
+            if saved is None or saved["role"] != "user":
+                raise HTTPException(status_code=404, detail="Mensagem não encontrada")
+            if saved["generation_status"] != "failed":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Somente mensagens com falha podem ser tentadas novamente.",
+                )
+
+            latest = db.execute(
+                "SELECT MAX(id) FROM messages WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()[0]
+            if latest != retry_message_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Existem mensagens posteriores. Não é possível repetir.",
+                )
+
+            content = saved["content"]
+            user_message_id = retry_message_id
+            rows = db.execute(
+                "SELECT id,role,content FROM messages "
+                "WHERE conversation_id=? AND id<>? ORDER BY id",
+                (conversation_id, retry_message_id),
+            ).fetchall()
+            history = [dict(row) for row in rows]
+            db.execute(
+                "UPDATE messages SET generation_status='pending',"
+                "generation_error=NULL WHERE id=?",
+                (user_message_id,),
+            )
+
+    # A preparação do contexto também fica protegida. Qualquer falha posterior
+    # à gravação inicial deve deixar a pergunta marcada como failed.
     try:
+        with connect() as db:
+            literal_message_reply = build_literal_message_reply(
+                db, conversation_id, content
+            )
+            if literal_message_reply is None:
+                referenced_message_context, referenced_message_characters = (
+                    build_requested_message_context(db, conversation_id, content)
+                )
+            else:
+                referenced_message_context, referenced_message_characters = "", 0
+            memory_context = build_memory_context(
+                db, conversation_id, history, content
+            )
+
+        model_history = history + [{"role": "user", "content": content}]
+
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif provider == "local":
@@ -299,9 +377,9 @@ def _send_message(
                     answer = generate_local_reply(
                         model_history,
                         memory_context=memory_context,
-                        # A nonzero sentinel selects the compact reference prompt even
-                        # when every requested ID is missing in this conversation.
-                        referenced_message_characters=max(referenced_message_characters, 1),
+                        referenced_message_characters=max(
+                            referenced_message_characters, 1
+                        ),
                         referenced_message_context=referenced_message_context,
                     )
                 else:
@@ -311,55 +389,51 @@ def _send_message(
                     )
         else:
             answer = generate_demo_reply(content)
-    except LocalModelError as exc:
-        # Não grava a pergunta nem a memória se o modelo não conseguiu responder.
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Acquire the SQLite write reservation before checking existence. This
-    # serializes persistence against deletions from another process and avoids
-    # leaving a response tied to a conversation that no longer exists.
-    with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        conversation = db.execute(
-            "SELECT id FROM conversations WHERE id=?", (conversation_id,)
-        ).fetchone()
-        if conversation is None:
-            raise HTTPException(
-                status_code=404,
-                detail="A conversa foi excluída antes de a resposta ser salva.",
-            )
+        # A conclusão da pergunta e a inserção da resposta são atômicas.
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            conversation = db.execute(
+                "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+            ).fetchone()
+            if conversation is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="A conversa foi excluída antes de a resposta ser salva.",
+                )
 
-        # Persiste pergunta, resposta e memória juntas, somente após resposta válida.
-        user_cursor = db.execute(
-            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
-            (conversation_id, "user", content),
-        )
-        user_message_id = user_cursor.lastrowid
-
-        if not history:
-            title = content[:48] + ("…" if len(content) > 48 else "")
             db.execute(
-                "UPDATE conversations SET title=?,updated_at=datetime('now','localtime') WHERE id=?",
-                (title, conversation_id),
+                "UPDATE messages SET generation_status='completed',"
+                "generation_error=NULL WHERE id=? AND conversation_id=?",
+                (user_message_id, conversation_id),
             )
-        assistant_cursor = db.execute(
-            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
-            (conversation_id, "assistant", answer),
-        )
-        assistant_message_id = assistant_cursor.lastrowid
-        persist_memory_from_history(
-            db,
-            conversation_id,
-            history,
-            user_message_id,
-            content,
-            assistant_message_id,
-            answer,
-        )
-        db.execute(
-            "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
-            (conversation_id,),
-        )
+            assistant_cursor = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+                (conversation_id, "assistant", answer),
+            )
+            assistant_message_id = assistant_cursor.lastrowid
+
+            persist_memory_from_history(
+                db,
+                conversation_id,
+                history,
+                user_message_id,
+                content,
+                assistant_message_id,
+                answer,
+            )
+            db.execute(
+                "UPDATE conversations SET updated_at=datetime('now','localtime') "
+                "WHERE id=?",
+                (conversation_id,),
+            )
+
+    except LocalModelError as exc:
+        _mark_generation_failed(user_message_id, str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        _mark_generation_failed(user_message_id, str(exc))
+        raise
 
     return {
         "user_message": content,
@@ -369,3 +443,54 @@ def _send_message(
         "provider": provider,
         "source": "sqlite" if literal_message_reply is not None else provider,
     }
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/retry")
+def retry_message(conversation_id: int, message_id: int):
+    with _conversation_operation(conversation_id, "generation"):
+        with connect() as db:
+            message = db.execute(
+                "SELECT id,role,content,generation_status FROM messages "
+                "WHERE id=? AND conversation_id=?",
+                (message_id, conversation_id),
+            ).fetchone()
+            if message is None or message["role"] != "user":
+                raise HTTPException(status_code=404, detail="Mensagem não encontrada")
+            if message["generation_status"] != "failed":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Esta mensagem não está marcada como falha.",
+                )
+            latest = db.execute(
+                "SELECT MAX(id) FROM messages WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()[0]
+            if latest != message_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Existem mensagens posteriores. Não é possível repetir.",
+                )
+            content = message["content"]
+
+        provider = get_config().get("provider", "demo")
+        ticket: GenerationTicket | None = None
+        if provider == "local":
+            try:
+                ticket = local_generation_queue.enqueue(conversation_id)
+            except GenerationQueueFull as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except GenerationQueueShuttingDown as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        try:
+            return _send_message(
+                conversation_id,
+                MessageInput(content=content),
+                provider=provider,
+                queue_ticket=ticket,
+                retry_message_id=message_id,
+            )
+        finally:
+            if ticket is not None:
+                local_generation_queue.cancel(ticket)
+

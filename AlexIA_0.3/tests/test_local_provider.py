@@ -8,6 +8,9 @@ from backend.providers.local import (
     _SYSTEM_PROMPT,
     _effective_threads,
     _trim_history,
+    _count_prompt_tokens,
+    _estimate_prompt_tokens,
+    _fit_messages_to_context,
     load_local_config,
     generate_reply,
 )
@@ -60,8 +63,11 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("origem original", _SYSTEM_PROMPT.lower())
         self.assertIn("ator e evidência", _SYSTEM_PROMPT.lower())
 
-    def test_generate_reply_includes_structured_memory_as_system_context(self):
+    def test_token_counter_uses_llama_template_and_tokenizer_endpoints(self):
         class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
             def __enter__(self):
                 return self
 
@@ -69,9 +75,106 @@ class LocalProviderTests(unittest.TestCase):
                 return False
 
             def read(self):
-                return json.dumps({
+                return json.dumps(self.payload).encode("utf-8")
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=[
+                FakeResponse({"prompt": "<|im_start|>user\nOlá<|im_end|>"}),
+                FakeResponse({"tokens": [11, 12, 13, 14]}),
+            ],
+        ) as mocked_open:
+            count = _count_prompt_tokens(
+                [{"role": "user", "content": "Olá"}],
+                port=8081,
+            )
+
+        self.assertEqual(count, 4)
+        self.assertTrue(mocked_open.call_args_list[0].args[0].full_url.endswith("/apply-template"))
+        self.assertTrue(mocked_open.call_args_list[1].args[0].full_url.endswith("/tokenize"))
+
+    def test_context_budget_removes_old_turns_but_preserves_current_question(self):
+        history = [
+            {"role": "user", "content": "U" * 70},
+            {"role": "assistant", "content": "A" * 70},
+            {"role": "user", "content": "pergunta atual"},
+        ]
+        memory = (
+            "CONTEXTO ESTRUTURADO\n"
+            "- [ORIGEM=USUÁRIO | CONFIRMED] decisão importante."
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=history,
+            context_size=230,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertEqual(messages[-1], {"role": "user", "content": "pergunta atual"})
+        self.assertFalse(any(item["content"] == "U" * 70 for item in messages))
+        self.assertFalse(any(item["content"] == "A" * 70 for item in messages))
+        self.assertIn("decisão importante", messages[0]["content"])
+
+    def test_context_budget_drops_lower_priority_memory_records_before_current_question(self):
+        memory = (
+            "CONTEXTO ESTRUTURADO\n"
+            "ORIGEM=USUÁRIO: decisões registradas.\n"
+            "- [RELEVANTE] " + ("R" * 45) + "\n"
+            "- [MENOS RELEVANTE] " + ("M" * 45)
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=[{"role": "user", "content": "pergunta atual"}],
+            context_size=170,
+            max_tokens=20,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertIn("R" * 45, messages[0]["content"])
+        self.assertNotIn("M" * 45, messages[0]["content"])
+        self.assertEqual(messages[-1]["content"], "pergunta atual")
+
+    def test_context_budget_reports_when_current_question_cannot_fit(self):
+        with self.assertRaisesRegex(Exception, "pergunta atual"):
+            _fit_messages_to_context(
+                base_system_prompt="S" * 100,
+                memory_context="",
+                history=[{"role": "user", "content": "Q" * 100}],
+                context_size=150,
+                max_tokens=40,
+                safety_margin=30,
+                token_counter=lambda items: sum(len(item["content"]) for item in items),
+            )
+
+    def test_generate_reply_includes_memory_and_counts_context_before_generation(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/apply-template"):
+                return FakeResponse({"prompt": "<|im_start|>prompt<|im_end|>"})
+            if request.full_url.endswith("/tokenize"):
+                return FakeResponse({"tokens": [1, 2, 3]})
+            if request.full_url.endswith("/v1/chat/completions"):
+                return FakeResponse({
                     "choices": [{"message": {"content": "Resposta de teste"}}]
-                }).encode("utf-8")
+                })
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
 
         memory_context = (
             "CONTEXTO ESTRUTURADO\n"
@@ -79,18 +182,20 @@ class LocalProviderTests(unittest.TestCase):
         )
         with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
              patch("backend.providers.local.ensure_local_server"), \
-             patch("backend.providers.local.urllib.request.urlopen", return_value=FakeResponse()) as mocked_open:
+             patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen) as mocked_open:
             answer = generate_reply(
                 [{"role": "user", "content": "Vamos continuar o projeto."}],
                 memory_context=memory_context,
             )
 
         self.assertEqual(answer, "Resposta de teste")
+        self.assertEqual(mocked_open.call_count, 3)
         request = mocked_open.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["messages"][0]["role"], "system")
         self.assertIn("Sem login", payload["messages"][0]["content"])
         self.assertEqual(payload["messages"][1]["role"], "user")
+        self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
 
 
 

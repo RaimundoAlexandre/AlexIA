@@ -485,7 +485,7 @@ def generate_reply(
             configured_max_tokens,
             min(context_size // 2, context_size - safety_margin - 512),
         )
-        estimated_output = (int(referenced_message_characters) + 1) // 2 + 160
+        estimated_output = (int(referenced_message_characters) * 2 + 4) // 5 + 200
         max_tokens = min(output_ceiling, max(configured_max_tokens, estimated_output))
 
     system_prompt = (

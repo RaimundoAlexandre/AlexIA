@@ -54,6 +54,11 @@ class LocalProviderTests(unittest.TestCase):
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
 
+    def test_system_prompt_requires_memory_evidence_verification(self):
+        self.assertIn("índice do histórico", _SYSTEM_PROMPT.lower())
+        self.assertIn("evidência", _SYSTEM_PROMPT.lower())
+        self.assertIn("origem original", _SYSTEM_PROMPT.lower())
+
     def test_generate_reply_includes_structured_memory_as_system_context(self):
         class FakeResponse:
             def __enter__(self):

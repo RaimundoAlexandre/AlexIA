@@ -42,6 +42,7 @@ class MessagePersistenceTests(unittest.TestCase):
     def connect_test_db(self):
         db = sqlite3.connect(self.db_path)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
         try:
             yield db
             db.commit()
@@ -111,6 +112,38 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(rows[1]["role"], "assistant")
         self.assertEqual(rows[1]["content"], "Resposta recuperada")
 
+    def test_failed_retry_keeps_original_user_message_without_duplication(self):
+        with self.connect_test_db() as db:
+            cursor = db.execute(
+                "INSERT INTO messages("
+                "conversation_id,role,content,generation_status,generation_error"
+                ") VALUES(1,'user','Pergunta para repetir','failed','Erro anterior')"
+            )
+            message_id = cursor.lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=LocalModelError("Falha na nova geração"),
+             ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.retry_message(1, message_id)
+
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(self.message_count(), 1)
+        with self.connect_test_db() as db:
+            message = db.execute(
+                "SELECT id,role,content,generation_status,generation_error "
+                "FROM messages"
+            ).fetchone()
+        self.assertEqual(message["id"], message_id)
+        self.assertEqual(message["role"], "user")
+        self.assertEqual(message["content"], "Pergunta para repetir")
+        self.assertEqual(message["generation_status"], "failed")
+        self.assertEqual(message["generation_error"], "Falha na nova geração")
+
     def test_successful_demo_response_persists_both_messages(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "demo"}), \
@@ -164,6 +197,7 @@ class MessagePersistenceTests(unittest.TestCase):
         def delete_during_generation(_content):
             db = sqlite3.connect(self.db_path)
             try:
+                db.execute("PRAGMA foreign_keys = ON")
                 db.execute("DELETE FROM conversations WHERE id=1")
                 db.commit()
             finally:

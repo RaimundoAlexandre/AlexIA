@@ -7,6 +7,8 @@ from backend.learning.store import (
     record_feedback,
     record_research_event,
     record_user_observation,
+    get_preferred_search_backend,
+    review_learning_observation,
 )
 
 
@@ -88,6 +90,67 @@ class LearningStoreTests(unittest.TestCase):
         self.assertEqual(row["status"], "pending")
         self.assertEqual(row["related_assistant_message_id"], 10)
         self.assertEqual(build_learning_context(self.db), "")
+
+    def test_behavior_note_is_pending_and_included_as_a_caution(self):
+        note = "Você pediu para aguardar, mas não pesquisou; vou anotar para futuras correções."
+        record_user_observation(self.db, 1, 12, note, related_assistant_message_id=10)
+
+        row = self.db.execute(
+            "SELECT observation_type,status FROM learning_observations"
+        ).fetchone()
+        self.assertEqual(row["observation_type"], "quality_note")
+        self.assertEqual(row["status"], "pending")
+
+        context = build_learning_context(self.db)
+        self.assertIn("OBSERVAÇÕES PENDENTES", context)
+        self.assertIn("futuras correções", context)
+
+    def test_pending_correction_requires_explicit_review(self):
+        record_user_observation(
+            self.db, 1, 12, "Na verdade, o correto é Canberra.",
+            related_assistant_message_id=10,
+        )
+        pending_context = build_learning_context(self.db)
+        self.assertNotIn("CORREÇÕES CONFIRMADAS", pending_context)
+
+        reviewed = review_learning_observation(self.db, 1, "confirmed")
+        self.assertEqual(reviewed["status"], "confirmed")
+        confirmed_context = build_learning_context(self.db)
+        self.assertIn("CORREÇÕES CONFIRMADAS", confirmed_context)
+        self.assertIn("Canberra", confirmed_context)
+
+    def test_preferred_backend_changes_after_repeated_negative_feedback(self):
+        for message_id in (20, 21, 22):
+            self.db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) "
+                "VALUES(?,1,'assistant','Pesquisa avaliada')",
+                (message_id,),
+            )
+            record_research_event(
+                self.db, 1, 11, message_id, "culinaria", "ddgs:auto", 5, True, 500
+            )
+            record_feedback(self.db, message_id, -1)
+
+        self.assertEqual(
+            get_preferred_search_backend(self.db, "culinaria", "web"),
+            "google",
+        )
+
+        for message_id in (23, 24, 25):
+            self.db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) "
+                "VALUES(?,1,'assistant','Pesquisa avaliada')",
+                (message_id,),
+            )
+            record_research_event(
+                self.db, 1, 11, message_id, "culinaria", "ddgs:google", 5, True, 450
+            )
+            record_feedback(self.db, message_id, 1)
+
+        self.assertEqual(
+            get_preferred_search_backend(self.db, "culinaria", "web"),
+            "google",
+        )
 
     def test_research_performance_is_recorded_without_query_text(self):
         record_research_event(

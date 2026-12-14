@@ -427,7 +427,7 @@ def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str
         lines.extend(["", header])
         used += len(header) + 1
         for row in confirmed_corrections:
-            item = "- " + str(row["content"]).replace("\\n", " ")[:300]
+            item = "- " + str(row["content"]).replace("\n", " ")[:300]
             if used + len(item) + 1 > max_chars:
                 break
             lines.append(item)

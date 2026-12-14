@@ -22,6 +22,7 @@ from backend.providers.generation_queue import (
     GenerationQueueShuttingDown,
 )
 from backend.memory.conversation_memory import ensure_memory_schema
+from backend.learning.store import ensure_learning_schema
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)
+            ensure_learning_schema(db)
             db.commit()
         finally:
             db.close()

@@ -235,11 +235,13 @@ def _send_message(conversation_id: int, payload: MessageInput):
     provider = get_config().get("provider", "demo")
     try:
         if provider == "local":
-            if referenced_message_characters:
+            if referenced_message_context:
                 answer = generate_local_reply(
                     model_history,
                     memory_context=memory_context,
-                    referenced_message_characters=referenced_message_characters,
+                    # A nonzero sentinel selects the compact reference prompt even
+                    # when every requested ID is missing from this conversation.
+                    referenced_message_characters=max(referenced_message_characters, 1),
                 )
             else:
                 answer = generate_local_reply(

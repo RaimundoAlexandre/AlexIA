@@ -46,7 +46,7 @@ function appendInline(parent, source) {
 function renderMarkdown(container, markdown) {
   const lines = String(markdown ?? "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
-  const isSpecial = (line) => /^\s*(#{1,6}\s|>\\s?|[-*_]{3,}\s*$|(```|~~~)|[-+*]\s+|\d+[.)]\s+)/.test(line);
+  const isSpecial = (line) => /^\s*(#{1,6}\s|>\s?|[-*_]{3,}\s*$|(```|~~~)|[-+*]\s+|\d+[.)]\s+)/.test(line);
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }

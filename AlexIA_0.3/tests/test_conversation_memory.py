@@ -508,6 +508,34 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(row["source_message_id"], message_id)
         self.assertIn(statement, row["content"])
 
+    def test_latest_explicit_preference_is_prioritized_when_statements_conflict(self):
+        older_text = "Prefiro respostas detalhadas."
+        newer_text = "Prefiro respostas curtas."
+        older_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (older_text,),
+        ).lastrowid
+        newer_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (newer_text,),
+        ).lastrowid
+
+        sync_conversation_memory(self.db, 1)
+        context = build_memory_context(
+            self.db,
+            1,
+            [
+                {"id": older_id, "role": "user", "content": older_text},
+                {"id": newer_id, "role": "user", "content": newer_text},
+            ],
+            "Como devo responder?",
+        )
+
+        short_position = context.index("Preferência declarada: Prefiro respostas curtas.")
+        detailed_position = context.index("Preferência declarada: Prefiro respostas detalhadas.")
+        self.assertLess(short_position, detailed_position)
+
+
 
 
 if __name__ == "__main__":

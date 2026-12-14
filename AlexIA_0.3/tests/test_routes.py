@@ -208,11 +208,11 @@ class MessagePersistenceTests(unittest.TestCase):
         try:
             db.execute(
                 "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
-                ("Mensagem original #72\\nConteúdo integral da primeira mensagem.",),
+                ("Mensagem original #72\nConteúdo integral da primeira mensagem.",),
             )
             db.execute(
                 "INSERT INTO messages(id,conversation_id,role,content) VALUES(76,1,'assistant',?)",
-                ("Mensagem original #76\\nConteúdo integral da segunda mensagem.",),
+                ("Mensagem original #76\nConteúdo integral da segunda mensagem.",),
             )
             db.execute(
                 "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')"

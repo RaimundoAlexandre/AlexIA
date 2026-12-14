@@ -37,7 +37,7 @@ O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
 ## Ajustes do modelo
 Edite `Configuracoes/local_model.json`:
 - `context_size`: contexto inicial de 4096 tokens.
-- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 16).
+- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 20; a reserva de RAM e VRAM continua sendo verificada antes e depois de iniciar o modelo).
 - `threads`: `0` detecta uma configuração conservadora automaticamente; um inteiro positivo fixa o valor.
 - `max_tokens`: limite de geração por resposta.
 

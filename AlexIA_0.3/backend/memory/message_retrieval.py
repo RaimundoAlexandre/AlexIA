@@ -11,7 +11,7 @@ _MESSAGE_ID = re.compile(r"(?<![#\w])#\s*(\d{1,10})(?!\d)")
 _MAX_REFERENCED_IDS = 10
 
 _LITERAL_REQUEST_CUE = re.compile(
-    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|"
+    r"\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?|originais?|"
     r"exatamente|sem\s+(?:resumir|alterar|corrigir|reformular))\b",
     re.IGNORECASE,
 )
@@ -65,7 +65,7 @@ def _literal_character_window(user_content: str, original_content: str) -> tuple
     requested_count = int(match.group("count"))
     count = min(requested_count, len(original_content))
     side = match.group("side").casefold()
-    if side.startswith(("últim", "ultim", "final")):
+    if side.startswith(("últim", "ultim", "final", "finai")):
         excerpt = original_content[-count:] if count else ""
         label = f"ÚLTIMOS {count} CARACTERES"
     else:

@@ -176,28 +176,28 @@ def _effective_threads(config: dict[str, Any]) -> int:
 
 
 def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[str, str]]:
-    """Mantém as mensagens mais recentes dentro do orçamento de caracteres."""
-    if max_chars <= 0:
+    """Trim old history while always preserving the newest valid message intact."""
+    valid = [
+        {"role": item.get("role"), "content": item.get("content", "")}
+        for item in history
+        if item.get("role") in {"user", "assistant"}
+        and isinstance(item.get("content", ""), str)
+        and item.get("content", "").strip()
+    ]
+    if not valid:
         return []
-    kept: list[dict[str, str]] = []
-    total = 0
-    for item in reversed(history):
-        role = item.get("role")
-        content = item.get("content", "")
-        if role not in {"user", "assistant"} or not isinstance(content, str):
-            continue
-        if not content.strip():
-            continue
+
+    # The newest message is the active turn and must never be silently truncated.
+    latest = valid[-1]
+    kept = [latest]
+    total = len(latest["content"])
+    for item in reversed(valid[:-1]):
         remaining = max_chars - total
-        if remaining <= 0:
+        if remaining <= 0 or len(item["content"]) > remaining:
             break
-        if len(content) > remaining:
-            if not kept:
-                content = content[-remaining:]
-            else:
-                break
-        kept.append({"role": role, "content": content})
-        total += len(content)
+        kept.append(item)
+        total += len(item["content"])
+
     kept.reverse()
     return kept
 

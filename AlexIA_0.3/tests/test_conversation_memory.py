@@ -6,6 +6,7 @@ from backend.memory.conversation_memory import (
     ensure_memory_schema,
     extract_user_memory_candidates,
     extract_assistant_suggestions,
+    extract_user_suggestion_decisions,
     persist_memory_from_history,
 )
 
@@ -213,6 +214,59 @@ class ConversationMemoryTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(current["status"], "confirmed")
         self.assertEqual(current["source_message_id"], confirmed_id)
+
+    def test_user_can_approve_reject_or_defer_a_known_assistant_suggestion(self):
+        suggestions = extract_assistant_suggestions(
+            "## Sugestões pendentes\n- Exportação de dados CSV/Excel."
+        )
+        available = {item.memory_key: item for item in suggestions}
+
+        approved = extract_user_suggestion_decisions(
+            "Aprovo a exportação CSV.", available
+        )
+        rejected = extract_user_suggestion_decisions(
+            "Não quero exportação CSV.", available
+        )
+        deferred = extract_user_suggestion_decisions(
+            "Vamos deixar a exportação CSV para depois.", available
+        )
+
+        self.assertEqual(approved[0].status, "confirmed")
+        self.assertEqual(rejected[0].status, "rejected")
+        self.assertEqual(deferred[0].status, "deferred")
+        self.assertTrue(all(item.origin == "assistant" for item in approved + rejected + deferred))
+
+    def test_user_approval_is_audited_against_the_user_message(self):
+        assistant_text = "## Sugestões pendentes\n- Exportação de dados CSV/Excel."
+        approval_text = "Aprovo a exportação CSV."
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'assistant', ?)",
+            (assistant_text,),
+        ).lastrowid
+        approval_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (approval_text,),
+        ).lastrowid
+        history = [{"id": assistant_id, "role": "assistant", "content": assistant_text}]
+
+        persist_memory_from_history(
+            self.db, 1, history, approval_id, approval_text
+        )
+
+        current = self.db.execute(
+            "SELECT origin, status, source_message_id FROM conversation_memory "
+            "WHERE memory_key='assistant_suggestion.export'"
+        ).fetchone()
+        self.assertEqual(current["origin"], "assistant")
+        self.assertEqual(current["status"], "confirmed")
+        self.assertEqual(current["source_message_id"], approval_id)
+
+        event = self.db.execute(
+            "SELECT evidence_type, source_message_id FROM conversation_memory_events "
+            "WHERE memory_key='assistant_suggestion.export' AND status='confirmed'"
+        ).fetchone()
+        self.assertEqual(event["evidence_type"], "user_decision_rule")
+        self.assertEqual(event["source_message_id"], approval_id)
 
     def test_memory_context_includes_original_message_evidence(self):
         source_text = "Quero uma aplicação web com Python no back-end e SQLite."

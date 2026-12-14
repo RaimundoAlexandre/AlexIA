@@ -3,6 +3,7 @@
 from backend.learning.store import (
     build_learning_context,
     ensure_learning_schema,
+    get_preferred_search_backend,
     record_feedback,
     record_research_event,
     record_user_observation,
@@ -11,6 +12,7 @@ from backend.learning.store import (
 __all__ = [
     "build_learning_context",
     "ensure_learning_schema",
+    "get_preferred_search_backend",
     "record_feedback",
     "record_research_event",
     "record_user_observation",

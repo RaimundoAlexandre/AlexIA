@@ -83,8 +83,8 @@ class LocalProviderTests(unittest.TestCase):
         request = mocked_open.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["messages"][0]["role"], "system")
-        self.assertEqual(payload["messages"][1]["role"], "system")
-        self.assertIn("Sem login", payload["messages"][1]["content"])
+        self.assertIn("Sem login", payload["messages"][0]["content"])
+        self.assertEqual(payload["messages"][1]["role"], "user")
 
 
 

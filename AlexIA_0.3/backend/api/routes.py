@@ -1,10 +1,27 @@
 import threading
+import time
 from contextlib import contextmanager
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.learning.store import (
+    build_learning_context,
+    record_feedback,
+    record_research_event,
+    record_user_observation,
+)
+from backend.research.service import (
+    ResearchError,
+    build_research_context,
+    contains_sensitive_query,
+    format_sources_markdown,
+    infer_search_scope,
+    read_web_page,
+    search_web,
+    should_research,
+)
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
@@ -69,9 +86,24 @@ class ConfigInput(BaseModel):
     provider: str = Field(pattern="^(demo|local)$")
 
 
+class FeedbackInput(BaseModel):
+    rating: int = Field(ge=-1, le=1)
+    comment: str = Field(default="", max_length=1000)
+
+
+class ResearchInput(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+    scope: str = Field(default="auto", pattern="^(auto|web|youtube|news)$")
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class ResearchReadInput(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+
+
 @router.get("/health")
 def health():
-    return {"status": "ok", "app": "AlexIA", "version": "0.3.0"}
+    return {"status": "ok", "app": "AlexIA", "version": "0.4.0"}
 
 
 @router.get("/config")
@@ -92,6 +124,86 @@ def update_config(payload: ConfigInput):
 @router.get("/local/status")
 def local_status():
     return get_local_status()
+
+
+@router.post("/research/search")
+def research_search(payload: ResearchInput):
+    """Executa uma pesquisa externa solicitada explicitamente."""
+    if contains_sensitive_query(payload.query):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A consulta parece conter dados pessoais ou identificadores. "
+                "A AlexIA não enviou essa informação ao mecanismo externo. "
+                "Reformule a pesquisa sem esses dados."
+            ),
+        )
+    try:
+        return search_web(payload.query, scope=payload.scope, limit=payload.limit)
+    except ResearchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/research/read")
+def research_read(payload: ResearchReadInput):
+    """Extrai o texto principal de uma página pública e validada."""
+    try:
+        return read_web_page(payload.url)
+    except ResearchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/messages/{message_id}/feedback")
+def message_feedback(message_id: int, payload: FeedbackInput):
+    """Registra uma avaliação explícita para uma resposta da AlexIA."""
+    if payload.rating not in (-1, 1):
+        raise HTTPException(status_code=422, detail="Use 1 para útil ou -1 para não útil.")
+    try:
+        with connect() as db:
+            result = record_feedback(
+                db, message_id, payload.rating, payload.comment
+            )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"saved": True, **result}
+
+
+@router.get("/learning/summary")
+def learning_summary():
+    """Retorna indicadores de aprendizagem sem expor conteúdo privado."""
+    with connect() as db:
+        feedback = db.execute(
+            "SELECT COUNT(*) AS total, "
+            "SUM(CASE WHEN rating=1 THEN 1 ELSE 0 END) AS positive, "
+            "SUM(CASE WHEN rating=-1 THEN 1 ELSE 0 END) AS negative "
+            "FROM assistant_feedback"
+        ).fetchone()
+        preferences = db.execute(
+            "SELECT COUNT(*) FROM learned_preferences WHERE status='confirmed'"
+        ).fetchone()[0]
+        pending = db.execute(
+            "SELECT COUNT(*) FROM learning_observations WHERE status='pending'"
+        ).fetchone()[0]
+        research = db.execute(
+            "SELECT COUNT(*) AS total, "
+            "SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) AS successful "
+            "FROM research_events"
+        ).fetchone()
+    return {
+        "feedback": {
+            "total": feedback["total"] or 0,
+            "positive": feedback["positive"] or 0,
+            "negative": feedback["negative"] or 0,
+        },
+        "confirmed_preferences": preferences,
+        "pending_observations": pending,
+        "research": {
+            "total": research["total"] or 0,
+            "successful": research["successful"] or 0,
+        },
+    }
 
 
 @router.get("/local/queue/{conversation_id}")
@@ -200,8 +312,10 @@ def get_conversation(conversation_id: int):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         messages = db.execute(
-            "SELECT id,role,content,created_at,generation_status,generation_error FROM messages "
-            "WHERE conversation_id=? ORDER BY id",
+            "SELECT id,role,content,created_at,generation_status,generation_error,"
+            "(SELECT rating FROM assistant_feedback "
+            "WHERE assistant_message_id=messages.id) AS feedback_rating "
+            "FROM messages WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()
     return {
@@ -364,29 +478,88 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
+            learning_context = build_learning_context(db)
+
+        if learning_context:
+            memory_context = "\\n\\n".join(
+                part for part in (memory_context, learning_context) if part
+            )
 
         model_history = history + [{"role": "user", "content": content}]
+        research_requested = should_research(content)
+        research_payload = None
+        research_error = None
+        research_latency_ms = 0
+        research_scope = "none"
+        research_context = None
 
-        if literal_message_reply is not None:
+        if research_requested:
+            if provider != "local":
+                research_error = (
+                    "A pesquisa foi solicitada, mas o provedor de demonstração está ativo. "
+                    "Selecione o modelo local nas configurações para pesquisar e analisar fontes."
+                )
+            elif contains_sensitive_query(content):
+                research_error = (
+                    "A pesquisa não foi enviada porque a consulta parece conter dados pessoais "
+                    "ou identificadores. Reformule sem esses dados."
+                )
+                research_scope = "blocked_privacy"
+            else:
+                started_at = time.perf_counter()
+                try:
+                    selected_scope = infer_search_scope(content)
+                    research_payload = search_web(content, scope=selected_scope, limit=6)
+                    research_scope = research_payload["scope"]
+                    if research_payload["results"]:
+                        research_context = build_research_context(
+                            research_payload["results"]
+                        )
+                    else:
+                        research_error = (
+                            "A pesquisa foi executada, mas o mecanismo não retornou resultados."
+                        )
+                except ResearchError as exc:
+                    research_error = str(exc)
+                    research_scope = selected_scope if "selected_scope" in locals() else "web"
+                finally:
+                    research_latency_ms = int(
+                        (time.perf_counter() - started_at) * 1000
+                    )
+
+        if research_requested and research_error:
+            answer = (
+                "Não consegui concluir a pesquisa externa. "
+                + research_error
+                + " Não consultei fontes utilizáveis e não vou inventar resultados."
+            )
+        elif research_requested and research_payload and not research_payload["results"]:
+            answer = (
+                "A pesquisa foi executada, mas não encontrei resultados utilizáveis. "
+                "Tente reformular o assunto ou utilizar outros termos."
+            )
+        elif literal_message_reply is not None and not research_requested:
             answer = literal_message_reply
         elif provider == "local":
             if queue_ticket is None:
                 raise RuntimeError("Solicitação local sem reserva na fila FIFO.")
             with local_generation_queue.acquire(queue_ticket):
-                if referenced_message_context:
-                    answer = generate_local_reply(
-                        model_history,
-                        memory_context=memory_context,
-                        referenced_message_characters=max(
-                            referenced_message_characters, 1
-                        ),
-                        referenced_message_context=referenced_message_context,
-                    )
-                else:
-                    answer = generate_local_reply(
-                        model_history,
-                        memory_context=memory_context,
-                    )
+                answer = generate_local_reply(
+                    model_history,
+                    memory_context=memory_context,
+                    referenced_message_characters=max(
+                        referenced_message_characters, 1
+                    ) if referenced_message_context else 0,
+                    referenced_message_context=referenced_message_context,
+                    research_context=research_context,
+                )
+            if research_payload and research_payload["results"]:
+                answer += format_sources_markdown(research_payload["results"])
+        elif research_requested:
+            answer = (
+                "A pesquisa externa está disponível no modo com modelo local. "
+                "Selecione o provedor local para que a AlexIA possa analisar os resultados."
+            )
         else:
             answer = generate_demo_reply(content)
 
@@ -422,6 +595,33 @@ def _send_message(
                 assistant_message_id,
                 answer,
             )
+            previous_assistant = next(
+                (
+                    message["id"]
+                    for message in reversed(history)
+                    if message.get("role") == "assistant"
+                ),
+                None,
+            )
+            record_user_observation(
+                db,
+                conversation_id,
+                user_message_id,
+                content,
+                related_assistant_message_id=previous_assistant,
+            )
+            if research_requested:
+                record_research_event(
+                    db,
+                    conversation_id,
+                    user_message_id,
+                    assistant_message_id,
+                    research_scope,
+                    "ddgs" if research_payload is not None else "ddgs",
+                    research_payload["count"] if research_payload else 0,
+                    bool(research_payload and research_payload["results"]),
+                    research_latency_ms,
+                )
             db.execute(
                 "UPDATE conversations SET updated_at=datetime('now','localtime') "
                 "WHERE id=?",
@@ -441,7 +641,11 @@ def _send_message(
         "assistant_message": answer,
         "assistant_message_id": assistant_message_id,
         "provider": provider,
-        "source": "sqlite" if literal_message_reply is not None else provider,
+        "source": (
+            "research" if research_requested and research_payload and research_payload["results"]
+            else "sqlite" if literal_message_reply is not None and not research_requested
+            else provider
+        ),
     }
 
 

@@ -181,6 +181,25 @@ class LearningStoreTests(unittest.TestCase):
             1,
         )
 
+    def test_repeated_backend_failures_trigger_exploration_without_user_rating(self):
+        for message_id in (30, 31, 32):
+            record_research_event(
+                self.db,
+                1,
+                11,
+                None,
+                "culinaria",
+                "ddgs:auto",
+                0,
+                False,
+                900,
+            )
+
+        self.assertEqual(
+            get_preferred_search_backend(self.db, "culinaria", "web"),
+            "google",
+        )
+
     def test_research_performance_is_recorded_without_query_text(self):
         record_research_event(
             self.db, 1, 11, 10, "web", "ddgs", 5, True, 840

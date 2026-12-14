@@ -21,6 +21,7 @@ def evaluate_resource_reserve(
     snapshot: dict[str, Any],
     *,
     check_cpu_load: bool = True,
+    require_gpu_monitoring: bool = False,
 ) -> dict[str, Any]:
     """Evaluate whether starting/continuing the local model respects the 30% reserve.
 
@@ -89,8 +90,13 @@ def evaluate_resource_reserve(
             checks["vram"] = {"ok": False, "available": False}
             blockers.append("Não foi possível verificar a VRAM disponível.")
     else:
-        # CPU-only or unsupported GPU monitoring: do not invent VRAM measurements.
+        # CPU-only mode may proceed without VRAM metrics. GPU mode may not.
         checks["vram"] = {"ok": None, "available": False}
+        if require_gpu_monitoring:
+            blockers.append(
+                "Não foi possível verificar a VRAM, portanto o modelo não será iniciado "
+                "com aceleração GPU sem confirmar a reserva de 30%."
+            )
 
     return {
         "allowed": not blockers,

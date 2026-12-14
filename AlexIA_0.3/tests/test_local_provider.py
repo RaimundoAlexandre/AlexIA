@@ -248,14 +248,18 @@ class LocalProviderTests(unittest.TestCase):
         self.assertNotIn("M" * 45, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], "pergunta atual")
 
-    def test_estimated_token_count_is_conservative(self):
+    def test_estimated_token_count_uses_conservative_character_and_word_heuristics(self):
         messages = [
             {"role": "system", "content": "instruções da AlexIA"},
             {"role": "user", "content": "pergunta em português"},
         ]
         estimate = _estimate_prompt_tokens(messages)
         characters = sum(len(item["content"]) for item in messages)
-        self.assertEqual(estimate, (characters + 1) // 2 + 24 * len(messages))
+        words = sum(len(item["content"].split()) for item in messages)
+        character_estimate = (characters * 2 + 4) // 5
+        word_estimate = (words * 3 + 1) // 2
+        expected = max(character_estimate, word_estimate) + 24 * len(messages)
+        self.assertEqual(estimate, expected)
 
     def test_context_budget_reports_when_current_question_cannot_fit(self):
         with self.assertRaisesRegex(LocalModelError, "pergunta atual"):

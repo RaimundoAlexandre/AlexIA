@@ -122,11 +122,11 @@ def _build_current_datetime_context(now: datetime | None = None) -> str:
         offset = f"{offset[:3]}:{offset[3:]}"
     timezone_name = current.tzname() or "fuso local"
     return (
-        "REFERÊNCIA TEMPORAL ATUAL DO COMPUTADOR (fonte prioritária):\\n"
+        "REFERÊNCIA TEMPORAL ATUAL DO COMPUTADOR (fonte prioritária):\n"
         f"Data local: {current.strftime('%d/%m/%Y')} "
-        f"(ISO: {current.date().isoformat()}).\\n"
-        f"Horário local: {current.strftime('%H:%M:%S')}.\\n"
-        f"Fuso horário: {timezone_name} (UTC{offset}).\\n"
+        f"(ISO: {current.date().isoformat()}).\n"
+        f"Horário local: {current.strftime('%H:%M:%S')}.\n"
+        f"Fuso horário: {timezone_name} (UTC{offset}).\n"
         "Interprete 'hoje', 'ontem' e 'amanhã' com base nesta data local. "
         "Não use um ano antigo por causa do conhecimento de treinamento."
     )

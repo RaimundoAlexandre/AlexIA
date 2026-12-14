@@ -118,7 +118,9 @@ Confira o título e a data diretamente no YouTube antes de considerar confirmado
 
 ## 7. Validação automatizada
 
-A suíte anterior havia passado com 154 testes por versão de Python, mas não exercitava o caminho interno de `https_open()`. Os testes novos cobrem a linha que falhou e os novos comportamentos. O resultado do GitHub Actions desta correção será registrado após a execução.
+A suíte anterior havia passado com 154 testes por versão de Python, mas não exercitava o caminho interno de `https_open()`. Esta rodada acrescentou testes específicos e a primeira execução passou a executar 162 testes.
+
+Na primeira execução, o job Python 3.12 encontrou uma única expectativa desatualizada: o teste de nova tentativa esperava 1.280 tokens, mas o novo bloco temporal aumentou o prompt e a lógica reduziu corretamente o orçamento para 1.024 tokens, preservando espaço para o contexto. A expectativa do teste foi atualizada para refletir o novo limite seguro. A documentação e a nova execução da matriz serão atualizadas com o resultado final do GitHub Actions.
 
 ## 8. Histórico e reversão
 

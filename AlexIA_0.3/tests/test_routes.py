@@ -257,6 +257,38 @@ class MessagePersistenceTests(unittest.TestCase):
             + len("Mensagem original #76\nConteúdo integral da segunda mensagem."),
         )
 
+    def test_missing_message_id_is_reported_to_local_model_without_cross_conversation_lookup(self):
+        captured = {}
+
+        def fake_local_reply(
+            history,
+            memory_context=None,
+            referenced_message_characters=0,
+        ):
+            captured["memory_context"] = memory_context
+            captured["referenced_message_characters"] = referenced_message_characters
+            return "Não encontrei essa mensagem nesta conversa."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Recupere a mensagem #999 integralmente."),
+            )
+
+        self.assertIn(
+            "IDs não encontrados nesta conversa: #999",
+            captured["memory_context"],
+        )
+        self.assertGreater(captured["referenced_message_characters"], 0)
+        self.assertEqual(
+            result["assistant_message"],
+            "Não encontrei essa mensagem nesta conversa.",
+        )
+
     def test_interrupted_local_generation_is_not_persisted(self):
         with (
             patch.object(routes, "connect", self.connect_test_db),

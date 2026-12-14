@@ -258,6 +258,35 @@ def record_research_event(
     )
 
 
+def get_preferred_search_backend(
+    db: sqlite3.Connection,
+    category: str,
+    scope: str,
+) -> str:
+    """Prioriza um mecanismo somente após avaliações suficientes e comparáveis."""
+    if scope == "youtube":
+        return "duckduckgo"
+    allowed = {"auto", "all", "bing", "brave", "duckduckgo", "google", "mojeek", "startpage", "yandex", "yahoo", "wikipedia"}
+    rows = db.execute(
+        """
+        SELECT re.provider, COUNT(f.rating) AS votes, AVG(f.rating) AS score
+        FROM research_events AS re
+        JOIN assistant_feedback AS f
+          ON f.assistant_message_id = re.assistant_message_id
+        WHERE re.category = ? AND re.success = 1 AND re.provider LIKE 'ddgs:%'
+        GROUP BY re.provider
+        HAVING COUNT(f.rating) >= 3
+        ORDER BY AVG(f.rating) DESC, COUNT(f.rating) DESC
+        LIMIT 1
+        """,
+        (category,),
+    ).fetchone()
+    if rows is None:
+        return "auto"
+    backend = str(rows["provider"]).partition(":")[2]
+    return backend if backend in allowed else "auto"
+
+
 def build_learning_context(db: sqlite3.Connection, max_chars: int = 1200) -> str:
     """Recupera apenas preferências explicitamente declaradas pelo usuário."""
     rows = db.execute(

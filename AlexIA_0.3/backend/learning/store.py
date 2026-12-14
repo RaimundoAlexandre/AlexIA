@@ -24,7 +24,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             rating INTEGER NOT NULL CHECK(rating IN (-1, 1)),
             comment TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
             -- Referências numéricas preservam a origem mesmo após apagar uma conversa.
         );
         CREATE TABLE IF NOT EXISTS assistant_feedback_events (
@@ -48,7 +48,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             status TEXT NOT NULL DEFAULT 'confirmed'
                 CHECK(status IN ('confirmed', 'rejected')),
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
             -- Preferências globais sobrevivem à exclusão da conversa de origem.
         );
         CREATE INDEX IF NOT EXISTS idx_learned_preferences_status
@@ -65,7 +65,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             status TEXT NOT NULL DEFAULT 'pending'
                 CHECK(status IN ('pending', 'confirmed', 'rejected')),
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
             -- Observações e correções são memórias persistentes, não dados da conversa.
         );
         CREATE INDEX IF NOT EXISTS idx_learning_observations_status
@@ -81,7 +81,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             result_count INTEGER NOT NULL DEFAULT 0,
             success INTEGER NOT NULL DEFAULT 0 CHECK(success IN (0, 1)),
             latency_ms INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
             -- Métricas agregadas não devem desaparecer quando o usuário apaga o chat.
         );
         CREATE INDEX IF NOT EXISTS idx_research_events_category

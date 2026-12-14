@@ -562,15 +562,17 @@ def _send_message(
             if queue_ticket is None:
                 raise RuntimeError("Solicitação local sem reserva na fila FIFO.")
             with local_generation_queue.acquire(queue_ticket):
-                answer = generate_local_reply(
-                    model_history,
-                    memory_context=memory_context,
-                    referenced_message_characters=max(
-                        referenced_message_characters, 1
-                    ) if referenced_message_context else 0,
-                    referenced_message_context=referenced_message_context,
-                    research_context=research_context,
-                )
+                generation_options = {"memory_context": memory_context}
+                if referenced_message_context:
+                    generation_options.update(
+                        referenced_message_characters=max(
+                            referenced_message_characters, 1
+                        ),
+                        referenced_message_context=referenced_message_context,
+                    )
+                if research_context:
+                    generation_options["research_context"] = research_context
+                answer = generate_local_reply(model_history, **generation_options)
             if research_payload and research_payload["results"]:
                 answer += format_sources_markdown(research_payload["results"])
         elif research_requested:

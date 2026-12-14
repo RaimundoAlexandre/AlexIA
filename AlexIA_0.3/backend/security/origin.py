@@ -15,16 +15,16 @@ def is_trusted_browser_origin(
     """Allow same-origin browser mutations to the local AlexIA server.
 
     Requests without Origin and Referer are treated as non-browser clients
-    (for example, local scripts). Browser requests must use one of the
-    application's explicit loopback addresses and match the Host header.
+    (for example, local scripts), but they must still target an approved
+    loopback Host. Browser requests must also match the Host header.
     """
-    source = origin or referer
-    if not source:
-        return True
-
     normalized_host = host.strip().lower()
     if normalized_host not in TRUSTED_LOCAL_HOSTS:
         return False
+
+    source = origin or referer
+    if not source:
+        return True
 
     try:
         parsed = urlsplit(source)

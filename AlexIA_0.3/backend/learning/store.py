@@ -1,0 +1,286 @@
+"""Persistência local de avaliações, preferências e experiências da AlexIA.
+
+Este módulo não altera os pesos do modelo. Ele registra evidências para que a
+aplicação possa recuperar preferências confirmadas e avaliar ferramentas no futuro.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import sqlite3
+import unicodedata
+from typing import Any
+
+
+def ensure_learning_schema(db: sqlite3.Connection) -> None:
+    """Cria tabelas de aprendizagem aditivas e seguras para inicialização repetida."""
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            assistant_message_id INTEGER NOT NULL UNIQUE,
+            rating INTEGER NOT NULL CHECK(rating IN (-1, 1)),
+            comment TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS assistant_feedback_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            feedback_id INTEGER NOT NULL,
+            previous_rating INTEGER,
+            rating INTEGER NOT NULL CHECK(rating IN (-1, 1)),
+            comment TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(feedback_id) REFERENCES assistant_feedback(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_conversation
+            ON assistant_feedback(conversation_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS learned_preferences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            preference_hash TEXT NOT NULL UNIQUE,
+            content TEXT NOT NULL,
+            source_conversation_id INTEGER NOT NULL,
+            source_message_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'confirmed'
+                CHECK(status IN ('confirmed', 'rejected')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(source_conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_learned_preferences_status
+            ON learned_preferences(status, updated_at);
+
+        CREATE TABLE IF NOT EXISTS learning_observations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            source_message_id INTEGER NOT NULL,
+            related_assistant_message_id INTEGER,
+            observation_type TEXT NOT NULL
+                CHECK(observation_type IN ('correction_candidate', 'quality_note')),
+            content TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending', 'confirmed', 'rejected')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE CASCADE,
+            FOREIGN KEY(related_assistant_message_id) REFERENCES messages(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_learning_observations_status
+            ON learning_observations(status, created_at);
+
+        CREATE TABLE IF NOT EXISTS research_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            user_message_id INTEGER NOT NULL,
+            assistant_message_id INTEGER,
+            category TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            result_count INTEGER NOT NULL DEFAULT 0,
+            success INTEGER NOT NULL DEFAULT 0 CHECK(success IN (0, 1)),
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(user_message_id) REFERENCES messages(id) ON DELETE CASCADE,
+            FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_research_events_category
+            ON research_events(category, provider, success, created_at);
+        """
+    )
+
+
+def _normalize(text: str) -> str:
+    value = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(char for char in value if not unicodedata.combining(char))
+
+
+def record_feedback(
+    db: sqlite3.Connection,
+    assistant_message_id: int,
+    rating: int,
+    comment: str = "",
+) -> dict[str, Any]:
+    """Registra ou atualiza a avaliação de uma resposta da AlexIA."""
+    if rating not in (-1, 1):
+        raise ValueError("A avaliação deve ser 1 (útil) ou -1 (não útil).")
+    safe_comment = (comment or "").strip()[:1000]
+
+    message = db.execute(
+        "SELECT id,conversation_id,role FROM messages WHERE id=?",
+        (assistant_message_id,),
+    ).fetchone()
+    if message is None or message["role"] != "assistant":
+        raise LookupError("A mensagem de resposta não foi encontrada.")
+
+    previous = db.execute(
+        "SELECT id,rating FROM assistant_feedback WHERE assistant_message_id=?",
+        (assistant_message_id,),
+    ).fetchone()
+    previous_rating = previous["rating"] if previous is not None else None
+
+    db.execute(
+        """
+        INSERT INTO assistant_feedback (
+            conversation_id, assistant_message_id, rating, comment
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT(assistant_message_id) DO UPDATE SET
+            rating=excluded.rating,
+            comment=excluded.comment,
+            updated_at=datetime('now','localtime')
+        """,
+        (message["conversation_id"], assistant_message_id, rating, safe_comment),
+    )
+    current = db.execute(
+        "SELECT id FROM assistant_feedback WHERE assistant_message_id=?",
+        (assistant_message_id,),
+    ).fetchone()
+    db.execute(
+        """
+        INSERT INTO assistant_feedback_events (
+            feedback_id, previous_rating, rating, comment
+        ) VALUES (?, ?, ?, ?)
+        """,
+        (current["id"], previous_rating, rating, safe_comment),
+    )
+    return {
+        "assistant_message_id": assistant_message_id,
+        "rating": rating,
+        "updated": previous_rating is not None,
+    }
+
+
+def record_user_observation(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    user_message_id: int,
+    content: str,
+    related_assistant_message_id: int | None = None,
+) -> None:
+    """Registra preferências explícitas e correções como evidências auditáveis."""
+    text = (content or "").strip()
+    if not text:
+        return
+    normalized = _normalize(text)
+
+    preference_markers = (
+        "prefiro ",
+        "gosto de ",
+        "nao gosto de ",
+        "evite ",
+        "quero que voce ",
+        "quero que a alexia ",
+        "sempre responda ",
+        "nao me chame ",
+    )
+    if normalized.startswith(preference_markers):
+        fingerprint = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        db.execute(
+            """
+            INSERT INTO learned_preferences (
+                preference_hash, content, source_conversation_id, source_message_id
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(preference_hash) DO UPDATE SET
+                content=excluded.content,
+                source_conversation_id=excluded.source_conversation_id,
+                source_message_id=excluded.source_message_id,
+                status='confirmed',
+                updated_at=datetime('now','localtime')
+            """,
+            (fingerprint, text[:1200], conversation_id, user_message_id),
+        )
+        return
+
+    correction_markers = (
+        "isso esta errado",
+        "a resposta esta errada",
+        "voce errou",
+        "na verdade",
+        "o correto e",
+        "a resposta correta e",
+        "corrigindo",
+        "nao esta correto",
+        "nao e isso",
+        "essa informacao esta incorreta",
+    )
+    if any(marker in normalized for marker in correction_markers):
+        db.execute(
+            """
+            INSERT INTO learning_observations (
+                conversation_id, source_message_id, related_assistant_message_id,
+                observation_type, content, status
+            ) VALUES (?, ?, ?, 'correction_candidate', ?, 'pending')
+            """,
+            (
+                conversation_id,
+                user_message_id,
+                related_assistant_message_id,
+                text[:2000],
+            ),
+        )
+
+
+def record_research_event(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    user_message_id: int,
+    assistant_message_id: int | None,
+    category: str,
+    provider: str,
+    result_count: int,
+    success: bool,
+    latency_ms: int,
+) -> None:
+    """Registra métricas sem duplicar nem persistir a consulta externa."""
+    db.execute(
+        """
+        INSERT INTO research_events (
+            conversation_id, user_message_id, assistant_message_id,
+            category, provider, result_count, success, latency_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            conversation_id,
+            user_message_id,
+            assistant_message_id,
+            category,
+            provider,
+            max(0, int(result_count)),
+            1 if success else 0,
+            max(0, int(latency_ms)),
+        ),
+    )
+
+
+def build_learning_context(db: sqlite3.Connection, max_chars: int = 1200) -> str:
+    """Recupera apenas preferências explicitamente declaradas pelo usuário."""
+    rows = db.execute(
+        """
+        SELECT content FROM learned_preferences
+        WHERE status='confirmed'
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 10
+        """
+    ).fetchall()
+    if not rows:
+        return ""
+
+    header = (
+        "PREFERÊNCIAS GERAIS CONFIRMADAS PELO USUÁRIO. "
+        "Aplique quando forem relevantes e não conflitem com a solicitação atual:"
+    )
+    lines = [header]
+    used = len(header)
+    for row in rows:
+        item = "- " + str(row["content"]).replace("\n", " ")[:300]
+        if used + len(item) + 1 > max_chars:
+            break
+        lines.append(item)
+        used += len(item) + 1
+    return "\n".join(lines)

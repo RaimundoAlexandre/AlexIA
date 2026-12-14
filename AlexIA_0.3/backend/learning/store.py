@@ -288,7 +288,7 @@ def get_preferred_search_backend(
     category: str,
     scope: str,
 ) -> str:
-    """Prioriza um mecanismo apenas após avaliações suficientes e comparáveis."""
+    """Prioriza mecanismos bem avaliados e explora alternativas após falhas repetidas."""
     if scope == "youtube":
         return "duckduckgo"
 
@@ -299,24 +299,26 @@ def get_preferred_search_backend(
     rows = db.execute(
         """
         SELECT re.provider,
+               COUNT(*) AS attempts,
                COUNT(f.rating) AS votes,
                AVG(f.rating) AS score,
                AVG(re.success) AS success_rate
         FROM research_events AS re
-        JOIN assistant_feedback AS f
+        LEFT JOIN assistant_feedback AS f
           ON f.assistant_message_id = re.assistant_message_id
         WHERE re.category = ? AND re.provider LIKE 'ddgs:%'
         GROUP BY re.provider
-        ORDER BY AVG(f.rating) DESC, AVG(re.success) DESC, COUNT(f.rating) DESC
+        ORDER BY AVG(f.rating) DESC, AVG(re.success) DESC, COUNT(*) DESC
         """,
         (category,),
     ).fetchall()
 
-    reviewed: dict[str, tuple[int, float, float]] = {}
+    reviewed: dict[str, tuple[int, int, float, float]] = {}
     for row in rows:
         backend = str(row["provider"]).partition(":")[2]
         if backend in allowed:
             reviewed[backend] = (
+                int(row["attempts"]),
                 int(row["votes"]),
                 float(row["score"] or 0),
                 float(row["success_rate"] or 0),
@@ -324,7 +326,7 @@ def get_preferred_search_backend(
 
     reliable = [
         (score, success_rate, votes, backend)
-        for backend, (votes, score, success_rate) in reviewed.items()
+        for backend, (attempts, votes, score, success_rate) in reviewed.items()
         if votes >= 3 and score >= 0 and success_rate >= 0.75
     ]
     if reliable:
@@ -332,8 +334,9 @@ def get_preferred_search_backend(
         return reliable[0][3]
 
     auto_history = reviewed.get("auto")
-    if auto_history and auto_history[0] >= 3 and (
-        auto_history[1] < 0 or auto_history[2] < 0.5
+    if auto_history and (
+        (auto_history[1] >= 3 and auto_history[2] < 0)
+        or (auto_history[0] >= 3 and auto_history[3] < 0.5)
     ):
         alternatives = (
             ("bing", "yahoo", "duckduckgo")
@@ -343,7 +346,7 @@ def get_preferred_search_backend(
         return next(
             (
                 backend for backend in alternatives
-                if reviewed.get(backend, (0, 0, 0))[0] < 3
+                if reviewed.get(backend, (0, 0, 0, 0))[0] < 3
             ),
             "auto",
         )

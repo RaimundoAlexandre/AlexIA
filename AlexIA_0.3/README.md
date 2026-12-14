@@ -51,6 +51,10 @@ O provedor local verifica o motivo de encerramento informado pelo llama.cpp. Qua
 
 A memória estruturada de decisões, sugestões e evidências é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
 
+## Confiabilidade das respostas
+
+O prompt do modelo local orienta a AlexIA a ajustar o grau de certeza à evidência, distinguir fatos verificáveis de inferências, hipóteses e interpretações, corrigir premissas sem sustentação e reconhecer limites quando uma intenção ou motivação não pode ser conhecida diretamente. Em questões religiosas, filosóficas e metafísicas, deve atribuir as respostas às tradições, textos ou interpretações correspondentes, sem tratar uma perspectiva como consenso universal. Essas orientações melhoram a consistência, mas não garantem que o modelo nunca erre; a validação prática com o modelo local continua necessária.
+
 ## Encerrar
 Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.
 

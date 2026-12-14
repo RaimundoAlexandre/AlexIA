@@ -1,7 +1,8 @@
-"""Conservative, conversation-scoped memory extracted from explicit user statements.
+"""Conversation-scoped memory with deterministic extraction and provenance.
 
-This first version deliberately uses deterministic rules rather than a second LLM call.
-Only user-originated statements can create or update authoritative memory records.
+Rules are intentionally conservative and do not require a second LLM call.
+Memory records are an index into the conversation history, not an infallible source
+of truth; source messages and state-change events remain available for verification.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ class MemoryCandidate:
 
 
 def ensure_memory_schema(db: sqlite3.Connection) -> None:
-    """Create the conversation memory table; safe to run on every startup."""
+    """Create current memory and audit-event tables; safe to run on every startup."""
     db.executescript(
         """
         CREATE TABLE IF NOT EXISTS conversation_memory (

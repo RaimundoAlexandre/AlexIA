@@ -5,6 +5,7 @@ from backend.memory.conversation_memory import (
     build_memory_context,
     ensure_memory_schema,
     extract_user_memory_candidates,
+    extract_assistant_suggestions,
     persist_memory_from_history,
 )
 
@@ -67,15 +68,26 @@ class ConversationMemoryTests(unittest.TestCase):
         facts = {item.memory_key: item for item in extract_user_memory_candidates(message)}
         self.assertEqual(facts["future.mood_personality"].status, "deferred")
 
-    def test_assistant_messages_are_not_promoted_to_user_facts(self):
+    def test_assistant_suggestions_are_tracked_with_assistant_origin(self):
         history = [
             {"id": 1, "role": "assistant", "content": "Recomendo Flask e HTML."},
             {"id": 2, "role": "user", "content": "Ainda não escolhi Flask nem FastAPI."},
         ]
         context = build_memory_context(self.db, 1, history, "Vamos comparar as opções.")
-        self.assertIn("Framework Python ainda não escolhido", context)
+        self.assertIn("ORIGEM=ALEXIA", context)
+        self.assertIn("AlexIA apresentou Flask", context)
+        self.assertIn("ORIGEM=USUÁRIO", context)
         self.assertNotIn("Framework Python confirmado", context)
-        self.assertNotIn("Tecnologias de front-end confirmadas", context)
+
+        suggestions = extract_assistant_suggestions(
+            "## Sugestões pendentes\\n- Exportação de dados CSV/Excel."
+        )
+        export_suggestion = next(
+            item for item in suggestions
+            if item.memory_key == "assistant_suggestion.export"
+        )
+        self.assertEqual(export_suggestion.origin, "assistant")
+        self.assertEqual(export_suggestion.status, "pending")
 
     def test_backfills_old_user_history_and_persists_message_source(self):
         original = (

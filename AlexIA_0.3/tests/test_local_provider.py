@@ -319,7 +319,7 @@ class LocalProviderTests(unittest.TestCase):
             base_system_prompt="system",
             memory_context=memory_context,
             history=[{"role": "user", "content": "pergunta atual"}],
-            context_size=240,
+            context_size=380,
             max_tokens=40,
             safety_margin=20,
             token_counter=lambda items: sum(len(item["content"]) for item in items),

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 
 from backend.core.paths import DB_PATH, ensure_directories
 from backend.memory.conversation_memory import ensure_memory_schema
+from backend.learning.store import ensure_learning_schema
 
 
 @contextmanager
@@ -85,3 +86,4 @@ def initialize_database() -> None:
                 (key, value),
             )
         ensure_memory_schema(db)
+        ensure_learning_schema(db)

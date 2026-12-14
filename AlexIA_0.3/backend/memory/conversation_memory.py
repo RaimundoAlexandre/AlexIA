@@ -588,9 +588,9 @@ def build_memory_context(
     }
 
     def relevance(item: MemoryCandidate) -> int:
-        searchable = _normalize(
-            " ".join((item.memory_key, item.content, item.evidence_excerpt))
-        )
+        # The evidence excerpt can contain several suggestions from one assistant
+        # message. Do not let unrelated neighboring suggestions inflate relevance.
+        searchable = _normalize(" ".join((item.memory_key, item.content)))
         record_terms = set(re.findall(r"[a-z0-9]+", searchable))
         return len(query_terms.intersection(record_terms))
 

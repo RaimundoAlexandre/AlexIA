@@ -11,11 +11,14 @@ from backend.learning.store import (
     record_feedback,
     record_research_event,
     record_user_observation,
+    get_preferred_search_backend,
 )
 from backend.research.service import (
     ResearchError,
     build_research_context,
+    classify_research_category,
     contains_sensitive_query,
+    enrich_research_results,
     format_sources_markdown,
     infer_search_scope,
     read_web_page,
@@ -491,6 +494,8 @@ def _send_message(
         research_error = None
         research_latency_ms = 0
         research_scope = "none"
+        research_category = classify_research_category(content)
+        research_backend = "auto"
         research_context = None
 
         if research_requested:
@@ -507,11 +512,25 @@ def _send_message(
                 research_scope = "blocked_privacy"
             else:
                 started_at = time.perf_counter()
+                selected_scope = infer_search_scope(content)
+                research_scope = selected_scope
                 try:
-                    selected_scope = infer_search_scope(content)
-                    research_payload = search_web(content, scope=selected_scope, limit=6)
+                    with connect() as db:
+                        research_backend = get_preferred_search_backend(
+                            db, research_category, selected_scope
+                        )
+                    research_payload = search_web(
+                        content,
+                        scope=selected_scope,
+                        limit=6,
+                        backend=research_backend,
+                    )
                     research_scope = research_payload["scope"]
+                    research_backend = research_payload["backend"]
                     if research_payload["results"]:
+                        research_payload["results"] = enrich_research_results(
+                            research_payload["results"], selected_scope, max_pages=2
+                        )
                         research_context = build_research_context(
                             research_payload["results"]
                         )
@@ -521,7 +540,6 @@ def _send_message(
                         )
                 except ResearchError as exc:
                     research_error = str(exc)
-                    research_scope = selected_scope if "selected_scope" in locals() else "web"
                 finally:
                     research_latency_ms = int(
                         (time.perf_counter() - started_at) * 1000
@@ -610,14 +628,14 @@ def _send_message(
                 content,
                 related_assistant_message_id=previous_assistant,
             )
-            if research_requested:
+            if research_requested and provider == "local" and research_scope != "blocked_privacy":
                 record_research_event(
                     db,
                     conversation_id,
                     user_message_id,
                     assistant_message_id,
-                    research_scope,
-                    "ddgs" if research_payload is not None else "ddgs",
+                    research_category,
+                    f"ddgs:{research_backend}",
                     research_payload["count"] if research_payload else 0,
                     bool(research_payload and research_payload["results"]),
                     research_latency_ms,

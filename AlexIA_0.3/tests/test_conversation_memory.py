@@ -80,7 +80,7 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertNotIn("Framework Python confirmado", context)
 
         suggestions = extract_assistant_suggestions(
-            "## Sugestões pendentes\\n- Exportação de dados CSV/Excel."
+            "## Sugestões pendentes\n- Exportação de dados CSV/Excel."
         )
         export_suggestion = next(
             item for item in suggestions

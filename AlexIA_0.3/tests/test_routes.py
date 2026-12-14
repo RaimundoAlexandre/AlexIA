@@ -573,6 +573,24 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(saved["rating"], 1)
         self.assertEqual(saved["comment"], "Boa resposta.")
 
+    def test_learning_preferences_can_be_listed_and_removed(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO learned_preferences("
+                "preference_hash,content,source_conversation_id,source_message_id"
+                ") VALUES('pref-hash','Prefiro exemplos práticos.',1,1)"
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            preferences = routes.learning_preferences()
+            result = routes.delete_learning_preference(preferences[0]["id"])
+            remaining = routes.learning_preferences()
+
+        self.assertEqual(len(preferences), 1)
+        self.assertEqual(preferences[0]["content"], "Prefiro exemplos práticos.")
+        self.assertTrue(result["deleted"])
+        self.assertEqual(remaining, [])
+
     def test_research_search_blocks_personal_identifiers(self):
         with patch.object(
             routes,

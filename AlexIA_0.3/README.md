@@ -45,7 +45,11 @@ Se ocorrer falta de VRAM, reduza `gpu_layers` para 12 ou 8. Se o sistema estiver
 
 **Reserva de recursos:** a AlexIA usa uma meta flexível de 20% de RAM e VRAM disponíveis para o Windows e outros programas. Essa porcentagem é uma política conservadora do projeto, não um requisito oficial da Microsoft. Ficar abaixo da meta gera avisos nos logs, mas não impede a tentativa de iniciar nem encerra um modelo que já esteja respondendo. O número de threads é limitado a aproximadamente 80% dos núcleos lógicos. Se o Windows ou o llama.cpp não conseguirem efetivamente alocar memória, a inicialização ainda poderá falhar; nenhuma aplicação consegue usar memória física que não existe.
 
-O histórico completo continua no SQLite, mas somente as mensagens selecionadas dentro do orçamento de contexto são enviadas ao modelo. A memória estruturada de decisões, sugestões e evidências já está implementada e é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
+O histórico completo continua no SQLite, mas somente as mensagens selecionadas dentro do orçamento de contexto são enviadas ao modelo. Quando o usuário referencia explicitamente mensagens usando `#ID` (por exemplo, “recupere as mensagens #72 e #76”), o backend consulta os registros originais na conversa atual e os inclui no contexto do modelo. A consulta é limitada a 10 IDs por solicitação e não expõe conteúdo de outras conversas. IDs ausentes na conversa atual são informados sem tentar reconstruir o conteúdo.
+
+O provedor local verifica o motivo de encerramento informado pelo llama.cpp. Quando a geração termina por limite de tokens, a AlexIA faz uma tentativa adicional com orçamento maior, respeitando o contexto disponível. Se a resposta continuar interrompida, ela é recusada e não é persistida como resposta concluída. Para versões do llama.cpp que não informam `finish_reason`, a compatibilidade anterior é mantida e a ausência desse campo é registrada no log.
+
+A memória estruturada de decisões, sugestões e evidências é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
 
 ## Encerrar
 Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.

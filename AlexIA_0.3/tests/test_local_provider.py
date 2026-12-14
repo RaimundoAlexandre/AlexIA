@@ -53,6 +53,21 @@ class LocalProviderTests(unittest.TestCase):
         self.assertFalse(assessment["within_reserve"])
         self.assertTrue(any("RAM" in item for item in assessment["warnings"]))
 
+    def test_resource_check_can_request_a_fresh_system_snapshot(self):
+        snapshot = {
+            "cpu": {"usage_percent": 20},
+            "memory": {"total_mb": 16000, "available_mb": 10000},
+            "gpu": None,
+        }
+        with patch(
+            "backend.providers.local.get_system_resources",
+            return_value=snapshot,
+        ) as get_resources:
+            assessment = _check_resource_reserve(force_refresh=True)
+
+        self.assertTrue(assessment["allowed"])
+        get_resources.assert_called_once_with(force_refresh=True)
+
     def test_running_model_is_not_stopped_when_soft_reserve_target_is_not_met(self):
         with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
              patch("backend.providers.local._health_ok", return_value=True), \

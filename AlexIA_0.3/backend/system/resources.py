@@ -20,7 +20,9 @@ except (psutil.Error, OSError):
 
 # The dashboard polls every few seconds. Reusing one snapshot avoids repeating
 # operating-system queries and launching nvidia-smi for every API request.
-RESOURCE_CACHE_TTL_SECONDS = 6.0
+# Keep the cache shorter than the dashboard's 5-second polling interval,
+# so each visible refresh normally receives a newly collected snapshot.
+RESOURCE_CACHE_TTL_SECONDS = 4.0
 
 
 class _ResourceSnapshotCache:

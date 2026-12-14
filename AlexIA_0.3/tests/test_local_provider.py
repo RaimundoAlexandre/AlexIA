@@ -303,15 +303,14 @@ class LocalProviderTests(unittest.TestCase):
 
 
 
-    def test_context_budget_preserves_requested_message_references(self):
+    def test_context_budget_preserves_requested_message_as_separate_data_message(self):
         reference_context = (
-            "REFERÊNCIAS EXATAS DO HISTÓRICO\n"
-            "MENSAGEM #72\n"
+            "REFERÊNCIAS EXATAS DO HISTÓRICO\\n"
+            "MENSAGEM #72\\n"
             'CONTEUDO_ORIGINAL_JSON: "' + ("conteúdo original " * 5) + '"'
         )
         memory_context = (
-            reference_context
-            + "\nCONTEXTO ESTRUTURADO\n"
+            "CONTEXTO ESTRUTURADO\\n"
             + "- [LOW_PRIORITY] "
             + ("registro antigo " * 8)
         )
@@ -323,10 +322,12 @@ class LocalProviderTests(unittest.TestCase):
             max_tokens=40,
             safety_margin=20,
             token_counter=lambda items: sum(len(item["content"]) for item in items),
+            protected_context_message=reference_context,
         )
 
-        self.assertIn("MENSAGEM #72", messages[0]["content"])
-        self.assertIn("conteúdo original", messages[0]["content"])
+        self.assertEqual(messages[1]["role"], "user")
+        self.assertIn("MENSAGEM #72", messages[1]["content"])
+        self.assertIn("conteúdo original", messages[1]["content"])
         self.assertNotIn("LOW_PRIORITY", messages[0]["content"])
         self.assertEqual(messages[-1]["content"], "pergunta atual")
 
@@ -382,6 +383,41 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertEqual(answer, "Resposta completa")
         self.assertEqual(budgets, [700, 1050])
+
+    def test_generate_reply_rejects_message_retrieval_when_finish_reason_is_missing(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Talvez esteja completo."},
+                    }]
+                }).encode("utf-8")
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ),
+        ):
+            with self.assertRaisesRegex(LocalModelError, "recuperação integral"):
+                generate_reply(
+                    [{"role": "user", "content": "Recupere a mensagem #72 integralmente."}],
+                    memory_context="",
+                    referenced_message_characters=100,
+                    referenced_message_context="MENSAGEM #72 | CONTEÚDO ORIGINAL",
+                )
 
     def test_generate_reply_rejects_response_still_truncated_after_retry(self):
         class FakeResponse:
@@ -450,8 +486,9 @@ class LocalProviderTests(unittest.TestCase):
         ):
             answer = generate_reply(
                 [{"role": "user", "content": "Recupere a mensagem #72 integralmente."}],
-                memory_context="REFERÊNCIAS EXATAS DO HISTÓRICO",
+                memory_context="",
                 referenced_message_characters=2500,
+                referenced_message_context="MENSAGEM #72 | CONTEÚDO ORIGINAL",
             )
 
         payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
@@ -459,6 +496,8 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 1200)
         self.assertIn("mensagens originais recuperadas", payload["messages"][0]["content"].lower())
         self.assertNotIn("princípios de comportamento", payload["messages"][0]["content"].lower())
+        self.assertEqual(payload["messages"][1]["role"], "user")
+        self.assertIn("CONTEÚDO ORIGINAL", payload["messages"][1]["content"])
 
 
 

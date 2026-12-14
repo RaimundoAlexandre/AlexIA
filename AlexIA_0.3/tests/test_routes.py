@@ -192,7 +192,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(routes.local_queue_status(2)["state"], "idle")
 
     def test_local_model_cannot_be_stopped_while_a_generation_is_active_or_waiting(self):
-        with patch.object(routes.local_generation_queue, "is_busy", return_value=True), \\
+        with patch.object(routes.local_generation_queue, "begin_shutdown", return_value=False), \\
              patch.object(routes, "stop_local_server") as stop_server:
             with self.assertRaises(HTTPException) as caught:
                 routes.local_stop()

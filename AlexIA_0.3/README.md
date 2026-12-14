@@ -61,6 +61,7 @@ A aprendizagem é local e supervisionada. Nesta versão, ela inclui:
 - **Avaliações de respostas:** cada resposta concluída pode receber uma avaliação positiva ou negativa. O usuário pode alterar sua avaliação.
 - **Correções candidatas:** correções factuais são registradas como pendentes; não se tornam conhecimento confirmado automaticamente.
 - **Observações de qualidade:** o sistema pode guardar observações sobre comportamentos que o usuário deseja corrigir, como prometer uma pesquisa sem executá-la.
+- **Memória independente das conversas:** preferências, observações e métricas permanecem armazenadas mesmo quando a conversa de origem é excluída. Isso evita perder a aprendizagem acumulada; o usuário pode consultar e remover preferências pelos endpoints locais.
 - **Revisão explícita:** observações pendentes podem ser confirmadas ou rejeitadas por uma ação explícita.
 - **Desempenho da pesquisa:** categoria, mecanismo, quantidade de resultados, sucesso e latência são registrados sem armazenar o texto da consulta nessa tabela.
 
@@ -116,6 +117,8 @@ A pesquisa externa e a análise dos resultados exigem o provedor local. No prove
 - `POST /api/research/read`: extrai o conteúdo principal de uma página pública.
 - `POST /api/messages/{message_id}/feedback`: registra uma avaliação positiva ou negativa de uma resposta.
 - `GET /api/learning/summary`: retorna indicadores agregados de aprendizagem.
+- `GET /api/learning/preferences`: lista preferências gerais aprendidas.
+- `DELETE /api/learning/preferences/{preference_id}`: remove uma preferência da memória global.
 - `GET /api/learning/observations`: lista observações pendentes, confirmadas ou rejeitadas.
 - `PUT /api/learning/observations/{observation_id}`: confirma ou rejeita uma observação pendente.
 - `GET /api/learning/tool-performance`: consulta métricas agregadas dos mecanismos por categoria.

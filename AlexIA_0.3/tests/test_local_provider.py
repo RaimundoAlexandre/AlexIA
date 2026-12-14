@@ -71,8 +71,8 @@ class LocalProviderTests(unittest.TestCase):
             "CONTEXTO ESTRUTURADO\\n"
             "- [CONFIRMED | constraint] Sem login na primeira versão."
         )
-        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \\
-             patch("backend.providers.local.ensure_local_server"), \\
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local.ensure_local_server"), \
              patch("backend.providers.local.urllib.request.urlopen", return_value=FakeResponse()) as mocked_open:
             answer = generate_reply(
                 [{"role": "user", "content": "Vamos continuar o projeto."}],

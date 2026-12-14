@@ -1,3 +1,6 @@
+import subprocess
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,6 +10,15 @@ from backend.system import resources
 
 
 class SystemResourceTests(unittest.TestCase):
+    def setUp(self):
+        self.cache_patch = patch.object(
+            resources,
+            "_resource_cache",
+            resources._ResourceSnapshotCache(ttl_seconds=6),
+        )
+        self.cache_patch.start()
+        self.addCleanup(self.cache_patch.stop)
+
     def test_resource_snapshot_reports_cpu_and_memory(self):
         memory = SimpleNamespace(
             total=16 * 1024**3,
@@ -14,11 +26,12 @@ class SystemResourceTests(unittest.TestCase):
             percent=50.0,
         )
         with patch.object(resources.psutil, "virtual_memory", return_value=memory), \
-             patch.object(resources.psutil, "cpu_percent", return_value=23.4), \
+             patch.object(resources.psutil, "cpu_percent", return_value=23.4) as cpu_percent, \
              patch.object(resources.psutil, "cpu_count", side_effect=[12, 6]), \
              patch.object(resources, "_read_gpu_metrics", return_value=None):
             snapshot = resources.get_system_resources()
 
+        cpu_percent.assert_called_once_with(interval=None)
         self.assertEqual(snapshot["cpu"]["usage_percent"], 23.4)
         self.assertEqual(snapshot["cpu"]["logical_cores"], 12)
         self.assertEqual(snapshot["cpu"]["physical_cores"], 6)
@@ -47,8 +60,6 @@ class SystemResourceTests(unittest.TestCase):
             self.assertIsNone(resources._read_gpu_metrics())
 
     def test_gpu_monitoring_fails_safely_when_command_fails(self):
-        import subprocess
-
         with patch.object(resources.shutil, "which", return_value="nvidia-smi"), \
              patch.object(
                  resources.subprocess,
@@ -56,6 +67,80 @@ class SystemResourceTests(unittest.TestCase):
                  side_effect=subprocess.TimeoutExpired("nvidia-smi", 3),
              ):
             self.assertIsNone(resources._read_gpu_metrics())
+
+    def test_recent_snapshot_is_reused_without_collecting_again(self):
+        cache = resources._ResourceSnapshotCache(ttl_seconds=6)
+        collector = unittest.mock.Mock(return_value={"memory": {"available_mb": 5000}})
+
+        first = cache.get(collector)
+        second = cache.get(collector)
+
+        self.assertEqual(first, second)
+        collector.assert_called_once_with()
+
+    def test_expired_snapshot_is_collected_again(self):
+        current_time = [100.0]
+        cache = resources._ResourceSnapshotCache(
+            ttl_seconds=6,
+            clock=lambda: current_time[0],
+        )
+        collector = unittest.mock.Mock(side_effect=[
+            {"cpu": {"usage_percent": 10}},
+            {"cpu": {"usage_percent": 35}},
+        ])
+
+        first = cache.get(collector)
+        current_time[0] += 6.1
+        second = cache.get(collector)
+
+        self.assertEqual(first["cpu"]["usage_percent"], 10)
+        self.assertEqual(second["cpu"]["usage_percent"], 35)
+        self.assertEqual(collector.call_count, 2)
+
+    def test_force_refresh_bypasses_a_valid_snapshot(self):
+        cache = resources._ResourceSnapshotCache(ttl_seconds=60)
+        collector = unittest.mock.Mock(side_effect=[
+            {"memory": {"available_mb": 6000}},
+            {"memory": {"available_mb": 4500}},
+        ])
+
+        first = cache.get(collector)
+        second = cache.get(collector, force_refresh=True)
+
+        self.assertEqual(first["memory"]["available_mb"], 6000)
+        self.assertEqual(second["memory"]["available_mb"], 4500)
+        self.assertEqual(collector.call_count, 2)
+
+    def test_returned_snapshot_cannot_mutate_the_shared_cache(self):
+        cache = resources._ResourceSnapshotCache(ttl_seconds=60)
+        collector = unittest.mock.Mock(return_value={"memory": {"available_mb": 7000}})
+
+        first = cache.get(collector)
+        first["memory"]["available_mb"] = 1
+        second = cache.get(collector)
+
+        self.assertEqual(second["memory"]["available_mb"], 7000)
+        collector.assert_called_once_with()
+
+    def test_simultaneous_requests_share_one_refresh(self):
+        cache = resources._ResourceSnapshotCache(ttl_seconds=60)
+        collector = unittest.mock.Mock(side_effect=lambda: (
+            time.sleep(0.03) or {"cpu": {"usage_percent": 12}}
+        ))
+        results = []
+        threads = [
+            threading.Thread(target=lambda: results.append(cache.get(collector)))
+            for _ in range(5)
+        ]
+
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=1)
+
+        self.assertEqual(len(results), 5)
+        self.assertTrue(all(item == results[0] for item in results))
+        collector.assert_called_once_with()
 
     def test_system_resource_api_returns_snapshot(self):
         expected = {

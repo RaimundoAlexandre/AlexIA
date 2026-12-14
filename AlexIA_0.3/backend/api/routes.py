@@ -717,17 +717,35 @@ def _send_message(
                 related_assistant_message_id=previous_assistant,
             )
             if research_requested and provider == "local" and research_scope != "blocked_privacy":
-                record_research_event(
-                    db,
-                    conversation_id,
-                    user_message_id,
-                    assistant_message_id,
-                    research_category,
-                    f"ddgs:{research_backend}",
-                    research_payload["count"] if research_payload else 0,
-                    bool(research_payload and research_payload["results"]),
-                    research_latency_ms,
+                backend_metrics = (
+                    research_payload.get("backend_metrics", [])
+                    if research_payload else []
                 )
+                if backend_metrics:
+                    for metric in backend_metrics:
+                        record_research_event(
+                            db,
+                            conversation_id,
+                            user_message_id,
+                            assistant_message_id,
+                            research_category,
+                            f"ddgs:{metric['backend']}",
+                            metric["result_count"],
+                            metric["success"],
+                            research_latency_ms,
+                        )
+                else:
+                    record_research_event(
+                        db,
+                        conversation_id,
+                        user_message_id,
+                        assistant_message_id,
+                        research_category,
+                        f"ddgs:{research_backend}",
+                        0,
+                        False,
+                        research_latency_ms,
+                    )
             db.execute(
                 "UPDATE conversations SET updated_at=datetime('now','localtime') "
                 "WHERE id=?",

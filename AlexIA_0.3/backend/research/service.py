@@ -6,10 +6,12 @@ apresentação, da seleção de fontes e da integração com o modelo local.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import re
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -493,35 +495,115 @@ def format_sources_markdown(results: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _validate_public_url(url: str) -> str:
-    """Bloqueia esquemas não web, credenciais e destinos locais/privados."""
-    if not _is_http_url(url):
-        raise ResearchError("O endereço informado não é uma URL HTTP/HTTPS válida.")
-
-    parsed = urllib.parse.urlsplit(url)
-    host = parsed.hostname or ""
-    if host.lower() in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
-        raise ResearchError("Por segurança, a AlexIA não acessa endereços locais.")
-
+def _resolve_public_addresses(
+    host: str,
+    port: int,
+) -> list[tuple[int, int, int, str, tuple[Any, ...]]]:
+    """Resolve o host uma vez e devolve apenas destinos IP públicos validados."""
     try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        addresses = {
-            item[4][0]
-            for item in socket.getaddrinfo(host, port)
-        }
-    except (OSError, ValueError) as exc:
+        resolved = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
         raise ResearchError("Não foi possível validar o endereço da página.") from exc
 
-    if not addresses:
-        raise ResearchError("O domínio não retornou endereços válidos.")
-    for address in addresses:
+    addresses = []
+    seen = set()
+    for family, socktype, protocol, canonical_name, sockaddr in resolved:
+        address = sockaddr[0]
         try:
             ip = ipaddress.ip_address(address)
         except ValueError as exc:
             raise ResearchError("O domínio retornou um endereço inválido.") from exc
         if not ip.is_global:
             raise ResearchError("Por segurança, a AlexIA bloqueou um destino de rede privada.")
+        key = (family, socktype, protocol, sockaddr)
+        if key not in seen:
+            seen.add(key)
+            addresses.append((family, socktype, protocol, canonical_name, sockaddr))
+
+    if not addresses:
+        raise ResearchError("O domínio não retornou endereços válidos.")
+    return addresses
+
+
+def _validate_public_url(url: str) -> str:
+    """Bloqueia esquemas não web, credenciais e destinos locais/privados."""
+    if not _is_http_url(url):
+        raise ResearchError("O endereço informado não é uma URL HTTP/HTTPS válida.")
+
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ResearchError("O endereço informado possui host ou porta inválidos.") from exc
+
+    if host.lower() in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        raise ResearchError("Por segurança, a AlexIA não acessa endereços locais.")
+
+    _resolve_public_addresses(host, port)
     return url
+
+
+class _PinnedConnectionMixin:
+    """Conecta somente aos IPs públicos resolvidos e validados no construtor."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._pinned_addresses = _resolve_public_addresses(self.host, self.port)
+
+    def _open_pinned_socket(self):
+        last_error = None
+        for family, socktype, protocol, _canonical_name, sockaddr in self._pinned_addresses:
+            connection = socket.socket(family, socktype, protocol)
+            try:
+                if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    connection.settimeout(self.timeout)
+                if self.source_address:
+                    connection.bind(self.source_address)
+                # sockaddr já contém IP numérico; não há uma segunda consulta DNS.
+                connection.connect(sockaddr)
+                return connection
+            except OSError as exc:
+                last_error = exc
+                connection.close()
+
+        if last_error is not None:
+            raise last_error
+        raise ResearchError("Não foi possível conectar a um endereço público validado.")
+
+
+class _PinnedHTTPConnection(_PinnedConnectionMixin, http.client.HTTPConnection):
+    def connect(self):
+        self.sock = self._open_pinned_socket()
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedHTTPSConnection(_PinnedConnectionMixin, http.client.HTTPSConnection):
+    def connect(self):
+        self.sock = self._open_pinned_socket()
+        if self._tunnel_host:
+            self._tunnel()
+        server_hostname = self._tunnel_host or self.host
+        self.sock = self._context.wrap_socket(
+            self.sock,
+            server_hostname=server_hostname,
+        )
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_PinnedHTTPConnection, request)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(
+            _PinnedHTTPSConnection,
+            request,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -547,7 +629,14 @@ def read_web_page(
             "Accept": "text/html,application/xhtml+xml",
         },
     )
-    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    # Proxies do ambiente são desabilitados: o destino deve ser validado e
+    # conectado diretamente ao IP fixado, sem delegar a resolução a terceiros.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _SafeRedirectHandler(),
+        _PinnedHTTPHandler(),
+        _PinnedHTTPSHandler(context=ssl.create_default_context()),
+    )
     try:
         with opener.open(request, timeout=safe_timeout) as response:
             content_type = response.headers.get_content_type()

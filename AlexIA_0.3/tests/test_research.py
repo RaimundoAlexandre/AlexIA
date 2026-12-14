@@ -273,6 +273,79 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertIn("[Example](https://example.org/article)", result)
         self.assertIn("2026-12-10", result)
 
+    def test_pinned_connection_uses_the_validated_ip_without_resolving_again(self):
+        fake_socket = unittest.mock.Mock()
+        resolved = [
+            (
+                service.socket.AF_INET,
+                service.socket.SOCK_STREAM,
+                service.socket.IPPROTO_TCP,
+                "",
+                ("8.8.8.8", 80),
+            )
+        ]
+        with (
+            patch.object(service.socket, "getaddrinfo", return_value=resolved) as resolver,
+            patch.object(service.socket, "socket", return_value=fake_socket),
+        ):
+            connection = service._PinnedHTTPConnection("example.org", timeout=2)
+            connection.connect()
+
+        resolver.assert_called_once_with(
+            "example.org", 80, type=service.socket.SOCK_STREAM
+        )
+        fake_socket.connect.assert_called_once_with(("8.8.8.8", 80))
+        self.assertIs(connection.sock, fake_socket)
+
+    def test_pinned_connection_rejects_private_dns_answer(self):
+        resolved = [
+            (
+                service.socket.AF_INET,
+                service.socket.SOCK_STREAM,
+                service.socket.IPPROTO_TCP,
+                "",
+                ("8.8.8.8", 80),
+            ),
+            (
+                service.socket.AF_INET,
+                service.socket.SOCK_STREAM,
+                service.socket.IPPROTO_TCP,
+                "",
+                ("127.0.0.1", 80),
+            ),
+        ]
+        with patch.object(service.socket, "getaddrinfo", return_value=resolved):
+            with self.assertRaises(service.ResearchError):
+                service._PinnedHTTPConnection("example.org", timeout=2)
+
+    def test_read_web_page_builds_opener_without_environment_proxies(self):
+        fake_response = unittest.mock.MagicMock()
+        fake_response.headers.get_content_type.return_value = "text/html"
+        fake_response.read.return_value = b"<html><body>hello</body></html>"
+        fake_response.geturl.return_value = "https://example.org/"
+        fake_response.__enter__.return_value = fake_response
+        fake_response.__exit__.return_value = False
+
+        extracted = '{"title":"Example","text":"hello"}'
+        fake_trafilatura = unittest.mock.Mock()
+        fake_trafilatura.extract.return_value = extracted
+        with (
+            patch.object(service, "trafilatura", fake_trafilatura),
+            patch.object(service, "_validate_public_url", return_value="https://example.org/"),
+            patch.object(service.urllib.request, "build_opener") as build_opener,
+        ):
+            build_opener.return_value.open.return_value = fake_response
+            page = service.read_web_page("https://example.org/")
+
+        self.assertEqual(page["text"], "hello")
+        handler_types = [type(handler) for handler in build_opener.call_args.args]
+        self.assertIn(service._PinnedHTTPHandler, handler_types)
+        self.assertIn(service._PinnedHTTPSHandler, handler_types)
+        self.assertIn(service._SafeRedirectHandler, handler_types)
+        proxy_handler = build_opener.call_args.args[0]
+        self.assertIsInstance(proxy_handler, service.urllib.request.ProxyHandler)
+        self.assertEqual(proxy_handler.proxies, {})
+
     def test_localhost_page_is_rejected_before_network_access(self):
         with self.assertRaises(service.ResearchError):
             service._validate_public_url("http://127.0.0.1:8765/private")

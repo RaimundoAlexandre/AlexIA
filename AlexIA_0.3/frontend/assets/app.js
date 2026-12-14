@@ -227,7 +227,7 @@ async function sendMessage(event) {
     input.style.height = "auto";
 
     const pending = document.createElement("article");
-    pending.className = "message";
+    pending.className = "message assistant pending";
     pending.id = "pending";
     const avatar = document.createElement("div");
     avatar.className = "avatar";

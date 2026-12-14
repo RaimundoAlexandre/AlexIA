@@ -19,6 +19,7 @@ class MemoryCandidate:
     category: str
     content: str
     status: str = "confirmed"
+    origin: str = "user"
 
 
 def ensure_memory_schema(db: sqlite3.Connection) -> None:
@@ -200,6 +201,155 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     return list(candidates.values())
 
 
+def extract_assistant_suggestions(content: str) -> list[MemoryCandidate]:
+    """Record suggestions explicitly presented by AlexIA, never as user decisions.
+
+    Extraction is limited to clearly marked suggestion/recommendation sections or
+    lines with explicit recommendation language. Only known project topics are
+    retained in this first deterministic implementation.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return []
+
+    lines = content.splitlines()
+    in_suggestion_section = False
+    captured: dict[str, MemoryCandidate] = {}
+
+    topic_rules = [
+        (
+            "assistant_suggestion.frontend",
+            "Tecnologias de front-end",
+            ("front-end", "frontend", "html", "javascript", "css"),
+            "AlexIA apresentou HTML, CSS e JavaScript como opções de front-end.",
+        ),
+        (
+            "assistant_suggestion.framework",
+            "Framework Python",
+            ("flask", "fastapi"),
+            "AlexIA apresentou Flask e/ou FastAPI como opções de framework Python; nenhuma escolha do usuário foi registrada.",
+        ),
+        (
+            "assistant_suggestion.initial_features",
+            "Funcionalidades iniciais",
+            ("adicionar", "visualizar", "listar", "gastos"),
+            "AlexIA sugeriu adicionar e visualizar gastos na primeira versão.",
+        ),
+        (
+            "assistant_suggestion.categories",
+            "Categorias",
+            ("categoria", "categorias"),
+            "AlexIA sugeriu classificar gastos por categorias.",
+        ),
+        (
+            "assistant_suggestion.filters",
+            "Filtros",
+            ("filtrar", "filtro", "filtros"),
+            "AlexIA sugeriu filtros para gastos, como data ou categoria.",
+        ),
+        (
+            "assistant_suggestion.charts",
+            "Gráficos",
+            ("gráfico", "graficos", "chart.js"),
+            "AlexIA sugeriu gráficos para visualizar os gastos.",
+        ),
+        (
+            "assistant_suggestion.export",
+            "Exportação",
+            ("csv", "excel", "exportação", "exportar"),
+            "AlexIA mencionou exportação de dados, por exemplo CSV/Excel.",
+        ),
+        (
+            "assistant_suggestion.currency",
+            "Moeda",
+            ("formatação de valores", "moeda", "r$"),
+            "AlexIA sugeriu formatação de valores como moeda.",
+        ),
+        (
+            "assistant_suggestion.validation",
+            "Validação",
+            ("validação", "validacao", "validações", "validacoes"),
+            "AlexIA sugeriu validações adicionais para os campos.",
+        ),
+        (
+            "assistant_suggestion.reports",
+            "Relatórios",
+            ("relatório", "relatorios", "relatórios"),
+            "AlexIA mencionou relatórios como possível expansão.",
+        ),
+        (
+            "assistant_suggestion.alerts",
+            "Alertas",
+            ("alerta", "alertas"),
+            "AlexIA mencionou alertas de gastos como possível expansão.",
+        ),
+        (
+            "assistant_suggestion.goals",
+            "Metas",
+            ("metas financeiras", "meta financeira"),
+            "AlexIA mencionou metas financeiras como possível expansão.",
+        ),
+        (
+            "assistant_suggestion.card_api",
+            "Integrações",
+            ("api de cartões", "apis de cartões", "cartões"),
+            "AlexIA mencionou integração com APIs de cartões como possível expansão.",
+        ),
+        (
+            "assistant_suggestion.login",
+            "Login",
+            ("login", "autenticação"),
+            "AlexIA mencionou login/autenticação como possível expansão; isso não substitui a restrição confirmada pelo usuário para a primeira versão.",
+        ),
+    ]
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        normalized = _normalize(line)
+        if not normalized:
+            continue
+
+        is_heading = line.startswith("#") or (
+            line.startswith("**") and line.endswith("**")
+        )
+        if is_heading:
+            in_suggestion_section = any(
+                marker in normalized
+                for marker in (
+                    "sugest", "proposta", "recomend", "possivel melhoria",
+                    "expansao futura", "opcoes futuras",
+                )
+            )
+            if any(
+                marker in normalized
+                for marker in ("decisoes confirmadas", "objetivo confirmado", "resumo final")
+            ):
+                in_suggestion_section = False
+            continue
+
+        explicit_recommendation = any(
+            marker in normalized
+            for marker in (
+                "recomendo", "recomendamos", "sugiro", "sugerimos",
+                "uma possibilidade", "uma opcao seria", "poderia ser",
+                "pode ser interessante",
+            )
+        )
+        if not in_suggestion_section and not explicit_recommendation:
+            continue
+
+        for memory_key, category, terms, description in topic_rules:
+            if any(term in normalized for term in terms):
+                captured[memory_key] = MemoryCandidate(
+                    memory_key=memory_key,
+                    category="assistant_suggestion",
+                    content=description,
+                    status="pending",
+                    origin="assistant",
+                )
+
+    return list(captured.values())
+
+
 def _upsert_candidate(
     db: sqlite3.Connection,
     conversation_id: int,
@@ -210,11 +360,11 @@ def _upsert_candidate(
         """
         INSERT INTO conversation_memory (
             conversation_id, memory_key, category, content, origin, status, source_message_id
-        ) VALUES (?, ?, ?, ?, 'user', ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
             category=excluded.category,
             content=excluded.content,
-            origin='user',
+            origin=excluded.origin,
             status=excluded.status,
             source_message_id=COALESCE(excluded.source_message_id, conversation_memory.source_message_id),
             updated_at=datetime('now','localtime')
@@ -224,6 +374,7 @@ def _upsert_candidate(
             candidate.memory_key,
             candidate.category,
             candidate.content,
+            candidate.origin,
             candidate.status,
             source_message_id,
         ),

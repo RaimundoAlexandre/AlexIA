@@ -5,6 +5,7 @@ import unittest
 from backend.providers.generation_queue import (
     GenerationQueue,
     GenerationQueueFull,
+    GenerationQueueShuttingDown,
 )
 
 
@@ -126,9 +127,8 @@ class GenerationQueueTests(unittest.TestCase):
         self.assertTrue(queue.begin_shutdown())
         self.assertTrue(queue.is_busy())
 
-        with self.assertRaises(Exception) as caught:
+        with self.assertRaises(GenerationQueueShuttingDown):
             queue.enqueue(1)
-        self.assertEqual(type(caught.exception).__name__, "GenerationQueueShuttingDown")
 
         queue.finish_shutdown()
         self.assertFalse(queue.is_busy())
@@ -158,5 +158,5 @@ class GenerationQueueTests(unittest.TestCase):
         self.assertFalse(queue.is_busy())
 
 
-if ( __name__ == "__main__" ):
+if __name__ == "__main__":
     unittest.main()

@@ -199,8 +199,14 @@ class ConversationMemoryTests(unittest.TestCase):
             "ORDER BY id"
         ).fetchall()
         self.assertEqual(
-            [(row["origin"], row["status"], row["source_message_id"]) for row in assistant_events],
-            [("assistant", "pending", assistant_id)],
+            [
+                (row["origin"], row["status"], row["source_message_id"], row["evidence_type"])
+                for row in assistant_events
+            ],
+            [
+                ("assistant", "pending", assistant_id, "assistant_suggestion_rule"),
+                ("assistant", "confirmed", confirmed_id, "user_decision_rule"),
+            ],
         )
         self.assertEqual(
             [(row["origin"], row["status"], row["source_message_id"]) for row in user_events],

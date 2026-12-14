@@ -274,7 +274,7 @@ def generate_reply(history: list[dict[str, str]], memory_context: str | None = N
 
     system_content = _SYSTEM_PROMPT
     if memory_context and memory_context.strip():
-        system_content = f"{system_content}\\n\\n{memory_context}"
+        system_content = f"{system_content}\n\n{memory_context}"
     messages = [{"role": "system", "content": system_content}]
     messages.extend(_trim_history(history, int(config["max_history_chars"])))
 

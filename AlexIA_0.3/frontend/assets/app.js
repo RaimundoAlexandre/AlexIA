@@ -542,6 +542,7 @@ function setResourceMeter(id, value) {
 async function refreshSystemResources() {
   if (resourcesLoading || document.visibilityState === "hidden") return;
   resourcesLoading = true;
+  $("resources-status").textContent = "Atualizando leitura local...";
   try {
     const snapshot = await api("/system/resources");
     const cpu = snapshot.cpu || {};
@@ -613,7 +614,7 @@ function stopResourceMonitoring() {
 function startResourceMonitoring() {
   if (resourceTimer !== null) return;
   refreshSystemResources();
-  resourceTimer = window.setInterval(refreshSystemResources, 10000);
+  resourceTimer = window.setInterval(refreshSystemResources, 5000);
 }
 
 function openResources() {
@@ -738,7 +739,6 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     $("server-status").textContent = health.status === "ok" ? "Online" : "Indisponível";
     await loadConversations();
     await loadSettings();
-    startResourceMonitoring();
     showWelcome(true);
     const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
     if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
@@ -749,6 +749,9 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
       "Não foi possível conectar ao servidor local. Feche e inicie a AlexIA novamente.";
   }
 })();
+
+// O monitoramento da barra superior inicia sem esperar pelo histórico ou pelas configurações.
+startResourceMonitoring();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refreshSystemResources();

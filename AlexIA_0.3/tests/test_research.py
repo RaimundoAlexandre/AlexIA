@@ -40,7 +40,7 @@ class FakeDDGS:
             }
         ]
 
-    def news(self, query, max_results=5):
+    def news(self, query, max_results=5, backend="auto"):
         return [
             {
                 "title": "Technology news",

@@ -266,8 +266,10 @@ class MessagePersistenceTests(unittest.TestCase):
             history,
             memory_context=None,
             referenced_message_characters=0,
+            referenced_message_context=None,
         ):
             captured["memory_context"] = memory_context
+            captured["referenced_message_context"] = referenced_message_context
             captured["referenced_message_characters"] = referenced_message_characters
             return "Não encontrei essa mensagem nesta conversa."
 

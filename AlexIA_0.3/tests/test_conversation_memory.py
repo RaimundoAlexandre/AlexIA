@@ -114,6 +114,42 @@ class ConversationMemoryTests(unittest.TestCase):
         context = build_memory_context(self.db, 2, [], "Olá.")
         self.assertEqual(context, "")
 
+    def test_explicit_framework_choice_replaces_pending_state(self):
+        pending = extract_user_memory_candidates(
+            "Ainda não escolhi entre Flask e FastAPI."
+        )
+        selected = extract_user_memory_candidates(
+            "Não escolhi Flask; decidi usar FastAPI."
+        )
+        pending_framework = next(
+            item for item in pending if item.memory_key == "technology.backend_framework"
+        )
+        selected_framework = next(
+            item for item in selected if item.memory_key == "technology.backend_framework"
+        )
+
+        self.assertEqual(pending_framework.status, "pending")
+        self.assertEqual(selected_framework.status, "confirmed")
+        self.assertIn("FastAPI", selected_framework.content)
+
+    def test_explicit_login_change_replaces_previous_restriction(self):
+        original = extract_user_memory_candidates(
+            "Sem sistema de login nesta primeira versão."
+        )
+        updated = extract_user_memory_candidates(
+            "Mudei de ideia: decidi incluir login na primeira versão."
+        )
+        original_login = next(
+            item for item in original if item.memory_key == "constraint.login"
+        )
+        updated_login = next(
+            item for item in updated if item.memory_key == "constraint.login"
+        )
+
+        self.assertIn("não haverá", original_login.content)
+        self.assertIn("previsto", updated_login.content)
+
+
 
 if __name__ == "__main__":
     unittest.main()

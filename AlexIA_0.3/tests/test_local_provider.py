@@ -4,6 +4,7 @@ from pathlib import Path
 
 from backend.providers.local import (
     _DEFAULTS,
+    _SYSTEM_PROMPT,
     _effective_threads,
     _trim_history,
     load_local_config,
@@ -41,6 +42,15 @@ class LocalProviderTests(unittest.TestCase):
             config = load_local_config()
         self.assertEqual(config["port"], 8081)
         self.assertEqual(config["threads"], 0)
+
+    def test_system_prompt_defines_adaptive_generalist_behavior(self):
+        self.assertIn("generalista", _SYSTEM_PROMPT.lower())
+        self.assertIn("não siga um perfil", _SYSTEM_PROMPT.lower())
+        self.assertIn("seja breve quando a pergunta for simples", _SYSTEM_PROMPT.lower())
+        self.assertIn("não invente fatos", _SYSTEM_PROMPT.lower())
+
+    def test_system_prompt_does_not_force_didactic_style(self):
+        self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
 
 
 if __name__ == "__main__":

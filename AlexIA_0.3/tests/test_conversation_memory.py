@@ -162,6 +162,27 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertIn("previsto", updated_login.content)
 
 
+    def test_assistant_factual_mentions_are_not_recorded_as_suggestions(self):
+        suggestions = extract_assistant_suggestions(
+            "Flask é um framework web Python. HTML é uma linguagem de marcação."
+        )
+        self.assertEqual(suggestions, [])
+
+    def test_context_labels_assistant_ideas_as_unapproved_suggestions(self):
+        history = [
+            {
+                "id": 10,
+                "role": "assistant",
+                "content": "## Propostas futuras\n- Alertas de gastos e metas financeiras.",
+            }
+        ]
+        context = build_memory_context(self.db, 1, history, "Vamos continuar.")
+        self.assertIn("ORIGEM=ALEXIA", context)
+        self.assertIn("PENDING", context)
+        self.assertIn("alertas de gastos", context.lower())
+        self.assertNotIn("ORIGEM=USUÁRIO | CONFIRMED", context)
+
+
 
 if __name__ == "__main__":
     unittest.main()

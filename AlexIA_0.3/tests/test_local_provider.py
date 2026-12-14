@@ -39,6 +39,19 @@ class LocalProviderTests(unittest.TestCase):
         self.assertLessEqual(sum(len(item["content"]) for item in trimmed), 20)
         self.assertEqual(trimmed[-1]["content"], "pergunta atual")
 
+    def test_history_never_truncates_the_newest_message(self):
+        current_question = "INÍCIO " + ("conteúdo importante " * 900)
+        trimmed = _trim_history(
+            [
+                {"role": "user", "content": "mensagem antiga"},
+                {"role": "assistant", "content": "resposta antiga"},
+                {"role": "user", "content": current_question},
+            ],
+            max_chars=100,
+        )
+        self.assertEqual(trimmed[-1]["content"], current_question)
+        self.assertEqual(len(trimmed), 1)
+
     def test_model_path_is_relative_for_portability(self):
         self.assertFalse(Path(_DEFAULTS["model_path"]).is_absolute())
 

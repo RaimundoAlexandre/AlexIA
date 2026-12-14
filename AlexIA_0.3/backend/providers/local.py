@@ -44,6 +44,12 @@ Princípios de comportamento:
   mas não acrescente explicações desnecessárias.
 - Considere o contexto da conversa e mantenha continuidade, sem presumir informações
   que não foram fornecidas.
+- Diferencie decisões explícitas do usuário de sugestões apresentadas pela AlexIA.
+  Uma recomendação sua nunca é uma decisão aprovada sem confirmação clara do usuário.
+- Quando receber memória estruturada, respeite a origem e o estado de cada registro:
+  itens confirmados são decisões; itens pendentes ou adiados ainda não foram aprovados.
+- Se houver conflito entre um registro antigo e uma correção recente do usuário,
+  priorize a correção recente. Não invente lembranças ausentes do contexto.
 - Se faltar um detalhe essencial, faça uma pergunta clara e específica. Caso contrário,
   avance usando suposições razoáveis e deixe explícito quando isso for importante.
 - Priorize precisão e utilidade. Não invente fatos, fontes, resultados, capacidades
@@ -262,11 +268,13 @@ def ensure_local_server() -> None:
         )
 
 
-def generate_reply(history: list[dict[str, str]]) -> str:
+def generate_reply(history: list[dict[str, str]], memory_context: str | None = None) -> str:
     config = load_local_config()
     ensure_local_server()
 
     messages = [{"role": "system", "content": _SYSTEM_PROMPT}]
+    if memory_context and memory_context.strip():
+        messages.append({"role": "system", "content": memory_context})
     messages.extend(_trim_history(history, int(config["max_history_chars"])))
 
     payload = {

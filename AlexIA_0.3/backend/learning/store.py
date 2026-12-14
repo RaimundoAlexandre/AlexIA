@@ -345,6 +345,30 @@ def get_preferred_search_backend(
     return "auto"
 
 
+def review_learning_observation(
+    db: sqlite3.Connection,
+    observation_id: int,
+    status: str,
+) -> dict[str, Any]:
+    """Confirma ou rejeita uma observação pendente mediante decisão explícita."""
+    if status not in {"confirmed", "rejected"}:
+        raise ValueError("O estado deve ser confirmed ou rejected.")
+    row = db.execute(
+        "SELECT id,status FROM learning_observations WHERE id=?",
+        (observation_id,),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Observação de aprendizagem não encontrada.")
+    if row["status"] != "pending":
+        raise ValueError("Somente observações pendentes podem ser revisadas.")
+    db.execute(
+        "UPDATE learning_observations SET status=?,"
+        "updated_at=datetime('now','localtime') WHERE id=?",
+        (status, observation_id),
+    )
+    return {"id": observation_id, "status": status}
+
+
 def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str:
     """Recupera preferências confirmadas e observações comportamentais pendentes."""
     preferences = db.execute(
@@ -363,8 +387,16 @@ def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str
         LIMIT 5
         """
     ).fetchall()
+    confirmed_corrections = db.execute(
+        """
+        SELECT content FROM learning_observations
+        WHERE observation_type='correction_candidate' AND status='confirmed'
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 5
+        """
+    ).fetchall()
 
-    if not preferences and not quality_notes:
+    if not preferences and not quality_notes and not confirmed_corrections:
         return ""
 
     lines: list[str] = []
@@ -378,6 +410,21 @@ def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str
         used += len(header)
         for row in preferences:
             item = "- " + str(row["content"]).replace("\n", " ")[:300]
+            if used + len(item) + 1 > max_chars:
+                break
+            lines.append(item)
+            used += len(item) + 1
+
+    if confirmed_corrections and used < max_chars:
+        header = (
+            "CORREÇÕES CONFIRMADAS PELO USUÁRIO. São correções fornecidas pelo usuário, "
+            "não verificadas automaticamente por fontes externas; considere-as no contexto "
+            "e informe incerteza quando houver conflito com evidências atuais:"
+        )
+        lines.extend(["", header])
+        used += len(header) + 1
+        for row in confirmed_corrections:
+            item = "- " + str(row["content"]).replace("\\n", " ")[:300]
             if used + len(item) + 1 > max_chars:
                 break
             lines.append(item)

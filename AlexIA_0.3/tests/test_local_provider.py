@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -8,6 +9,7 @@ from backend.providers.local import (
     _effective_threads,
     _trim_history,
     load_local_config,
+    generate_reply,
 )
 
 
@@ -51,6 +53,39 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
+
+    def test_generate_reply_includes_structured_memory_as_system_context(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{"message": {"content": "Resposta de teste"}}]
+                }).encode("utf-8")
+
+        memory_context = (
+            "CONTEXTO ESTRUTURADO\\n"
+            "- [CONFIRMED | constraint] Sem login na primeira versão."
+        )
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \\
+             patch("backend.providers.local.ensure_local_server"), \\
+             patch("backend.providers.local.urllib.request.urlopen", return_value=FakeResponse()) as mocked_open:
+            answer = generate_reply(
+                [{"role": "user", "content": "Vamos continuar o projeto."}],
+                memory_context=memory_context,
+            )
+
+        self.assertEqual(answer, "Resposta de teste")
+        request = mocked_open.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["messages"][1]["role"], "system")
+        self.assertIn("Sem login", payload["messages"][1]["content"])
+
 
 
 if __name__ == "__main__":

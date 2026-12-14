@@ -540,7 +540,7 @@ function setResourceMeter(id, value) {
 }
 
 async function refreshSystemResources() {
-  if (resourcesLoading || $("resources-panel").classList.contains("hidden")) return;
+  if (resourcesLoading || document.visibilityState === "hidden") return;
   resourcesLoading = true;
   try {
     const snapshot = await api("/system/resources");
@@ -549,11 +549,13 @@ async function refreshSystemResources() {
     const gpu = snapshot.gpu;
 
     const cpuUsage = Number(cpu.usage_percent);
+    $("telemetry-cpu").textContent = Number.isFinite(cpuUsage) ? Math.round(cpuUsage) + "%" : "—";
     $("cpu-usage-value").textContent = Number.isFinite(cpuUsage) ? cpuUsage.toFixed(1) + "%" : "Indisponível";
     $("cpu-detail").textContent = "Núcleos: " + (cpu.physical_cores ?? "--") + " físicos · " + (cpu.logical_cores ?? "--") + " lógicos";
     setResourceMeter("cpu-usage-bar", cpuUsage);
 
     const memoryUsage = Number(memory.used_percent);
+    $("telemetry-memory").textContent = Number.isFinite(memoryUsage) ? Math.round(memoryUsage) + "%" : "—";
     $("memory-usage-value").textContent = Number.isFinite(memoryUsage) ? memoryUsage.toFixed(1) + "%" : "Indisponível";
     $("memory-detail").textContent = formatResourceMemory(memory.available_mb) + " disponíveis de " + formatResourceMemory(memory.total_mb);
     setResourceMeter("memory-usage-bar", memoryUsage);
@@ -564,6 +566,8 @@ async function refreshSystemResources() {
       const vramUsed = Number(gpu.memory_used_mb);
       const vramFree = Number(gpu.memory_free_mb);
       const vramUsage = vramTotal > 0 ? (vramUsed / vramTotal) * 100 : NaN;
+      $("telemetry-gpu").textContent = Number.isFinite(gpuUsage) ? Math.round(gpuUsage) + "%" : "—";
+      $("telemetry-vram").textContent = Number.isFinite(vramUsage) ? Math.round(vramUsage) + "%" : "—";
       $("gpu-name").textContent = gpu.name || "GPU detectada";
       $("gpu-usage-value").textContent = Number.isFinite(gpuUsage) ? gpuUsage.toFixed(1) + "%" : "Indisponível";
       $("gpu-memory-usage-value").textContent = Number.isFinite(vramUsage) ? vramUsage.toFixed(1) + "%" : "Indisponível";
@@ -571,6 +575,8 @@ async function refreshSystemResources() {
       setResourceMeter("gpu-usage-bar", gpuUsage);
       setResourceMeter("gpu-memory-usage-bar", vramUsage);
     } else {
+      $("telemetry-gpu").textContent = "—";
+      $("telemetry-vram").textContent = "—";
       $("gpu-name").textContent = "GPU não detectada ou nvidia-smi indisponível";
       $("gpu-usage-value").textContent = "Indisponível";
       $("gpu-memory-usage-value").textContent = "Indisponível";
@@ -587,6 +593,10 @@ async function refreshSystemResources() {
       new Date().toLocaleTimeString("pt-BR") + " · Monitoramento ativo: " +
       (enabled.length ? enabled.join(", ") : "nenhum");
   } catch (error) {
+    $("telemetry-cpu").textContent = "—";
+    $("telemetry-memory").textContent = "—";
+    $("telemetry-gpu").textContent = "—";
+    $("telemetry-vram").textContent = "—";
     $("resources-status").textContent = "Não foi possível atualizar os recursos: " + error.message;
   } finally {
     resourcesLoading = false;
@@ -600,16 +610,19 @@ function stopResourceMonitoring() {
   }
 }
 
+function startResourceMonitoring() {
+  if (resourceTimer !== null) return;
+  refreshSystemResources();
+  resourceTimer = window.setInterval(refreshSystemResources, 10000);
+}
+
 function openResources() {
   $("resources-panel").classList.remove("hidden");
   refreshSystemResources();
-  stopResourceMonitoring();
-  resourceTimer = window.setInterval(refreshSystemResources, 5000);
 }
 
 function closeResources() {
   $("resources-panel").classList.add("hidden");
-  stopResourceMonitoring();
 }
 
 async function refreshLocalStatus() {
@@ -725,12 +738,19 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     $("server-status").textContent = health.status === "ok" ? "Online" : "Indisponível";
     await loadConversations();
     await loadSettings();
+    startResourceMonitoring();
     showWelcome(true);
     const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
     if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
   } catch (error) {
+    stopResourceMonitoring();
     $("server-status").textContent = "Offline";
     $("welcome").querySelector("p").textContent =
       "Não foi possível conectar ao servidor local. Feche e inicie a AlexIA novamente.";
   }
 })();
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshSystemResources();
+});
+window.addEventListener("pagehide", stopResourceMonitoring, { once: true });

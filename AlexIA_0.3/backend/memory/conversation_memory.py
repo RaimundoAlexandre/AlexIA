@@ -384,21 +384,21 @@ def extract_user_suggestion_decisions(
 
     text = _normalize(content)
     if re.search(
-        r"\\b(nao quero|nao aprovo|rejeito|descarto|nao vamos|nao incluir|"
-        r"nao incluiria|nao aceito)\\b",
+        r"\b(nao quero|nao aprovo|rejeito|descarto|nao vamos|nao incluir|"
+        r"nao incluiria|nao aceito)\b",
         text,
     ):
         status = "rejected"
     elif re.search(
-        r"\\b(deixar para depois|deixo para depois|adiar|adiamos|nao agora|"
-        r"mais tarde|futuramente|em outro momento)\\b",
+        r"\b(deixar para depois|deixo para depois|adiar|adiamos|nao agora|"
+        r"mais tarde|futuramente|em outro momento)\b",
         text,
     ):
         status = "deferred"
     elif re.search(
-        r"\\b(aprovo|aceito|confirmo|vamos incluir|vamos usar|quero incluir|"
+        r"\b(aprovo|aceito|confirmo|vamos incluir|vamos usar|quero incluir|"
         r"quero usar|pode incluir|pode adicionar|pode fazer|decidi incluir|"
-        r"decidi usar|vamos implementar)\\b",
+        r"decidi usar|vamos implementar)\b",
         text,
     ):
         status = "confirmed"

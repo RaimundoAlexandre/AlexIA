@@ -12,6 +12,7 @@ from backend.providers.local import (
     _estimate_prompt_tokens,
     _fit_messages_to_context,
     LocalModelError,
+    _assert_resource_reserve,
     _TokenizationUnavailable,
     load_local_config,
     generate_reply,
@@ -32,6 +33,34 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_manual_thread_count_cannot_exceed_thirty_percent_system_reserve(self):
         self.assertEqual(_effective_threads({"threads": 12}), 8)
+
+    def test_resource_reserve_blocks_start_when_ram_is_below_thirty_percent(self):
+        snapshot = {
+            "cpu": {"usage_percent": 20},
+            "memory": {"total_mb": 16000, "available_mb": 4000},
+            "gpu": {
+                "memory_total_mb": 8192,
+                "memory_free_mb": 6000,
+                "available": True,
+            },
+        }
+        with patch("backend.providers.local.get_system_resources", return_value=snapshot):
+            with self.assertRaisesRegex(LocalModelError, "30%"):
+                _assert_resource_reserve()
+
+    def test_resource_reserve_allows_start_when_all_measured_reserves_are_available(self):
+        snapshot = {
+            "cpu": {"usage_percent": 20},
+            "memory": {"total_mb": 16000, "available_mb": 9000},
+            "gpu": {
+                "memory_total_mb": 8192,
+                "memory_free_mb": 6000,
+                "available": True,
+            },
+        }
+        with patch("backend.providers.local.get_system_resources", return_value=snapshot):
+            assessment = _assert_resource_reserve()
+        self.assertTrue(assessment["allowed"])
 
     def test_history_keeps_latest_messages_within_budget(self):
         history = [

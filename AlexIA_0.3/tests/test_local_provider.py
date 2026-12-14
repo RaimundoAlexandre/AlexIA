@@ -22,7 +22,7 @@ from backend.providers.local import (
 class LocalProviderTests(unittest.TestCase):
     def test_initial_profile_is_configurable(self):
         self.assertEqual(_DEFAULTS["context_size"], 4096)
-        self.assertEqual(_DEFAULTS["gpu_layers"], 16)
+        self.assertEqual(_DEFAULTS["gpu_layers"], 20)
 
     def test_threads_are_detected_automatically(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):

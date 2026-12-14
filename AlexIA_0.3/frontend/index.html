@@ -21,7 +21,7 @@
     <header class="topbar"><div class="top-left">
       <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
       <span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span>
-    </div><button id="delete-chat" class="icon-button" type="button">Excluir</button></header>
+    </div><div class="top-actions"><button id="resources-toggle" class="icon-button" type="button" title="Monitorar CPU, memória e GPU">◫ Recursos</button><button id="search-toggle" class="icon-button" type="button" title="Pesquisar mensagens (Ctrl+F)">⌕ Pesquisar</button><button id="delete-chat" class="icon-button" type="button">Excluir</button></div></header>
     <section id="welcome" class="welcome">
       <div class="welcome-mark">A</div><h1>Como posso ajudar?</h1>
       <p>Seu assistente pessoal está pronto.</p>
@@ -35,6 +35,46 @@
     </form>
     <div class="fine-print">As conversas são armazenadas localmente. Confira as respostas antes de utilizá-las.</div>
   </main>
+  <div id="resources-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="resources-title">
+    <div class="settings-card resources-card">
+      <div class="settings-heading">
+        <h2 id="resources-title">Recursos do sistema</h2>
+        <button id="close-resources" class="icon-button" type="button" aria-label="Fechar monitoramento">✕</button>
+      </div>
+      <p id="resources-status" class="resources-status" aria-live="polite">Aguardando leitura...</p>
+      <div class="resources-grid">
+        <section class="resource-card">
+          <div class="resource-card-heading"><span>Processador (CPU)</span><strong id="cpu-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da CPU" aria-valuemin="0" aria-valuemax="100"><span id="cpu-usage-bar"></span></div>
+          <p id="cpu-detail" class="resource-detail">Núcleos: --</p>
+        </section>
+        <section class="resource-card">
+          <div class="resource-card-heading"><span>Memória RAM</span><strong id="memory-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da memória RAM" aria-valuemin="0" aria-valuemax="100"><span id="memory-usage-bar"></span></div>
+          <p id="memory-detail" class="resource-detail">--</p>
+        </section>
+        <section class="resource-card resource-card-wide">
+          <div class="resource-card-heading"><span>Placa de vídeo (GPU)</span><strong id="gpu-usage-value">--</strong></div>
+          <p id="gpu-name" class="resource-detail">Detectando GPU...</p>
+          <div class="resource-track" role="meter" aria-label="Uso da GPU" aria-valuemin="0" aria-valuemax="100"><span id="gpu-usage-bar"></span></div>
+          <div class="resource-card-heading resource-subheading"><span>Memória de vídeo (VRAM)</span><strong id="gpu-memory-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da VRAM" aria-valuemin="0" aria-valuemax="100"><span id="gpu-memory-usage-bar"></span></div>
+          <p id="gpu-memory-detail" class="resource-detail">--</p>
+        </section>
+      </div>
+      <p class="resources-footnote">Leitura automática a cada 5 segundos enquanto este painel estiver aberto. Os dados são consultados localmente.</p>
+    </div>
+  </div>
+  <div id="search-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="search-title">
+    <div class="settings-card search-card">
+      <div class="settings-heading"><h2 id="search-title">Pesquisar mensagens</h2><button id="close-search" class="icon-button" type="button" aria-label="Fechar pesquisa">✕</button></div>
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="search" minlength="2" maxlength="200" placeholder="Digite uma palavra ou trecho..." autocomplete="off" aria-label="Pesquisar no histórico">
+        <button class="primary-button" type="submit">Pesquisar</button>
+      </form>
+      <div id="search-results" class="search-results" aria-live="polite">A pesquisa considera todas as conversas salvas neste computador.</div>
+    </div>
+  </div>
   <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="settings-card">
       <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>

@@ -1,26 +1,66 @@
+import json
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
 from backend.providers.local import (
     _DEFAULTS,
+    _SYSTEM_PROMPT,
     _effective_threads,
     _trim_history,
+    _count_prompt_tokens,
+    _estimate_prompt_tokens,
+    _fit_messages_to_context,
+    LocalModelError,
+    _check_resource_reserve,
+    ensure_local_server,
+    _TokenizationUnavailable,
     load_local_config,
+    generate_reply,
 )
 
 
 class LocalProviderTests(unittest.TestCase):
     def test_initial_profile_is_configurable(self):
         self.assertEqual(_DEFAULTS["context_size"], 4096)
-        self.assertEqual(_DEFAULTS["gpu_layers"], 16)
+        self.assertEqual(_DEFAULTS["gpu_layers"], 20)
 
     def test_threads_are_detected_automatically(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
-            self.assertEqual(_effective_threads({"threads": 0}), 10)
+            self.assertEqual(_effective_threads({"threads": 0}), 9)
 
-    def test_manual_thread_count_is_respected(self):
-        self.assertEqual(_effective_threads({"threads": 5}), 5)
+    def test_manual_thread_count_is_respected_when_below_system_limit(self):
+        with patch("backend.providers.local.os.cpu_count", return_value=12):
+            self.assertEqual(_effective_threads({"threads": 5}), 5)
+
+    def test_manual_thread_count_cannot_exceed_soft_system_target(self):
+        with patch("backend.providers.local.os.cpu_count", return_value=12):
+            self.assertEqual(_effective_threads({"threads": 12}), 9)
+
+    def test_low_ram_generates_warning_without_blocking_model_resource_check(self):
+        snapshot = {
+            "cpu": {"usage_percent": 20},
+            "memory": {"total_mb": 16000, "available_mb": 2000},
+            "gpu": {
+                "memory_total_mb": 8192,
+                "memory_free_mb": 6000,
+                "available": True,
+            },
+        }
+        with patch("backend.providers.local.get_system_resources", return_value=snapshot):
+            assessment = _check_resource_reserve()
+        self.assertTrue(assessment["allowed"])
+        self.assertFalse(assessment["within_reserve"])
+        self.assertTrue(any("RAM" in item for item in assessment["warnings"]))
+
+    def test_running_model_is_not_stopped_when_soft_reserve_target_is_not_met(self):
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local._health_ok", return_value=True), \
+             patch("backend.providers.local._check_resource_reserve") as check_reserve, \
+             patch("backend.providers.local.stop_local_server") as stop_server:
+            ensure_local_server()
+        check_reserve.assert_called_once()
+        stop_server.assert_not_called()
 
     def test_history_keeps_latest_messages_within_budget(self):
         history = [
@@ -32,6 +72,19 @@ class LocalProviderTests(unittest.TestCase):
         self.assertLessEqual(sum(len(item["content"]) for item in trimmed), 20)
         self.assertEqual(trimmed[-1]["content"], "pergunta atual")
 
+    def test_history_never_truncates_the_newest_message(self):
+        current_question = "INÍCIO " + ("conteúdo importante " * 900)
+        trimmed = _trim_history(
+            [
+                {"role": "user", "content": "mensagem antiga"},
+                {"role": "assistant", "content": "resposta antiga"},
+                {"role": "user", "content": current_question},
+            ],
+            max_chars=100,
+        )
+        self.assertEqual(trimmed[-1]["content"], current_question)
+        self.assertEqual(len(trimmed), 1)
+
     def test_model_path_is_relative_for_portability(self):
         self.assertFalse(Path(_DEFAULTS["model_path"]).is_absolute())
 
@@ -41,6 +94,198 @@ class LocalProviderTests(unittest.TestCase):
             config = load_local_config()
         self.assertEqual(config["port"], 8081)
         self.assertEqual(config["threads"], 0)
+
+    def test_system_prompt_defines_adaptive_generalist_behavior(self):
+        self.assertIn("generalista", _SYSTEM_PROMPT.lower())
+        self.assertIn("não siga um perfil", _SYSTEM_PROMPT.lower())
+        self.assertIn("seja breve quando a pergunta for simples", _SYSTEM_PROMPT.lower())
+        self.assertIn("não invente fatos", _SYSTEM_PROMPT.lower())
+
+    def test_system_prompt_does_not_force_didactic_style(self):
+        self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
+
+    def test_system_prompt_requires_memory_evidence_verification(self):
+        self.assertIn("índice do histórico", _SYSTEM_PROMPT.lower())
+        self.assertIn("evidência", _SYSTEM_PROMPT.lower())
+        self.assertIn("origem original", _SYSTEM_PROMPT.lower())
+        self.assertIn("ator e evidência", _SYSTEM_PROMPT.lower())
+
+    def test_token_counter_uses_llama_template_and_tokenizer_endpoints(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=[
+                FakeResponse({"prompt": "<|im_start|>user\nOlá<|im_end|>"}),
+                FakeResponse({"tokens": [11, 12, 13, 14]}),
+            ],
+        ) as mocked_open:
+            count = _count_prompt_tokens(
+                [{"role": "user", "content": "Olá"}],
+                port=8081,
+            )
+
+        self.assertEqual(count, 4)
+        self.assertTrue(mocked_open.call_args_list[0].args[0].full_url.endswith("/apply-template"))
+        self.assertTrue(mocked_open.call_args_list[1].args[0].full_url.endswith("/tokenize"))
+
+    def test_context_budget_removes_old_turns_but_preserves_current_question(self):
+        history = [
+            {"role": "user", "content": "U" * 70},
+            {"role": "assistant", "content": "A" * 70},
+            {"role": "user", "content": "pergunta atual"},
+        ]
+        memory = (
+            "CONTEXTO ESTRUTURADO\n"
+            "- [ORIGEM=USUÁRIO | CONFIRMED] decisão importante."
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=history,
+            context_size=230,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertEqual(messages[-1], {"role": "user", "content": "pergunta atual"})
+        self.assertFalse(any(item["content"] == "U" * 70 for item in messages))
+        self.assertFalse(any(item["content"] == "A" * 70 for item in messages))
+        self.assertIn("decisão importante", messages[0]["content"])
+
+    def test_context_budget_drops_lower_priority_memory_records_before_current_question(self):
+        memory = (
+            "CONTEXTO ESTRUTURADO\n"
+            "ORIGEM=USUÁRIO: decisões registradas.\n"
+            "- [RELEVANTE] " + ("R" * 45) + "\n"
+            "- [MENOS RELEVANTE] " + ("M" * 45)
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=[{"role": "user", "content": "pergunta atual"}],
+            context_size=210,
+            max_tokens=20,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertIn("R" * 45, messages[0]["content"])
+        self.assertNotIn("M" * 45, messages[0]["content"])
+        self.assertEqual(messages[-1]["content"], "pergunta atual")
+
+    def test_estimated_token_count_is_conservative(self):
+        messages = [
+            {"role": "system", "content": "instruções da AlexIA"},
+            {"role": "user", "content": "pergunta em português"},
+        ]
+        estimate = _estimate_prompt_tokens(messages)
+        characters = sum(len(item["content"]) for item in messages)
+        self.assertEqual(estimate, (characters + 1) // 2 + 24 * len(messages))
+
+    def test_context_budget_reports_when_current_question_cannot_fit(self):
+        with self.assertRaisesRegex(LocalModelError, "pergunta atual"):
+            _fit_messages_to_context(
+                base_system_prompt="S" * 100,
+                memory_context="",
+                history=[{"role": "user", "content": "Q" * 100}],
+                context_size=150,
+                max_tokens=40,
+                safety_margin=30,
+                token_counter=lambda items: sum(len(item["content"]) for item in items),
+            )
+
+    def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{"message": {"content": "Resposta de teste"}}]
+                }).encode("utf-8")
+
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local.ensure_local_server"), \
+             patch(
+                 "backend.providers.local._count_prompt_tokens",
+                 side_effect=_TokenizationUnavailable("endpoint não disponível"),
+             ), \
+             patch(
+                 "backend.providers.local.urllib.request.urlopen",
+                 return_value=FakeResponse(),
+             ) as mocked_open:
+            answer = generate_reply(
+                [{"role": "user", "content": "Pergunta atual."}],
+                memory_context="",
+            )
+
+        self.assertEqual(answer, "Resposta de teste")
+        request = mocked_open.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["messages"][-1]["content"], "Pergunta atual.")
+
+    def test_generate_reply_includes_memory_and_counts_context_before_generation(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/apply-template"):
+                return FakeResponse({"prompt": "<|im_start|>prompt<|im_end|>"})
+            if request.full_url.endswith("/tokenize"):
+                return FakeResponse({"tokens": [1, 2, 3]})
+            if request.full_url.endswith("/v1/chat/completions"):
+                return FakeResponse({
+                    "choices": [{"message": {"content": "Resposta de teste"}}]
+                })
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
+
+        memory_context = (
+            "CONTEXTO ESTRUTURADO\n"
+            "- [CONFIRMED | constraint] Sem login na primeira versão."
+        )
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local.ensure_local_server"), \
+             patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen) as mocked_open:
+            answer = generate_reply(
+                [{"role": "user", "content": "Vamos continuar o projeto."}],
+                memory_context=memory_context,
+            )
+
+        self.assertEqual(answer, "Resposta de teste")
+        self.assertEqual(mocked_open.call_count, 3)
+        request = mocked_open.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertIn("Sem login", payload["messages"][0]["content"])
+        self.assertEqual(payload["messages"][1]["role"], "user")
+        self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
+
 
 
 if __name__ == "__main__":

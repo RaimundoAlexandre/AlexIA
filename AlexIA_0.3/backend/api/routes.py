@@ -1,8 +1,13 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.memory.conversation_memory import (
+    build_memory_context,
+    persist_memory_from_history,
+)
 from backend.providers.demo import generate_reply as generate_demo_reply
+from backend.system.resources import get_system_resources
 from backend.providers.local import (
     LocalModelError,
     generate_reply as generate_local_reply,
@@ -47,10 +52,63 @@ def local_status():
     return get_local_status()
 
 
+@router.get("/system/resources")
+def system_resources():
+    """Retorna uma leitura pontual dos recursos disponíveis no computador."""
+    return get_system_resources()
+
+
 @router.post("/local/stop")
 def local_stop():
     stop_local_server()
     return {"stopped": True}
+
+
+@router.get("/messages/{message_id}")
+def get_message_location(message_id: int):
+    """Retorna a conversa proprietária de uma mensagem."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT m.id,m.conversation_id,m.role,m.content,m.created_at,c.title AS conversation_title "
+            "FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?",
+            (message_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mensagem não encontrada")
+    return dict(row)
+
+
+@router.get("/search")
+def search_messages(q: str = Query(min_length=2, max_length=200)):
+    """Pesquisa mensagens persistidas em todas as conversas locais."""
+    term = q.strip()
+    if len(term) < 2:
+        raise HTTPException(status_code=422, detail="Digite pelo menos 2 caracteres")
+    with connect() as db:
+        rows = db.execute(
+            "SELECT m.id,m.conversation_id,m.role,m.content,m.created_at,c.title AS conversation_title "
+            "FROM messages m JOIN conversations c ON c.id=m.conversation_id "
+            "WHERE instr(lower(m.content), lower(?)) > 0 ORDER BY m.id DESC LIMIT 50",
+            (term,),
+        ).fetchall()
+    results = []
+    needle = term.casefold()
+    for row in rows:
+        item = dict(row)
+        content = item.pop("content")
+        position = content.casefold().find(needle)
+        if position < 0:
+            position = 0
+        start = max(0, position - 90)
+        end = min(len(content), position + len(term) + 110)
+        snippet = content[start:end].replace("\n", " ")
+        if start:
+            snippet = "…" + snippet
+        if end < len(content):
+            snippet += "…"
+        item["snippet"] = snippet
+        results.append(item)
+    return results
 
 
 @router.get("/conversations")
@@ -111,7 +169,7 @@ def send_message(conversation_id: int, payload: MessageInput):
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
-    # Consulta a conversa e o histórico sem persistir a mensagem nova ainda.
+    # Lê o histórico e monta a memória sem persistir a nova pergunta ainda.
     with connect() as db:
         conversation = db.execute(
             "SELECT id FROM conversations WHERE id=?", (conversation_id,)
@@ -119,37 +177,55 @@ def send_message(conversation_id: int, payload: MessageInput):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         rows = db.execute(
-            "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id",
+            "SELECT id,role,content FROM messages WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()
         history = [dict(row) for row in rows]
+        memory_context = build_memory_context(
+            db, conversation_id, history, content
+        )
 
-    history.append({"role": "user", "content": content})
+    model_history = history + [{"role": "user", "content": content}]
     provider = get_config().get("provider", "demo")
     try:
         if provider == "local":
-            answer = generate_local_reply(history)
+            answer = generate_local_reply(
+                model_history,
+                memory_context=memory_context,
+            )
         else:
             answer = generate_demo_reply(content)
     except LocalModelError as exc:
-        # Não grava uma pergunta se o modelo não conseguiu produzir a resposta.
+        # Não grava a pergunta nem a memória se o modelo não conseguiu responder.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Persiste pergunta e resposta juntas, somente depois de resposta válida.
+    # Persiste pergunta, resposta e memória juntas, somente após resposta válida.
     with connect() as db:
-        db.execute(
+        user_cursor = db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "user", content),
         )
-        if not history[:-1]:
+        user_message_id = user_cursor.lastrowid
+
+        if not history:
             title = content[:48] + ("…" if len(content) > 48 else "")
             db.execute(
                 "UPDATE conversations SET title=?,updated_at=datetime('now','localtime') WHERE id=?",
                 (title, conversation_id),
             )
-        db.execute(
+        assistant_cursor = db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "assistant", answer),
+        )
+        assistant_message_id = assistant_cursor.lastrowid
+        persist_memory_from_history(
+            db,
+            conversation_id,
+            history,
+            user_message_id,
+            content,
+            assistant_message_id,
+            answer,
         )
         db.execute(
             "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
@@ -158,6 +234,8 @@ def send_message(conversation_id: int, payload: MessageInput):
 
     return {
         "user_message": content,
+        "user_message_id": user_message_id,
         "assistant_message": answer,
+        "assistant_message_id": assistant_message_id,
         "provider": provider,
     }

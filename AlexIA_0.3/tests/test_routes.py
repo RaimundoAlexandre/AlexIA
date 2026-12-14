@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from backend.api import routes
 from backend.api.routes import MessageInput
 from backend.providers.local import LocalModelError
+from backend.memory.conversation_memory import ensure_memory_schema
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -20,9 +21,10 @@ class MessagePersistenceTests(unittest.TestCase):
         try:
             db.executescript("""
                 CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT, updated_at TEXT);
-                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT);
+                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now');
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
+            ensure_memory_schema(db)
             db.commit()
         finally:
             db.close()
@@ -65,7 +67,138 @@ class MessagePersistenceTests(unittest.TestCase):
              patch.object(routes, "generate_demo_reply", return_value="Resposta de teste"):
             result = routes.send_message(1, MessageInput(content="Olá"))
         self.assertEqual(result["assistant_message"], "Resposta de teste")
+        self.assertIsInstance(result["user_message_id"], int)
+        self.assertIsInstance(result["assistant_message_id"], int)
         self.assertEqual(self.message_count(), 2)
+
+    def test_local_provider_receives_memory_and_persists_source_references(self):
+        db = sqlite3.connect(self.db_path)
+        initial_message = (
+            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\n"
+            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\n"
+            "Sem sistema de login nesta primeira versão."
+        )
+        try:
+            cursor = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                (initial_message,),
+            )
+            initial_message_id = cursor.lastrowid
+            db.commit()
+        finally:
+            db.close()
+
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None):
+            captured["history"] = history
+            captured["memory_context"] = memory_context
+            return "## Sugestões pendentes:\n- Exportação de dados CSV/Excel."
+
+        correction = "Ainda não escolhi entre Flask e FastAPI; essa decisão continua pendente."
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            result = routes.send_message(1, MessageInput(content=correction))
+
+        self.assertIn("Exportação", result["assistant_message"])
+        self.assertIn("Back-end: Python", captured["memory_context"])
+        self.assertIn("Banco de dados: SQLite", captured["memory_context"])
+        self.assertIn("não haverá sistema de login", captured["memory_context"])
+        self.assertIn("Framework Python ainda não escolhido", captured["memory_context"])
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            records = {
+                row[0]: (row[1], row[2], row[3])
+                for row in db.execute(
+                    "SELECT memory_key, status, origin, source_message_id FROM conversation_memory"
+                )
+            }
+        finally:
+            db.close()
+
+        self.assertEqual(records["constraint.login"][0], "confirmed")
+        self.assertEqual(records["constraint.login"][1], "user")
+        self.assertEqual(records["constraint.login"][2], initial_message_id)
+        self.assertEqual(records["technology.backend_framework"][0], "pending")
+        self.assertEqual(records["assistant_suggestion.export"][0], "pending")
+        self.assertEqual(records["assistant_suggestion.export"][1], "assistant")
+        self.assertIsNotNone(records["assistant_suggestion.export"][2])
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            export_event = db.execute(
+                "SELECT origin, status, source_message_id, evidence_type "
+                "FROM conversation_memory_events "
+                "WHERE memory_key='assistant_suggestion.export'"
+            ).fetchone()
+            self.assertEqual(export_event[0], "assistant")
+            self.assertEqual(export_event[1], "pending")
+            assistant_message_id = db.execute(
+                "SELECT id FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0]
+            self.assertEqual(export_event[2], assistant_message_id)
+            self.assertTrue(export_event[3])
+        finally:
+            db.close()
+
+    def test_message_location_returns_owning_conversation(self):
+        db = sqlite3.connect(self.db_path)
+        cursor = db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Mensagem de referência #72')"
+        )
+        message_id = cursor.lastrowid
+        db.commit()
+        db.close()
+        with patch.object(routes, "connect", self.connect_test_db):
+            result = routes.get_message_location(message_id)
+        self.assertEqual(result["id"], message_id)
+        self.assertEqual(result["conversation_id"], 1)
+        self.assertEqual(result["role"], "assistant")
+        self.assertEqual(result["conversation_title"], "Teste")
+
+    def test_message_location_returns_404_for_unknown_id(self):
+        with patch.object(routes, "connect", self.connect_test_db):
+            with self.assertRaises(HTTPException) as caught:
+                routes.get_message_location(999)
+        self.assertEqual(caught.exception.status_code, 404)
+
+    def test_search_finds_messages_across_saved_conversations(self):
+        db = sqlite3.connect(self.db_path)
+        db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Quero localizar esta mensagem especial')")
+        db.execute("INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')")
+        db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(2,'assistant','A mensagem especial está aqui')")
+        db.commit()
+        db.close()
+        with patch.object(routes, "connect", self.connect_test_db):
+            results = routes.search_messages(q="mensagem especial")
+        self.assertEqual(len(results), 2)
+        self.assertEqual({item["conversation_id"] for item in results}, {1, 2})
+        self.assertTrue(all("snippet" in item for item in results))
+
+    def test_search_rejects_queries_shorter_than_two_characters(self):
+        with patch.object(routes, "connect", self.connect_test_db):
+            with self.assertRaises(HTTPException) as caught:
+                routes.search_messages(q="a")
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_failed_local_model_does_not_persist_memory(self):
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=LocalModelError("modelo indisponível")):
+            with self.assertRaises(HTTPException):
+                routes.send_message(
+                    1,
+                    MessageInput(content="Quero um aplicativo web de controle de gastos pessoais."),
+                )
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            count = db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(count, 0)
 
 
 if __name__ == "__main__":

@@ -37,11 +37,13 @@ O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
 ## Ajustes do modelo
 Edite `Configuracoes/local_model.json`:
 - `context_size`: contexto inicial de 4096 tokens.
-- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 16).
+- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 20; a reserva de RAM e VRAM continua sendo verificada antes e depois de iniciar o modelo).
 - `threads`: `0` detecta uma configuração conservadora automaticamente; um inteiro positivo fixa o valor.
 - `max_tokens`: limite de geração por resposta.
 
 Se ocorrer falta de VRAM, reduza `gpu_layers` para 12 ou 8. Se o sistema estiver estável e houver VRAM livre, aumente gradualmente. Faça uma alteração por vez. Esses valores são um ponto de partida, não uma garantia para todos os computadores.
+
+**Reserva de recursos:** a AlexIA usa uma meta flexível de 20% de RAM e VRAM disponíveis para o Windows e outros programas. Essa porcentagem é uma política conservadora do projeto, não um requisito oficial da Microsoft. Ficar abaixo da meta gera avisos nos logs, mas não impede a tentativa de iniciar nem encerra um modelo que já esteja respondendo. O número de threads é limitado a aproximadamente 80% dos núcleos lógicos. Se o Windows ou o llama.cpp não conseguirem efetivamente alocar memória, a inicialização ainda poderá falhar; nenhuma aplicação consegue usar memória física que não existe.
 
 O histórico completo continua no SQLite, mas somente as mensagens recentes são enviadas ao modelo, respeitando o orçamento de contexto. A memória inteligente e a sumarização automática serão etapas futuras.
 

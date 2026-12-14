@@ -1,6 +1,9 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
+let searchRequest = 0;
+let resourceTimer = null;
+let resourcesLoading = false;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -32,8 +35,19 @@ function appendInline(parent, source) {
           node = document.createElement("a");
           node.textContent = link[1];
           node.href = url.href;
-          node.target = "_blank";
-          node.rel = "noopener noreferrer";
+          const internalMessageLink =
+            url.origin === window.location.origin &&
+            url.pathname === window.location.pathname &&
+            /^#\d+$/.test(url.hash);
+          if (internalMessageLink) {
+            node.addEventListener("click", (event) => {
+              event.preventDefault();
+              navigateToMessage(Number(url.hash.slice(1)));
+            });
+          } else {
+            node.target = "_blank";
+            node.rel = "noopener noreferrer";
+          }
         }
       }
     }
@@ -139,9 +153,10 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-function addMessage(role, content) {
+function addMessage(role, content, messageId = null) {
   const row = document.createElement("article");
   row.className = `message ${role}`;
+  if (messageId !== null && messageId !== undefined) row.id = `message-${messageId}`;
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   avatar.textContent = role === "user" ? "V" : "A";
@@ -158,6 +173,7 @@ function addMessage(role, content) {
   row.append(avatar, wrapper);
   $("messages").appendChild(row);
   row.scrollIntoView({ behavior: "smooth", block: "end" });
+  return row;
 }
 
 function showWelcome(show) {
@@ -185,7 +201,7 @@ async function openConversation(id) {
   activeId = id;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
-  data.messages.forEach((m) => addMessage(m.role, m.content));
+  data.messages.forEach((m) => addMessage(m.role, m.content, m.id));
   await loadConversations();
   $("sidebar").classList.remove("open");
 }
@@ -206,12 +222,12 @@ async function sendMessage(event) {
     busy = true;
     $("send-button").disabled = true;
     showWelcome(false);
-    addMessage("user", content);
+    const userRow = addMessage("user", content);
     input.value = "";
     input.style.height = "auto";
 
     const pending = document.createElement("article");
-    pending.className = "message";
+    pending.className = "message assistant pending";
     pending.id = "pending";
     const avatar = document.createElement("div");
     avatar.className = "avatar";
@@ -226,7 +242,8 @@ async function sendMessage(event) {
       method: "POST", body: JSON.stringify({ content })
     });
     $("pending")?.remove();
-    addMessage("assistant", result.assistant_message);
+    userRow.id = `message-${result.user_message_id}`;
+    addMessage("assistant", result.assistant_message, result.assistant_message_id);
     await loadConversations();
   } catch (error) {
     $("pending")?.remove();
@@ -236,6 +253,163 @@ async function sendMessage(event) {
     $("send-button").disabled = false;
     input.focus();
   }
+}
+
+async function navigateToMessage(messageId) {
+  try {
+    const target = await api(`/messages/${messageId}`);
+    if (activeId !== target.conversation_id) await openConversation(target.conversation_id);
+    let row = document.getElementById(`message-${messageId}`);
+    if (!row) {
+      await openConversation(target.conversation_id);
+      row = document.getElementById(`message-${messageId}`);
+    }
+    if (!row) throw new Error("A mensagem foi encontrada, mas não pôde ser exibida.");
+    window.history.replaceState(null, "", `#${messageId}`);
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.classList.remove("message-highlight");
+    void row.offsetWidth;
+    row.classList.add("message-highlight");
+    window.setTimeout(() => row.classList.remove("message-highlight"), 2200);
+  } catch (error) {
+    alert(`Não foi possível localizar a mensagem: ${error.message}`);
+  }
+}
+
+function openSearch() {
+  $("search-panel").classList.remove("hidden");
+  $("search-input").focus();
+  $("search-input").select();
+}
+
+function closeSearch() {
+  $("search-panel").classList.add("hidden");
+}
+
+async function runMessageSearch(event) {
+  event?.preventDefault();
+  const query = $("search-input").value.trim();
+  const results = $("search-results");
+  const requestId = ++searchRequest;
+  results.replaceChildren();
+  if (query.length < 2) {
+    results.textContent = "Digite pelo menos 2 caracteres para pesquisar.";
+    return;
+  }
+  results.textContent = "Pesquisando no histórico local...";
+  try {
+    const matches = await api(`/search?q=${encodeURIComponent(query)}`);
+    if (requestId !== searchRequest) return;
+    results.replaceChildren();
+    if (!matches.length) {
+      results.textContent = "Nenhuma mensagem encontrada.";
+      return;
+    }
+    for (const match of matches) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "search-result";
+      const heading = document.createElement("strong");
+      heading.textContent = `${match.conversation_title} · #${match.id}`;
+      const preview = document.createElement("span");
+      preview.textContent = `${match.role === "user" ? "Você" : "AlexIA"}: ${match.snippet}`;
+      button.append(heading, preview);
+      button.addEventListener("click", async () => {
+        closeSearch();
+        await navigateToMessage(match.id);
+      });
+      results.appendChild(button);
+    }
+  } catch (error) {
+    if (requestId === searchRequest) results.textContent = `Erro na pesquisa: ${error.message}`;
+  }
+}
+
+function formatResourceMemory(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "--";
+  return amount >= 1024 ? (amount / 1024).toFixed(1) + " GB" : Math.round(amount) + " MB";
+}
+
+function setResourceMeter(id, value) {
+  const amount = Number(value);
+  const safeValue = Number.isFinite(amount) ? Math.max(0, Math.min(100, amount)) : 0;
+  const bar = $(id);
+  bar.style.width = safeValue + "%";
+  bar.parentElement.setAttribute("aria-valuenow", String(Math.round(safeValue)));
+}
+
+async function refreshSystemResources() {
+  if (resourcesLoading || $("resources-panel").classList.contains("hidden")) return;
+  resourcesLoading = true;
+  try {
+    const snapshot = await api("/system/resources");
+    const cpu = snapshot.cpu || {};
+    const memory = snapshot.memory || {};
+    const gpu = snapshot.gpu;
+
+    const cpuUsage = Number(cpu.usage_percent);
+    $("cpu-usage-value").textContent = Number.isFinite(cpuUsage) ? cpuUsage.toFixed(1) + "%" : "Indisponível";
+    $("cpu-detail").textContent = "Núcleos: " + (cpu.physical_cores ?? "--") + " físicos · " + (cpu.logical_cores ?? "--") + " lógicos";
+    setResourceMeter("cpu-usage-bar", cpuUsage);
+
+    const memoryUsage = Number(memory.used_percent);
+    $("memory-usage-value").textContent = Number.isFinite(memoryUsage) ? memoryUsage.toFixed(1) + "%" : "Indisponível";
+    $("memory-detail").textContent = formatResourceMemory(memory.available_mb) + " disponíveis de " + formatResourceMemory(memory.total_mb);
+    setResourceMeter("memory-usage-bar", memoryUsage);
+
+    if (gpu && gpu.available) {
+      const gpuUsage = Number(gpu.utilization_percent);
+      const vramTotal = Number(gpu.memory_total_mb);
+      const vramUsed = Number(gpu.memory_used_mb);
+      const vramFree = Number(gpu.memory_free_mb);
+      const vramUsage = vramTotal > 0 ? (vramUsed / vramTotal) * 100 : NaN;
+      $("gpu-name").textContent = gpu.name || "GPU detectada";
+      $("gpu-usage-value").textContent = Number.isFinite(gpuUsage) ? gpuUsage.toFixed(1) + "%" : "Indisponível";
+      $("gpu-memory-usage-value").textContent = Number.isFinite(vramUsage) ? vramUsage.toFixed(1) + "%" : "Indisponível";
+      $("gpu-memory-detail").textContent = formatResourceMemory(vramUsed) + " usados · " + formatResourceMemory(vramFree) + " livres de " + formatResourceMemory(vramTotal);
+      setResourceMeter("gpu-usage-bar", gpuUsage);
+      setResourceMeter("gpu-memory-usage-bar", vramUsage);
+    } else {
+      $("gpu-name").textContent = "GPU não detectada ou nvidia-smi indisponível";
+      $("gpu-usage-value").textContent = "Indisponível";
+      $("gpu-memory-usage-value").textContent = "Indisponível";
+      $("gpu-memory-detail").textContent = "O monitoramento de CPU e RAM continua disponível.";
+      setResourceMeter("gpu-usage-bar", 0);
+      setResourceMeter("gpu-memory-usage-bar", 0);
+    }
+
+    const active = snapshot.monitoring || {};
+    const enabled = ["CPU", "RAM", "GPU"].filter((name) =>
+      name === "CPU" ? active.cpu : name === "RAM" ? active.memory : active.gpu
+    );
+    $("resources-status").textContent = "Atualizado às " +
+      new Date().toLocaleTimeString("pt-BR") + " · Monitoramento ativo: " +
+      (enabled.length ? enabled.join(", ") : "nenhum");
+  } catch (error) {
+    $("resources-status").textContent = "Não foi possível atualizar os recursos: " + error.message;
+  } finally {
+    resourcesLoading = false;
+  }
+}
+
+function stopResourceMonitoring() {
+  if (resourceTimer !== null) {
+    window.clearInterval(resourceTimer);
+    resourceTimer = null;
+  }
+}
+
+function openResources() {
+  $("resources-panel").classList.remove("hidden");
+  refreshSystemResources();
+  stopResourceMonitoring();
+  resourceTimer = window.setInterval(refreshSystemResources, 5000);
+}
+
+function closeResources() {
+  $("resources-panel").classList.add("hidden");
+  stopResourceMonitoring();
 }
 
 async function refreshLocalStatus() {
@@ -268,7 +442,27 @@ async function api(path, options = {}) {
   return data;
 }
 
+$("resources-toggle").addEventListener("click", openResources);
+$("close-resources").addEventListener("click", closeResources);
+$("resources-panel").addEventListener("click", (event) => {
+  if (event.target === $("resources-panel")) closeResources();
+});
 $("new-chat").addEventListener("click", newConversation);
+$("search-toggle").addEventListener("click", openSearch);
+$("close-search").addEventListener("click", closeSearch);
+$("search-form").addEventListener("submit", runMessageSearch);
+$("search-panel").addEventListener("click", (event) => {
+  if (event.target === $("search-panel")) closeSearch();
+});
+window.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+    event.preventDefault();
+    openSearch();
+  } else if (event.key === "Escape") {
+    if (!$("search-panel").classList.contains("hidden")) closeSearch();
+    else if (!$("resources-panel").classList.contains("hidden")) closeResources();
+  }
+});
 $("composer").addEventListener("submit", sendMessage);
 $("message-input").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
@@ -324,6 +518,8 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     await loadConversations();
     await loadSettings();
     showWelcome(true);
+    const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
+    if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
   } catch (error) {
     $("server-status").textContent = "Offline";
     $("welcome").querySelector("p").textContent =

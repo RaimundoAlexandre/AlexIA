@@ -116,6 +116,41 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("seja breve quando a pergunta for simples", _SYSTEM_PROMPT.lower())
         self.assertIn("não invente fatos", _SYSTEM_PROMPT.lower())
 
+    def test_system_prompt_distinguishes_facts_inferences_and_interpretations(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("fatos verificáveis", prompt)
+        self.assertIn("inferências", prompt)
+        self.assertIn("hipóteses", prompt)
+        self.assertIn("opiniões", prompt)
+        self.assertIn("interpretações", prompt)
+
+    def test_system_prompt_handles_unverifiable_intentions_with_humility(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("intenção", prompt)
+        self.assertIn("não alegue conhecer essa intenção como fato", prompt)
+        self.assertIn("textos ou tradições", prompt)
+
+    def test_system_prompt_respects_religious_and_metaphysical_context(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("questões religiosas, filosóficas ou metafísicas", prompt)
+        self.assertIn("não apresente uma interpretação como consenso universal", prompt)
+        self.assertIn("afirmação de fé", prompt)
+
+    def test_system_prompt_corrects_unsupported_premises_and_avoids_false_balance(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("corrija-a com respeito", prompt)
+        self.assertIn("não crie falsa equivalência", prompt)
+
+    def test_system_prompt_encourages_clear_answers_when_evidence_is_strong(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("não exagere a incerteza", prompt)
+        self.assertIn("responda com clareza e segurança proporcionais à evidência", prompt)
+
+    def test_system_prompt_requires_direct_self_correction(self):
+        prompt = _SYSTEM_PROMPT.lower()
+        self.assertIn("quando perceber que errou", prompt)
+        self.assertIn("corrija a informação diretamente", prompt)
+
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
 

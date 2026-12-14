@@ -21,9 +21,26 @@
 - Monitoramento de CPU, RAM, GPU e VRAM com cache compartilhado.
 - Meta flexível de reserva de 20% para recursos do sistema.
 
+## Auditoria técnica — primeira etapa concluída
+- Proteção contra exclusão de conversa durante geração e verificação no backend.
+- Associação das respostas à conversa original mesmo durante navegação.
+- Persistência protegida por transação SQLite e verificação da existência da conversa.
+- Índice para consultas de mensagens por conversa.
+- Validação de origem e Host em operações de alteração da API local.
+- Encerramento do servidor com verificação da identidade do processo.
+- 73 testes automatizados aprovados no Windows e três testes manuais aprovados.
+- Alterações integradas à branch master pela PR #5.
+
+## Otimização da memória — em validação
+- Sincronização incremental por conversa com ponto de controle pelo ID da última mensagem processada.
+- Reconstrução única da memória de conversas anteriores, sem exigir migração destrutiva.
+- Processamento apenas das mensagens novas em cada interação.
+- Preservação da origem, evidências e decisões sobre sugestões da AlexIA.
+- Testes para garantir que sugestões possam ser aprovadas em mensagens posteriores.
+
 ## Próximas etapas
-- Auditoria e correções de segurança, concorrência e integridade de dados.
-- Processamento incremental e mais generalista da memória.
+- Generalizar a extração determinística para fatos e preferências sem ficar limitada a exemplos de um projeto específico.
+- Medir o custo de processamento da memória antes e depois da otimização.
 - Otimização de consultas SQLite e busca textual.
 - Redução de chamadas repetidas de tokenização e melhor gestão do contexto.
 - Benchmarks reproduzíveis de qualidade, latência e consumo.

@@ -8,8 +8,8 @@
 <body>
 <div class="app">
   <aside class="sidebar" id="sidebar">
-    <div class="brand"><div class="logo">A</div><div><strong>AlexIA</strong><small>Inteligência pessoal</small></div></div>
-    <button id="new-chat" class="new-chat" type="button">＋ Nova conversa</button>
+    <div class="brand"><div class="logo" aria-hidden="true">A</div><div class="brand-copy"><strong>AlexIA</strong><small>ASSISTENTE PESSOAL</small></div></div>
+    <button id="new-chat" class="new-chat" type="button"><span class="new-chat-icon" aria-hidden="true">＋</span><span>Nova conversa</span></button>
     <div class="side-label">HISTÓRICO</div><div id="conversation-list" class="conversation-list"></div>
     <div class="sidebar-bottom">
       <div class="status"><span class="dot"></span><span>Servidor local</span><b id="server-status">Verificando...</b></div>
@@ -20,11 +20,21 @@
   <main class="main">
     <header class="topbar"><div class="top-left">
       <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
-      <span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span>
-    </div><div class="top-actions"><button id="resources-toggle" class="icon-button" type="button" title="Monitorar CPU, memória e GPU">◫ Recursos</button><button id="search-toggle" class="icon-button" type="button" title="Pesquisar mensagens (Ctrl+F)">⌕ Pesquisar</button><button id="delete-chat" class="icon-button" type="button">Excluir</button></div></header>
+      <div class="topbar-heading"><span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span></div>
+    </div><div class="top-actions">
+      <div class="system-telemetry" aria-label="Monitoramento resumido do sistema">
+        <span class="telemetry-item" title="Uso do processador"><span>CPU</span><strong id="telemetry-cpu">--</strong></span>
+        <span class="telemetry-item" title="Uso da memória RAM"><span>RAM</span><strong id="telemetry-memory">--</strong></span>
+        <span class="telemetry-item" title="Uso da placa de vídeo"><span>GPU</span><strong id="telemetry-gpu">--</strong></span>
+        <span class="telemetry-item" title="Uso da memória de vídeo"><span>VRAM</span><strong id="telemetry-vram">--</strong></span>
+      </div>
+      <button id="resources-toggle" class="icon-button" type="button" title="Abrir detalhes de CPU, RAM e GPU"><span aria-hidden="true">◫</span><span>Recursos</span></button>
+      <button id="search-toggle" class="icon-button" type="button" title="Pesquisar mensagens (Ctrl+F)"><span aria-hidden="true">⌕</span><span>Pesquisar</span></button>
+      <button id="delete-chat" class="icon-button" type="button">Excluir</button>
+    </div></header>
     <section id="welcome" class="welcome">
-      <div class="welcome-mark">A</div><h1>Como posso ajudar?</h1>
-      <p>Seu assistente pessoal está pronto.</p>
+      <div class="welcome-mark" aria-hidden="true">A</div><h1>Como posso ajudar?</h1>
+      <p>Seu espaço pessoal para pensar, criar e resolver.</p>
       <div class="notice"><strong>Escolha o provedor nas configurações</strong><br>
       Demonstração não usa um modelo real. O Modelo local exige que você instale o llama.cpp e o arquivo GGUF pelo instalador incluído.</div>
     </section>

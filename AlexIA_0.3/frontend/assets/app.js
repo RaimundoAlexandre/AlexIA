@@ -2,13 +2,141 @@ const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
 
-async function api(path, options = {}) {
-  const response = await fetch(`/api${path}`, {
-    headers: { "Content-Type": "application/json" }, ...options
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Erro HTTP ${response.status}`);
-  return data;
+// Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
+function appendInline(parent, source) {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
+  let cursor = 0;
+  for (const match of source.matchAll(pattern)) {
+    const index = match.index;
+    if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
+    const token = match[0];
+    let node = null;
+    if (token.startsWith("`")) {
+      node = document.createElement("code");
+      node.textContent = token.slice(1, -1);
+    } else if (token.startsWith("**") || token.startsWith("__")) {
+      node = document.createElement("strong");
+      appendInline(node, token.slice(2, -2));
+    } else if (token.startsWith("~~")) {
+      node = document.createElement("del");
+      appendInline(node, token.slice(2, -2));
+    } else if (token.startsWith("*") || token.startsWith("_")) {
+      node = document.createElement("em");
+      appendInline(node, token.slice(1, -1));
+    } else {
+      const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (link) {
+        let url;
+        try { url = new URL(link[2].trim(), window.location.origin); } catch { url = null; }
+        if (url && ["http:", "https:", "mailto:"].includes(url.protocol)) {
+          node = document.createElement("a");
+          node.textContent = link[1];
+          node.href = url.href;
+          node.target = "_blank";
+          node.rel = "noopener noreferrer";
+        }
+      }
+    }
+    parent.appendChild(node || document.createTextNode(token));
+    cursor = index + token.length;
+  }
+  if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
+}
+
+function renderMarkdown(container, markdown) {
+  const lines = String(markdown ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  const isSpecial = (line) => /^\s*(#{1,6}\s|>\s?|[-*_]{3,}\s*$|(```|~~~)|[-+*]\s+|\d+[.)]\s+)/.test(line);
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)\s*$/);
+    if (fence) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) codeLines.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      if (fence[2]) code.className = "language-" + fence[2].replace(/[^\w+-]/g, "");
+      code.textContent = codeLines.join("\n");
+      pre.appendChild(code);
+      container.appendChild(pre);
+      continue;
+    }
+
+    const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const h = document.createElement("h" + heading[1].length);
+      appendInline(h, heading[2]);
+      container.appendChild(h);
+      i++;
+      continue;
+    }
+
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      container.appendChild(document.createElement("hr"));
+      i++;
+      continue;
+    }
+
+    if (/^\s*>/.test(line)) {
+      const quote = document.createElement("blockquote");
+      while (i < lines.length && /^\s*>/.test(lines[i])) {
+        const p = document.createElement("p");
+        appendInline(p, lines[i++].replace(/^\s*>\s?/, ""));
+        quote.appendChild(p);
+      }
+      container.appendChild(quote);
+      continue;
+    }
+
+    if (i + 1 < lines.length && /^\s*\|?.+\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+      const table = document.createElement("table");
+      const rows = [];
+      const parseCells = (value) => value.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+      const headerCells = parseCells(lines[i]);
+      i += 2;
+      const thead = document.createElement("thead");
+      const tr = document.createElement("tr");
+      headerCells.forEach(value => { const th = document.createElement("th"); appendInline(th, value); tr.appendChild(th); });
+      thead.appendChild(tr); table.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      while (i < lines.length && /^\s*\|?.+\|\s*$/.test(lines[i])) {
+        rows.push(parseCells(lines[i++]));
+      }
+      rows.forEach(values => {
+        const row = document.createElement("tr");
+        headerCells.forEach((_, index) => { const td = document.createElement("td"); appendInline(td, values[index] || ""); row.appendChild(td); });
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody); container.appendChild(table);
+      continue;
+    }
+
+    const listMatch = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)$/);
+    if (listMatch) {
+      const ordered = /^\d/.test(listMatch[1]);
+      const list = document.createElement(ordered ? "ol" : "ul");
+      while (i < lines.length) {
+        const item = lines[i].match(/^\s*([-+*]|\d+[.)])\s+(.+)$/);
+        if (!item || /^\d/.test(item[1]) !== ordered) break;
+        const li = document.createElement("li");
+        appendInline(li, item[2]);
+        list.appendChild(li);
+        i++;
+      }
+      container.appendChild(list);
+      continue;
+    }
+
+    const paragraph = document.createElement("p");
+    const paragraphLines = [];
+    while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) paragraphLines.push(lines[i++]);
+    appendInline(paragraph, paragraphLines.join(" "));
+    container.appendChild(paragraph);
+  }
 }
 
 function addMessage(role, content) {
@@ -23,7 +151,9 @@ function addMessage(role, content) {
   label.className = "message-role";
   label.textContent = role === "user" ? "Você" : "AlexIA";
   const body = document.createElement("div");
-  body.textContent = content;
+  body.className = "message-body";
+  if (role === "assistant") renderMarkdown(body, content);
+  else body.textContent = content;
   wrapper.append(label, body);
   row.append(avatar, wrapper);
   $("messages").appendChild(row);
@@ -127,6 +257,15 @@ async function loadSettings() {
   $("provider-select").value = config.provider || "demo";
   $("provider-pill").textContent = config.provider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
   await refreshLocalStatus();
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(`/api${path}`, {
+    headers: { "Content-Type": "application/json" }, ...options
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `Erro HTTP ${response.status}`);
+  return data;
 }
 
 $("new-chat").addEventListener("click", newConversation);

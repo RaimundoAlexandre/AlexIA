@@ -1,0 +1,119 @@
+import sqlite3
+import unittest
+
+from backend.memory.conversation_memory import (
+    build_memory_context,
+    ensure_memory_schema,
+    extract_user_memory_candidates,
+    persist_memory_from_history,
+)
+
+
+class ConversationMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.executescript("""
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                updated_at TEXT
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+            );
+            INSERT INTO conversations(id, title) VALUES(1, 'Projeto');
+        """)
+        ensure_memory_schema(self.db)
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_extracts_explicit_project_decisions_and_login_restriction(self):
+        message = (
+            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\n"
+            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\n"
+            "Sem sistema de login nesta primeira versão."
+        )
+        facts = {item.memory_key: item for item in extract_user_memory_candidates(message)}
+
+        self.assertEqual(facts["project.platform"].status, "confirmed")
+        self.assertEqual(facts["technology.backend"].status, "confirmed")
+        self.assertEqual(facts["technology.database"].status, "confirmed")
+        self.assertEqual(facts["constraint.login"].status, "confirmed")
+        self.assertIn("não haverá sistema de login", facts["constraint.login"].content)
+
+    def test_unapproved_frontend_and_framework_remain_pending(self):
+        message = (
+            "Eu não escolhi HTML, CSS ou JavaScript para o front-end. "
+            "Também não escolhi entre Flask e FastAPI."
+        )
+        facts = {item.memory_key: item for item in extract_user_memory_candidates(message)}
+
+        self.assertEqual(facts["technology.frontend"].status, "pending")
+        self.assertEqual(facts["technology.backend_framework"].status, "pending")
+        self.assertNotIn("confirmado", facts["technology.frontend"].content.lower())
+
+    def test_future_humor_personality_proposal_is_deferred(self):
+        message = (
+            "Interpretação de humor e personalidade é uma proposta interessante, "
+            "mas quero decidir isso em outro momento; não acho necessário agora."
+        )
+        facts = {item.memory_key: item for item in extract_user_memory_candidates(message)}
+        self.assertEqual(facts["future.mood_personality"].status, "deferred")
+
+    def test_assistant_messages_are_not_promoted_to_user_facts(self):
+        history = [
+            {"id": 1, "role": "assistant", "content": "Recomendo Flask e HTML."},
+            {"id": 2, "role": "user", "content": "Ainda não escolhi Flask nem FastAPI."},
+        ]
+        context = build_memory_context(self.db, 1, history, "Vamos comparar as opções.")
+        self.assertIn("Framework Python ainda não escolhido", context)
+        self.assertNotIn("Framework Python confirmado", context)
+        self.assertNotIn("Tecnologias de front-end confirmadas", context)
+
+    def test_backfills_old_user_history_and_persists_message_source(self):
+        original = (
+            "Quero uma aplicação web com Python no back-end e SQLite. "
+            "Sem login nesta primeira versão."
+        )
+        cursor = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (original,),
+        )
+        source_id = cursor.lastrowid
+        history = [{"id": source_id, "role": "user", "content": original}]
+
+        context = build_memory_context(self.db, 1, history, "Vamos continuar.")
+        self.assertIn("Back-end: Python", context)
+        self.assertIn("Banco de dados: SQLite", context)
+        self.assertIn("não haverá sistema de login", context)
+
+        persist_memory_from_history(self.db, 1, history, source_id, original)
+        row = self.db.execute(
+            "SELECT origin, status, source_message_id FROM conversation_memory "
+            "WHERE conversation_id=1 AND memory_key='constraint.login'"
+        ).fetchone()
+        self.assertEqual(row["origin"], "user")
+        self.assertEqual(row["status"], "confirmed")
+        self.assertEqual(row["source_message_id"], source_id)
+
+    def test_memory_is_scoped_to_its_conversation(self):
+        self.db.execute("INSERT INTO conversations(id, title) VALUES(2, 'Outra conversa')")
+        message = "Quero uma aplicação web com Python no back-end."
+        candidates = extract_user_memory_candidates(message)
+        from backend.memory.conversation_memory import _upsert_candidate
+        for candidate in candidates:
+            _upsert_candidate(self.db, 1, None, candidate)
+
+        context = build_memory_context(self.db, 2, [], "Olá.")
+        self.assertEqual(context, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,7 +21,7 @@ class MessagePersistenceTests(unittest.TestCase):
         try:
             db.executescript("""
                 CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT, updated_at TEXT);
-                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT);
+                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now');
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)

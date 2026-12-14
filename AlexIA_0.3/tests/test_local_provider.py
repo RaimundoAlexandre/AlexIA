@@ -12,7 +12,8 @@ from backend.providers.local import (
     _estimate_prompt_tokens,
     _fit_messages_to_context,
     LocalModelError,
-    _assert_resource_reserve,
+    _check_resource_reserve,
+    ensure_local_server,
     _TokenizationUnavailable,
     load_local_config,
     generate_reply,
@@ -26,7 +27,7 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_threads_are_detected_automatically(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
-            self.assertEqual(_effective_threads({"threads": 0}), 8)
+            self.assertEqual(_effective_threads({"threads": 0}), 9)
 
     def test_manual_thread_count_is_respected_when_below_system_limit(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
@@ -34,12 +35,12 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_manual_thread_count_cannot_exceed_thirty_percent_system_reserve(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
-            self.assertEqual(_effective_threads({"threads": 12}), 8)
+            self.assertEqual(_effective_threads({"threads": 12}), 9)
 
-    def test_resource_reserve_blocks_start_when_ram_is_below_thirty_percent(self):
+    def test_low_ram_generates_warning_without_blocking_model_resource_check(self):
         snapshot = {
             "cpu": {"usage_percent": 20},
-            "memory": {"total_mb": 16000, "available_mb": 4000},
+            "memory": {"total_mb": 16000, "available_mb": 2000},
             "gpu": {
                 "memory_total_mb": 8192,
                 "memory_free_mb": 6000,
@@ -47,22 +48,19 @@ class LocalProviderTests(unittest.TestCase):
             },
         }
         with patch("backend.providers.local.get_system_resources", return_value=snapshot):
-            with self.assertRaisesRegex(LocalModelError, "30%"):
-                _assert_resource_reserve()
-
-    def test_resource_reserve_allows_start_when_all_measured_reserves_are_available(self):
-        snapshot = {
-            "cpu": {"usage_percent": 20},
-            "memory": {"total_mb": 16000, "available_mb": 9000},
-            "gpu": {
-                "memory_total_mb": 8192,
-                "memory_free_mb": 6000,
-                "available": True,
-            },
-        }
-        with patch("backend.providers.local.get_system_resources", return_value=snapshot):
-            assessment = _assert_resource_reserve()
+            assessment = _check_resource_reserve()
         self.assertTrue(assessment["allowed"])
+        self.assertFalse(assessment["within_reserve"])
+        self.assertTrue(any("RAM" in item for item in assessment["warnings"]))
+
+    def test_running_model_is_not_stopped_when_soft_reserve_target_is_not_met(self):
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
+             patch("backend.providers.local._health_ok", return_value=True), \
+             patch("backend.providers.local._check_resource_reserve") as check_reserve, \
+             patch("backend.providers.local.stop_local_server") as stop_server:
+            ensure_local_server()
+        check_reserve.assert_called_once()
+        stop_server.assert_not_called()
 
     def test_history_keeps_latest_messages_within_budget(self):
         history = [

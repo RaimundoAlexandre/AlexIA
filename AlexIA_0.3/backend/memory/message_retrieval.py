@@ -146,7 +146,15 @@ def build_literal_message_reply(
     # também em pedidos de análise. Só tratamos como reprodução literal quando
     # há uma ação de saída explícita associada ao conteúdo e a um pedido de
     # fidelidade. Pedidos analíticos continuam sendo enviados ao modelo.
-    has_analysis_intent = bool(_ANALYSIS_REQUEST_CUE.search(user_content))
+    # "sem resumir" e "sem resumo" são exigências de fidelidade,
+    # não pedidos para que o modelo produza um resumo.
+    analysis_text = re.sub(
+        r"\\bsem\\s+(?:resumir|resumo)\\b",
+        "",
+        user_content,
+        flags=re.IGNORECASE,
+    )
+    has_analysis_intent = bool(_ANALYSIS_REQUEST_CUE.search(analysis_text))
     has_explicit_reproduction = bool(
         _EXPLICIT_REPRODUCTION_ACTION.search(user_content)
     )

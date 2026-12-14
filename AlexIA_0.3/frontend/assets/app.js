@@ -302,6 +302,7 @@ async function sendMessage(event) {
   if (!content || busy) return;
 
   let requestConversationId = null;
+  let previousMaxMessageId = 0;
   let pending = null;
   busy = true;
   $("send-button").disabled = true;
@@ -319,6 +320,13 @@ async function sendMessage(event) {
     if (requestConversationId === null) {
       throw new Error("Não foi possível selecionar a conversa para esta mensagem.");
     }
+
+    previousMaxMessageId = Array.from(
+      $("messages").querySelectorAll('[id^="message-"]')
+    ).reduce((maximum, element) => {
+      const id = Number(element.id.slice("message-".length));
+      return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
+    }, 0);
 
     showWelcome(false);
     const userRow = addMessage("user", content);
@@ -364,13 +372,13 @@ async function sendMessage(event) {
     if (requestConversationId !== null) {
       try {
         const data = await api("/conversations/" + requestConversationId);
-        const lastMessage = data.messages[data.messages.length - 1];
-        savedRequest = Boolean(
-          lastMessage &&
-          lastMessage.role === "user" &&
-          lastMessage.content === content &&
-          ["pending", "failed", "completed"].includes(lastMessage.generation_status)
+        const savedUserMessage = [...data.messages].reverse().find(
+          (message) =>
+            message.role === "user" &&
+            message.id > previousMaxMessageId &&
+            message.content === content
         );
+        savedRequest = Boolean(savedUserMessage);
         if (activeId === requestConversationId) {
           await openConversation(requestConversationId);
         }

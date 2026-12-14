@@ -302,6 +302,102 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
 
 
+    def test_generate_reply_retries_once_when_generation_hits_token_limit(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        completions = [
+            {"choices": [{
+                "message": {"content": "Resposta interrompida"},
+                "finish_reason": "length",
+            }]},
+            {"choices": [{
+                "message": {"content": "Resposta completa"},
+                "finish_reason": "stop",
+            }]},
+        ]
+        budgets = []
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/v1/chat/completions"):
+                payload = json.loads(request.data.decode("utf-8"))
+                budgets.append(payload["max_tokens"])
+                return FakeResponse(completions.pop(0))
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
+
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen):
+            answer = generate_reply(
+                [{"role": "user", "content": "Pergunta atual."}],
+                memory_context="",
+            )
+
+        self.assertEqual(answer, "Resposta completa")
+        self.assertEqual(budgets, [700, 1050])
+
+    def test_generate_reply_rejects_response_still_truncated_after_retry(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Trecho incompleto"},
+                        "finish_reason": "length",
+                    }]
+                }).encode("utf-8")
+
+        def fake_urlopen(request, timeout):
+            return FakeResponse()
+
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen):
+            with self.assertRaisesRegex(LocalModelError, "interrompida"):
+                generate_reply(
+                    [{"role": "user", "content": "Pergunta atual."}],
+                    memory_context="",
+                )
+
+    def test_generate_reply_expands_output_budget_for_explicit_message_retrieval(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Mensagens consultadas."},
+                        "finish_reason": "stop",
+                    }]
+                }).encode("utf-8")
+
+        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", return_value=FakeResponse()) as mocked_open:
+            answer = generate_reply(
+                [{"role": "user", "content": "Recupere a mensagem #72 integralmente."}],
+                memory_context="REFERÊNCIAS EXATAS DO HISTÓRICO",
+                referenced_message_characters=2500,
+            )
+
+        payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(answer, "Mensagens consultadas.")
+        self.assertEqual(payload["max_tokens"], 1410)
+
+
 
 if __name__ == "__main__":
     unittest.main()

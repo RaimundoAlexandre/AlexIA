@@ -304,34 +304,43 @@ def get_preferred_search_backend(
     }
     rows = db.execute(
         """
-        SELECT re.provider, COUNT(f.rating) AS votes, AVG(f.rating) AS score
+        SELECT re.provider,
+               COUNT(f.rating) AS votes,
+               AVG(f.rating) AS score,
+               AVG(re.success) AS success_rate
         FROM research_events AS re
         JOIN assistant_feedback AS f
           ON f.assistant_message_id = re.assistant_message_id
         WHERE re.category = ? AND re.provider LIKE 'ddgs:%'
         GROUP BY re.provider
-        ORDER BY AVG(f.rating) DESC, COUNT(f.rating) DESC
+        ORDER BY AVG(f.rating) DESC, AVG(re.success) DESC, COUNT(f.rating) DESC
         """,
         (category,),
     ).fetchall()
 
-    reviewed: dict[str, tuple[int, float]] = {}
+    reviewed: dict[str, tuple[int, float, float]] = {}
     for row in rows:
         backend = str(row["provider"]).partition(":")[2]
         if backend in allowed:
-            reviewed[backend] = (int(row["votes"]), float(row["score"] or 0))
+            reviewed[backend] = (
+                int(row["votes"]),
+                float(row["score"] or 0),
+                float(row["success_rate"] or 0),
+            )
 
     reliable = [
-        (score, votes, backend)
-        for backend, (votes, score) in reviewed.items()
-        if votes >= 3 and score >= 0
+        (score, success_rate, votes, backend)
+        for backend, (votes, score, success_rate) in reviewed.items()
+        if votes >= 3 and score >= 0 and success_rate >= 0.75
     ]
     if reliable:
         reliable.sort(reverse=True)
-        return reliable[0][2]
+        return reliable[0][3]
 
     auto_history = reviewed.get("auto")
-    if auto_history and auto_history[0] >= 3 and auto_history[1] < 0:
+    if auto_history and auto_history[0] >= 3 and (
+        auto_history[1] < 0 or auto_history[2] < 0.5
+    ):
         alternatives = (
             ("bing", "yahoo", "duckduckgo")
             if scope == "news"
@@ -340,7 +349,7 @@ def get_preferred_search_backend(
         return next(
             (
                 backend for backend in alternatives
-                if reviewed.get(backend, (0, 0))[0] < 3
+                if reviewed.get(backend, (0, 0, 0))[0] < 3
             ),
             "auto",
         )

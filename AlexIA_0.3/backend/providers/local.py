@@ -93,6 +93,10 @@ class LocalModelError(RuntimeError):
     """Erro controlado na inicialização ou consulta ao modelo local."""
 
 
+class _TokenizationUnavailable(LocalModelError):
+    """The installed llama.cpp server does not expose a usable tokenization API."""
+
+
 def load_local_config() -> dict[str, Any]:
     config = dict(_DEFAULTS)
     if LOCAL_CONFIG_PATH.exists():
@@ -214,11 +218,13 @@ def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict
         with urllib.request.urlopen(request, timeout=15) as response:
             result = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise LocalModelError(
+        raise _TokenizationUnavailable(
             f"Não foi possível consultar o endpoint {endpoint} do llama.cpp: {exc}"
         ) from exc
     if not isinstance(result, dict):
-        raise LocalModelError(f"Resposta inválida do endpoint {endpoint} do llama.cpp.")
+        raise _TokenizationUnavailable(
+            f"Resposta inválida do endpoint {endpoint} do llama.cpp."
+        )
     return result
 
 
@@ -227,7 +233,7 @@ def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
     rendered = _post_server_json(port, "/apply-template", {"messages": messages})
     prompt = rendered.get("prompt")
     if not isinstance(prompt, str) or not prompt:
-        raise LocalModelError("O llama.cpp não retornou o prompt formatado.")
+        raise _TokenizationUnavailable("O llama.cpp não retornou o prompt formatado.")
 
     tokenized = _post_server_json(
         port,
@@ -236,7 +242,7 @@ def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
     )
     tokens = tokenized.get("tokens")
     if not isinstance(tokens, list):
-        raise LocalModelError("O llama.cpp não retornou a lista de tokens.")
+        raise _TokenizationUnavailable("O llama.cpp não retornou a lista de tokens.")
     return len(tokens)
 
 
@@ -399,23 +405,28 @@ def generate_reply(history: list[dict[str, str]], memory_context: str | None = N
     safety_margin = int(config.get("context_safety_margin_tokens", 256))
 
     try:
-        token_counter: Callable[[list[dict[str, str]]], int] = (
-            lambda candidate: _count_prompt_tokens(candidate, int(config["port"]))
+        messages = _fit_messages_to_context(
+            base_system_prompt=_SYSTEM_PROMPT,
+            memory_context=memory_context or "",
+            history=trimmed_history,
+            context_size=context_size,
+            max_tokens=max_tokens,
+            safety_margin=safety_margin,
+            token_counter=lambda candidate: _count_prompt_tokens(
+                candidate, int(config["port"])
+            ),
         )
-        # Check endpoint availability once; do not repeat failed tokenizer calls.
-        token_counter([{"role": "system", "content": _SYSTEM_PROMPT}])
-    except LocalModelError:
-        token_counter = _estimate_prompt_tokens
-
-    messages = _fit_messages_to_context(
-        base_system_prompt=_SYSTEM_PROMPT,
-        memory_context=memory_context or "",
-        history=trimmed_history,
-        context_size=context_size,
-        max_tokens=max_tokens,
-        safety_margin=safety_margin,
-        token_counter=token_counter,
-    )
+    except _TokenizationUnavailable:
+        # Older llama.cpp builds may lack these endpoints; use a conservative estimate.
+        messages = _fit_messages_to_context(
+            base_system_prompt=_SYSTEM_PROMPT,
+            memory_context=memory_context or "",
+            history=trimmed_history,
+            context_size=context_size,
+            max_tokens=max_tokens,
+            safety_margin=safety_margin,
+            token_counter=_estimate_prompt_tokens,
+        )
 
     payload = {
         "model": "Qwen3-8B-GGUF",

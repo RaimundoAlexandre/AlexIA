@@ -5,6 +5,9 @@ let conversationNavigationRequest = 0;
 let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
+let selectedProvider = "demo";
+let queueStatusTimer = null;
+let queueStatusLoading = false;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -216,6 +219,42 @@ async function newConversation() {
   $("message-input").focus();
 }
 
+function stopQueueStatusPolling() {
+  if (queueStatusTimer !== null) {
+    window.clearInterval(queueStatusTimer);
+    queueStatusTimer = null;
+  }
+}
+
+async function refreshQueueStatus(conversationId, statusElement) {
+  if (queueStatusLoading || !statusElement?.isConnected) return;
+  queueStatusLoading = true;
+  try {
+    const status = await api(`/local/queue/${conversationId}`);
+    if (!statusElement.isConnected) return;
+    if (status.state === "queued") {
+      statusElement.textContent = `Na fila global · posição ${status.position}`;
+    } else if (status.state === "running") {
+      statusElement.textContent = "AlexIA está gerando sua resposta...";
+    } else {
+      statusElement.textContent = "Preparando solicitação local...";
+    }
+  } catch {
+    // Queue telemetry is informative; a temporary polling failure must not stop a message.
+  } finally {
+    queueStatusLoading = false;
+  }
+}
+
+function startQueueStatusPolling(conversationId, statusElement) {
+  stopQueueStatusPolling();
+  refreshQueueStatus(conversationId, statusElement);
+  queueStatusTimer = window.setInterval(
+    () => refreshQueueStatus(conversationId, statusElement),
+    1000
+  );
+}
+
 async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
@@ -253,9 +292,12 @@ async function sendMessage(event) {
     avatar.textContent = "A";
     const text = document.createElement("div");
     text.className = "message-content";
-    text.textContent = "AlexIA está processando sua mensagem...";
+    text.textContent = "AlexIA está preparando sua resposta...";
     pending.append(avatar, text);
     $("messages").appendChild(pending);
+    if (selectedProvider === "local") {
+      startQueueStatusPolling(requestConversationId, text);
+    }
 
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
@@ -282,6 +324,7 @@ async function sendMessage(event) {
     }
     await loadConversations().catch(() => {});
   } finally {
+    stopQueueStatusPolling();
     busy = false;
     $("send-button").disabled = false;
     $("delete-chat").disabled = !activeId;
@@ -463,8 +506,9 @@ async function refreshLocalStatus() {
 async function loadSettings() {
   const config = await api("/config");
   $("mode-select").value = config.mode || "hybrid";
-  $("provider-select").value = config.provider || "demo";
-  $("provider-pill").textContent = config.provider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
+  selectedProvider = config.provider || "demo";
+  $("provider-select").value = selectedProvider;
+  $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
   await refreshLocalStatus();
 }
 
@@ -541,8 +585,9 @@ $("save-settings").addEventListener("click", async () => {
       method: "PUT",
       body: JSON.stringify({ mode: $("mode-select").value, provider: $("provider-select").value })
     });
-    $("provider-pill").textContent = config.provider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
-    $("settings-feedback").textContent = config.provider === "local"
+    selectedProvider = config.provider || "demo";
+    $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
+    $("settings-feedback").textContent = selectedProvider === "local"
       ? "Preferências salvas. O servidor do modelo será iniciado ao enviar a próxima mensagem."
       : "Preferências salvas. A AlexIA usará o provider de demonstração.";
     await refreshLocalStatus();

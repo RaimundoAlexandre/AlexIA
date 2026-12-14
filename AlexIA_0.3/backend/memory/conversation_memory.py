@@ -1,0 +1,279 @@
+"""Conservative, conversation-scoped memory extracted from explicit user statements.
+
+This first version deliberately uses deterministic rules rather than a second LLM call.
+Only user-originated statements can create or update authoritative memory records.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class MemoryCandidate:
+    memory_key: str
+    category: str
+    content: str
+    status: str = "confirmed"
+
+
+def ensure_memory_schema(db: sqlite3.Connection) -> None:
+    """Create the conversation memory table; safe to run on every startup."""
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS conversation_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            memory_key TEXT NOT NULL,
+            category TEXT NOT NULL,
+            content TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK(origin IN ('user', 'assistant')),
+            status TEXT NOT NULL CHECK(
+                status IN ('confirmed', 'pending', 'rejected', 'deferred')
+            ),
+            source_message_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            UNIQUE(conversation_id, memory_key),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_conversation_memory_lookup
+            ON conversation_memory(conversation_id, status);
+        """
+    )
+
+
+def _normalize(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
+
+
+def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
+    """Extract a small set of explicit, supported project facts from user text.
+
+    This is intentionally conservative. Unknown statements are left in the chat
+    history instead of being guessed and promoted to memory.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return []
+
+    text = _normalize(content)
+    candidates: dict[str, MemoryCandidate] = {}
+
+    def add(key: str, category: str, value: str, status: str = "confirmed") -> None:
+        candidates[key] = MemoryCandidate(key, category, value, status)
+
+    if re.search(r"\b(aplicativo|aplicacao|app)\s+web\b", text):
+        add("project.platform", "project", "Plataforma: aplicativo web.")
+
+    if re.search(r"controle de gastos(?: pessoais)?", text):
+        add(
+            "project.goal",
+            "project",
+            "Objetivo: desenvolver um aplicativo web de controle de gastos pessoais.",
+        )
+
+    if "python" in text and re.search(r"\b(back.?end|servidor)\b", text):
+        add("technology.backend", "technology", "Back-end: Python.")
+
+    if "sqlite" in text:
+        add("technology.database", "technology", "Banco de dados: SQLite.")
+
+    login_is_excluded = (
+        re.search(r"\bsem (?:um )?(?:sistema de )?login\b", text) is not None
+        or re.search(
+            r"\bnao (?:quero|queremos|ter|tera|teremos|usar|utilizar|incluir|havera)\b"
+            r".{0,60}\blogin\b",
+            text,
+        ) is not None
+    )
+    if login_is_excluded:
+        add(
+            "constraint.login",
+            "constraint",
+            "Restrição confirmada: não haverá sistema de login na primeira versão.",
+        )
+
+    not_approved = re.search(
+        r"nao (?:escolhi|escolhemos|confirmei|confirmamos|aprovei|aprovamos|"
+        r"decidi|decidimos)|ainda nao (?:foi|foram|esta|estao) "
+        r"(?:escolhido|escolhidos|definido|definidos|aprovado|aprovados)",
+        text,
+    ) is not None
+    explicitly_selected = re.search(
+        r"\b(?:escolhi|escolhemos|decidi usar|vamos usar|quero usar|"
+        r"confirmo|aprovo|fica definido)\b",
+        text,
+    ) is not None
+
+    frontend_mentioned = any(term in text for term in ("html", "css", "javascript"))
+    if frontend_mentioned:
+        if not_approved:
+            add(
+                "technology.frontend",
+                "technology",
+                "Tecnologias de front-end ainda não escolhidas; HTML, CSS e JavaScript foram apenas mencionados como sugestões.",
+                "pending",
+            )
+        elif explicitly_selected:
+            add(
+                "technology.frontend",
+                "technology",
+                "Tecnologias de front-end confirmadas pelo usuário: HTML, CSS e JavaScript.",
+            )
+
+    flask_mentioned = "flask" in text
+    fastapi_mentioned = "fastapi" in text
+    if flask_mentioned or fastapi_mentioned:
+        if not_approved or (flask_mentioned and fastapi_mentioned and not explicitly_selected):
+            add(
+                "technology.backend_framework",
+                "technology",
+                "Framework Python ainda não escolhido; Flask e FastAPI permanecem em avaliação.",
+                "pending",
+            )
+        elif explicitly_selected:
+            selected = "FastAPI" if fastapi_mentioned else "Flask"
+            add(
+                "technology.backend_framework",
+                "technology",
+                f"Framework Python confirmado pelo usuário: {selected}.",
+            )
+
+    add_feature_terms = re.search(r"\b(adicionar|adicao|incluir|inclusao)\b", text)
+    list_feature_terms = re.search(r"\b(visualizar|listar|listagem)\b", text)
+    if add_feature_terms and list_feature_terms and "gasto" in text and not_approved:
+        add(
+            "project.initial_features",
+            "feature",
+            "Adicionar e visualizar gastos foram propostas, mas ainda não foram confirmadas como funcionalidades da primeira versão.",
+            "pending",
+        )
+
+    mood_feature = "interpretacao de humor" in text or (
+        "humor" in text and "personalidade" in text
+    )
+    deferred_language = any(
+        phrase in text
+        for phrase in ("outro momento", "em outro momento", "nao agora", "futuramente", "mais tarde")
+    )
+    if mood_feature and deferred_language:
+        add(
+            "future.mood_personality",
+            "future_proposal",
+            "Interpretação de humor e personalidade: proposta futura, adiada para avaliação posterior.",
+            "deferred",
+        )
+
+    return list(candidates.values())
+
+
+def _upsert_candidate(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    source_message_id: int | None,
+    candidate: MemoryCandidate,
+) -> None:
+    db.execute(
+        """
+        INSERT INTO conversation_memory (
+            conversation_id, memory_key, category, content, origin, status, source_message_id
+        ) VALUES (?, ?, ?, ?, 'user', ?, ?)
+        ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
+            category=excluded.category,
+            content=excluded.content,
+            origin='user',
+            status=excluded.status,
+            source_message_id=COALESCE(excluded.source_message_id, conversation_memory.source_message_id),
+            updated_at=datetime('now','localtime')
+        """,
+        (
+            conversation_id,
+            candidate.memory_key,
+            candidate.category,
+            candidate.content,
+            candidate.status,
+            source_message_id,
+        ),
+    )
+
+
+def build_memory_context(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    history: list[dict[str, Any]],
+    current_user_content: str,
+    max_chars: int = 2400,
+) -> str:
+    """Build a compact context from stored memory, prior user messages and this turn."""
+    records: dict[str, MemoryCandidate] = {}
+
+    rows = db.execute(
+        """
+        SELECT memory_key, category, content, status
+        FROM conversation_memory
+        WHERE conversation_id=?
+        """,
+        (conversation_id,),
+    ).fetchall()
+    for row in rows:
+        records[row["memory_key"]] = MemoryCandidate(
+            row["memory_key"], row["category"], row["content"], row["status"]
+        )
+
+    # Re-read the conversation's user statements. This also backfills messages
+    # created before the memory feature was installed.
+    for message in history:
+        if message.get("role") != "user":
+            continue
+        for candidate in extract_user_memory_candidates(message.get("content", "")):
+            records[candidate.memory_key] = candidate
+
+    for candidate in extract_user_memory_candidates(current_user_content):
+        records[candidate.memory_key] = candidate
+
+    if not records:
+        return ""
+
+    priority = {"confirmed": 0, "pending": 1, "deferred": 2, "rejected": 3}
+    ordered = sorted(
+        records.values(),
+        key=lambda item: (priority.get(item.status, 9), item.memory_key),
+    )
+    lines = [
+        "CONTEXTO ESTRUTURADO DESTA CONVERSA",
+        "Os registros abaixo foram extraídos de declarações do usuário.",
+        "Use apenas itens confirmados como decisões. Itens pendentes ou adiados não foram aprovados.",
+        "Sugestões feitas pela AlexIA nunca se tornam decisões sem confirmação explícita do usuário.",
+        "Se uma mensagem recente corrigir um registro, respeite a correção mais recente.",
+    ]
+    for item in ordered:
+        lines.append(f"- [{item.status.upper()} | {item.category}] {item.content}")
+        if sum(len(line) + 1 for line in lines) >= max_chars:
+            break
+
+    result = "\n".join(lines)
+    return result[:max_chars]
+
+
+def persist_memory_from_history(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    history: list[dict[str, Any]],
+    current_user_message_id: int,
+    current_user_content: str,
+) -> None:
+    """Persist explicit user facts after the assistant has returned successfully."""
+    for message in history:
+        if message.get("role") != "user" or message.get("id") is None:
+            continue
+        for candidate in extract_user_memory_candidates(message.get("content", "")):
+            _upsert_candidate(db, conversation_id, message["id"], candidate)
+
+    for candidate in extract_user_memory_candidates(current_user_content):
+        _upsert_candidate(db, conversation_id, current_user_message_id, candidate)

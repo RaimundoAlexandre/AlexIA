@@ -154,5 +154,18 @@ class MessageRetrievalTests(unittest.TestCase):
             (72, 76),
         )
 
+    def test_literal_retrieval_does_not_override_analysis_when_literal_output_is_negated(self):
+        request = (
+            "Analise as mensagens #72 e #76. Compare os assuntos abordados, "
+            "identifique as diferenças entre elas e explique como uma complementa "
+            "a outra. Não reproduza os textos integralmente. Faça uma análise "
+            "interpretativa baseada no conteúdo original das duas mensagens."
+        )
+
+        reply = build_literal_message_reply(self.db, 1, request)
+
+        self.assertIsNone(reply)
+        self.assertEqual(extract_requested_message_ids(request), (72, 76))
+
 if __name__ == "__main__":
     unittest.main()

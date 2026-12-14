@@ -72,8 +72,8 @@ class MessagePersistenceTests(unittest.TestCase):
     def test_local_provider_receives_memory_and_persists_source_references(self):
         db = sqlite3.connect(self.db_path)
         initial_message = (
-            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\\n"
-            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\\n"
+            "Estou planejando desenvolver um aplicativo de controle de gastos pessoais.\n"
+            "Quero que seja uma aplicação web, Python no back-end e SQLite como banco de dados.\n"
             "Sem sistema de login nesta primeira versão."
         )
         try:

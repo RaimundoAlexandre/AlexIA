@@ -588,8 +588,9 @@ def generate_reply(
                 "A resposta não foi salva porque sua conclusão não pôde ser confirmada."
             )
         if finish_reason is None:
-            logger.debug(
-                "llama.cpp não informou finish_reason; aceitando resposta por compatibilidade."
+            logger.warning(
+                "llama.cpp não informou finish_reason; não é possível confirmar "
+                "automaticamente se a resposta atingiu o limite de tokens."
             )
         return answer
 

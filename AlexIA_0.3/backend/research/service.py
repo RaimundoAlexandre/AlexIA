@@ -51,6 +51,25 @@ def should_research(text: str) -> bool:
     return any(re.search(pattern, normalized) for pattern in triggers)
 
 
+def contains_sensitive_query(query: str) -> bool:
+    """Evita enviar identificadores e dados pessoais óbvios a mecanismos externos."""
+    if not isinstance(query, str):
+        return True
+    normalized = _normalize(query)
+    if re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", query, re.IGNORECASE):
+        return True
+    digits = re.sub(r"\D", "", query)
+    if len(digits) in (11, 14) and re.search(r"\d", digits):
+        return True
+    personal_markers = (
+        "meu cpf", "meu rg", "meu endereço", "meu endereco",
+        "meu telefone", "meu celular", "minha senha", "meu cartão",
+        "meu cartao", "minha conta bancária", "minha conta bancaria",
+        "dados do meu cartão", "dados do meu cartao",
+    )
+    return any(marker in normalized for marker in personal_markers)
+
+
 def infer_search_scope(query: str, requested_scope: str = "auto") -> str:
     """Escolhe texto, vídeos ou notícias sem limitar a pesquisa a um domínio."""
     allowed = {"auto", "web", "youtube", "news"}

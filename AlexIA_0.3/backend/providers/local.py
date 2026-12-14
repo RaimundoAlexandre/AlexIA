@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
+from backend.system.resources import get_system_resources
+from backend.system.resource_policy import effective_thread_count, evaluate_resource_reserve
 
 _DEFAULTS = {
     "model_path": "Modelos/Geral/Qwen3-8B-Q4_K_M.gguf",
@@ -170,9 +172,24 @@ def get_local_status() -> dict[str, Any]:
 
 def _effective_threads(config: dict[str, Any]) -> int:
     configured = int(config.get("threads", 0))
-    if configured > 0:
-        return configured
-    return max(2, (os.cpu_count() or 4) - 2)
+    logical_cores = os.cpu_count() or 1
+    return effective_thread_count(configured, logical_cores)
+
+
+def _assert_resource_reserve(*, check_cpu_load: bool = True) -> dict[str, Any]:
+    """Stop model startup/use when the 30% Windows resource reserve is unavailable."""
+    snapshot = get_system_resources()
+    assessment = evaluate_resource_reserve(
+        snapshot,
+        check_cpu_load=check_cpu_load,
+    )
+    if not assessment["allowed"]:
+        details = " ".join(assessment["blockers"])
+        raise LocalModelError(
+            "A AlexIA não iniciará/continuará o modelo local para preservar pelo menos "
+            f"{assessment['reserve_percent']}% dos recursos do sistema para o Windows. {details}"
+        )
+    return assessment
 
 
 def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[str, str]]:
@@ -318,11 +335,17 @@ def ensure_local_server() -> None:
     config = load_local_config()
     port = int(config["port"])
     if _health_ok(port):
+        _assert_resource_reserve(check_cpu_load=False)
         return
 
     with _process_lock:
         if _health_ok(port):
+            _assert_resource_reserve(check_cpu_load=False)
             return
+
+        # Admission control: do not load a model when Windows has less than
+        # 30% reserve or the machine is already under heavy CPU load.
+        _assert_resource_reserve(check_cpu_load=True)
 
         executable = _runtime_executable(config)
         model = _model_path(config)
@@ -358,6 +381,7 @@ def ensure_local_server() -> None:
         try:
             _log_handle = log_path.open("a", encoding="utf-8", errors="replace")
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            creation_flags |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
             _process = subprocess.Popen(
                 command,
                 cwd=str(executable.parent),
@@ -378,6 +402,12 @@ def ensure_local_server() -> None:
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout_seconds:
             if _health_ok(port):
+                try:
+                    # Confirm the model's real allocation did not consume Windows' reserve.
+                    _assert_resource_reserve(check_cpu_load=False)
+                except LocalModelError:
+                    stop_local_server()
+                    raise
                 return
             if _process.poll() is not None:
                 exit_code = _process.returncode

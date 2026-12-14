@@ -812,6 +812,8 @@ def build_memory_context(
         )
         excerpt = " ".join(item.evidence_excerpt.split())[:160]
         evidence_label = ""
+        evidence_key_to_mark: tuple[str, int] | None = None
+        mark_current_evidence = False
         if item.source_message_id is not None:
             evidence_key = ("message", item.source_message_id)
             if evidence_key not in included_evidence:
@@ -820,14 +822,14 @@ def build_memory_context(
                     if excerpt
                     else f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
                 )
-                included_evidence.add(evidence_key)
+                evidence_key_to_mark = evidence_key
             else:
                 evidence_label = f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
         elif excerpt and not current_evidence_included:
             evidence_label = (
                 f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
             )
-            current_evidence_included = True
+            mark_current_evidence = True
         elif item.source_role == "user":
             evidence_label = f" | EVIDÊNCIA={source_label} | ATOR={source_actor}"
 
@@ -838,6 +840,10 @@ def build_memory_context(
         if current_size + len(record_line) + 1 > max_chars:
             continue
         lines.append(record_line)
+        if evidence_key_to_mark is not None:
+            included_evidence.add(evidence_key_to_mark)
+        if mark_current_evidence:
+            current_evidence_included = True
 
     return "\n".join(lines)
 

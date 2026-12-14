@@ -305,6 +305,7 @@ def _fit_messages_to_context(
     max_tokens: int,
     safety_margin: int,
     token_counter: Callable[[list[dict[str, str]]], int],
+    protected_context_message: str | None = None,
 ) -> list[dict[str, str]]:
     """Fit the request while preserving the current user message and complete turns."""
     prompt_budget = context_size - max_tokens - safety_margin
@@ -328,7 +329,12 @@ def _fit_messages_to_context(
         selected_memory = memory_header + memory_records
         if selected_memory:
             system_content = system_content + "\n\n" + "\n".join(selected_memory)
-        return [{"role": "system", "content": system_content}, *remaining_history]
+        composed = [{"role": "system", "content": system_content}]
+        if protected_context_message:
+            # Retrieved historical text is data, not a system instruction.
+            composed.append({"role": "user", "content": protected_context_message})
+        composed.extend(remaining_history)
+        return composed
 
     messages = compose()
     while token_counter(messages) > prompt_budget:
@@ -469,6 +475,7 @@ def generate_reply(
     history: list[dict[str, str]],
     memory_context: str | None = None,
     referenced_message_characters: int = 0,
+    referenced_message_context: str | None = None,
 ) -> str:
     config = load_local_config()
     ensure_local_server()
@@ -490,7 +497,7 @@ def generate_reply(
 
     system_prompt = (
         _MESSAGE_REFERENCE_SYSTEM_PROMPT
-        if referenced_message_characters > 0
+        if referenced_message_characters > 0 or referenced_message_context
         else _SYSTEM_PROMPT
     )
 
@@ -506,6 +513,7 @@ def generate_reply(
                 token_counter=lambda candidate: _count_prompt_tokens(
                     candidate, int(config["port"])
                 ),
+                protected_context_message=referenced_message_context,
             )
         except _TokenizationUnavailable:
             # Older llama.cpp builds may lack these endpoints; use a conservative estimate.
@@ -517,6 +525,7 @@ def generate_reply(
                 max_tokens=token_budget,
                 safety_margin=safety_margin,
                 token_counter=_estimate_prompt_tokens,
+                protected_context_message=referenced_message_context,
             )
 
     def request_completion(
@@ -588,6 +597,12 @@ def generate_reply(
                 "A resposta não foi salva porque sua conclusão não pôde ser confirmada."
             )
         if finish_reason is None:
+            if referenced_message_characters > 0:
+                raise LocalModelError(
+                    "O servidor local não informou se a geração foi concluída normalmente. "
+                    "A recuperação integral por ID foi cancelada e a resposta não foi salva. "
+                    "Atualize o llama.cpp para uma versão que informe finish_reason."
+                )
             logger.warning(
                 "llama.cpp não informou finish_reason; não é possível confirmar "
                 "automaticamente se a resposta atingiu o limite de tokens."

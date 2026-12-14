@@ -70,6 +70,24 @@ def contains_sensitive_query(query: str) -> bool:
     return any(marker in normalized for marker in personal_markers)
 
 
+def classify_research_category(query: str) -> str:
+    """Classifica a área da consulta para aprender desempenho por assunto."""
+    normalized = _normalize(query)
+    categories = {
+        "culinaria": ("receita", "bolo", "cozinhar", "ingrediente", "culinária", "culinaria"),
+        "programacao": ("python", "javascript", "programação", "programacao", "código", "codigo", "api", "framework", "biblioteca"),
+        "jogos": ("jogo", "games", "build", "poe2", "path of exile", "steam"),
+        "noticias": ("notícia", "noticias", "notícias", "jornal", "manchete"),
+        "tecnologia": ("tecnologia", "hardware", "gpu", "processador", "software", "computador"),
+        "educacao": ("aprender", "tutorial", "curso", "estudar", "explicação", "explicacao", "aula"),
+        "ciencia": ("ciência", "ciencia", "pesquisa científica", "pesquisa cientifica", "estudo científico", "estudo cientifico"),
+    }
+    for category, terms in categories.items():
+        if any(term in normalized for term in terms):
+            return category
+    return "geral"
+
+
 def infer_search_scope(query: str, requested_scope: str = "auto") -> str:
     """Escolhe texto, vídeos ou notícias sem limitar a pesquisa a um domínio."""
     allowed = {"auto", "web", "youtube", "news"}
@@ -166,7 +184,12 @@ def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str,
     }
 
 
-def search_web(query: str, scope: str = "auto", limit: int = 5) -> dict[str, Any]:
+def search_web(
+    query: str,
+    scope: str = "auto",
+    limit: int = 5,
+    backend: str = "auto",
+) -> dict[str, Any]:
     """Executa uma busca e devolve resultados uniformes, prontos para validação."""
     if DDGS is None:
         raise ResearchError(
@@ -177,15 +200,29 @@ def search_web(query: str, scope: str = "auto", limit: int = 5) -> dict[str, Any
     clean_query = clean_search_query(query)
     selected_scope = infer_search_scope(clean_query, scope)
     safe_limit = max(1, min(int(limit), MAX_RESULTS))
+    allowed_backends = {
+        "auto", "all", "bing", "brave", "duckduckgo", "google",
+        "mojeek", "startpage", "yandex", "yahoo", "wikipedia",
+    }
+    if selected_scope == "youtube":
+        backend = "duckduckgo"
+    if backend not in allowed_backends:
+        raise ResearchError("Mecanismo de busca não permitido.")
 
     try:
         client = DDGS(timeout=DEFAULT_TIMEOUT)
         if selected_scope == "youtube":
-            raw_results = client.videos(clean_query, max_results=safe_limit)
+            raw_results = client.videos(
+                clean_query, max_results=safe_limit, backend=backend
+            )
         elif selected_scope == "news":
-            raw_results = client.news(clean_query, max_results=safe_limit)
+            raw_results = client.news(
+                clean_query, max_results=safe_limit, backend=backend
+            )
         else:
-            raw_results = client.text(clean_query, max_results=safe_limit)
+            raw_results = client.text(
+                clean_query, max_results=safe_limit, backend=backend
+            )
     except Exception as exc:
         raise ResearchError(f"Não foi possível concluir a pesquisa externa: {exc}") from exc
 
@@ -209,6 +246,8 @@ def search_web(query: str, scope: str = "auto", limit: int = 5) -> dict[str, Any
         "query": clean_query,
         "scope": selected_scope,
         "provider": "ddgs",
+        "backend": backend,
+        "category": classify_research_category(clean_query),
         "results": results,
         "count": len(results),
     }

@@ -2,6 +2,7 @@ import sqlite3
 import unittest
 
 from backend.memory.message_retrieval import (
+    build_literal_message_reply,
     build_requested_message_context,
     extract_requested_message_ids,
 )
@@ -71,6 +72,77 @@ class MessageRetrievalTests(unittest.TestCase):
         )
         self.assertEqual(context, "")
         self.assertEqual(characters, 0)
+
+
+
+    def test_literal_retrieval_returns_exact_stored_content_and_metadata(self):
+        original = "Linha 1\nSugestões ainda pendentes\nFinal: Pend"
+        self.db.execute(
+            "UPDATE messages SET content=? WHERE id=72",
+            (original,),
+        )
+        reply = build_literal_message_reply(
+            self.db,
+            1,
+            "Recupere a mensagem #72 e apresente o conteúdo integral exatamente como está armazenado.",
+        )
+
+        self.assertIsNotNone(reply)
+        self.assertIn("MENSAGEM #72 | AUTOR=assistant", reply)
+        self.assertIn(f"CARACTERES_ORIGINAIS={len(original)}", reply)
+        self.assertIn(original, reply)
+
+    def test_literal_retrieval_returns_only_requested_last_characters(self):
+        original = "INÍCIO-" + ("x" * 150) + "-FIM"
+        self.db.execute(
+            "UPDATE messages SET content=? WHERE id=72",
+            (original,),
+        )
+        reply = build_literal_message_reply(
+            self.db,
+            1,
+            "Recupere a mensagem #72 e apresente somente os últimos 12 caracteres exatamente como estão armazenados.",
+        )
+
+        self.assertIsNotNone(reply)
+        self.assertIn(original[-12:], reply)
+        self.assertNotIn(original[:-12], reply)
+        self.assertIn("CARACTERES_ORIGINAIS=", reply)
+        self.assertIn("CARACTERES_EXIBIDOS=12", reply)
+
+    def test_literal_retrieval_reports_missing_ids_without_cross_conversation_content(self):
+        reply = build_literal_message_reply(
+            self.db,
+            1,
+            "Recupere a mensagem #76 e apresente o conteúdo integral.",
+        )
+
+        self.assertIn("MENSAGEM #76 | NÃO ENCONTRADA NESTA CONVERSA", reply)
+        self.assertNotIn("Conteúdo privado de outra conversa.", reply)
+
+    def test_literal_retrieval_does_not_activate_for_analysis_requests(self):
+        reply = build_literal_message_reply(
+            self.db,
+            1,
+            "Analise a mensagem #72 e explique o que ela significa.",
+        )
+
+        self.assertIsNone(reply)
+
+    def test_literal_retrieval_uses_a_safe_fence_for_content_with_backticks(self):
+        original = "Texto com " + chr(96) * 3 + " dentro do conteúdo."
+        self.db.execute(
+            "UPDATE messages SET content=? WHERE id=72",
+            (original,),
+        )
+        reply = build_literal_message_reply(
+            self.db,
+            1,
+            "Recupere a mensagem #72 e reproduza o conteúdo literalmente.",
+        )
+
+        self.assertIn(original, reply)
+        self.assertIn(chr(96) * 4, reply)
 
 
 if __name__ == "__main__":

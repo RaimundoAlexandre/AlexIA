@@ -25,8 +25,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             comment TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-            FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE CASCADE
+            -- Referências numéricas preservam a origem mesmo após apagar uma conversa.
         );
         CREATE TABLE IF NOT EXISTS assistant_feedback_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,8 +49,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
                 CHECK(status IN ('confirmed', 'rejected')),
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(source_conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE CASCADE
+            -- Preferências globais sobrevivem à exclusão da conversa de origem.
         );
         CREATE INDEX IF NOT EXISTS idx_learned_preferences_status
             ON learned_preferences(status, updated_at);
@@ -68,9 +66,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
                 CHECK(status IN ('pending', 'confirmed', 'rejected')),
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-            FOREIGN KEY(source_message_id) REFERENCES messages(id) ON DELETE CASCADE,
-            FOREIGN KEY(related_assistant_message_id) REFERENCES messages(id) ON DELETE SET NULL
+            -- Observações e correções são memórias persistentes, não dados da conversa.
         );
         CREATE INDEX IF NOT EXISTS idx_learning_observations_status
             ON learning_observations(status, created_at);
@@ -86,9 +82,7 @@ def ensure_learning_schema(db: sqlite3.Connection) -> None:
             success INTEGER NOT NULL DEFAULT 0 CHECK(success IN (0, 1)),
             latency_ms INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-            FOREIGN KEY(user_message_id) REFERENCES messages(id) ON DELETE CASCADE,
-            FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE SET NULL
+            -- Métricas agregadas não devem desaparecer quando o usuário apaga o chat.
         );
         CREATE INDEX IF NOT EXISTS idx_research_events_category
             ON research_events(category, provider, success, created_at);

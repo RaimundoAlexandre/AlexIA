@@ -84,7 +84,7 @@ class SystemResourceTests(unittest.TestCase):
             ttl_seconds=6,
             clock=lambda: current_time[0],
         )
-        collector = unittest.mock.Mock(side_effect=[
+        collector = Mock(side_effect=[
             {"cpu": {"usage_percent": 10}},
             {"cpu": {"usage_percent": 35}},
         ])
@@ -99,7 +99,7 @@ class SystemResourceTests(unittest.TestCase):
 
     def test_force_refresh_bypasses_a_valid_snapshot(self):
         cache = resources._ResourceSnapshotCache(ttl_seconds=60)
-        collector = unittest.mock.Mock(side_effect=[
+        collector = Mock(side_effect=[
             {"memory": {"available_mb": 6000}},
             {"memory": {"available_mb": 4500}},
         ])
@@ -113,7 +113,7 @@ class SystemResourceTests(unittest.TestCase):
 
     def test_returned_snapshot_cannot_mutate_the_shared_cache(self):
         cache = resources._ResourceSnapshotCache(ttl_seconds=60)
-        collector = unittest.mock.Mock(return_value={"memory": {"available_mb": 7000}})
+        collector = Mock(return_value={"memory": {"available_mb": 7000}})
 
         first = cache.get(collector)
         first["memory"]["available_mb"] = 1
@@ -124,7 +124,7 @@ class SystemResourceTests(unittest.TestCase):
 
     def test_simultaneous_requests_share_one_refresh(self):
         cache = resources._ResourceSnapshotCache(ttl_seconds=60)
-        collector = unittest.mock.Mock(side_effect=lambda: (
+        collector = Mock(side_effect=lambda: (
             time.sleep(0.03) or {"cpu": {"usage_percent": 12}}
         ))
         results = []

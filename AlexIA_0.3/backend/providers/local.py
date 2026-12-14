@@ -418,6 +418,25 @@ def _fit_messages_to_context(
 
     return messages
 
+def _build_server_command(
+    executable: Path,
+    model: Path,
+    config: dict[str, Any],
+) -> list[str]:
+    """Build the llama.cpp command with one server slot for predictable VRAM use."""
+    return [
+        str(executable),
+        "--model", str(model),
+        "--host", "127.0.0.1",
+        "--port", str(int(config["port"])),
+        "--ctx-size", str(int(config["context_size"])),
+        "--n-gpu-layers", str(int(config["gpu_layers"])),
+        "--threads", str(_effective_threads(config)),
+        "--parallel", "1",
+        "--jinja",
+    ]
+
+
 def ensure_local_server() -> None:
     global _process, _log_handle
     config = load_local_config()
@@ -467,16 +486,7 @@ def ensure_local_server() -> None:
 
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
         log_path = LOGS_DIR / "llama-server.log"
-        command = [
-            str(executable),
-            "--model", str(model),
-            "--host", "127.0.0.1",
-            "--port", str(port),
-            "--ctx-size", str(int(config["context_size"])),
-            "--n-gpu-layers", str(int(config["gpu_layers"])),
-            "--threads", str(_effective_threads(config)),
-            "--jinja",
-        ]
+        command = _build_server_command(executable, model, config)
 
         try:
             _log_handle = log_path.open("a", encoding="utf-8", errors="replace")

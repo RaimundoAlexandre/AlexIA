@@ -2,6 +2,7 @@ $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $pidFile = Join-Path $root "Logs\server.pid"
 $python = Join-Path $root ".venv\Scripts\python.exe"
+$keepPidFile = $false
 
 # Pede ao backend para encerrar llama-server de forma controlada.
 try {
@@ -26,7 +27,8 @@ if ([int]::TryParse($raw, [ref]$serverPid)) {
     }
 
     if ($inspectionFailed) {
-        # Fail closed: keep the process running when its identity cannot be checked.
+        # Fail closed and retain the PID so shutdown can be retried later.
+        $keepPidFile = $true
     } elseif ($null -eq $processInfo) {
         Write-Host "A API ja estava encerrada."
     } else {
@@ -59,4 +61,6 @@ if ([int]::TryParse($raw, [ref]$serverPid)) {
     Write-Warning "Identificador de processo invalido. Nenhum processo será encerrado."
 }
 
-Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+if (-not $keepPidFile) {
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+}

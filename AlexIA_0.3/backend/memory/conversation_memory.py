@@ -388,12 +388,12 @@ def build_memory_context(
     current_user_content: str,
     max_chars: int = 2400,
 ) -> str:
-    """Build a compact context from stored memory, prior user messages and this turn."""
+    """Build compact memory with clear provenance and approval state."""
     records: dict[str, MemoryCandidate] = {}
 
     rows = db.execute(
         """
-        SELECT memory_key, category, content, status
+        SELECT memory_key, category, content, status, origin
         FROM conversation_memory
         WHERE conversation_id=?
         """,
@@ -401,15 +401,24 @@ def build_memory_context(
     ).fetchall()
     for row in rows:
         records[row["memory_key"]] = MemoryCandidate(
-            row["memory_key"], row["category"], row["content"], row["status"]
+            memory_key=row["memory_key"],
+            category=row["category"],
+            content=row["content"],
+            status=row["status"],
+            origin=row["origin"],
         )
 
-    # Re-read the conversation's user statements. This also backfills messages
-    # created before the memory feature was installed.
+    # Backfill facts and suggestions from the existing conversation history.
     for message in history:
-        if message.get("role") != "user":
+        role = message.get("role")
+        message_content = message.get("content", "")
+        if role == "user":
+            candidates = extract_user_memory_candidates(message_content)
+        elif role == "assistant":
+            candidates = extract_assistant_suggestions(message_content)
+        else:
             continue
-        for candidate in extract_user_memory_candidates(message.get("content", "")):
+        for candidate in candidates:
             records[candidate.memory_key] = candidate
 
     for candidate in extract_user_memory_candidates(current_user_content):
@@ -421,17 +430,27 @@ def build_memory_context(
     priority = {"confirmed": 0, "pending": 1, "deferred": 2, "rejected": 3}
     ordered = sorted(
         records.values(),
-        key=lambda item: (priority.get(item.status, 9), item.memory_key),
+        key=lambda item: (
+            priority.get(item.status, 9),
+            0 if item.origin == "user" else 1,
+            item.memory_key,
+        ),
     )
     lines = [
         "CONTEXTO ESTRUTURADO DESTA CONVERSA",
-        "Os registros abaixo foram extraídos de declarações do usuário.",
-        "Use apenas itens confirmados como decisões. Itens pendentes ou adiados não foram aprovados.",
-        "Sugestões feitas pela AlexIA nunca se tornam decisões sem confirmação explícita do usuário.",
-        "Se uma mensagem recente corrigir um registro, respeite a correção mais recente.",
+        "ORIGEM=USUÁRIO: decisões e restrições explicitamente declaradas pelo usuário.",
+        "ORIGEM=ALEXIA: sugestões que a própria AlexIA apresentou; nunca são decisões aprovadas.",
+        "Use apenas registros CONFIRMED de origem USUÁRIO como decisões.",
+        "Registros PENDING são propostas ainda não aprovadas; DEFERRED significa adiadas.",
+        "Não atribua ao usuário sugestões registradas com origem ALEXIA.",
+        "Não invente sugestões anteriores. Se não houver registro, diga que não há informação.",
+        "Se uma mensagem recente do usuário corrigir uma informação, priorize a correção.",
     ]
     for item in ordered:
-        lines.append(f"- [{item.status.upper()} | {item.category}] {item.content}")
+        origin_label = "USUÁRIO" if item.origin == "user" else "ALEXIA"
+        lines.append(
+            f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}] {item.content}"
+        )
         if sum(len(line) + 1 for line in lines) >= max_chars:
             break
 
@@ -445,13 +464,31 @@ def persist_memory_from_history(
     history: list[dict[str, Any]],
     current_user_message_id: int,
     current_user_content: str,
+    current_assistant_message_id: int | None = None,
+    current_assistant_content: str = "",
 ) -> None:
-    """Persist explicit user facts after the assistant has returned successfully."""
+    """Persist user facts and assistant suggestions after a valid response exists."""
     for message in history:
-        if message.get("role") != "user" or message.get("id") is None:
+        message_id = message.get("id")
+        role = message.get("role")
+        message_content = message.get("content", "")
+        if role == "user":
+            candidates = extract_user_memory_candidates(message_content)
+        elif role == "assistant":
+            candidates = extract_assistant_suggestions(message_content)
+        else:
             continue
-        for candidate in extract_user_memory_candidates(message.get("content", "")):
-            _upsert_candidate(db, conversation_id, message["id"], candidate)
+        for candidate in candidates:
+            _upsert_candidate(db, conversation_id, message_id, candidate)
 
     for candidate in extract_user_memory_candidates(current_user_content):
         _upsert_candidate(db, conversation_id, current_user_message_id, candidate)
+
+    if current_assistant_message_id is not None and current_assistant_content:
+        for candidate in extract_assistant_suggestions(current_assistant_content):
+            _upsert_candidate(
+                db,
+                conversation_id,
+                current_assistant_message_id,
+                candidate,
+            )

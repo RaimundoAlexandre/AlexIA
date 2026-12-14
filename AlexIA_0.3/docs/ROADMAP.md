@@ -17,7 +17,7 @@
 - Comportamento generalista e adaptativo.
 - Memória estruturada por conversa, com origem, evidências e estados de aprovação.
 - Busca no histórico e navegação até mensagens por ID.
-- Recuperação explícita de mensagens por `#ID`, restrita à conversa atual e com conteúdo original no contexto do modelo.
+- Recuperação explícita de mensagens por `#ID`, restrita à conversa atual; reprodução literal diretamente do SQLite e envio ao modelo somente para análise, resumo ou comparação.
 - Proteção contra respostas interrompidas: uma nova tentativa após `finish_reason=length` e recusa de persistência se a geração continuar incompleta.
 - Renderização segura de Markdown.
 - Monitoramento de CPU, RAM, GPU e VRAM com cache compartilhado.

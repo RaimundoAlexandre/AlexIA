@@ -86,6 +86,14 @@ class ResearchServiceTests(unittest.TestCase):
             service.should_research("Você pode pesquisar o canal Alexandre Galdino?")
         )
 
+    def test_detects_requests_addressed_to_alexia(self):
+        prompt = "Quero que a AlexIA pesquise vídeos sobre FastAPI."
+        self.assertTrue(service.should_research(prompt))
+        self.assertEqual(
+            service.clean_search_query(prompt),
+            "vídeos sobre FastAPI",
+        )
+
     def test_detects_unaccented_current_information_request(self):
         self.assertTrue(service.should_research("Quais são as ultimas noticias de tecnologia?"))
         self.assertTrue(service.should_research("Qual é o preço atual do Bitcoin?"))

@@ -36,6 +36,8 @@ def initialize_database() -> None:
             role TEXT NOT NULL CHECK(role IN ('user','assistant')),
             content TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            generation_status TEXT NOT NULL DEFAULT 'completed',
+            generation_error TEXT,
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS settings (
@@ -43,6 +45,29 @@ def initialize_database() -> None:
             value TEXT NOT NULL
         );
         """)
+        # Migração aditiva: preserva todas as mensagens já existentes.
+        message_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info('messages')")
+        }
+        if "generation_status" not in message_columns:
+            db.execute(
+                "ALTER TABLE messages ADD COLUMN "
+                "generation_status TEXT NOT NULL DEFAULT 'completed'"
+            )
+        if "generation_error" not in message_columns:
+            db.execute(
+                "ALTER TABLE messages ADD COLUMN generation_error TEXT"
+            )
+
+        # Uma geração pendente após reinicialização foi interrompida.
+        db.execute(
+            "UPDATE messages SET generation_status='failed', "
+            "generation_error=COALESCE("
+            "generation_error, "
+            "'A geração foi interrompida antes de ser concluída.'"
+            ") WHERE role='user' AND generation_status='pending'"
+        )
+
         # Supports conversation history and latest-message lookups without
         # scanning the entire messages table for each conversation.
         db.execute(

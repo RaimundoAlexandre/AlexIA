@@ -225,11 +225,11 @@ async function sendMessage(event) {
     const result = await api(`/conversations/${activeId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
     });
-    $("#pending")?.remove();
+    $("pending")?.remove();
     addMessage("assistant", result.assistant_message);
     await loadConversations();
   } catch (error) {
-    $("#pending")?.remove();
+    $("pending")?.remove();
     addMessage("assistant", `Não foi possível responder: ${error.message}`);
   } finally {
     busy = false;

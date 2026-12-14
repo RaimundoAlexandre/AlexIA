@@ -248,9 +248,13 @@ def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
 
 def _estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
     """Conservative fallback when this llama.cpp build lacks tokenizer endpoints."""
-    characters = sum(len(item.get("content", "")) for item in messages)
-    # Two characters per token intentionally overestimates Portuguese/code prompts.
-    return (characters + 1) // 2 + (12 * len(messages))
+    utf8_bytes = sum(
+        len(item.get("content", "").encode("utf-8"))
+        for item in messages
+    )
+    # A token can represent a single byte; use bytes rather than character averages.
+    # The per-message allowance covers chat-template markers and role metadata.
+    return utf8_bytes + (16 * len(messages))
 
 
 def _fit_messages_to_context(

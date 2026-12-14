@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend.api import routes
 from backend.system import resources
@@ -70,7 +70,7 @@ class SystemResourceTests(unittest.TestCase):
 
     def test_recent_snapshot_is_reused_without_collecting_again(self):
         cache = resources._ResourceSnapshotCache(ttl_seconds=6)
-        collector = unittest.mock.Mock(return_value={"memory": {"available_mb": 5000}})
+        collector = Mock(return_value={"memory": {"available_mb": 5000}})
 
         first = cache.get(collector)
         second = cache.get(collector)

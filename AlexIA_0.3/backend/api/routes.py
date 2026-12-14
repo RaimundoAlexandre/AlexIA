@@ -481,7 +481,7 @@ def _send_message(
             learning_context = build_learning_context(db)
 
         if learning_context:
-            memory_context = "\\n\\n".join(
+            memory_context = "\n\n".join(
                 part for part in (memory_context, learning_context) if part
             )
 

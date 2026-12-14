@@ -21,7 +21,7 @@
     <header class="topbar"><div class="top-left">
       <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
       <span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span>
-    </div><button id="delete-chat" class="icon-button" type="button">Excluir</button></header>
+    </div><div class="top-actions"><button id="search-toggle" class="icon-button" type="button" title="Pesquisar mensagens (Ctrl+F)">⌕ Pesquisar</button><button id="delete-chat" class="icon-button" type="button">Excluir</button></div></header>
     <section id="welcome" class="welcome">
       <div class="welcome-mark">A</div><h1>Como posso ajudar?</h1>
       <p>Seu assistente pessoal está pronto.</p>
@@ -35,6 +35,16 @@
     </form>
     <div class="fine-print">As conversas são armazenadas localmente. Confira as respostas antes de utilizá-las.</div>
   </main>
+  <div id="search-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="search-title">
+    <div class="settings-card search-card">
+      <div class="settings-heading"><h2 id="search-title">Pesquisar mensagens</h2><button id="close-search" class="icon-button" type="button" aria-label="Fechar pesquisa">✕</button></div>
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="search" minlength="2" maxlength="200" placeholder="Digite uma palavra ou trecho..." autocomplete="off" aria-label="Pesquisar no histórico">
+        <button class="primary-button" type="submit">Pesquisar</button>
+      </form>
+      <div id="search-results" class="search-results" aria-live="polite">A pesquisa considera todas as conversas salvas neste computador.</div>
+    </div>
+  </div>
   <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="settings-card">
       <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>

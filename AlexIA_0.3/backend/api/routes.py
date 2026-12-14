@@ -21,6 +21,11 @@ from backend.providers.local import (
     get_local_status,
     stop_local_server,
 )
+from backend.providers.generation_queue import (
+    GenerationQueueFull,
+    GenerationTicket,
+    local_generation_queue,
+)
 
 router = APIRouter()
 
@@ -38,7 +43,7 @@ def _conversation_operation(conversation_id: int, operation: str):
         if current is not None:
             if operation == "deletion" and current == "generation":
                 detail = (
-                    "Esta conversa está sendo usada para gerar uma resposta. "
+                    "Esta conversa está sendo usada para gerar ou aguarda uma resposta. "
                     "Aguarde a conclusão antes de excluí-la."
                 )
             else:
@@ -88,6 +93,11 @@ def local_status():
     return get_local_status()
 
 
+@router.get("/local/queue/{conversation_id}")
+def local_queue_status(conversation_id: int):
+    return local_generation_queue.status_for(conversation_id)
+
+
 @router.get("/system/resources")
 def system_resources():
     """Retorna uma leitura pontual dos recursos disponíveis no computador."""
@@ -96,6 +106,14 @@ def system_resources():
 
 @router.post("/local/stop")
 def local_stop():
+    if local_generation_queue.is_busy():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Não é possível encerrar o modelo enquanto houver uma geração "
+                "em andamento ou aguardando na fila. Tente novamente quando a fila estiver vazia."
+            ),
+        )
     stop_local_server()
     return {"stopped": True}
 
@@ -203,10 +221,35 @@ def delete_conversation(conversation_id: int):
 @router.post("/conversations/{conversation_id}/messages")
 def send_message(conversation_id: int, payload: MessageInput):
     with _conversation_operation(conversation_id, "generation"):
-        return _send_message(conversation_id, payload)
+        provider = get_config().get("provider", "demo")
+        ticket: GenerationTicket | None = None
+        if provider == "local":
+            try:
+                # Reserve the FIFO position before loading history or preparing memory.
+                ticket = local_generation_queue.enqueue(conversation_id)
+            except GenerationQueueFull as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+        try:
+            return _send_message(
+                conversation_id,
+                payload,
+                provider=provider,
+                queue_ticket=ticket,
+            )
+        finally:
+            if ticket is not None:
+                # Literal SQLite replies do not use the model and must leave no queue entry.
+                local_generation_queue.cancel(ticket)
 
 
-def _send_message(conversation_id: int, payload: MessageInput):
+def _send_message(
+    conversation_id: int,
+    payload: MessageInput,
+    *,
+    provider: str,
+    queue_ticket: GenerationTicket | None,
+):
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
@@ -239,25 +282,27 @@ def _send_message(conversation_id: int, payload: MessageInput):
         )
 
     model_history = history + [{"role": "user", "content": content}]
-    provider = get_config().get("provider", "demo")
     try:
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif provider == "local":
-            if referenced_message_context:
-                answer = generate_local_reply(
-                    model_history,
-                    memory_context=memory_context,
-                    # A nonzero sentinel selects the compact reference prompt even
-                    # when every requested ID is missing from this conversation.
-                    referenced_message_characters=max(referenced_message_characters, 1),
-                    referenced_message_context=referenced_message_context,
-                )
-            else:
-                answer = generate_local_reply(
-                    model_history,
-                    memory_context=memory_context,
-                )
+            if queue_ticket is None:
+                raise RuntimeError("Solicitação local sem reserva na fila FIFO.")
+            with local_generation_queue.acquire(queue_ticket):
+                if referenced_message_context:
+                    answer = generate_local_reply(
+                        model_history,
+                        memory_context=memory_context,
+                        # A nonzero sentinel selects the compact reference prompt even
+                        # when every requested ID is missing in this conversation.
+                        referenced_message_characters=max(referenced_message_characters, 1),
+                        referenced_message_context=referenced_message_context,
+                    )
+                else:
+                    answer = generate_local_reply(
+                        model_history,
+                        memory_context=memory_context,
+                    )
         else:
             answer = generate_demo_reply(content)
     except LocalModelError as exc:

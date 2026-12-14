@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 _REFERENCE_CUE = re.compile(
-    r"\b(?:mensagem(?:s)?|messages?|ids?|identificadores?|"
+    r"\b(?:mensag(?:em|ens)|messages?|ids?|identificadores?|"
     r"recuper(?:e|ar|ação)|localiz(?:e|ar)|busc(?:ar|e)|consult(?:ar|e))\b",
     re.IGNORECASE,
 )

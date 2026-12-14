@@ -131,7 +131,7 @@ def clean_search_query(text: str) -> str:
     query = text.strip()
     query = re.sub(
         r"^\s*(claro[,!\s]+)?(por favor[,!\s]+)?(você\s+)?"
-        r"(pode|poderia|consegue|quero que|gostaria que)\s+",
+        r"(pode|poderia|consegue|vou|vamos|quero que|gostaria que)\s+",
         "",
         query,
         flags=re.IGNORECASE,

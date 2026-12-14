@@ -68,7 +68,7 @@ class LocalProviderTests(unittest.TestCase):
                 }).encode("utf-8")
 
         memory_context = (
-            "CONTEXTO ESTRUTURADO\\n"
+            "CONTEXTO ESTRUTURADO\n"
             "- [CONFIRMED | constraint] Sem login na primeira versão."
         )
         with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \

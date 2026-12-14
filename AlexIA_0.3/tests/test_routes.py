@@ -12,6 +12,10 @@ from fastapi import HTTPException
 from backend.api import routes
 from backend.api.routes import MessageInput
 from backend.providers.local import LocalModelError
+from backend.providers.generation_queue import (
+    GenerationQueueFull,
+    GenerationQueueShuttingDown,
+)
 from backend.memory.conversation_memory import ensure_memory_schema
 
 
@@ -199,6 +203,37 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertEqual(caught.exception.status_code, 409)
         stop_server.assert_not_called()
+
+    def test_full_local_generation_queue_returns_http_429(self):
+        with patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+             patch.object(
+                 routes.local_generation_queue,
+                 "enqueue",
+                 side_effect=GenerationQueueFull("fila cheia"),
+             ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Aguardar"))
+
+        self.assertEqual(caught.exception.status_code, 429)
+
+    def test_local_generation_is_rejected_while_model_shutdown_is_reserved(self):
+        with patch.object(routes, "get_config", return_value={"provider": "local"}), \\
+             patch.object(
+                 routes.local_generation_queue,
+                 "enqueue",
+                 side_effect=GenerationQueueShuttingDown("encerrando"),
+             ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Aguardar"))
+
+        self.assertEqual(caught.exception.status_code, 503)
+
+    def test_shutdown_reservation_is_released_when_stopping_model_fails(self):
+        with patch.object(routes, "stop_local_server", side_effect=RuntimeError("falha simulada")):
+            with self.assertRaisesRegex(RuntimeError, "falha simulada"):
+                routes.local_stop()
+
+        self.assertFalse(routes.local_generation_queue.is_busy())
 
     def test_local_provider_receives_memory_and_persists_source_references(self):
         db = sqlite3.connect(self.db_path)

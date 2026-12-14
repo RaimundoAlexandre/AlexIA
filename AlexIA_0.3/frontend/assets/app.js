@@ -166,8 +166,10 @@ function addMessage(
   canRetry = true
 ) {
   const row = document.createElement("article");
-  row.className = \`message \${role}\`;
-  if (messageId !== null && messageId !== undefined) row.id = \`message-\${messageId}\`;
+  row.className = "message " + role;
+  if (messageId !== null && messageId !== undefined) {
+    row.id = "message-" + messageId;
+  }
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   avatar.textContent = role === "user" ? "V" : "A";
@@ -185,9 +187,9 @@ function addMessage(
   if (role === "user" && generationStatus === "failed") {
     const status = document.createElement("div");
     status.className = "message-generation-status";
-    status.textContent = \`Falha na geração: \${generationError || "Não foi possível concluir a resposta."}\`;
+    status.textContent = "Falha na geração: " +
+      (generationError || "Não foi possível concluir a resposta.");
     wrapper.appendChild(status);
-
     if (canRetry && messageId !== null && messageId !== undefined) {
       const retryButton = document.createElement("button");
       retryButton.type = "button";
@@ -361,7 +363,7 @@ async function sendMessage(event) {
 
     if (requestConversationId !== null) {
       try {
-        const data = await api(\`/conversations/\${requestConversationId}\`);
+        const data = await api("/conversations/" + requestConversationId);
         const lastMessage = data.messages[data.messages.length - 1];
         savedRequest = Boolean(
           lastMessage &&
@@ -369,18 +371,17 @@ async function sendMessage(event) {
           lastMessage.content === content &&
           ["pending", "failed", "completed"].includes(lastMessage.generation_status)
         );
-
         if (activeId === requestConversationId) {
           await openConversation(requestConversationId);
         }
       } catch {
-        // A falha de consulta nao deve ocultar o erro original.
+        // A falha de consulta não deve ocultar o erro original.
       }
     }
 
     if (!savedRequest &&
         (requestConversationId === null || activeId === requestConversationId)) {
-      addMessage("assistant", \`Não foi possível responder: \${error.message}\`);
+      addMessage("assistant", "Não foi possível responder: " + error.message);
       if (!input.value.trim()) {
         input.value = content;
         input.style.height = "auto";
@@ -422,11 +423,10 @@ async function retryMessage(messageId) {
     }
 
     await api(
-      \`/conversations/\${conversationId}/messages/\${messageId}/retry\`,
+      "/conversations/" + conversationId + "/messages/" + messageId + "/retry",
       { method: "POST" }
     );
     pending.remove();
-
     if (activeId === conversationId) {
       await openConversation(conversationId);
     }
@@ -436,7 +436,7 @@ async function retryMessage(messageId) {
     if (activeId === conversationId) {
       await openConversation(conversationId).catch(() => {});
     }
-    alert(\`Não foi possível tentar novamente: \${error.message}\`);
+    alert("Não foi possível tentar novamente: " + error.message);
   } finally {
     stopQueueStatusPolling();
     busy = false;

@@ -151,6 +151,18 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("quando perceber que errou", prompt)
         self.assertIn("corrija a informação diretamente", prompt)
 
+    def test_system_prompt_fits_default_context_budget(self):
+        prompt_tokens = _estimate_prompt_tokens([
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": "Pergunta atual."},
+        ])
+        prompt_budget = (
+            _DEFAULTS["context_size"]
+            - _DEFAULTS["max_tokens"]
+            - _DEFAULTS["context_safety_margin_tokens"]
+        )
+        self.assertLess(prompt_tokens, prompt_budget)
+
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
 

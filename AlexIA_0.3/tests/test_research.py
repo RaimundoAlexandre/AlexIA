@@ -8,7 +8,7 @@ class FakeDDGS:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
 
-    def text(self, query, max_results=5):
+    def text(self, query, max_results=5, backend="auto"):
         return [
             {
                 "title": "Python documentation",

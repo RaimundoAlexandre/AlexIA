@@ -72,6 +72,7 @@ class FallbackDDGS:
 class ResearchServiceTests(unittest.TestCase):
     def test_detects_explicit_research_requests(self):
         self.assertTrue(service.should_research("Pesquise receitas de bolo de cenoura."))
+        self.assertTrue(service.should_research("Por favor, pesquise receitas de bolo."))
         self.assertTrue(service.should_research("Encontre um vídeo sobre Python."))
         self.assertFalse(service.should_research("Oi, tudo bem?"))
         self.assertFalse(service.should_research("Como posso buscar dados com Python?"))

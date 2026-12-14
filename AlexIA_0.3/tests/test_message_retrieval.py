@@ -145,5 +145,14 @@ class MessageRetrievalTests(unittest.TestCase):
         self.assertIn(chr(96) * 4, reply)
 
 
+
+    def test_extracts_message_ids_when_request_uses_portuguese_plural_without_retrieval_verb(self):
+        self.assertEqual(
+            extract_requested_message_ids(
+                "Analise as mensagens #72 e #76 e compare o conteúdo entre elas."
+            ),
+            (72, 76),
+        )
+
 if __name__ == "__main__":
     unittest.main()

@@ -203,6 +203,51 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_analysis_of_original_message_content_is_sent_to_local_provider(self):
+        db = sqlite3.connect(self.db_path)
+        try:
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(72,1,'assistant',?)",
+                ("Mensagem original #72\nConteúdo integral da primeira mensagem.",),
+            )
+            db.execute(
+                "INSERT INTO messages(id,conversation_id,role,content) VALUES(76,1,'assistant',?)",
+                ("Mensagem original #76\nConteúdo integral da segunda mensagem.",),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        captured = {}
+
+        def fake_local_reply(
+            history,
+            memory_context=None,
+            referenced_message_characters=0,
+            referenced_message_context=None,
+        ):
+            captured["referenced_message_context"] = referenced_message_context
+            return "Análise interpretativa das mensagens."
+
+        request = (
+            "Analise as mensagens #72 e #76 e compare o conteúdo original "
+            "de cada uma, explicando as diferenças."
+        )
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(1, MessageInput(content=request))
+
+        self.assertEqual(
+            result["assistant_message"],
+            "Análise interpretativa das mensagens.",
+        )
+        self.assertEqual(result["source"], "local")
+        self.assertIn("Conteúdo integral da primeira mensagem.", captured["referenced_message_context"])
+        self.assertIn("Conteúdo integral da segunda mensagem.", captured["referenced_message_context"])
+
     def test_analysis_of_requested_messages_is_sent_to_local_provider(self):
         db = sqlite3.connect(self.db_path)
         try:

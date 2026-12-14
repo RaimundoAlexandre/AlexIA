@@ -42,23 +42,23 @@ def should_research(text: str) -> bool:
         return False
     normalized = _normalize(text)
     explicit_at_start = re.match(
-        r"^\\s*(por favor[,\\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
-        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar)\\b",
+        r"^\s*(por favor[,\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
+        r"encontre|encontrar|busque|buscar|busca|ache|achar|localize|localizar)\b",
         normalized,
     )
     delegated_request = re.search(
-        r"\\b(pode|poderia|consegue|quero que)\\b.{0,35}"
-        r"\\b(pesquisar|pesquise|procurar|procure|encontrar|encontre|buscar|busque|localizar|localize)\\b",
+        r"\b(pode|poderia|consegue|quero que)\b.{0,35}"
+        r"\b(pesquisar|pesquise|procurar|procure|encontrar|encontre|buscar|busque|localizar|localize)\b",
         normalized,
     )
     specific_results = re.search(
-        r"\\b(me mostre|me encontre|me traga|quero ver)\\b.{0,60}"
-        r"\\b(vídeo|vídeos|video|videos|canal|site|link|notícia|notícias|artigo|tutorial)\\b",
+        r"\b(me mostre|me encontre|me traga|quero ver)\b.{0,60}"
+        r"\b(vídeo|vídeos|video|videos|canal|site|link|notícia|notícias|artigo|tutorial)\b",
         normalized,
     )
     freshness_request = re.search(
-        r"\\b(últimas? notícias|notícias recentes|informações atualizadas|"
-        r"mais recente|atualmente|hoje em dia)\\b",
+        r"\b(últimas? notícias|notícias recentes|informações atualizadas|"
+        r"mais recente|atualmente|hoje em dia)\b",
         normalized,
     )
     return bool(

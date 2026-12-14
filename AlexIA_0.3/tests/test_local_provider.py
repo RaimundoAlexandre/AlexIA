@@ -9,6 +9,7 @@ from backend.providers.local import (
     _DEFAULTS,
     _SYSTEM_PROMPT,
     _effective_threads,
+    _build_server_command,
     _trim_history,
     _count_prompt_tokens,
     _estimate_prompt_tokens,
@@ -26,6 +27,15 @@ class LocalProviderTests(unittest.TestCase):
     def test_initial_profile_is_configurable(self):
         self.assertEqual(_DEFAULTS["context_size"], 4096)
         self.assertEqual(_DEFAULTS["gpu_layers"], 20)
+
+    def test_local_server_command_limits_parallel_slots_to_one(self):
+        command = _build_server_command(
+            Path("llama-server.exe"),
+            Path("model.gguf"),
+            dict(_DEFAULTS),
+        )
+        parallel_index = command.index("--parallel")
+        self.assertEqual(command[parallel_index + 1], "1")
 
     def test_threads_are_detected_automatically(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):

@@ -91,7 +91,7 @@ class MessagePersistenceTests(unittest.TestCase):
         def fake_local_reply(history, memory_context=None):
             captured["history"] = history
             captured["memory_context"] = memory_context
-            return "Resposta local de teste"
+            return "Sugestões pendentes:\\n- Exportação de dados CSV/Excel."
 
         correction = "Ainda não escolhi entre Flask e FastAPI; essa decisão continua pendente."
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -99,7 +99,7 @@ class MessagePersistenceTests(unittest.TestCase):
              patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
             result = routes.send_message(1, MessageInput(content=correction))
 
-        self.assertEqual(result["assistant_message"], "Resposta local de teste")
+        self.assertIn("Exportação", result["assistant_message"])
         self.assertIn("Back-end: Python", captured["memory_context"])
         self.assertIn("Banco de dados: SQLite", captured["memory_context"])
         self.assertIn("não haverá sistema de login", captured["memory_context"])
@@ -120,6 +120,9 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(records["constraint.login"][1], "user")
         self.assertEqual(records["constraint.login"][2], initial_message_id)
         self.assertEqual(records["technology.backend_framework"][0], "pending")
+        self.assertEqual(records["assistant_suggestion.export"][0], "pending")
+        self.assertEqual(records["assistant_suggestion.export"][1], "assistant")
+        self.assertIsNotNone(records["assistant_suggestion.export"][2])
 
     def test_failed_local_model_does_not_persist_memory(self):
         with patch.object(routes, "connect", self.connect_test_db), \

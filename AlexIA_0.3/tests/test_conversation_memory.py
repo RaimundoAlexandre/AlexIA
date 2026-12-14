@@ -187,20 +187,25 @@ class ConversationMemoryTests(unittest.TestCase):
             self.db, 1, history, confirmed_id, confirmed_text
         )
 
-        events = self.db.execute(
+        assistant_events = self.db.execute(
+            "SELECT origin, status, source_message_id, evidence_type "
+            "FROM conversation_memory_events WHERE memory_key='assistant_suggestion.framework' "
+            "ORDER BY id"
+        ).fetchall()
+        user_events = self.db.execute(
             "SELECT origin, status, source_message_id, evidence_type "
             "FROM conversation_memory_events WHERE memory_key='technology.backend_framework' "
             "ORDER BY id"
         ).fetchall()
         self.assertEqual(
-            [(row["origin"], row["status"], row["source_message_id"]) for row in events],
-            [
-                ("assistant", "pending", assistant_id),
-                ("user", "pending", pending_id),
-                ("user", "confirmed", confirmed_id),
-            ],
+            [(row["origin"], row["status"], row["source_message_id"]) for row in assistant_events],
+            [("assistant", "pending", assistant_id)],
         )
-        self.assertTrue(all(row["evidence_type"] for row in events))
+        self.assertEqual(
+            [(row["origin"], row["status"], row["source_message_id"]) for row in user_events],
+            [("user", "pending", pending_id), ("user", "confirmed", confirmed_id)],
+        )
+        self.assertTrue(all(row["evidence_type"] for row in assistant_events + user_events))
 
         current = self.db.execute(
             "SELECT status, source_message_id FROM conversation_memory "

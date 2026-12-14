@@ -581,9 +581,23 @@ def build_memory_context(
         return ""
 
     priority = {"confirmed": 0, "pending": 1, "deferred": 2, "rejected": 3}
+    query_terms = {
+        term
+        for term in re.findall(r"[a-z0-9]+", _normalize(current_user_content))
+        if len(term) > 2
+    }
+
+    def relevance(item: MemoryCandidate) -> int:
+        searchable = _normalize(
+            " ".join((item.memory_key, item.content, item.evidence_excerpt))
+        )
+        record_terms = set(re.findall(r"[a-z0-9]+", searchable))
+        return len(query_terms.intersection(record_terms))
+
     ordered = sorted(
         records.values(),
         key=lambda item: (
+            -relevance(item),
             priority.get(item.status, 9),
             0 if item.origin == "user" else 1,
             item.memory_key,
@@ -616,14 +630,15 @@ def build_memory_context(
             f' | EVIDÊNCIA={source_label} | ATOR={source_actor}: "{excerpt}"'
             if excerpt else ""
         )
-        lines.append(
+        record_line = (
             f"- [ORIGEM={origin_label} | {item.status.upper()} | {item.category}{evidence_label}] {item.content}"
         )
-        if sum(len(line) + 1 for line in lines) >= max_chars:
-            break
+        current_size = sum(len(line) + 1 for line in lines)
+        if current_size + len(record_line) + 1 > max_chars:
+            continue
+        lines.append(record_line)
 
-    result = "\n".join(lines)
-    return result[:max_chars]
+    return "\n".join(lines)
 
 
 def persist_memory_from_history(

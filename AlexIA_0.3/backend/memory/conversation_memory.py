@@ -144,7 +144,7 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     flask_mentioned = "flask" in text
     fastapi_mentioned = "fastapi" in text
     framework_selection = re.search(
-        r"\b(?:escolho|escolhi|escolhemos|decidi usar|decidimos usar|"
+        r"(?<!nao )\b(?:escolho|escolhi|escolhemos|decidi usar|decidimos usar|"
         r"vou usar|vamos usar|quero usar|confirmo|aprovo)\s+(?:o )?(flask|fastapi)\b",
         text,
     )

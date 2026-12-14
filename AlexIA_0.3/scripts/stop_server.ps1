@@ -5,9 +5,24 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
 $keepPidFile = $false
 
 # Pede ao backend para encerrar llama-server de forma controlada.
+# HTTP 409 significa que há uma geração em andamento ou aguardando; nesse caso,
+# não encerra a API nem força o encerramento do modelo.
 try {
-    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/api/local/stop" -TimeoutSec 8 | Out-Null
-} catch {}
+    $stopResult = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/api/local/stop" -TimeoutSec 8
+    if ($stopResult.stopped -ne $true) {
+        Write-Warning "O backend não confirmou o encerramento do modelo. Nenhum processo será encerrado."
+        exit 1
+    }
+} catch {
+    $statusCode = 0
+    if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+        $statusCode = [int]$_.Exception.Response.StatusCode
+    }
+    if ($statusCode -eq 409) {
+        Write-Warning "Há uma geração em andamento ou aguardando na fila. Aguarde a conclusão e tente encerrar novamente."
+        exit 1
+    }
+}
 
 if (-not (Test-Path $pidFile)) {
     Write-Host "Nenhum processo da API foi registrado."

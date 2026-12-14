@@ -155,6 +155,11 @@ def research_search(payload: ResearchInput):
 @router.post("/research/read")
 def research_read(payload: ResearchReadInput):
     """Extrai o texto principal de uma página pública e validada."""
+    if contains_sensitive_query(payload.url):
+        raise HTTPException(
+            status_code=422,
+            detail="O endereço parece conter dados pessoais ou identificadores; a AlexIA não o acessou.",
+        )
     try:
         return read_web_page(payload.url)
     except ResearchError as exc:

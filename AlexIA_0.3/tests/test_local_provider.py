@@ -457,6 +457,8 @@ class LocalProviderTests(unittest.TestCase):
         payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(answer, "Mensagens consultadas.")
         self.assertEqual(payload["max_tokens"], 1410)
+        self.assertIn("mensagens originais recuperadas", payload["messages"][0]["content"].lower())
+        self.assertNotIn("princípios de comportamento", payload["messages"][0]["content"].lower())
 
 
 

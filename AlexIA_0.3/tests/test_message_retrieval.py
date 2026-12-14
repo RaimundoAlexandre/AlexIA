@@ -170,12 +170,27 @@ class MessageRetrievalTests(unittest.TestCase):
 
     def test_literal_retrieval_requires_output_action_and_fidelity_request(self):
         request = (
-            "Recupere a mensagem #72 e apresente o conteúdo exatamente "
-            "como está armazenado."
+            "Recupere a mensagem #72 diretamente do banco de dados desta conversa. "
+            "Apresente o conteúdo integral, o autor e o número de caracteres, "
+            "sem resumir ou alterar."
         )
         reply = build_literal_message_reply(self.db, 1, request)
 
         self.assertIsNotNone(reply)
+        self.assertIn("Conteúdo integral da mensagem setenta e dois.", reply)
+
+
+    def test_negated_summarization_is_a_fidelity_instruction_not_analysis_intent(self):
+        request = (
+            "Recupere a mensagem #72 diretamente do banco de dados desta conversa. "
+            "Apresente o conteúdo integral, o autor e o número de caracteres, "
+            "sem resumir ou alterar."
+        )
+        reply = build_literal_message_reply(self.db, 1, request)
+
+        self.assertIsNotNone(reply)
+        self.assertIn("RECUPERAÇÃO LITERAL DO HISTÓRICO", reply)
+        self.assertIn("CARACTERES_ORIGINAIS=", reply)
         self.assertIn("Conteúdo integral da mensagem setenta e dois.", reply)
 
     def test_literal_retrieval_does_not_override_analysis_when_literal_output_is_negated(self):

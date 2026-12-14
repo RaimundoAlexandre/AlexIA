@@ -277,7 +277,7 @@ def _fit_messages_to_context(
         system_content = base_system_prompt
         selected_memory = memory_header + memory_records
         if selected_memory:
-            system_content = system_content + "\\n\\n" + "\\n".join(selected_memory)
+            system_content = system_content + "\n\n" + "\n".join(selected_memory)
         return [{"role": "system", "content": system_content}, *remaining_history]
 
     messages = compose()

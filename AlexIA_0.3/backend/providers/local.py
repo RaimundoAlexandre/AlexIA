@@ -245,12 +245,17 @@ def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[st
 
 
 def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Send a JSON request to a local llama.cpp server endpoint."""
+    """Send a JSON request to a local llama.cpp server endpoint.
+
+    Only missing/unsupported routes are classified as unavailable. Invalid
+    requests and server-side failures must remain visible instead of silently
+    activating the approximate token estimator.
+    """
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}{endpoint}",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
-            "Content-Type": "application/json",
+            "Content-Type": "application/json; charset=utf-8",
             "User-Agent": "AlexIA-local-client",
         },
         method="POST",
@@ -258,10 +263,26 @@ def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             result = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise _TokenizationUnavailable(
+    except urllib.error.HTTPError as exc:
+        details = exc.read().decode("utf-8", errors="replace").strip()
+        description = details or str(exc.reason)
+        if exc.code in {404, 405}:
+            raise _TokenizationUnavailable(
+                f"Endpoint {endpoint} não disponível no llama.cpp "
+                f"(HTTP {exc.code}): {description}"
+            ) from exc
+        raise LocalModelError(
+            f"llama.cpp retornou HTTP {exc.code} em {endpoint}: {description}"
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise LocalModelError(
             f"Não foi possível consultar o endpoint {endpoint} do llama.cpp: {exc}"
         ) from exc
+    except ValueError as exc:
+        raise _TokenizationUnavailable(
+            f"O endpoint {endpoint} do llama.cpp não retornou JSON válido: {exc}"
+        ) from exc
+
     if not isinstance(result, dict):
         raise _TokenizationUnavailable(
             f"Resposta inválida do endpoint {endpoint} do llama.cpp."
@@ -270,7 +291,33 @@ def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict
 
 
 def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
-    """Count tokens for the exact chat-template prompt using llama.cpp itself."""
+    """Count chat input tokens, preferring llama.cpp's dedicated counting route."""
+    try:
+        counted = _post_server_json(
+            port,
+            "/v1/chat/completions/input_tokens",
+            {
+                "model": "Qwen3-8B-GGUF",
+                "messages": messages,
+            },
+        )
+    except _TokenizationUnavailable:
+        # Older llama.cpp builds may not expose the dedicated counting route.
+        counted = None
+    else:
+        input_tokens = counted.get("input_tokens")
+        if (
+            isinstance(input_tokens, int)
+            and not isinstance(input_tokens, bool)
+            and input_tokens >= 0
+        ):
+            return input_tokens
+        logger.debug(
+            "O endpoint input_tokens não retornou uma contagem válida; "
+            "tentando apply-template + tokenize."
+        )
+
+    # Compatibility path for builds without the dedicated counting endpoint.
     rendered = _post_server_json(port, "/apply-template", {"messages": messages})
     prompt = rendered.get("prompt")
     if not isinstance(prompt, str) or not prompt:

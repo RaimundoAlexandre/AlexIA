@@ -1,12 +1,12 @@
 import sqlite3
 import unittest
 from unittest.mock import patch
-from unittest.mock import patch
 
 from backend.memory.conversation_memory import (
     build_memory_context,
     ensure_memory_schema,
     extract_user_memory_candidates,
+    extract_general_user_statements,
     extract_assistant_suggestions,
     extract_user_suggestion_decisions,
     persist_memory_from_history,
@@ -452,6 +452,61 @@ class ConversationMemoryTests(unittest.TestCase):
                 ("confirmed", "assistant", approval_id),
             ],
         )
+
+
+    def test_general_memory_extracts_explicit_preferences_across_topics(self):
+        message = "Prefiro respostas diretas, mas com explicações detalhadas quando o assunto é programação."
+        candidates = extract_general_user_statements(message)
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].category, "user_preference")
+        self.assertEqual(candidates[0].origin, "user")
+        self.assertEqual(candidates[0].status, "confirmed")
+        self.assertIn(message, candidates[0].content)
+
+    def test_general_memory_extracts_decisions_and_constraints(self):
+        message = (
+            "Decidi usar Python para os scripts de automação. "
+            "O sistema não pode enviar dados privados sem autorização."
+        )
+        candidates = extract_general_user_statements(message)
+        by_category = {item.category: item for item in candidates}
+
+        self.assertIn("user_decision", by_category)
+        self.assertIn("user_constraint", by_category)
+        self.assertIn("Python", by_category["user_decision"].content)
+        self.assertIn("dados privados", by_category["user_constraint"].content)
+
+    def test_general_memory_ignores_questions_and_uncertain_statements(self):
+        messages = [
+            "Você prefere usar Python ou JavaScript?",
+            "Ainda não decidi se prefiro respostas curtas.",
+            "Talvez eu escolha outro banco de dados.",
+            "Não sei se gosto desse formato.",
+        ]
+        for message in messages:
+            with self.subTest(message=message):
+                self.assertEqual(extract_general_user_statements(message), [])
+
+    def test_general_memory_is_persisted_with_original_user_evidence(self):
+        statement = "Prefiro manter os dados privados no computador local."
+        message_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (statement,),
+        ).lastrowid
+
+        sync_conversation_memory(self.db, 1)
+        row = self.db.execute(
+            "SELECT category, content, origin, status, source_message_id "
+            "FROM conversation_memory WHERE conversation_id=1 "
+            "AND category='user_preference'"
+        ).fetchone()
+
+        self.assertIsNotNone(row)
+        self.assertEqual(row["origin"], "user")
+        self.assertEqual(row["status"], "confirmed")
+        self.assertEqual(row["source_message_id"], message_id)
+        self.assertIn(statement, row["content"])
 
 
 

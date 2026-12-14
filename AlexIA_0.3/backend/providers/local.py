@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
 
@@ -24,6 +24,7 @@ _DEFAULTS = {
     "top_k": 20,
     "presence_penalty": 1.5,
     "max_history_chars": 9000,
+    "context_safety_margin_tokens": 256,
     "startup_timeout_seconds": 240,
 }
 
@@ -197,6 +198,112 @@ def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[st
     return kept
 
 
+
+def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Send a JSON request to a local llama.cpp server endpoint."""
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{endpoint}",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "AlexIA-local-client",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise LocalModelError(
+            f"Não foi possível consultar o endpoint {endpoint} do llama.cpp: {exc}"
+        ) from exc
+    if not isinstance(result, dict):
+        raise LocalModelError(f"Resposta inválida do endpoint {endpoint} do llama.cpp.")
+    return result
+
+
+def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
+    """Count tokens for the exact chat-template prompt using llama.cpp itself."""
+    rendered = _post_server_json(port, "/apply-template", {"messages": messages})
+    prompt = rendered.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        raise LocalModelError("O llama.cpp não retornou o prompt formatado.")
+
+    tokenized = _post_server_json(
+        port,
+        "/tokenize",
+        {"content": prompt, "add_special": False, "parse_special": True},
+    )
+    tokens = tokenized.get("tokens")
+    if not isinstance(tokens, list):
+        raise LocalModelError("O llama.cpp não retornou a lista de tokens.")
+    return len(tokens)
+
+
+def _estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
+    """Conservative fallback when this llama.cpp build lacks tokenizer endpoints."""
+    characters = sum(len(item.get("content", "")) for item in messages)
+    # Two characters per token intentionally overestimates Portuguese/code prompts.
+    return (characters + 1) // 2 + (12 * len(messages))
+
+
+def _fit_messages_to_context(
+    base_system_prompt: str,
+    memory_context: str,
+    history: list[dict[str, str]],
+    context_size: int,
+    max_tokens: int,
+    safety_margin: int,
+    token_counter: Callable[[list[dict[str, str]]], int],
+) -> list[dict[str, str]]:
+    """Fit the request while preserving the current user message and complete turns."""
+    prompt_budget = context_size - max_tokens - safety_margin
+    if prompt_budget <= 0:
+        raise LocalModelError(
+            "A configuração de contexto não deixa espaço para a pergunta e a resposta. "
+            "Revise context_size, max_tokens e context_safety_margin_tokens."
+        )
+
+    memory_lines = memory_context.splitlines() if memory_context else []
+    first_record = next(
+        (index for index, line in enumerate(memory_lines) if line.startswith("- [")),
+        len(memory_lines),
+    )
+    memory_header = memory_lines[:first_record]
+    memory_records = memory_lines[first_record:]
+    remaining_history = [dict(item) for item in history]
+
+    def compose() -> list[dict[str, str]]:
+        system_content = base_system_prompt
+        selected_memory = memory_header + memory_records
+        if selected_memory:
+            system_content = system_content + "\\n\\n" + "\\n".join(selected_memory)
+        return [{"role": "system", "content": system_content}, *remaining_history]
+
+    messages = compose()
+    while token_counter(messages) > prompt_budget:
+        # Keep the newest user message intact; remove the oldest complete turn first.
+        if len(remaining_history) > 1:
+            if (
+                remaining_history[0].get("role") == "user"
+                and remaining_history[1].get("role") == "assistant"
+            ):
+                del remaining_history[:2]
+            else:
+                del remaining_history[0]
+        elif memory_records:
+            # Memory records are ordered by relevance; discard least relevant last.
+            memory_records.pop()
+        else:
+            raise LocalModelError(
+                "A pergunta atual e as instruções essenciais excedem o espaço disponível "
+                f"({prompt_budget} tokens para o prompt). Reduza a pergunta ou ajuste "
+                "o contexto do modelo."
+            )
+        messages = compose()
+
+    return messages
+
 def ensure_local_server() -> None:
     global _process, _log_handle
     config = load_local_config()
@@ -286,11 +393,29 @@ def generate_reply(history: list[dict[str, str]], memory_context: str | None = N
     config = load_local_config()
     ensure_local_server()
 
-    system_content = _SYSTEM_PROMPT
-    if memory_context and memory_context.strip():
-        system_content = f"{system_content}\n\n{memory_context}"
-    messages = [{"role": "system", "content": system_content}]
-    messages.extend(_trim_history(history, int(config["max_history_chars"])))
+    trimmed_history = _trim_history(history, int(config["max_history_chars"]))
+    context_size = int(config["context_size"])
+    max_tokens = int(config["max_tokens"])
+    safety_margin = int(config.get("context_safety_margin_tokens", 256))
+
+    try:
+        token_counter: Callable[[list[dict[str, str]]], int] = (
+            lambda candidate: _count_prompt_tokens(candidate, int(config["port"]))
+        )
+        # Check endpoint availability once; do not repeat failed tokenizer calls.
+        token_counter([{"role": "system", "content": _SYSTEM_PROMPT}])
+    except LocalModelError:
+        token_counter = _estimate_prompt_tokens
+
+    messages = _fit_messages_to_context(
+        base_system_prompt=_SYSTEM_PROMPT,
+        memory_context=memory_context or "",
+        history=trimmed_history,
+        context_size=context_size,
+        max_tokens=max_tokens,
+        safety_margin=safety_margin,
+        token_counter=token_counter,
+    )
 
     payload = {
         "model": "Qwen3-8B-GGUF",
@@ -299,7 +424,7 @@ def generate_reply(history: list[dict[str, str]], memory_context: str | None = N
         "top_p": float(config["top_p"]),
         "top_k": int(config["top_k"]),
         "presence_penalty": float(config["presence_penalty"]),
-        "max_tokens": int(config["max_tokens"]),
+        "max_tokens": max_tokens,
         "stream": False,
     }
     request = urllib.request.Request(

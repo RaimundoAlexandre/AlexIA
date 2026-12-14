@@ -479,7 +479,9 @@ class LocalProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(answer, "Resposta completa")
-        self.assertEqual(budgets, [700, 1536])
+        # The 1536-token prompt does not fit the mocked context; the provider
+        # reduces the retry budget to the largest safe 1280-token allocation.
+        self.assertEqual(budgets, [700, 1280])
 
     def test_generate_reply_rejects_message_retrieval_when_finish_reason_is_missing(self):
         class FakeResponse:

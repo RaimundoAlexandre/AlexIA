@@ -43,6 +43,12 @@ def initialize_database() -> None:
             value TEXT NOT NULL
         );
         """)
+        # Supports conversation history and latest-message lookups without
+        # scanning the entire messages table for each conversation.
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_conversation_id_id "
+            "ON messages(conversation_id, id)"
+        )
         defaults = {
             "mode": "hybrid",
             "provider": "demo",

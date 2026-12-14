@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
+let conversationNavigationRequest = 0;
 let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
@@ -194,10 +195,13 @@ async function loadConversations() {
     button.addEventListener("click", () => openConversation(item.id));
     list.appendChild(button);
   }
+  $("delete-chat").disabled = busy || !activeId;
 }
 
 async function openConversation(id) {
+  const requestId = ++conversationNavigationRequest;
   const data = await api(`/conversations/${id}`);
+  if (requestId !== conversationNavigationRequest) return;
   activeId = id;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
@@ -217,18 +221,33 @@ async function sendMessage(event) {
   const input = $("message-input");
   const content = input.value.trim();
   if (!content || busy) return;
+
+  let requestConversationId = null;
+  let pending = null;
+  busy = true;
+  $("send-button").disabled = true;
+  $("delete-chat").disabled = true;
+  $("delete-chat").title = "Aguarde a resposta terminar antes de excluir uma conversa.";
+
   try {
-    if (!activeId) await newConversation();
-    busy = true;
-    $("send-button").disabled = true;
+    if (!activeId) {
+      const created = await api("/conversations", { method: "POST" });
+      requestConversationId = created.conversation.id;
+      await openConversation(requestConversationId);
+    } else {
+      requestConversationId = activeId;
+    }
+    if (requestConversationId === null) {
+      throw new Error("Não foi possível selecionar a conversa para esta mensagem.");
+    }
+
     showWelcome(false);
     const userRow = addMessage("user", content);
     input.value = "";
     input.style.height = "auto";
 
-    const pending = document.createElement("article");
+    pending = document.createElement("article");
     pending.className = "message assistant pending";
-    pending.id = "pending";
     const avatar = document.createElement("div");
     avatar.className = "avatar";
     avatar.textContent = "A";
@@ -238,19 +257,35 @@ async function sendMessage(event) {
     pending.append(avatar, text);
     $("messages").appendChild(pending);
 
-    const result = await api(`/conversations/${activeId}/messages`, {
+    const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
     });
-    $("pending")?.remove();
-    userRow.id = `message-${result.user_message_id}`;
-    addMessage("assistant", result.assistant_message, result.assistant_message_id);
+    pending.remove();
+
+    // A resposta fica vinculada à conversa original. Se ela deixou de estar
+    // aberta, não inserimos a mensagem na conversa que estiver visível agora.
+    if (activeId === requestConversationId) {
+      if (userRow.isConnected) {
+        userRow.id = `message-${result.user_message_id}`;
+        addMessage("assistant", result.assistant_message, result.assistant_message_id);
+      } else {
+        // A conversa foi aberta novamente durante a geração; recarrega as
+        // mensagens persistidas em vez de tentar reutilizar elementos removidos.
+        await openConversation(requestConversationId);
+      }
+    }
     await loadConversations();
   } catch (error) {
-    $("pending")?.remove();
-    addMessage("assistant", `Não foi possível responder: ${error.message}`);
+    pending?.remove();
+    if (requestConversationId === null || activeId === requestConversationId) {
+      addMessage("assistant", `Não foi possível responder: ${error.message}`);
+    }
+    await loadConversations().catch(() => {});
   } finally {
     busy = false;
     $("send-button").disabled = false;
+    $("delete-chat").disabled = !activeId;
+    $("delete-chat").title = "Excluir esta conversa";
     input.focus();
   }
 }
@@ -475,15 +510,21 @@ $("message-input").addEventListener("input", (event) => {
   event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
 });
 $("delete-chat").addEventListener("click", async () => {
-  if (!activeId || !confirm("Excluir esta conversa permanentemente?")) return;
+  if (busy || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
+  const conversationId = activeId;
+  $("delete-chat").disabled = true;
   try {
-    await api(`/conversations/${activeId}`, { method: "DELETE" });
-    activeId = null;
-    $("messages").replaceChildren();
-    showWelcome(true);
+    await api(`/conversations/${conversationId}`, { method: "DELETE" });
+    if (activeId === conversationId) {
+      activeId = null;
+      $("messages").replaceChildren();
+      showWelcome(true);
+    }
     await loadConversations();
   } catch (error) {
     alert(`Não foi possível excluir: ${error.message}`);
+  } finally {
+    $("delete-chat").disabled = busy || !activeId;
   }
 });
 $("settings-toggle").addEventListener("click", async () => {

@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -70,6 +71,64 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIsInstance(result["user_message_id"], int)
         self.assertIsInstance(result["assistant_message_id"], int)
         self.assertEqual(self.message_count(), 2)
+
+    def test_delete_is_rejected_while_generation_is_running(self):
+        generation_started = threading.Event()
+        allow_generation_to_finish = threading.Event()
+        worker_errors = []
+
+        def slow_reply(_content):
+            generation_started.set()
+            if not allow_generation_to_finish.wait(timeout=3):
+                raise RuntimeError("O teste não liberou a geração a tempo.")
+            return "Resposta concluída"
+
+        def run_generation():
+            try:
+                routes.send_message(1, MessageInput(content="Mensagem em processamento"))
+            except Exception as exc:
+                worker_errors.append(exc)
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(routes, "generate_demo_reply", side_effect=slow_reply):
+            worker = threading.Thread(target=run_generation)
+            worker.start()
+            try:
+                self.assertTrue(generation_started.wait(timeout=2))
+                with self.assertRaises(HTTPException) as caught:
+                    routes.delete_conversation(1)
+                self.assertEqual(caught.exception.status_code, 409)
+                self.assertIn("Aguarde a conclusão", caught.exception.detail)
+            finally:
+                allow_generation_to_finish.set()
+                worker.join(timeout=4)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(worker_errors, [])
+        self.assertEqual(self.message_count(), 2)
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            self.assertEqual(routes.delete_conversation(1), {"deleted": True})
+
+    def test_response_is_not_persisted_when_conversation_was_deleted_externally(self):
+        def delete_during_generation(_content):
+            db = sqlite3.connect(self.db_path)
+            try:
+                db.execute("DELETE FROM conversations WHERE id=1")
+                db.commit()
+            finally:
+                db.close()
+            return "Resposta que não deve ser salva"
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(routes, "generate_demo_reply", side_effect=delete_during_generation):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Mensagem em processamento"))
+
+        self.assertEqual(caught.exception.status_code, 404)
+        self.assertEqual(self.message_count(), 0)
 
     def test_local_provider_receives_memory_and_persists_source_references(self):
         db = sqlite3.connect(self.db_path)

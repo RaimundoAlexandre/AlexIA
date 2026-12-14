@@ -12,3 +12,14 @@ Modelos/**/*.gguf
 Modelos/**/*.partial
 Aplicativo/Runtime/**/*
 !Aplicativo/Runtime/**/.gitkeep
+# Dados locais e documentos pessoais: nunca enviar ao repositório.
+data/backups/**
+!data/backups/.gitkeep
+data/documents/**
+!data/documents/.gitkeep
+data/indexes/**
+!data/indexes/.gitkeep
+
+# Backups produzidos pelo sistema de atualização da AlexIA.
+Update/Backups/**
+!Update/Backups/.gitkeep

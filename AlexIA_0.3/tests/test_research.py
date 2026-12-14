@@ -8,7 +8,7 @@ class FakeDDGS:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
 
-    def text(self, query, max_results=5, backend="auto"):
+    def text(self, query, max_results=5, backend="auto", region="br-pt"):
         return [
             {
                 "title": "Python documentation",
@@ -29,7 +29,7 @@ class FakeDDGS:
             },
         ][:max_results]
 
-    def videos(self, query, max_results=5, backend="auto"):
+    def videos(self, query, max_results=5, backend="auto", region="br-pt"):
         return [
             {
                 "title": "Python tutorial",
@@ -40,7 +40,7 @@ class FakeDDGS:
             }
         ]
 
-    def news(self, query, max_results=5, backend="auto"):
+    def news(self, query, max_results=5, backend="auto", region="br-pt"):
         return [
             {
                 "title": "Technology news",
@@ -55,7 +55,7 @@ class FallbackDDGS:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
 
-    def text(self, query, max_results=5, backend="auto"):
+    def text(self, query, max_results=5, backend="auto", region="br-pt"):
         if backend == "auto":
             raise RuntimeError("mecanismo primário indisponível")
         return [

@@ -186,6 +186,10 @@ def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str,
     )
     source = item.get("source") or item.get("publisher") or _domain(url)
     published = item.get("date") or item.get("published") or item.get("published_date")
+    images = item.get("images")
+    thumbnail = item.get("image") or item.get("thumbnail")
+    if not thumbnail and isinstance(images, dict):
+        thumbnail = images.get("medium") or images.get("small") or images.get("large")
 
     return {
         "id": index,
@@ -196,7 +200,7 @@ def _normalize_result(item: dict[str, Any], index: int, scope: str) -> dict[str,
         "source": str(source).strip()[:120],
         "published": str(published).strip()[:80] if published else None,
         "duration": str(item.get("duration")).strip()[:40] if item.get("duration") else None,
-        "thumbnail": item.get("image") or item.get("thumbnail") or (item.get("images") or {}).get("medium") if isinstance(item.get("images"), dict) else item.get("image") or item.get("thumbnail"),
+        "thumbnail": thumbnail,
         "author": item.get("uploader") or item.get("author") or None,
         "scope": scope,
         "provider": "ddgs",

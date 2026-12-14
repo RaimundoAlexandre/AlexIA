@@ -407,11 +407,17 @@ def format_sources_markdown(results: list[dict[str, Any]]) -> str:
         return ""
     lines = ["\n\n### Fontes consultadas"]
     for result in results:
-        title = re.sub(r"[\r\n\[\]]+", " ", result["title"]).strip() or "Abrir fonte"
+        title = re.sub(
+            r"[\r\n\[\]]+", " ",
+            result.get("page_title") or result["title"],
+        ).strip() or "Abrir fonte"
         source = re.sub(r"[\r\n]+", " ", result["source"]).strip()
         published = result.get("page_date") or result.get("published")
         author = result.get("author")
-        metadata = " — ".join(part for part in (source, author, published) if part)
+        duration = result.get("duration")
+        metadata = " — ".join(
+            part for part in (source, author, published, duration) if part
+        )
         lines.append(f"- [{title}]({result['url']})" + (f" — {metadata}" if metadata else ""))
     return "\n".join(lines)
 
@@ -427,11 +433,12 @@ def _validate_public_url(url: str) -> str:
         raise ResearchError("Por segurança, a AlexIA não acessa endereços locais.")
 
     try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
         addresses = {
             item[4][0]
-            for item in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            for item in socket.getaddrinfo(host, port)
         }
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise ResearchError("Não foi possível validar o endereço da página.") from exc
 
     if not addresses:

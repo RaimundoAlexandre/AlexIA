@@ -29,10 +29,12 @@ class LocalProviderTests(unittest.TestCase):
             self.assertEqual(_effective_threads({"threads": 0}), 8)
 
     def test_manual_thread_count_is_respected_when_below_system_limit(self):
-        self.assertEqual(_effective_threads({"threads": 5}), 5)
+        with patch("backend.providers.local.os.cpu_count", return_value=12):
+            self.assertEqual(_effective_threads({"threads": 5}), 5)
 
     def test_manual_thread_count_cannot_exceed_thirty_percent_system_reserve(self):
-        self.assertEqual(_effective_threads({"threads": 12}), 8)
+        with patch("backend.providers.local.os.cpu_count", return_value=12):
+            self.assertEqual(_effective_threads({"threads": 12}), 8)
 
     def test_resource_reserve_blocks_start_when_ram_is_below_thirty_percent(self):
         snapshot = {

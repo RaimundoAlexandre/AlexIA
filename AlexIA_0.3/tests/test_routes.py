@@ -639,6 +639,73 @@ class MessagePersistenceTests(unittest.TestCase):
             [("ddgs:auto", 0, 12), ("ddgs:google", 1, 27)],
         )
 
+    def test_research_uses_user_supplied_youtube_channel_from_prior_message(self):
+        channel_url = "https://www.youtube.com/@alexandregaldino5508"
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                (f"Este é meu canal: {channel_url}",),
+            )
+
+        source = {
+            "id": 1,
+            "title": "Como Importar uma Build Planner no Path of Exile 2",
+            "url": "https://www.youtube.com/watch?v=latest-video",
+            "domain": "www.youtube.com",
+            "snippet": "Tutorial de Path of Exile 2.",
+            "source": "YouTube",
+            "published": "2026-12-10",
+            "author": "Alexandre Galdino",
+            "scope": "youtube",
+            "provider": "ddgs",
+            "backend": "duckduckgo",
+        }
+        payload = {
+            "scope": "youtube",
+            "backend": "duckduckgo",
+            "results": [source],
+            "backend_metrics": [
+                {
+                    "backend": "duckduckgo",
+                    "result_count": 1,
+                    "success": True,
+                    "latency_ms": 15,
+                }
+            ],
+        }
+        captured = {}
+
+        def fake_search(query, scope, limit, backend):
+            captured["query"] = query
+            captured["scope"] = scope
+            return payload
+
+        def fake_local_reply(history, memory_context=None, research_context=None, **kwargs):
+            captured["research_context"] = research_context
+            return "Encontrei um vídeo do canal informado."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "search_web", side_effect=fake_search),
+            patch.object(
+                routes,
+                "enrich_research_results",
+                side_effect=lambda items, scope, max_pages=2: items,
+            ),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Qual foi o último vídeo do meu canal?"),
+            )
+
+        self.assertIn(channel_url, captured["query"])
+        self.assertEqual(captured["scope"], "youtube")
+        self.assertIn(source["title"], captured["research_context"])
+        self.assertIn("2026-12-10", captured["research_context"])
+        self.assertIn(source["url"], result["assistant_message"])
+
     def test_research_pipeline_persists_all_attempts_when_search_fails(self):
         failure_metrics = [
             {"backend": "auto", "result_count": 0, "success": False, "latency_ms": 14},

@@ -115,6 +115,84 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertFalse(service.should_research("Como posso buscar dados com Python?"))
         self.assertTrue(service.should_research("Você pode pesquisar receitas de bolo?"))
 
+    def test_date_statements_and_local_date_questions_do_not_trigger_research(self):
+        self.assertFalse(service.should_research("Hoje é dia 14/12/2026"))
+        self.assertFalse(service.should_research("Que dia é hoje?"))
+        self.assertFalse(service.should_research("Meu Deus, em que ano estamos?"))
+
+    def test_latest_video_question_triggers_youtube_research(self):
+        question = "Qual foi o ultimo video do meu canal?"
+        self.assertTrue(service.should_research(question))
+        self.assertEqual(service.infer_search_scope(question), "youtube")
+
+    def test_channel_reference_is_reused_only_from_user_history(self):
+        channel_url = "https://www.youtube.com/@alexandregaldino5508"
+        history = [
+            {"role": "assistant", "content": f"Canal sugerido: {channel_url}"},
+            {"role": "user", "content": f"Este é meu canal: {channel_url}"},
+        ]
+        question = "Qual foi o último vídeo do meu canal?"
+        self.assertEqual(
+            service.extract_youtube_channel_reference(question, history),
+            channel_url,
+        )
+        self.assertIn(channel_url, service.build_research_query(question, history))
+        self.assertIsNone(
+            service.extract_youtube_channel_reference(
+                question,
+                [{"role": "assistant", "content": f"Canal: {channel_url}"}],
+            )
+        )
+
+    def test_youtube_results_are_matched_to_channel_and_sorted_by_publication_date(self):
+        results = [
+            {
+                "url": "https://www.youtube.com/watch?v=older",
+                "author": "Alexandre Galdino",
+                "published": "2026-10-01",
+            },
+            {
+                "url": "https://www.youtube.com/watch?v=wrong",
+                "author": "Outro Canal",
+                "published": "2026-12-13",
+            },
+            {
+                "url": "https://www.youtube.com/watch?v=newer",
+                "author": "Alexandre Galdino",
+                "author_url": "https://www.youtube.com/@alexandregaldino5508",
+                "published": "2026-12-10",
+            },
+            {
+                "url": "https://www.youtube.com/watch?v=wrong-author-url",
+                "author": "Alexandre Galdino",
+                "author_url": "https://www.youtube.com/@outrocanal",
+                "published": "2026-12-14",
+            },
+        ]
+        matched = service.filter_youtube_results_for_channel(
+            results, "https://www.youtube.com/@alexandregaldino5508"
+        )
+        self.assertEqual(
+            [item["url"] for item in matched],
+            [
+                "https://www.youtube.com/watch?v=newer",
+                "https://www.youtube.com/watch?v=older",
+            ],
+        )
+
+    def test_https_handler_uses_ssl_context_without_unsupported_attribute(self):
+        handler = service._PinnedHTTPSHandler(
+            context=service.ssl.create_default_context()
+        )
+        request = service.urllib.request.Request("https://example.org/")
+        with patch.object(handler, "do_open", return_value="opened") as do_open:
+            result = handler.https_open(request)
+
+        self.assertEqual(result, "opened")
+        self.assertEqual(do_open.call_args.args[0], service._PinnedHTTPSConnection)
+        self.assertIs(do_open.call_args.kwargs["context"], handler._context)
+        self.assertNotIn("check_hostname", do_open.call_args.kwargs)
+
     def test_cleans_polite_research_request(self):
         self.assertEqual(
             service.clean_search_query("Você pode pesquisar o canal Alexandre Galdino?"),

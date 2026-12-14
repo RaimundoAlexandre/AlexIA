@@ -17,8 +17,11 @@ from backend.learning.store import (
 from backend.research.service import (
     ResearchError,
     build_research_context,
+    build_research_query,
     classify_research_category,
     contains_sensitive_query,
+    extract_youtube_channel_reference,
+    filter_youtube_results_for_channel,
     enrich_research_results,
     format_sources_markdown,
     infer_search_scope,
@@ -628,22 +631,38 @@ def _send_message(
                         research_backend = get_preferred_search_backend(
                             db, research_category, selected_scope
                         )
+                    channel_reference = (
+                        extract_youtube_channel_reference(content, history)
+                        if selected_scope == "youtube" else None
+                    )
+                    search_query = build_research_query(content, history)
                     research_payload = search_web(
-                        content,
+                        search_query,
                         scope=selected_scope,
-                        limit=6,
+                        limit=10 if selected_scope == "youtube" else 6,
                         backend=research_backend,
                     )
                     research_backend_metrics = research_payload.get("backend_metrics", [])
                     research_scope = research_payload["scope"]
                     research_backend = research_payload["backend"]
                     if research_payload["results"]:
-                        research_payload["results"] = enrich_research_results(
-                            research_payload["results"], selected_scope, max_pages=2
-                        )
-                        research_context = build_research_context(
-                            research_payload["results"]
-                        )
+                        if channel_reference:
+                            research_payload["results"] = filter_youtube_results_for_channel(
+                                research_payload["results"], channel_reference
+                            )
+                            if not research_payload["results"]:
+                                research_error = (
+                                    "A pesquisa encontrou vídeos, mas não conseguiu confirmar "
+                                    "que pertencem ao canal indicado pelo usuário. "
+                                    "Não vou atribuir vídeos a esse canal sem confirmação."
+                                )
+                        if research_payload["results"]:
+                            research_payload["results"] = enrich_research_results(
+                                research_payload["results"], selected_scope, max_pages=2
+                            )
+                            research_context = build_research_context(
+                                research_payload["results"]
+                            )
                     else:
                         research_error = (
                             "A pesquisa foi executada, mas o mecanismo não retornou resultados."

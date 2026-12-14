@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from urllib.error import HTTPError
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from pathlib import Path
 from backend.providers.local import (
     _DEFAULTS,
     _SYSTEM_PROMPT,
+    _build_current_datetime_context,
     _effective_threads,
     _build_server_command,
     _trim_history,
@@ -130,6 +132,20 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
+
+    def test_system_prompt_uses_current_local_datetime_as_temporal_authority(self):
+        self.assertIn("referência explícita de data e horário local", _SYSTEM_PROMPT.lower())
+
+    def test_current_datetime_context_uses_supplied_local_timezone(self):
+        fixed_now = datetime(
+            2026, 12, 14, 17, 45, 0,
+            tzinfo=timezone(timedelta(hours=-3)),
+        )
+        context = _build_current_datetime_context(fixed_now)
+        self.assertIn("Data local: 14/12/2026", context)
+        self.assertIn("2026-12-14", context)
+        self.assertIn("17:45:00", context)
+        self.assertIn("UTC-03:00", context)
 
     def test_system_prompt_requires_memory_evidence_verification(self):
         self.assertIn("índice do histórico", _SYSTEM_PROMPT.lower())

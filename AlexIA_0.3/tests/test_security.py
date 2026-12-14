@@ -70,6 +70,15 @@ class BrowserOriginTests(unittest.TestCase):
             )
         )
 
+    def test_rejects_non_browser_clients_with_unapproved_host(self):
+        self.assertFalse(
+            is_trusted_browser_origin(
+                None,
+                None,
+                "attacker.example:8765",
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -272,3 +272,18 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .telemetry-item span{display:block!important}
   .telemetry-item strong{display:block!important}
 }
+
+/* Avaliação explícita das respostas: feedback persistente para a aprendizagem. */
+.message-feedback-actions{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;
+}
+.message-feedback-button{
+  border:1px solid #34465a;background:#151f2b;color:#aebed0;
+  border-radius:7px;padding:5px 9px;font-size:10px;cursor:pointer;
+}
+.message-feedback-button:hover{background:#223247;color:#e7f1fc}
+.message-feedback-button.selected{
+  border-color:#6b9bc9;background:#20354b;color:#d9ecff;
+}
+.message-feedback-button:disabled{opacity:.55;cursor:wait}
+.message-feedback-status{color:#8195aa;font-size:10px;min-height:15px}

@@ -328,8 +328,15 @@ def extract_assistant_suggestions(content: str) -> list[MemoryCandidate]:
         ),
     ]
 
+    inside_code_fence = False
+    fence_marker = chr(96) * 3
     for raw_line in lines:
         line = raw_line.strip()
+        if line.startswith(fence_marker) or line.startswith("~~~"):
+            inside_code_fence = not inside_code_fence
+            continue
+        if inside_code_fence:
+            continue
         normalized = _normalize(line)
         if not normalized:
             continue

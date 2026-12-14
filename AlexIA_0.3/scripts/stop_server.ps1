@@ -17,13 +17,17 @@ $raw = (Get-Content $pidFile -Raw).Trim()
 $serverPid = 0
 if ([int]::TryParse($raw, [ref]$serverPid)) {
     $processInfo = $null
+    $inspectionFailed = $false
     try {
         $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $serverPid" -ErrorAction Stop
     } catch {
+        $inspectionFailed = $true
         Write-Warning "Não foi possível verificar a identidade do processo $serverPid. Nenhum processo será encerrado."
     }
 
-    if ($null -eq $processInfo) {
+    if ($inspectionFailed) {
+        # Fail closed: keep the process running when its identity cannot be checked.
+    } elseif ($null -eq $processInfo) {
         Write-Host "A API ja estava encerrada."
     } else {
         $expectedPython = [System.IO.Path]::GetFullPath($python)

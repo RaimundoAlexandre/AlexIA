@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
+let searchRequest = 0;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -32,8 +33,19 @@ function appendInline(parent, source) {
           node = document.createElement("a");
           node.textContent = link[1];
           node.href = url.href;
-          node.target = "_blank";
-          node.rel = "noopener noreferrer";
+          const internalMessageLink =
+            url.origin === window.location.origin &&
+            url.pathname === window.location.pathname &&
+            /^#\\d+$/.test(url.hash);
+          if (internalMessageLink) {
+            node.addEventListener("click", (event) => {
+              event.preventDefault();
+              navigateToMessage(Number(url.hash.slice(1)));
+            });
+          } else {
+            node.target = "_blank";
+            node.rel = "noopener noreferrer";
+          }
         }
       }
     }
@@ -139,9 +151,10 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-function addMessage(role, content) {
+function addMessage(role, content, messageId = null) {
   const row = document.createElement("article");
   row.className = `message ${role}`;
+  if (messageId !== null && messageId !== undefined) row.id = `message-${messageId}`;
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   avatar.textContent = role === "user" ? "V" : "A";
@@ -158,6 +171,7 @@ function addMessage(role, content) {
   row.append(avatar, wrapper);
   $("messages").appendChild(row);
   row.scrollIntoView({ behavior: "smooth", block: "end" });
+  return row;
 }
 
 function showWelcome(show) {
@@ -185,7 +199,7 @@ async function openConversation(id) {
   activeId = id;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
-  data.messages.forEach((m) => addMessage(m.role, m.content));
+  data.messages.forEach((m) => addMessage(m.role, m.content, m.id));
   await loadConversations();
   $("sidebar").classList.remove("open");
 }
@@ -206,7 +220,7 @@ async function sendMessage(event) {
     busy = true;
     $("send-button").disabled = true;
     showWelcome(false);
-    addMessage("user", content);
+    const userRow = addMessage("user", content);
     input.value = "";
     input.style.height = "auto";
 
@@ -226,7 +240,8 @@ async function sendMessage(event) {
       method: "POST", body: JSON.stringify({ content })
     });
     $("pending")?.remove();
-    addMessage("assistant", result.assistant_message);
+    userRow.id = `message-${result.user_message_id}`;
+    addMessage("assistant", result.assistant_message, result.assistant_message_id);
     await loadConversations();
   } catch (error) {
     $("pending")?.remove();
@@ -235,6 +250,76 @@ async function sendMessage(event) {
     busy = false;
     $("send-button").disabled = false;
     input.focus();
+  }
+}
+
+async function navigateToMessage(messageId) {
+  try {
+    const target = await api(`/messages/${messageId}`);
+    if (activeId !== target.conversation_id) await openConversation(target.conversation_id);
+    let row = document.getElementById(`message-${messageId}`);
+    if (!row) {
+      await openConversation(target.conversation_id);
+      row = document.getElementById(`message-${messageId}`);
+    }
+    if (!row) throw new Error("A mensagem foi encontrada, mas não pôde ser exibida.");
+    window.history.replaceState(null, "", `#${messageId}`);
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.classList.remove("message-highlight");
+    void row.offsetWidth;
+    row.classList.add("message-highlight");
+    window.setTimeout(() => row.classList.remove("message-highlight"), 2200);
+  } catch (error) {
+    alert(`Não foi possível localizar a mensagem: ${error.message}`);
+  }
+}
+
+function openSearch() {
+  $("search-panel").classList.remove("hidden");
+  $("search-input").focus();
+  $("search-input").select();
+}
+
+function closeSearch() {
+  $("search-panel").classList.add("hidden");
+}
+
+async function runMessageSearch(event) {
+  event?.preventDefault();
+  const query = $("search-input").value.trim();
+  const results = $("search-results");
+  const requestId = ++searchRequest;
+  results.replaceChildren();
+  if (query.length < 2) {
+    results.textContent = "Digite pelo menos 2 caracteres para pesquisar.";
+    return;
+  }
+  results.textContent = "Pesquisando no histórico local...";
+  try {
+    const matches = await api(`/search?q=${encodeURIComponent(query)}`);
+    if (requestId !== searchRequest) return;
+    results.replaceChildren();
+    if (!matches.length) {
+      results.textContent = "Nenhuma mensagem encontrada.";
+      return;
+    }
+    for (const match of matches) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "search-result";
+      const heading = document.createElement("strong");
+      heading.textContent = `${match.conversation_title} · #${match.id}`;
+      const preview = document.createElement("span");
+      preview.textContent = `${match.role === "user" ? "Você" : "AlexIA"}: ${match.snippet}`;
+      button.append(heading, preview);
+      button.addEventListener("click", async () => {
+        closeSearch();
+        await navigateToMessage(match.id);
+      });
+      results.appendChild(button);
+    }
+  } catch (error) {
+    if (requestId === searchRequest) results.textContent = `Erro na pesquisa: ${error.message}`;
   }
 }
 
@@ -269,6 +354,20 @@ async function api(path, options = {}) {
 }
 
 $("new-chat").addEventListener("click", newConversation);
+$("search-toggle").addEventListener("click", openSearch);
+$("close-search").addEventListener("click", closeSearch);
+$("search-form").addEventListener("submit", runMessageSearch);
+$("search-panel").addEventListener("click", (event) => {
+  if (event.target === $("search-panel")) closeSearch();
+});
+window.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+    event.preventDefault();
+    openSearch();
+  } else if (event.key === "Escape" && !$("search-panel").classList.contains("hidden")) {
+    closeSearch();
+  }
+});
 $("composer").addEventListener("submit", sendMessage);
 $("message-input").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {

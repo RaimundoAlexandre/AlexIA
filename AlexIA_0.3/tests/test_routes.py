@@ -591,6 +591,115 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertTrue(result["deleted"])
         self.assertEqual(remaining, [])
 
+    def test_research_pipeline_passes_sources_to_local_model_and_persists_metrics(self):
+        sources = [{
+            "id": 1,
+            "title": "Documentação do FastAPI",
+            "source": "fastapi.tiangolo.com",
+            "url": "https://fastapi.tiangolo.com/",
+            "published": None,
+            "snippet": "FastAPI é um framework web para Python.",
+            "backend": "google",
+        }]
+        payload = {
+            "scope": "web",
+            "backend": "google",
+            "results": sources,
+            "backend_metrics": [
+                {"backend": "auto", "result_count": 0, "success": False, "latency_ms": 12},
+                {"backend": "google", "result_count": 1, "success": True, "latency_ms": 27},
+            ],
+        }
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, research_context=None, **kwargs):
+            captured["research_context"] = research_context
+            return "Resposta baseada nas fontes consultadas."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "search_web", return_value=payload),
+            patch.object(routes, "enrich_research_results", side_effect=lambda items, scope, max_pages=2: items),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1, MessageInput(content="Pesquise a documentação do FastAPI")
+            )
+
+        self.assertEqual(result["source"], "research")
+        self.assertIn("fastapi.tiangolo.com", captured["research_context"])
+        self.assertIn("https://fastapi.tiangolo.com/", result["assistant_message"])
+        with self.connect_test_db() as db:
+            events = db.execute(
+                "SELECT provider,success,latency_ms FROM research_events ORDER BY id"
+            ).fetchall()
+        self.assertEqual(
+            [(row["provider"], row["success"], row["latency_ms"]) for row in events],
+            [("ddgs:auto", 0, 12), ("ddgs:google", 1, 27)],
+        )
+
+    def test_research_pipeline_persists_all_attempts_when_search_fails(self):
+        failure_metrics = [
+            {"backend": "auto", "result_count": 0, "success": False, "latency_ms": 14},
+            {"backend": "google", "result_count": 0, "success": False, "latency_ms": 29},
+            {"backend": "bing", "result_count": 0, "success": False, "latency_ms": 33},
+        ]
+        failure = routes.ResearchError(
+            "Nenhum mecanismo conseguiu concluir a pesquisa.",
+            backend_metrics=failure_metrics,
+            scope="web",
+            category="programacao",
+            requested_backend="auto",
+        )
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "search_web", side_effect=failure),
+            patch.object(routes, "generate_local_reply") as generate,
+        ):
+            routes.send_message(
+                1, MessageInput(content="Pesquise documentação Python")
+            )
+            generate.assert_not_called()
+
+        with self.connect_test_db() as db:
+            events = db.execute(
+                "SELECT provider,success,latency_ms FROM research_events ORDER BY id"
+            ).fetchall()
+        self.assertEqual(
+            [(row["provider"], row["success"], row["latency_ms"]) for row in events],
+            [
+                ("ddgs:auto", 0, 14),
+                ("ddgs:google", 0, 29),
+                ("ddgs:bing", 0, 33),
+            ],
+        )
+
+    def test_learning_tool_performance_does_not_join_global_feedback_to_each_backend(self):
+        with self.connect_test_db() as db:
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta avaliada')"
+            ).lastrowid
+            routes.record_research_event(
+                db, 1, 11, assistant_id, "programacao", "ddgs:google", 4, True, 300
+            )
+            db.execute(
+                "INSERT INTO assistant_feedback("
+                "conversation_id,assistant_message_id,rating,comment"
+                ") VALUES(1,?,-1,'Resposta geral ruim')",
+                (assistant_id,),
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            metrics = routes.learning_tool_performance(category="programacao")
+
+        self.assertEqual(len(metrics), 1)
+        self.assertEqual(metrics[0]["success_rate"], 1.0)
+        self.assertNotIn("average_user_rating", metrics[0])
+        self.assertNotIn("rated_answers", metrics[0])
+
     def test_research_search_blocks_personal_identifiers(self):
         with patch.object(
             routes,

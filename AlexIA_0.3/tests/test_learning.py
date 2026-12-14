@@ -119,7 +119,7 @@ class LearningStoreTests(unittest.TestCase):
         self.assertIn("CORREÇÕES CONFIRMADAS", confirmed_context)
         self.assertIn("Canberra", confirmed_context)
 
-    def test_preferred_backend_changes_after_repeated_negative_feedback(self):
+    def test_global_answer_feedback_is_not_misattributed_to_backends(self):
         for message_id in (20, 21, 22):
             self.db.execute(
                 "INSERT INTO messages(id,conversation_id,role,content) "
@@ -127,14 +127,9 @@ class LearningStoreTests(unittest.TestCase):
                 (message_id,),
             )
             record_research_event(
-                self.db, 1, 11, message_id, "culinaria", "ddgs:auto", 5, True, 500
+                self.db, 1, 11, message_id, "culinaria", "ddgs:auto", 5, True, 250
             )
             record_feedback(self.db, message_id, -1)
-
-        self.assertEqual(
-            get_preferred_search_backend(self.db, "culinaria", "web"),
-            "google",
-        )
 
         for message_id in (23, 24, 25):
             self.db.execute(
@@ -143,12 +138,30 @@ class LearningStoreTests(unittest.TestCase):
                 (message_id,),
             )
             record_research_event(
-                self.db, 1, 11, message_id, "culinaria", "ddgs:google", 5, True, 450
+                self.db, 1, 11, message_id, "culinaria", "ddgs:google", 5, True, 900
             )
             record_feedback(self.db, message_id, 1)
 
+        # Uma avaliação da resposta completa não identifica qual mecanismo
+        # produziu cada trecho; a escolha usa métricas operacionais por mecanismo.
         self.assertEqual(
             get_preferred_search_backend(self.db, "culinaria", "web"),
+            "auto",
+        )
+
+    def test_backend_selection_uses_success_rate_before_latency(self):
+        for _ in range(3):
+            record_research_event(
+                self.db, 1, 11, None, "programacao", "ddgs:google",
+                5, True, 900,
+            )
+        for _ in range(3):
+            record_research_event(
+                self.db, 1, 11, None, "programacao", "ddgs:bing",
+                0, False, 100,
+            )
+        self.assertEqual(
+            get_preferred_search_backend(self.db, "programacao", "web"),
             "google",
         )
 

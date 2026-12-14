@@ -288,7 +288,7 @@ def get_preferred_search_backend(
     category: str,
     scope: str,
 ) -> str:
-    """Prioriza mecanismos bem avaliados e explora alternativas após falhas repetidas."""
+    """Prioriza confiabilidade e velocidade sem atribuir avaliação global a cada fonte."""
     if scope == "youtube":
         return "duckduckgo"
 
@@ -298,46 +298,38 @@ def get_preferred_search_backend(
     }
     rows = db.execute(
         """
-        SELECT re.provider,
+        SELECT provider,
                COUNT(*) AS attempts,
-               COUNT(f.rating) AS votes,
-               AVG(f.rating) AS score,
-               AVG(re.success) AS success_rate
-        FROM research_events AS re
-        LEFT JOIN assistant_feedback AS f
-          ON f.assistant_message_id = re.assistant_message_id
-        WHERE re.category = ? AND re.provider LIKE 'ddgs:%'
-        GROUP BY re.provider
-        ORDER BY AVG(f.rating) DESC, AVG(re.success) DESC, COUNT(*) DESC
+               AVG(success) AS success_rate,
+               AVG(latency_ms) AS average_latency_ms
+        FROM research_events
+        WHERE category = ? AND provider LIKE 'ddgs:%'
+        GROUP BY provider
         """,
         (category,),
     ).fetchall()
 
-    reviewed: dict[str, tuple[int, int, float, float]] = {}
+    reviewed: dict[str, tuple[int, float, float]] = {}
     for row in rows:
         backend = str(row["provider"]).partition(":")[2]
         if backend in allowed:
             reviewed[backend] = (
                 int(row["attempts"]),
-                int(row["votes"]),
-                float(row["score"] or 0),
                 float(row["success_rate"] or 0),
+                float(row["average_latency_ms"] or 0),
             )
 
     reliable = [
-        (score, success_rate, votes, backend)
-        for backend, (attempts, votes, score, success_rate) in reviewed.items()
-        if votes >= 3 and score >= 0 and success_rate >= 0.75
+        (success_rate, average_latency, backend)
+        for backend, (attempts, success_rate, average_latency) in reviewed.items()
+        if attempts >= 3 and success_rate >= 0.75
     ]
     if reliable:
-        reliable.sort(reverse=True)
-        return reliable[0][3]
+        reliable.sort(key=lambda item: (-item[0], item[1], item[2]))
+        return reliable[0][2]
 
     auto_history = reviewed.get("auto")
-    if auto_history and (
-        (auto_history[1] >= 3 and auto_history[2] < 0)
-        or (auto_history[0] >= 3 and auto_history[3] < 0.5)
-    ):
+    if auto_history and auto_history[0] >= 3 and auto_history[1] < 0.5:
         alternatives = (
             ("bing", "yahoo", "duckduckgo")
             if scope == "news"
@@ -346,7 +338,7 @@ def get_preferred_search_backend(
         return next(
             (
                 backend for backend in alternatives
-                if reviewed.get(backend, (0, 0, 0, 0))[0] < 3
+                if reviewed.get(backend, (0, 0.0, 0.0))[0] < 3
             ),
             "auto",
         )

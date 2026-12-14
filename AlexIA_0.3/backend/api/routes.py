@@ -257,14 +257,11 @@ def learning_tool_performance(category: str | None = Query(default=None, max_len
                        COUNT(*) AS searches,
                        SUM(re.success) AS successful,
                        ROUND(AVG(re.latency_ms), 1) AS average_latency_ms,
-                       ROUND(AVG(f.rating), 3) AS average_user_rating,
-                       COUNT(f.rating) AS rated_answers
+                       ROUND(AVG(re.success), 3) AS success_rate
                 FROM research_events AS re
-                LEFT JOIN assistant_feedback AS f
-                  ON f.assistant_message_id=re.assistant_message_id
                 WHERE re.category=?
                 GROUP BY re.category,re.provider
-                ORDER BY average_user_rating DESC, successful DESC
+                ORDER BY success_rate DESC, average_latency_ms ASC
                 """,
                 (category,),
             ).fetchall()
@@ -275,13 +272,10 @@ def learning_tool_performance(category: str | None = Query(default=None, max_len
                        COUNT(*) AS searches,
                        SUM(re.success) AS successful,
                        ROUND(AVG(re.latency_ms), 1) AS average_latency_ms,
-                       ROUND(AVG(f.rating), 3) AS average_user_rating,
-                       COUNT(f.rating) AS rated_answers
+                       ROUND(AVG(re.success), 3) AS success_rate
                 FROM research_events AS re
-                LEFT JOIN assistant_feedback AS f
-                  ON f.assistant_message_id=re.assistant_message_id
                 GROUP BY re.category,re.provider
-                ORDER BY re.category, average_user_rating DESC
+                ORDER BY re.category, success_rate DESC, average_latency_ms ASC
                 """
             ).fetchall()
     return [dict(row) for row in rows]
@@ -606,6 +600,7 @@ def _send_message(
         research_requested = should_research(content)
         research_payload = None
         research_error = None
+        research_backend_metrics = []
         research_latency_ms = 0
         research_scope = "none"
         research_category = classify_research_category(content)
@@ -639,6 +634,7 @@ def _send_message(
                         limit=6,
                         backend=research_backend,
                     )
+                    research_backend_metrics = research_payload.get("backend_metrics", [])
                     research_scope = research_payload["scope"]
                     research_backend = research_payload["backend"]
                     if research_payload["results"]:
@@ -654,6 +650,9 @@ def _send_message(
                         )
                 except ResearchError as exc:
                     research_error = str(exc)
+                    research_backend_metrics = getattr(exc, "backend_metrics", [])
+                    research_scope = getattr(exc, "scope", None) or research_scope
+                    research_category = getattr(exc, "category", None) or research_category
                 finally:
                     research_latency_ms = int(
                         (time.perf_counter() - started_at) * 1000
@@ -745,10 +744,7 @@ def _send_message(
                 related_assistant_message_id=previous_assistant,
             )
             if research_requested and provider == "local" and research_scope != "blocked_privacy":
-                backend_metrics = (
-                    research_payload.get("backend_metrics", [])
-                    if research_payload else []
-                )
+                backend_metrics = research_backend_metrics
                 if backend_metrics:
                     any_backend_succeeded = any(
                         metric["success"] for metric in backend_metrics
@@ -768,7 +764,7 @@ def _send_message(
                             f"ddgs:{metric['backend']}",
                             metric["result_count"],
                             metric["success"],
-                            research_latency_ms,
+                            metric.get("latency_ms", research_latency_ms),
                         )
                 else:
                     record_research_event(

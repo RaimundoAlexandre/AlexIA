@@ -69,7 +69,44 @@ class FallbackDDGS:
         ]
 
 
+class AllFailDDGS:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    def text(self, query, max_results=5, backend="auto", region="br-pt"):
+        raise RuntimeError(f"{backend} indisponível")
+
+
 class ResearchServiceTests(unittest.TestCase):
+    def test_classifies_categories_without_substring_collisions(self):
+        self.assertEqual(
+            service.classify_research_category("Pesquise a capital da França"),
+            "geral",
+        )
+        self.assertEqual(
+            service.classify_research_category("Pesquise a API REST do FastAPI"),
+            "programacao",
+        )
+        self.assertEqual(
+            service.classify_research_category("Pesquise receitas de bolos"),
+            "culinaria",
+        )
+
+    def test_all_backend_failures_preserve_attempt_metrics(self):
+        with patch.object(service, "DDGS", AllFailDDGS):
+            with self.assertRaises(service.ResearchError) as caught:
+                service.search_web("Pesquise documentação Python", backend="auto")
+
+        error = caught.exception
+        self.assertEqual(error.scope, "web")
+        self.assertEqual(error.category, "programacao")
+        self.assertEqual(
+            [metric["backend"] for metric in error.backend_metrics],
+            ["auto", "google", "bing"],
+        )
+        self.assertTrue(all(metric["success"] is False for metric in error.backend_metrics))
+        self.assertTrue(all(metric["latency_ms"] >= 0 for metric in error.backend_metrics))
+
     def test_detects_explicit_research_requests(self):
         self.assertTrue(service.should_research("Pesquise receitas de bolo de cenoura."))
         self.assertTrue(service.should_research("Por favor, pesquise receitas de bolo."))
@@ -107,6 +144,8 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertEqual(result["count"], 3)
         self.assertEqual(result["backend_metrics"][0]["success"], False)
         self.assertEqual(result["backend_metrics"][1]["success"], True)
+        self.assertTrue(all("latency_ms" in metric for metric in result["backend_metrics"]))
+        self.assertTrue(all(metric["latency_ms"] >= 0 for metric in result["backend_metrics"]))
 
     def test_infers_youtube_news_and_general_web(self):
         self.assertEqual(service.infer_search_scope("Encontre vídeos de Python"), "youtube")

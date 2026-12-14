@@ -10,6 +10,7 @@ import ipaddress
 import json
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,7 +28,22 @@ except ImportError:
 
 
 class ResearchError(RuntimeError):
-    """Falha controlada ao executar uma pesquisa ou ler uma página."""
+    """Falha controlada, preservando métricas de cada mecanismo tentado."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        backend_metrics: list[dict[str, Any]] | None = None,
+        scope: str | None = None,
+        category: str | None = None,
+        requested_backend: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.backend_metrics = list(backend_metrics or [])
+        self.scope = scope
+        self.category = category
+        self.requested_backend = requested_backend
 
 
 MAX_QUERY_LENGTH = 500
@@ -94,20 +110,28 @@ def contains_sensitive_query(query: str) -> bool:
 
 
 def classify_research_category(query: str) -> str:
-    """Classifica a área da consulta para aprender desempenho por assunto."""
+    """Classifica a área sem confundir termos contidos dentro de outras palavras."""
     normalized = _normalize(query)
     categories = {
-        "culinaria": ("receita", "bolo", "cozinhar", "ingrediente", "culinária", "culinaria"),
-        "programacao": ("python", "javascript", "programação", "programacao", "código", "codigo", "api", "framework", "biblioteca"),
-        "jogos": ("jogo", "games", "build", "poe2", "path of exile", "steam"),
-        "noticias": ("notícia", "noticias", "notícias", "jornal", "manchete"),
-        "tecnologia": ("tecnologia", "hardware", "gpu", "processador", "software", "computador"),
-        "educacao": ("aprender", "tutorial", "curso", "estudar", "explicação", "explicacao", "aula"),
-        "ciencia": ("ciência", "ciencia", "pesquisa científica", "pesquisa cientifica", "estudo científico", "estudo cientifico"),
+        "culinaria": (
+            "receita", "receitas", "bolo", "bolos", "cozinhar",
+            "ingrediente", "ingredientes", "culinária", "culinaria",
+        ),
+        "programacao": (
+            "python", "javascript", "fastapi", "flask", "django",
+            "programação", "programacao", "código", "codigo", "api",
+            "framework", "biblioteca", "bibliotecas",
+        ),
+        "jogos": ("jogo", "jogos", "games", "build", "poe2", "path of exile", "steam"),
+        "noticias": ("notícia", "notícias", "noticia", "noticias", "jornal", "manchete"),
+        "tecnologia": ("tecnologia", "hardware", "gpu", "processador", "software", "computador", "computadores"),
+        "educacao": ("aprender", "tutorial", "tutoriais", "curso", "cursos", "estudar", "explicação", "explicacao", "aula", "aulas"),
+        "ciencia": ("ciência", "ciencia", "científico", "cientifico", "pesquisa científica", "pesquisa cientifica", "estudo científico", "estudo cientifico"),
     }
     for category, terms in categories.items():
-        if any(term in normalized for term in terms):
-            return category
+        for term in terms:
+            if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", normalized):
+                return category
     return "geral"
 
 
@@ -273,6 +297,7 @@ def search_web(
     minimum_results = min(3, safe_limit)
 
     for candidate in candidates:
+        backend_started = time.perf_counter()
         try:
             if selected_scope == "youtube":
                 raw_results = client.videos(
@@ -295,9 +320,15 @@ def search_web(
                 "backend": candidate,
                 "result_count": 0,
                 "success": False,
+                "latency_ms": max(
+                    0, int((time.perf_counter() - backend_started) * 1000)
+                ),
             })
             continue
 
+        backend_latency_ms = max(
+            0, int((time.perf_counter() - backend_started) * 1000)
+        )
         added = 0
         for item in raw_results or []:
             if not isinstance(item, dict):
@@ -319,6 +350,7 @@ def search_web(
             "backend": candidate,
             "result_count": added,
             "success": added > 0,
+            "latency_ms": backend_latency_ms,
         })
         if len(results) >= minimum_results or len(results) >= safe_limit:
             break
@@ -326,7 +358,11 @@ def search_web(
     if not results and errors:
         raise ResearchError(
             "Nenhum mecanismo conseguiu concluir a pesquisa. "
-            + " | ".join(errors[:3])[:700]
+            + " | ".join(errors[:3])[:700],
+            backend_metrics=backend_metrics,
+            scope=selected_scope,
+            category=classify_research_category(clean_query),
+            requested_backend=backend,
         )
 
     successful_backends = [

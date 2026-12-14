@@ -22,8 +22,8 @@ _CHARACTER_WINDOW = re.compile(
 )
 
 _NEGATED_LITERAL_REQUEST_CUE = re.compile(
-    r"\\b(?:não|nao)\\s+(?:reproduza|apresente|mostre|exiba|retorne|copie|inclua)"
-    r"\\b.{0,120}\\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?)\\b",
+    r"\b(?:não|nao)\s+(?:reproduza|apresente|mostre|exiba|retorne|copie|inclua)"
+    r"\b.{0,120}\b(?:integral(?:mente)?|complet[oa]s?|literal(?:mente)?)\b",
     re.IGNORECASE,
 )
 

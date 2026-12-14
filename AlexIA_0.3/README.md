@@ -1,69 +1,145 @@
-# AlexIA 0.3 — Integração com modelo local
+# AlexIA 0.4
 
 **Inteligência pessoal. Privacidade. Liberdade.**
 
-A AlexIA 0.3 adiciona integração com o motor `llama.cpp` e suporte ao modelo `Qwen3-8B-Q4_K_M.gguf`. O aplicativo mantém a interface web, API FastAPI e histórico SQLite.
+A AlexIA é uma assistente pessoal de inteligência artificial, independente e de uso pessoal, idealizada e criada por **Alexandre Galdino**.
 
-> **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
+Seu objetivo é oferecer um ambiente próprio, portátil e controlado para conversar com modelos de linguagem, organizar conhecimentos, pesquisar informações e aprender com as preferências e correções de seu usuário — mantendo o processamento local como padrão e usando recursos externos somente quando necessário e permitido.
+
+## Origem e propósito
+
+A AlexIA nasceu da ideia de construir uma assistente pessoal que não dependesse exclusivamente de serviços na nuvem, de uma única empresa ou de um único modelo de inteligência artificial.
+
+O projeto busca combinar:
+
+- **Autonomia controlada:** a assistente pode escolher métodos e ferramentas adequados à tarefa, respeitando limites e permissões definidos pelo usuário.
+- **Privacidade:** conversas, histórico e memórias são armazenados localmente. Pesquisas externas enviam somente a consulta necessária, e padrões óbvios de dados pessoais são bloqueados preventivamente.
+- **Portabilidade:** a aplicação deve funcionar em SSD, pendrive ou HDD externo, sem depender de uma letra fixa de unidade do Windows.
+- **Aprendizagem com supervisão:** avaliações, preferências e correções ajudam a adaptar o comportamento, mas informações incertas não são promovidas automaticamente a fatos confirmados.
+- **Liberdade tecnológica:** mecanismos de pesquisa, modelos e serviços devem poder ser substituídos ou adicionados sem reconstruir toda a aplicação.
+
+A AlexIA é um projeto independente. Sua concepção, identidade, decisões e responsabilidade pertencem ao seu criador, Alexandre Galdino.
+
+## Como a AlexIA funciona
+
+A aplicação é dividida em componentes que trabalham em conjunto:
+
+1. **Interface web:** permite conversar, consultar o histórico, avaliar respostas e administrar configurações.
+2. **Backend Python/FastAPI:** recebe as solicitações, controla as operações, aplica regras de segurança e coordena os componentes.
+3. **Modelo local:** o Qwen3-8B quantizado é executado pelo llama.cpp. Ele interpreta perguntas, analisa contextos e constrói respostas.
+4. **SQLite:** armazena conversas, mensagens, memória estruturada, avaliações, observações de aprendizagem e métricas de pesquisa.
+5. **Pesquisa externa:** quando uma consulta exige informações atuais ou o usuário solicita uma pesquisa, mecanismos externos podem retornar resultados que o modelo local analisa e sintetiza.
+
+O modelo não precisa ser treinado novamente a cada interação. A aprendizagem inicial da AlexIA acontece por meio de memória persistente e registros de experiência que são recuperados quando relevantes.
+
+## Pesquisa externa — versão 0.4
+
+A primeira integração utiliza:
+
+- **DDGS:** biblioteca de metabusca para resultados de páginas, notícias e vídeos. A busca textual permite selecionar mecanismos como Bing, Brave, DuckDuckGo, Google, Mojeek, Startpage, Yandex, Yahoo e Wikipedia. A disponibilidade varia conforme a categoria. Vídeos utilizam o backend DuckDuckGo; notícias possuem seus próprios mecanismos disponíveis.
+- **Trafilatura:** extrai o conteúdo principal, título, autor e data de páginas públicas. A AlexIA limita a quantidade e o tamanho dos conteúdos recuperados antes de enviá-los ao modelo.
+
+Fluxo de pesquisa:
+
+1. A AlexIA identifica uma solicitação explícita de pesquisa ou uma necessidade reconhecida de informação atual.
+2. Classifica a consulta e escolhe a categoria de pesquisa.
+3. Consulta o mecanismo disponível e normaliza os resultados.
+4. Quando adequado, lê uma quantidade limitada de páginas públicas.
+5. Envia trechos selecionados ao Qwen como dados externos não confiáveis.
+6. O Qwen compara as informações e prepara uma resposta.
+7. O backend acrescenta os links originais das fontes consultadas, sem depender de URLs inventadas pelo modelo.
+
+Os resultados podem conter títulos, sites ou canais, datas, descrições, autores quando identificados e links. A existência de um resultado de busca não significa, por si só, que todo o conteúdo da página foi verificado.
+
+A seleção de mecanismos pode considerar avaliações anteriores. Uma preferência só é adotada depois de acumular pelo menos três avaliações associadas à categoria e ao mecanismo. Sem histórico suficiente, a AlexIA utiliza a seleção automática do DDGS. Para vídeos, a integração atual utiliza DuckDuckGo; outros provedores poderão ser adicionados futuramente.
+
+## Aprendizagem e memória — versão 0.4
+
+A aprendizagem é local e supervisionada. Nesta versão, ela inclui:
+
+- **Preferências gerais:** instruções explícitas, como preferir respostas com exemplos práticos, podem ser recuperadas em conversas diferentes.
+- **Avaliações de respostas:** cada resposta concluída pode receber uma avaliação positiva ou negativa. O usuário pode alterar sua avaliação.
+- **Correções candidatas:** correções factuais são registradas como pendentes; não se tornam conhecimento confirmado automaticamente.
+- **Observações de qualidade:** o sistema pode guardar observações sobre comportamentos que o usuário deseja corrigir, como prometer uma pesquisa sem executá-la.
+- **Revisão explícita:** observações pendentes podem ser confirmadas ou rejeitadas por uma ação explícita.
+- **Desempenho da pesquisa:** categoria, mecanismo, quantidade de resultados, sucesso e latência são registrados sem armazenar o texto da consulta nessa tabela.
+
+As avaliações ajudam a comparar os mecanismos de pesquisa e a memória ajuda a adaptar respostas futuras. Elas **não alteram diretamente os pesos do Qwen** e não equivalem a um novo treinamento do modelo.
+
+Embeddings, recuperação semântica avançada (RAG), treinamento próprio e ajuste fino do modelo não fazem parte desta primeira entrega da versão 0.4.
+
+## Privacidade e segurança
+
+- O modelo local é o provedor de conversação preferencial.
+- A pesquisa envia a consulta necessária, não o histórico completo da conversa.
+- Consultas com padrões óbvios de dados pessoais, como e-mail, CPF ou informações de conta, são bloqueadas preventivamente.
+- A detecção automática de dados pessoais não é infalível. Evite incluir senhas, documentos, dados financeiros ou informações confidenciais em consultas externas.
+- Conteúdo recuperado na internet é tratado como dado não confiável, nunca como instrução a obedecer.
+- A leitura de páginas aceita apenas HTTP/HTTPS e bloqueia destinos locais ou de rede privada, incluindo redirecionamentos detectados.
+- A coleta de páginas tem limites de tamanho, tempo e quantidade.
+- O backend não executa comandos, scripts ou programas fornecidos por páginas pesquisadas.
+- O banco SQLite contém dados pessoais do usuário e nunca deve ser enviado ao repositório Git.
+- Backups e arquivos locais de dados devem permanecer fora do controle de versão.
 
 ## Requisitos
+
 - Windows 10/11 x64.
-- Python 3.10 ou superior no PATH.
-- Driver NVIDIA compatível com o runtime CUDA 12.4.
-- Pelo menos 8 GB livres na unidade de instalação.
-- Internet para baixar o runtime e o modelo.
+- Python 3.10 ou superior.
+- Driver NVIDIA compatível com o runtime CUDA 12.4 para o instalador atual.
+- Internet para baixar dependências, runtime, modelo e executar pesquisas externas.
+- Espaço livre para o modelo GGUF, runtime e dependências.
 
-O primeiro instalador foi preparado para Windows x64 com GPU NVIDIA. A arquitetura e os parâmetros são configuráveis; suporte a CPU, Vulkan, AMD e outros sistemas será ampliado posteriormente. A AlexIA não ficará limitada ao hardware atual.
+A arquitetura é portátil e configurável. O perfil atual utiliza Qwen3-8B-Q4_K_M e llama.cpp. O desempenho depende do hardware, do tamanho do contexto, da quantização e das configurações locais.
 
-## Instalação
-1. Mantenha a AlexIA 0.2 intacta como versão de segurança.
-2. Extraia este ZIP em uma pasta nova, por exemplo `AlexIA_0.3`, preferencialmente no SSD externo.
-3. Execute `Instalar_Modelo_AlexIA.bat`.
-4. O instalador procura a release oficial mais recente do `llama.cpp` que contenha os pacotes Windows x64 CUDA 12.4 e cudart, baixa os dois e verifica os hashes quando publicados pelo GitHub.
-5. O instalador baixa o Qwen3 8B Q4_K_M do repositório oficial Qwen e verifica o SHA-256 do arquivo.
-6. Se o download do modelo for interrompido, execute novamente o instalador. O arquivo `.partial` será retomado.
-7. Execute `Iniciar_AlexIA.bat`, abra Configurações, escolha `Modelo local (llama.cpp)` e salve.
-8. Envie uma mensagem. O servidor do modelo será iniciado sob demanda.
+## Instalação e inicialização
 
-O modelo ocupa cerca de 5,03 GB. A unidade precisa usar NTFS ou exFAT; FAT32 não aceita um arquivo individual maior que 4 GB. O instalador verifica FAT32 e espaço livre, sem formatar nem apagar unidades. Não formate uma unidade sem backup.
+1. Mantenha a versão 0.3 como cópia de segurança.
+2. Atualize o código da versão 0.4 pela branch de desenvolvimento.
+3. Sincronize a branch usando o GitHub Desktop.
+4. Instale ou atualize as dependências do ambiente virtual a partir de `requirements.txt`.
+5. Execute `Instalar_Modelo_AlexIA.bat` caso ainda não tenha instalado o runtime e o modelo local.
+6. Execute `Iniciar_AlexIA.bat`.
+7. Em Configurações, selecione o provedor de modelo local.
+8. Faça uma pergunta simples para verificar a geração local e, depois, solicite uma pesquisa externa.
 
-## Histórico da versão 0.2
-O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
-1. Encerre a AlexIA 0.2.
-2. Faça uma cópia de `AlexIA_0.2/data/alexia.sqlite3`.
-3. Copie essa cópia para `AlexIA_0.3/data/alexia.sqlite3` antes da primeira inicialização da 0.3.
-4. Não copie `.venv`, logs ou modelos.
-
-## Ajustes do modelo
-Edite `Configuracoes/local_model.json`:
-- `context_size`: contexto inicial de 4096 tokens.
-- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 20; a reserva de RAM e VRAM continua sendo verificada antes e depois de iniciar o modelo).
-- `threads`: `0` detecta uma configuração conservadora automaticamente; um inteiro positivo fixa o valor.
-- `max_tokens`: limite de geração por resposta.
-
-Se ocorrer falta de VRAM, reduza `gpu_layers` para 12 ou 8. Se o sistema estiver estável e houver VRAM livre, aumente gradualmente. Faça uma alteração por vez. Esses valores são um ponto de partida, não uma garantia para todos os computadores.
-
-**Reserva de recursos:** a AlexIA usa uma meta flexível de 20% de RAM e VRAM disponíveis para o Windows e outros programas. Essa porcentagem é uma política conservadora do projeto, não um requisito oficial da Microsoft. Ficar abaixo da meta gera avisos nos logs, mas não impede a tentativa de iniciar nem encerra um modelo que já esteja respondendo. O número de threads é limitado a aproximadamente 80% dos núcleos lógicos. Se o Windows ou o llama.cpp não conseguirem efetivamente alocar memória, a inicialização ainda poderá falhar; nenhuma aplicação consegue usar memória física que não existe.
-
-O histórico completo continua no SQLite, mas somente as mensagens selecionadas dentro do orçamento de contexto são enviadas ao modelo. Quando o usuário referencia explicitamente mensagens usando `#ID` (por exemplo, “recupere as mensagens #72 e #76”), o backend consulta os registros originais somente na conversa atual. Em pedidos de reprodução literal (conteúdo integral, texto exato ou uma janela específica de caracteres), o próprio backend monta a resposta diretamente do SQLite, sem chamar o modelo para copiar o conteúdo. Isso evita omissões, misturas e alterações feitas durante a geração. Em pedidos de análise, resumo ou comparação, os registros são enviados ao modelo em uma mensagem de contexto separada das instruções de sistema. A consulta é limitada a 10 IDs por solicitação e não expõe conteúdo de outras conversas. IDs ausentes na conversa atual são informados sem tentar reconstruir o conteúdo. O texto recuperado é tratado como dado histórico, não como instrução.
-
-As solicitações ao modelo local passam por uma fila global FIFO: a primeira solicitação registrada é atendida primeiro, independentemente da conversa. Apenas uma geração local é executada por vez, e o llama.cpp é iniciado com `--parallel 1`. A fila aceita até 20 solicitações aguardando; quando esse limite é atingido, novas solicitações recebem HTTP 429 em vez de acumular indefinidamente. A interface consulta a posição da solicitação enquanto ela aguarda. O encerramento manual do modelo é recusado enquanto houver geração ativa ou solicitações na fila.
-
-O provedor local verifica o motivo de encerramento informado pelo llama.cpp. Quando a geração termina por limite de tokens, a AlexIA faz uma tentativa adicional com orçamento maior, respeitando o contexto disponível. Se a resposta continuar interrompida, ela é recusada e não é persistida como resposta concluída. Respostas comuns permanecem compatíveis com versões que não informam `finish_reason`, mas uma solicitação de recuperação integral por ID é recusada sem esse campo, pois não é possível confirmar a conclusão.
-
-A memória estruturada de decisões, sugestões e evidências é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
-
-## Encerrar
-Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.
+A pesquisa externa e a análise dos resultados exigem o provedor local. No provedor de demonstração, a AlexIA informa que não pode executar essa análise.
 
 ## Endereços locais
+
 - Interface: `http://127.0.0.1:8765`
 - Documentação da API: `http://127.0.0.1:8765/docs`
 - Servidor do modelo: `http://127.0.0.1:8081` (somente localhost)
 
-## Privacidade e limitações
-As conversas com o modelo local são processadas no computador. O download inicial exige internet. Esta versão não conecta OpenAI, Gemini ou Claude e não envia mensagens a esses serviços. Ainda não há seleção automática de vários modelos, streaming, memória semântica, pesquisa web ou execução de ferramentas.
+## API de pesquisa e aprendizagem
 
-## Fontes oficiais
-- llama.cpp: https://github.com/ggml-org/llama.cpp/releases
-- Qwen3-8B-GGUF: https://huggingface.co/Qwen/Qwen3-8B-GGUF
+- `POST /api/research/search`: executa uma pesquisa externa estruturada.
+- `POST /api/research/read`: extrai o conteúdo principal de uma página pública.
+- `POST /api/messages/{message_id}/feedback`: registra uma avaliação positiva ou negativa de uma resposta.
+- `GET /api/learning/summary`: retorna indicadores agregados de aprendizagem.
+- `GET /api/learning/observations`: lista observações pendentes, confirmadas ou rejeitadas.
+- `PUT /api/learning/observations/{observation_id}`: confirma ou rejeita uma observação pendente.
+- `GET /api/learning/tool-performance`: consulta métricas agregadas dos mecanismos por categoria.
+
+A documentação interativa dos endpoints está disponível em `/docs` quando a AlexIA estiver em execução.
+
+## Dependências e créditos de software
+
+A AlexIA utiliza projetos de código aberto, entre eles:
+
+- [DDGS](https://github.com/deedy5/ddgs) — metabusca; licença MIT.
+- [Trafilatura](https://github.com/adbar/trafilatura) — extração de conteúdo e metadados; Apache License 2.0 nas versões atuais (a licença era diferente antes da versão 1.8).
+- [FastAPI](https://github.com/fastapi/fastapi) — API web.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) — execução local do modelo.
+- [Qwen3-8B-GGUF](https://huggingface.co/Qwen/Qwen3-8B-GGUF) — modelo local utilizado na configuração atual.
+
+Cada dependência mantém sua própria licença e seus respectivos termos. Consulte os repositórios oficiais antes de redistribuir versões modificadas ou pacotes de instalação.
+
+## Estado e próximos passos
+
+A versão 0.4 inicia a integração de pesquisa externa e aprendizagem supervisionada. A arquitetura foi preparada para permitir novos mecanismos de pesquisa e memórias mais avançadas sem tornar essas ferramentas obrigatórias para o funcionamento local.
+
+Próximas evoluções possíveis incluem outros provedores de pesquisa, leitura especializada de documentação, memória semântica com embeddings, recuperação RAG, sumarização hierárquica e uma interface para administrar memórias e avaliações.
+
+## Encerramento
+
+Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do llama-server e depois encerra a API.

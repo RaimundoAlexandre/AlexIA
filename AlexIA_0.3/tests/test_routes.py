@@ -124,6 +124,22 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(records["assistant_suggestion.export"][1], "assistant")
         self.assertIsNotNone(records["assistant_suggestion.export"][2])
 
+        db = sqlite3.connect(self.db_path)
+        try:
+            export_event = db.execute(
+                "SELECT origin, status, source_message_id, evidence_type "
+                "FROM conversation_memory_events "
+                "WHERE memory_key='assistant_suggestion.export'"
+            ).fetchone()
+            self.assertEqual(export_event[0], "assistant")
+            self.assertEqual(export_event[1], "pending")
+            self.assertEqual(export_event[2], assistant_message_id := db.execute(
+                "SELECT id FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0])
+            self.assertTrue(export_event[3])
+        finally:
+            db.close()
+
     def test_failed_local_model_does_not_persist_memory(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \

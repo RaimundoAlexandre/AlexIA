@@ -159,16 +159,19 @@ def send_message(conversation_id: int, payload: MessageInput):
                 "UPDATE conversations SET title=?,updated_at=datetime('now','localtime') WHERE id=?",
                 (title, conversation_id),
             )
-        db.execute(
+        assistant_cursor = db.execute(
             "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
             (conversation_id, "assistant", answer),
         )
+        assistant_message_id = assistant_cursor.lastrowid
         persist_memory_from_history(
             db,
             conversation_id,
             history,
             user_message_id,
             content,
+            assistant_message_id,
+            answer,
         )
         db.execute(
             "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",

@@ -237,7 +237,11 @@ class MessagePersistenceTests(unittest.TestCase):
             return "Mensagens consultadas."
 
         request = f"Recupere as mensagens #{first} e #{second} integralmente."
-        with patch.object(routes, "connect", self.connect_test_db), patch.object(routes, "get_config", return_value={"provider": "local"}), patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
             result = routes.send_message(1, MessageInput(content=request))
 
         self.assertEqual(result["assistant_message"], "Mensagens consultadas.")
@@ -253,11 +257,15 @@ class MessagePersistenceTests(unittest.TestCase):
         )
 
     def test_interrupted_local_generation_is_not_persisted(self):
-        with patch.object(routes, "connect", self.connect_test_db), patch.object(routes, "get_config", return_value={"provider": "local"}), patch.object(
-            routes,
-            "generate_local_reply",
-            side_effect=LocalModelError(
-                "A resposta foi interrompida pelo limite de tokens e não foi salva."
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=LocalModelError(
+                    "A resposta foi interrompida pelo limite de tokens e não foi salva."
+                ),
             ),
         ):
             with self.assertRaises(HTTPException) as caught:

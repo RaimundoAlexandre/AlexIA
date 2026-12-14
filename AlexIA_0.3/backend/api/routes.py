@@ -183,6 +183,34 @@ def message_feedback(message_id: int, payload: FeedbackInput):
     return {"saved": True, **result}
 
 
+@router.get("/learning/preferences")
+def learning_preferences():
+    """Lista preferências gerais armazenadas localmente."""
+    with connect() as db:
+        rows = db.execute(
+            """
+            SELECT id, content, status, source_conversation_id,
+                   source_message_id, created_at, updated_at
+            FROM learned_preferences
+            ORDER BY updated_at DESC, id DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@router.delete("/learning/preferences/{preference_id}")
+def delete_learning_preference(preference_id: int):
+    """Remove uma preferência da memória global."""
+    with connect() as db:
+        cursor = db.execute(
+            "DELETE FROM learned_preferences WHERE id=?",
+            (preference_id,),
+        )
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Preferência aprendida não encontrada.")
+    return {"deleted": True, "id": preference_id}
+
+
 @router.get("/learning/observations")
 def learning_observations(status: str = Query(default="pending", pattern="^(pending|confirmed|rejected)$")):
     """Lista observações de aprendizagem para revisão explícita."""

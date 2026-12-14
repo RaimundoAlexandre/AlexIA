@@ -743,7 +743,6 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
     if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
   } catch (error) {
-    stopResourceMonitoring();
     $("server-status").textContent = "Offline";
     $("welcome").querySelector("p").textContent =
       "Não foi possível conectar ao servidor local. Feche e inicie a AlexIA novamente.";

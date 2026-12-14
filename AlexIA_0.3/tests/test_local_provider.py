@@ -33,7 +33,7 @@ class LocalProviderTests(unittest.TestCase):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
             self.assertEqual(_effective_threads({"threads": 5}), 5)
 
-    def test_manual_thread_count_cannot_exceed_thirty_percent_system_reserve(self):
+    def test_manual_thread_count_cannot_exceed_soft_system_target(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
             self.assertEqual(_effective_threads({"threads": 12}), 9)
 

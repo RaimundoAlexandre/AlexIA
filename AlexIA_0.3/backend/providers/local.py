@@ -330,10 +330,16 @@ def _fit_messages_to_context(
         if selected_memory:
             system_content = system_content + "\n\n" + "\n".join(selected_memory)
         composed = [{"role": "system", "content": system_content}]
-        if protected_context_message:
-            # Retrieved historical text is data, not a system instruction.
+        if protected_context_message and remaining_history:
+            # Keep archived text separate from system instructions and adjacent
+            # to the current request, after the older conversation turns.
+            composed.extend(remaining_history[:-1])
             composed.append({"role": "user", "content": protected_context_message})
-        composed.extend(remaining_history)
+            composed.append(remaining_history[-1])
+        else:
+            if protected_context_message:
+                composed.append({"role": "user", "content": protected_context_message})
+            composed.extend(remaining_history)
         return composed
 
     messages = compose()

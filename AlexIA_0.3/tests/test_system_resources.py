@@ -86,7 +86,7 @@ class SystemResourceTests(unittest.TestCase):
     def test_expired_snapshot_is_collected_again(self):
         current_time = [100.0]
         cache = resources._ResourceSnapshotCache(
-            ttl_seconds=6,
+            ttl_seconds=resources.RESOURCE_CACHE_TTL_SECONDS,
             clock=lambda: current_time[0],
         )
         collector = Mock(side_effect=[

@@ -7,6 +7,7 @@ from backend.learning.store import (
     record_feedback,
     record_research_event,
     record_user_observation,
+    review_learning_observation,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "record_feedback",
     "record_research_event",
     "record_user_observation",
+    "review_learning_observation",
 ]

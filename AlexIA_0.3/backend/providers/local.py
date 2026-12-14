@@ -264,8 +264,13 @@ def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict
         with urllib.request.urlopen(request, timeout=15) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        details = exc.read().decode("utf-8", errors="replace").strip()
-        description = details or str(exc.reason)
+        try:
+            details = exc.read().decode("utf-8", errors="replace").strip()
+            description = details or str(exc.reason)
+        finally:
+            # HTTPError owns the response stream; close it after capturing details.
+            exc.close()
+
         if exc.code in {404, 405}:
             raise _TokenizationUnavailable(
                 f"Endpoint {endpoint} não disponível no llama.cpp "

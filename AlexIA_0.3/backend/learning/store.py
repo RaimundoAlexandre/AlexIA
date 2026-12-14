@@ -294,28 +294,55 @@ def get_preferred_search_backend(
     category: str,
     scope: str,
 ) -> str:
-    """Prioriza um mecanismo somente após avaliações suficientes e comparáveis."""
+    """Prioriza um mecanismo apenas após avaliações suficientes e comparáveis."""
     if scope == "youtube":
         return "duckduckgo"
-    allowed = {"auto", "all", "bing", "brave", "duckduckgo", "google", "mojeek", "startpage", "yandex", "yahoo", "wikipedia"}
+
+    allowed = {
+        "auto", "all", "bing", "brave", "duckduckgo", "google",
+        "mojeek", "startpage", "yandex", "yahoo", "wikipedia",
+    }
     rows = db.execute(
         """
         SELECT re.provider, COUNT(f.rating) AS votes, AVG(f.rating) AS score
         FROM research_events AS re
         JOIN assistant_feedback AS f
           ON f.assistant_message_id = re.assistant_message_id
-        WHERE re.category = ? AND re.success = 1 AND re.provider LIKE 'ddgs:%'
+        WHERE re.category = ? AND re.provider LIKE 'ddgs:%'
         GROUP BY re.provider
-        HAVING COUNT(f.rating) >= 3
         ORDER BY AVG(f.rating) DESC, COUNT(f.rating) DESC
-        LIMIT 1
         """,
         (category,),
-    ).fetchone()
-    if rows is None:
-        return "auto"
-    backend = str(rows["provider"]).partition(":")[2]
-    return backend if backend in allowed else "auto"
+    ).fetchall()
+
+    reviewed: dict[str, tuple[int, float]] = {}
+    for row in rows:
+        backend = str(row["provider"]).partition(":")[2]
+        if backend in allowed:
+            reviewed[backend] = (int(row["votes"]), float(row["score"] or 0))
+
+    reliable = [
+        (score, votes, backend)
+        for backend, (votes, score) in reviewed.items()
+        if votes >= 3 and score >= 0
+    ]
+    if reliable:
+        reliable.sort(reverse=True)
+        return reliable[0][2]
+
+    auto_history = reviewed.get("auto")
+    if auto_history and auto_history[0] >= 3 and auto_history[1] < 0:
+        alternatives = (
+            ("bing", "yahoo", "duckduckgo")
+            if scope == "news"
+            else ("google", "bing", "brave", "startpage", "mojeek", "yahoo")
+        )
+        return next(
+            (backend for backend in alternatives if backend not in reviewed),
+            "auto",
+        )
+
+    return "auto"
 
 
 def build_learning_context(db: sqlite3.Connection, max_chars: int = 1800) -> str:

@@ -230,8 +230,13 @@ async function sendMessage(event) {
   $("delete-chat").title = "Aguarde a resposta terminar antes de excluir uma conversa.";
 
   try {
-    if (!activeId) await newConversation();
-    requestConversationId = activeId;
+    if (!activeId) {
+      const created = await api("/conversations", { method: "POST" });
+      requestConversationId = created.conversation.id;
+      await openConversation(requestConversationId);
+    } else {
+      requestConversationId = activeId;
+    }
     if (requestConversationId === null) {
       throw new Error("Não foi possível selecionar a conversa para esta mensagem.");
     }

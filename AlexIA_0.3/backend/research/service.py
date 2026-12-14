@@ -91,7 +91,7 @@ def infer_search_scope(query: str, requested_scope: str = "auto") -> str:
 def clean_search_query(text: str) -> str:
     """Remove apenas verbos introdutórios; preserva o assunto pesquisado."""
     query = re.sub(
-        r"^\s*(por favor\s+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
+        r"^\s*(por favor[,\s]+)?(pesquise|pesquisar|pesquisa|procure|procurar|"
         r"encontre|encontrar|busque|buscar|ache|achar|localize|localizar)\s+",
         "",
         text.strip(),

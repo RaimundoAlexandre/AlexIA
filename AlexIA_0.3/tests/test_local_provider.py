@@ -302,6 +302,34 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
 
 
+
+    def test_context_budget_preserves_requested_message_references(self):
+        reference_context = (
+            "REFERÊNCIAS EXATAS DO HISTÓRICO\n"
+            "MENSAGEM #72\n"
+            'CONTEUDO_ORIGINAL_JSON: "' + ("conteúdo original " * 5) + '"'
+        )
+        memory_context = (
+            reference_context
+            + "\nCONTEXTO ESTRUTURADO\n"
+            + "- [LOW_PRIORITY] "
+            + ("registro antigo " * 8)
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory_context,
+            history=[{"role": "user", "content": "pergunta atual"}],
+            context_size=240,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertIn("MENSAGEM #72", messages[0]["content"])
+        self.assertIn("conteúdo original", messages[0]["content"])
+        self.assertNotIn("LOW_PRIORITY", messages[0]["content"])
+        self.assertEqual(messages[-1]["content"], "pergunta atual")
+
     def test_generate_reply_retries_once_when_generation_hits_token_limit(self):
         class FakeResponse:
             def __init__(self, payload):
@@ -335,7 +363,18 @@ class LocalProviderTests(unittest.TestCase):
                 return FakeResponse(completions.pop(0))
             raise AssertionError(f"Endpoint inesperado: {request.full_url}")
 
-        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen):
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                side_effect=fake_urlopen,
+            ),
+        ):
             answer = generate_reply(
                 [{"role": "user", "content": "Pergunta atual."}],
                 memory_context="",
@@ -363,7 +402,18 @@ class LocalProviderTests(unittest.TestCase):
         def fake_urlopen(request, timeout):
             return FakeResponse()
 
-        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", side_effect=fake_urlopen):
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                side_effect=fake_urlopen,
+            ),
+        ):
             with self.assertRaisesRegex(LocalModelError, "interrompida"):
                 generate_reply(
                     [{"role": "user", "content": "Pergunta atual."}],
@@ -386,7 +436,18 @@ class LocalProviderTests(unittest.TestCase):
                     }]
                 }).encode("utf-8")
 
-        with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), patch("backend.providers.local.ensure_local_server"), patch("backend.providers.local._count_prompt_tokens", side_effect=_TokenizationUnavailable("endpoint não disponível")), patch("backend.providers.local.urllib.request.urlopen", return_value=FakeResponse()) as mocked_open:
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ) as mocked_open,
+        ):
             answer = generate_reply(
                 [{"role": "user", "content": "Recupere a mensagem #72 integralmente."}],
                 memory_context="REFERÊNCIAS EXATAS DO HISTÓRICO",

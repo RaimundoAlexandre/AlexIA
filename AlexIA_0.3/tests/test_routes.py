@@ -202,6 +202,74 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
+
+    def test_local_provider_receives_exact_requested_messages_from_current_conversation(self):
+        db = sqlite3.connect(self.db_path)
+        try:
+            first = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
+                ("Mensagem original #72\nConteúdo integral da primeira mensagem.",),
+            ).lastrowid
+            second = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
+                ("Mensagem original #76\nConteúdo integral da segunda mensagem.",),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')"
+            )
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(2,'assistant',?)",
+                ("SEGREDO DE OUTRA CONVERSA",),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        captured = {}
+
+        def fake_local_reply(
+            history,
+            memory_context=None,
+            referenced_message_characters=0,
+        ):
+            captured["memory_context"] = memory_context
+            captured["referenced_message_characters"] = referenced_message_characters
+            return "Mensagens consultadas."
+
+        request = f"Recupere as mensagens #{first} e #{second} integralmente."
+        with patch.object(routes, "connect", self.connect_test_db), patch.object(routes, "get_config", return_value={"provider": "local"}), patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            result = routes.send_message(1, MessageInput(content=request))
+
+        self.assertEqual(result["assistant_message"], "Mensagens consultadas.")
+        self.assertIn("Mensagem original #72", captured["memory_context"])
+        self.assertIn("Conteúdo integral da primeira mensagem.", captured["memory_context"])
+        self.assertIn("Mensagem original #76", captured["memory_context"])
+        self.assertIn("Conteúdo integral da segunda mensagem.", captured["memory_context"])
+        self.assertNotIn("SEGREDO DE OUTRA CONVERSA", captured["memory_context"])
+        self.assertEqual(
+            captured["referenced_message_characters"],
+            len("Mensagem original #72\nConteúdo integral da primeira mensagem.")
+            + len("Mensagem original #76\nConteúdo integral da segunda mensagem."),
+        )
+
+    def test_interrupted_local_generation_is_not_persisted(self):
+        with patch.object(routes, "connect", self.connect_test_db), patch.object(routes, "get_config", return_value={"provider": "local"}), patch.object(
+            routes,
+            "generate_local_reply",
+            side_effect=LocalModelError(
+                "A resposta foi interrompida pelo limite de tokens e não foi salva."
+            ),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(
+                    1,
+                    MessageInput(content="Responda com bastante detalhes."),
+                )
+
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("não foi salva", caught.exception.detail)
+        self.assertEqual(self.message_count(), 0)
+
     def test_message_location_returns_owning_conversation(self):
         db = sqlite3.connect(self.db_path)
         cursor = db.execute(

@@ -409,12 +409,7 @@ def _upsert_candidate(
         (conversation_id, candidate.memory_key),
     ).fetchone()
     if memory_row is not None and source_message_id is not None:
-        event_type = {
-            "confirmed": "asserted_or_confirmed",
-            "pending": "proposed_or_unresolved",
-            "deferred": "deferred",
-            "rejected": "rejected",
-        }.get(candidate.status, "observed")
+        event_type = f"status_{candidate.status}"
         evidence_type = (
             "assistant_suggestion_rule"
             if candidate.origin == "assistant"

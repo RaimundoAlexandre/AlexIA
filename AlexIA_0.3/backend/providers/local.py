@@ -176,12 +176,17 @@ def _effective_threads(config: dict[str, Any]) -> int:
     return effective_thread_count(configured, logical_cores)
 
 
-def _assert_resource_reserve(*, check_cpu_load: bool = True) -> dict[str, Any]:
+def _assert_resource_reserve(
+    *,
+    check_cpu_load: bool = True,
+    require_gpu_monitoring: bool = False,
+) -> dict[str, Any]:
     """Stop model startup/use when the 30% Windows resource reserve is unavailable."""
     snapshot = get_system_resources()
     assessment = evaluate_resource_reserve(
         snapshot,
         check_cpu_load=check_cpu_load,
+        require_gpu_monitoring=require_gpu_monitoring,
     )
     if not assessment["allowed"]:
         details = " ".join(assessment["blockers"])
@@ -334,18 +339,36 @@ def ensure_local_server() -> None:
     global _process, _log_handle
     config = load_local_config()
     port = int(config["port"])
+    require_gpu_monitoring = int(config.get("gpu_layers", 0)) > 0
     if _health_ok(port):
-        _assert_resource_reserve(check_cpu_load=False)
+        try:
+            _assert_resource_reserve(
+                check_cpu_load=False,
+                require_gpu_monitoring=require_gpu_monitoring,
+            )
+        except LocalModelError:
+            stop_local_server()
+            raise
         return
 
     with _process_lock:
         if _health_ok(port):
-            _assert_resource_reserve(check_cpu_load=False)
+            try:
+                _assert_resource_reserve(
+                    check_cpu_load=False,
+                    require_gpu_monitoring=require_gpu_monitoring,
+                )
+            except LocalModelError:
+                stop_local_server()
+                raise
             return
 
         # Admission control: do not load a model when Windows has less than
         # 30% reserve or the machine is already under heavy CPU load.
-        _assert_resource_reserve(check_cpu_load=True)
+        _assert_resource_reserve(
+            check_cpu_load=True,
+            require_gpu_monitoring=require_gpu_monitoring,
+        )
 
         executable = _runtime_executable(config)
         model = _model_path(config)
@@ -404,7 +427,10 @@ def ensure_local_server() -> None:
             if _health_ok(port):
                 try:
                     # Confirm the model's real allocation did not consume Windows' reserve.
-                    _assert_resource_reserve(check_cpu_load=False)
+                    _assert_resource_reserve(
+                        check_cpu_load=False,
+                        require_gpu_monitoring=require_gpu_monitoring,
+                    )
                 except LocalModelError:
                     stop_local_server()
                     raise

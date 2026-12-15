@@ -564,9 +564,14 @@ def record_feedback_learning_outcome(
 def build_feedback_context(
     db: sqlite3.Connection,
     current_question: str,
+    applicable_lessons: list[dict[str, Any]] | None = None,
 ) -> str:
     """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
-    rows = get_applicable_feedback_lessons(db, current_question)
+    rows = (
+        applicable_lessons
+        if applicable_lessons is not None
+        else get_applicable_feedback_lessons(db, current_question)
+    )
 
     sections: list[str] = []
     if rows:
@@ -653,6 +658,23 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
         SELECT lesson.lesson_key, lesson.scope, lesson.instruction,
                COUNT(evidence.id) AS evidence_count,
                COUNT(DISTINCT evidence.conversation_id) AS conversation_count,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+               ) AS application_count,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+                     AND application.outcome_rating=1
+               ) AS positive_outcomes,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+                     AND application.outcome_rating=-1
+               ) AS negative_outcomes,
                MAX(evidence.created_at) AS last_evidence_at
         FROM assistant_feedback_lessons AS lesson
         JOIN assistant_feedback_learning_evidence AS evidence

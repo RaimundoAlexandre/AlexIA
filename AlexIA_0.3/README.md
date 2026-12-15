@@ -2,7 +2,7 @@
 
 **Inteligência pessoal. Privacidade. Liberdade.**
 
-A AlexIA 0.4 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento e permitindo avaliar respostas como úteis ou não úteis. As avaliações ficam registradas localmente no SQLite, junto ao histórico da conversa.
+A AlexIA 0.4 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento, permitindo avaliar respostas e reutilizando correções explícitas como orientações de qualidade nas conversas futuras. As avaliações e evidências ficam registradas localmente no SQLite.
 
 > **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 
@@ -52,6 +52,20 @@ As solicitações ao modelo local passam por uma fila global FIFO: a primeira so
 O provedor local verifica o motivo de encerramento informado pelo llama.cpp. Quando a geração termina por limite de tokens, a AlexIA faz uma tentativa adicional com orçamento maior, respeitando o contexto disponível. Se a resposta continuar interrompida, ela é recusada e não é persistida como resposta concluída. Respostas comuns permanecem compatíveis com versões que não informam `finish_reason`, mas uma solicitação de recuperação integral por ID é recusada sem esse campo, pois não é possível confirmar a conclusão.
 
 A memória estruturada de decisões, sugestões e evidências é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
+
+## Aprendizado global com avaliações e correções
+
+As avaliações continuam vinculadas à resposta e à conversa de origem, mas também alimentam um mecanismo de melhoria compartilhado entre as conversas locais:
+
+- **Não útil sem explicação:** o voto é armazenado. Um único voto não cria automaticamente uma regra; avaliações negativas repetidas no mesmo assunto geram um alerta de qualidade no contexto futuro.
+- **Não útil com explicação:** ao clicar em “Não útil”, a interface oferece um campo opcional para indicar o que precisa ser corrigido. Motivos reconhecidos são convertidos em orientações de um catálogo controlado, com escopo global ou específico do assunto.
+- **Correção explícita na conversa:** quando a mensagem seguinte contém uma correção reconhecível, a AlexIA registra a evidência e pode aplicar a orientação em conversas futuras, mesmo sem o usuário clicar em “Não útil”.
+- **Uso na geração:** as orientações aplicáveis são recuperadas do SQLite e acrescentadas ao contexto do modelo local antes da próxima geração. Assim, elas também podem ser utilizadas em novas conversas.
+- **Auditoria:** `GET /api/feedback/learning` retorna a quantidade de avaliações e as orientações aprendidas, sem expor os comentários originais.
+- **Privacidade e limites:** comentários e evidências permanecem no banco local; somente instruções padronizadas são enviadas ao contexto do modelo. O mecanismo não altera os pesos nem treina o arquivo GGUF. Uma avaliação isolada não prova que uma resposta está errada, e a aprendizagem não garante ausência de novos erros.
+- **Provedor de demonstração:** não gera respostas com o modelo e, portanto, não aplica essas orientações. A integração é utilizada pelo provedor local `llama.cpp`.
+
+As tabelas de aprendizado são criadas por migração aditiva na inicialização. O histórico de conversas e as avaliações já existentes são preservados.
 
 ## Encerrar
 Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.

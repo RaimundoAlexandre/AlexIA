@@ -5,9 +5,31 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+FEEDBACK_CATEGORIES = {
+    "other",
+    "factual_accuracy",
+    "unverified_source",
+    "wrong_youtube_channel",
+    "off_topic",
+    "too_long",
+}
+
+
+def _ensure_column(
+    db: sqlite3.Connection,
+    table: str,
+    column: str,
+    declaration: str,
+) -> None:
+    columns = {
+        row["name"] for row in db.execute(f"PRAGMA table_info('{table}')")
+    }
+    if column not in columns:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+
 
 def ensure_feedback_schema(db: sqlite3.Connection) -> None:
-    """Cria as tabelas de avaliações e o histórico de alterações de forma idempotente."""
+    """Cria as tabelas e aplica migração aditiva, preservando votos anteriores."""
     db.executescript(
         """
         CREATE TABLE IF NOT EXISTS assistant_feedback (
@@ -34,6 +56,8 @@ def ensure_feedback_schema(db: sqlite3.Connection) -> None:
             ON assistant_feedback(conversation_id, created_at);
         """
     )
+    _ensure_column(db, "assistant_feedback", "category", "TEXT NOT NULL DEFAULT 'other'")
+    _ensure_column(db, "assistant_feedback_events", "category", "TEXT NOT NULL DEFAULT 'other'")
 
 
 def record_feedback(
@@ -41,10 +65,13 @@ def record_feedback(
     assistant_message_id: int,
     rating: int,
     comment: str = "",
+    category: str = "other",
 ) -> dict[str, Any]:
     """Registra ou atualiza a avaliação de uma mensagem do assistente."""
     if rating not in (-1, 1):
         raise ValueError("A avaliação deve ser 1 (útil) ou -1 (não útil).")
+    if category not in FEEDBACK_CATEGORIES:
+        raise ValueError("A categoria de avaliação não é válida.")
 
     safe_comment = (comment or "").strip()[:1000]
     message = db.execute(
@@ -63,14 +90,15 @@ def record_feedback(
     db.execute(
         """
         INSERT INTO assistant_feedback (
-            conversation_id, assistant_message_id, rating, comment
-        ) VALUES (?, ?, ?, ?)
+            conversation_id, assistant_message_id, rating, comment, category
+        ) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(assistant_message_id) DO UPDATE SET
             rating=excluded.rating,
             comment=excluded.comment,
+            category=excluded.category,
             updated_at=datetime('now','localtime')
         """,
-        (message["conversation_id"], assistant_message_id, rating, safe_comment),
+        (message["conversation_id"], assistant_message_id, rating, safe_comment, category),
     )
     feedback = db.execute(
         "SELECT id FROM assistant_feedback WHERE assistant_message_id=?",
@@ -79,14 +107,15 @@ def record_feedback(
     db.execute(
         """
         INSERT INTO assistant_feedback_events (
-            feedback_id, previous_rating, rating, comment
-        ) VALUES (?, ?, ?, ?)
+            feedback_id, previous_rating, rating, comment, category
+        ) VALUES (?, ?, ?, ?, ?)
         """,
-        (feedback["id"], previous_rating, rating, safe_comment),
+        (feedback["id"], previous_rating, rating, safe_comment, category),
     )
     return {
         "feedback_id": feedback["id"],
         "assistant_message_id": assistant_message_id,
         "rating": rating,
+        "category": category,
         "updated": previous_rating is not None,
     }

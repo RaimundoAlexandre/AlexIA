@@ -75,7 +75,7 @@ A pesquisa externa é opcional e somente é executada quando **Modo de operaçã
 
 ### Provedores disponíveis
 
-- **Google Search:** utiliza Google Search Grounding por meio da Gemini API (Interactions API, ferramenta `google_search`). A AlexIA recebe uma síntese e as fontes citadas pelo serviço. Na documentação consultada em 15/12/2026, o Gemini 3 e modelos posteriores possuem 5.000 consultas de pesquisa gratuitas por mês compartilhadas; depois disso, a referência publicada é US$ 14 por 1.000 consultas. A cobrança é por consulta executada pelo mecanismo, e a quantidade faturável pode ser maior do que a lista de consultas retornada à aplicação. Configure limites e acompanhe o faturamento antes de ativar a chave.
+- **Google Search:** utiliza Google Search Grounding por meio da Gemini API (Interactions API, ferramenta `google_search`). Fica **desativado por padrão**; somente é chamado quando `GEMINI_SEARCH_ENABLED=true` está no arquivo `.env`. O Google informa que o Grounding dos modelos Gemini 3 e posteriores não está disponível no nível gratuito da API e exige projeto no nível pago. A página de preços anuncia 5.000 consultas mensais incluídas no nível pago e US$ 14 por 1.000 consultas adicionais; confirme os limites e a cobrança no projeto antes de habilitar. A contagem pode ser por cada consulta executada pelo mecanismo, não simplesmente por mensagem enviada. Não trate essa franquia como acesso gratuito sem billing.
 - **Canais do YouTube:** utiliza a YouTube Data API oficial, filtrando recursos do tipo `channel`. O link gerado usa o ID do canal retornado pela API; a AlexIA não deve deduzir o criador apenas pelo nome. A documentação consultada em 15/12/2026 informa cota padrão de 100 chamadas `search.list` por dia para cada projeto, com custo de uma unidade por chamada. Confira a cota efetiva no Google Cloud Console.
 - Se a YouTube Data API não estiver configurada, a AlexIA poderá usar Google Search como alternativa para localizar páginas de canais, desde que a chave Gemini esteja disponível. Nesse caso, deve tratar os resultados como candidatos e não como confirmação automática da identidade.
 
@@ -83,10 +83,11 @@ A pesquisa externa é opcional e somente é executada quando **Modo de operaçã
 
 1. Copie `.env.example` para um arquivo chamado `.env` dentro da pasta `AlexIA_0.3`.
 2. Configure `GEMINI_API_KEY` com uma chave criada no Google AI Studio e, se necessário, `GEMINI_SEARCH_MODEL`.
-3. Ative a YouTube Data API no projeto Google Cloud e configure `YOUTUBE_API_KEY`. Uma chave Google pode ser usada para as duas APIs quando tiver as permissões necessárias.
-4. Reinicie a AlexIA e confira o indicador de pesquisa em Configurações.
+3. Mantenha `GEMINI_SEARCH_ENABLED=false` para não chamar o Google Search. Só defina `GEMINI_SEARCH_ENABLED=true` se o projeto estiver no nível pago e você aceitar o consumo/cobrança da ferramenta.
+4. Ative a YouTube Data API no projeto Google Cloud e configure `YOUTUBE_API_KEY`. Essa pesquisa tem cota própria e não precisa habilitar o Google Search.
+5. Reinicie a AlexIA e confira o indicador de pesquisa em Configurações.
 
-O arquivo `.env` já está incluído no `.gitignore`; **não publique nem compartilhe suas chaves**. O endpoint `GET /api/research/status` informa somente se cada integração está configurada, sem retornar valores secretos.
+O arquivo `.env` já está incluído no `.gitignore`; **não publique nem compartilhe suas chaves**. O endpoint `GET /api/research/status` informa se cada integração está configurada/habilitada, sem retornar valores secretos.
 
 ### Privacidade e apresentação das fontes
 

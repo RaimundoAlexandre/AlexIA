@@ -321,6 +321,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const statusMessages = {
     privacy_blocked: metadata.notice || "A pesquisa externa foi bloqueada por privacidade.",
+    disabled: metadata.notice || "A pesquisa Google está desativada nas configurações.",
     not_configured: metadata.notice || "A pesquisa externa ainda não está configurada.",
     error: metadata.notice || "Não foi possível concluir a pesquisa externa.",
     no_results: metadata.notice || "A pesquisa não encontrou fontes suficientes."
@@ -945,15 +946,17 @@ function closeResources() {
 async function refreshResearchStatus() {
   try {
     const status = await api("/research/status");
-    const google = status.google_search_configured
-      ? "Google Search configurado"
-      : "Google Search sem chave";
+    const google = status.google_search_enabled
+      ? (status.google_search_configured
+          ? "Google Search habilitado (pode gerar custos)"
+          : "Google Search habilitado, mas sem chave")
+      : "Google Search desativado por padrão";
     const youtube = status.youtube_api_configured
       ? "YouTube Data API configurada"
       : "YouTube Data API sem chave";
     $("research-status").textContent =
       google + " · " + youtube +
-      " · A pesquisa só é executada no modo Híbrido com o modelo local.";
+      " · Pesquisa executada somente no modo Híbrido com o modelo local.";
   } catch (error) {
     $("research-status").textContent =
       "Não foi possível verificar a pesquisa externa: " + error.message;

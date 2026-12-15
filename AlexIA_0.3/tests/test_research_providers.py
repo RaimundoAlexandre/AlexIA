@@ -118,6 +118,7 @@ class ResearchProviderTests(unittest.TestCase):
             ],
         }
         with patch.object(providers, "_gemini_key", return_value="fake-key"), \
+             patch.object(providers, "_gemini_search_enabled", return_value=True), \
              patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as mocked:
             result = providers.search_google("Pesquise no Google sobre Python.")
 
@@ -179,6 +180,20 @@ class ResearchProviderTests(unittest.TestCase):
         query = parse_qs(urlparse(mocked.call_args.args[0].full_url).query)
         self.assertIn("meu CPF", query["q"][0])
 
+    def test_google_search_is_disabled_by_default_even_when_key_exists(self):
+        with patch.object(providers, "_gemini_key", return_value="fake-key"), \
+             patch.object(providers, "_gemini_search_enabled", return_value=False), \
+             patch.object(providers.urllib.request, "urlopen") as mocked:
+            context, metadata = providers.execute_research(
+                "Pesquise no Google sobre Python.",
+                topic="general",
+            )
+
+        mocked.assert_not_called()
+        self.assertEqual(metadata["status"], "disabled")
+        self.assertIn("não foi concluída", context)
+        self.assertIn("desativada", metadata["notice"])
+
     def test_missing_google_key_is_reported_without_failing_local_response(self):
         with patch.object(providers, "_gemini_key", return_value=""):
             context, metadata = providers.execute_research(
@@ -193,10 +208,12 @@ class ResearchProviderTests(unittest.TestCase):
              patch.dict(os.environ, {
                  "GEMINI_API_KEY": "gemini-secret",
                  "YOUTUBE_API_KEY": "youtube-secret",
+                 "GEMINI_SEARCH_ENABLED": "true",
              }, clear=True):
             status = providers.get_research_status()
         serialized = json.dumps(status)
         self.assertTrue(status["google_search_configured"])
+        self.assertTrue(status["google_search_enabled"])
         self.assertTrue(status["youtube_api_configured"])
         self.assertNotIn("gemini-secret", serialized)
         self.assertNotIn("youtube-secret", serialized)
@@ -242,6 +259,11 @@ class ResearchProviderTests(unittest.TestCase):
                  "search_youtube_channels",
                  side_effect=providers.ResearchError("Chave do YouTube recusada."),
              ) as youtube_search, \
+             patch.object(
+                 providers,
+                 "_gemini_search_enabled",
+                 return_value=True,
+             ), \
              patch.object(
                  providers,
                  "search_google",

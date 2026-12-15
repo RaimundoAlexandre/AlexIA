@@ -879,17 +879,26 @@ def generate_reply(
                     retry_budget = max(max_tokens, retry_budget - 256)
 
             if retry_messages is None:
-                raise LocalModelError(
-                    "A resposta foi interrompida pelo limite de tokens e não há "
-                    "espaço de contexto suficiente para uma nova tentativa segura. "
-                    "Divida a solicitação ou ajuste o contexto do modelo."
+                logger.warning(
+                    "Não há espaço para ampliar o orçamento de saída; "
+                    "tentando uma recuperação curta em modo rápido."
+                )
+                answer = ""  # descarta qualquer trecho parcial da geração interrompida
+            else:
+                answer, finish_reason, reasoning_chars = request_completion(
+                    retry_messages,
+                    retry_budget,
                 )
 
-            answer, finish_reason, reasoning_chars = request_completion(retry_messages, retry_budget)
-
-        if not answer.strip():
-            # Se o orçamento foi consumido em raciocínio sem texto final, tente
-            # uma única geração curta em modo rápido, preservando a pergunta inteira.
+        if not answer.strip() or finish_reason == "length":
+            # Se o orçamento foi consumido em raciocínio ou a resposta foi truncada,
+            # tente uma única geração curta em modo rápido, preservando a pergunta inteira.
+            if finish_reason == "length":
+                logger.warning(
+                    "A geração atingiu o limite de saída; descartando trecho incompleto "
+                    "e tentando uma recuperação curta em modo rápido."
+                )
+                answer = ""
             fallback_budget = min(
                 configured_max_tokens,
                 max(1, context_size - safety_margin - 256),

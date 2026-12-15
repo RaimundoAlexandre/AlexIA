@@ -62,6 +62,7 @@ def _load_dotenv() -> None:
     allowed = {
         "GEMINI_API_KEY",
         "GEMINI_SEARCH_MODEL",
+        "GEMINI_SEARCH_ENABLED",
         "YOUTUBE_API_KEY",
         "GOOGLE_API_KEY",
     }
@@ -88,7 +89,14 @@ def _gemini_key() -> str:
     return os.getenv("GEMINI_API_KEY", "").strip()
 
 
-def _youtube_key() -> str:
+def _gemini_search_enabled() -> bool:
+    """Search grounding is an explicit opt-in because Gemini 3+ search can be billable."""
+    _load_dotenv()
+    value = os.getenv("GEMINI_SEARCH_ENABLED", "false").strip().casefold()
+    return value in {"1", "true", "yes", "on"}
+
+
+def _youtube_key()
     _load_dotenv()
     return (
         os.getenv("YOUTUBE_API_KEY", "").strip()
@@ -101,6 +109,7 @@ def get_research_status() -> dict[str, Any]:
     _load_dotenv()
     return {
         "google_search_configured": bool(_gemini_key()),
+        "google_search_enabled": _gemini_search_enabled(),
         "youtube_api_configured": bool(_youtube_key()),
         "google_search_model": (
             os.getenv("GEMINI_SEARCH_MODEL", "gemini-3.8-flash").strip()
@@ -481,6 +490,12 @@ def search_google(query: str) -> ResearchResult:
     key = _gemini_key()
     if not key:
         raise ResearchError("A chave da pesquisa Google/Gemini não está configurada.")
+    if not _gemini_search_enabled():
+        raise ResearchError(
+            "A pesquisa Google está desativada por padrão. Para habilitá-la, defina "
+            "GEMINI_SEARCH_ENABLED=true no arquivo .env e confirme que aceita as "
+            "condições de billing/cobrança do Google Search Grounding."
+        )
     safe_query, authorized = _prepare_query(query)
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
@@ -565,6 +580,7 @@ def execute_research(
             if (
                 (result is None or not result.sources)
                 and _gemini_key()
+                and _gemini_search_enabled()
             ):
                 # Search Grounding is the fallback when the YouTube key is absent,
                 # rejected, quota-limited, or returns no matching channel.
@@ -577,6 +593,12 @@ def execute_research(
             if result is None:
                 if youtube_error is not None:
                     raise youtube_error
+                if _gemini_key() and not _gemini_search_enabled():
+                    raise ResearchError(
+                        "A YouTube Data API não está configurada e a alternativa Google "
+                        "está desativada. Configure YOUTUBE_API_KEY ou habilite "
+                        "GEMINI_SEARCH_ENABLED=true conscientemente."
+                    )
                 raise ResearchError(
                     "Configure YOUTUBE_API_KEY para pesquisar canais ou "
                     "GEMINI_API_KEY para usar o Google Search como alternativa."
@@ -616,7 +638,9 @@ def execute_research(
         return "\n".join(context_lines), metadata
     except ResearchError as exc:
         status = (
-            "not_configured"
+            "disabled"
+            if "desativada" in str(exc) or "desativado" in str(exc)
+            else "not_configured"
             if "não está configurada" in str(exc) or "Configure " in str(exc)
             else "error"
         )

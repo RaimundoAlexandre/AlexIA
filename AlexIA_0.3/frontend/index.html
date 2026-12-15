@@ -108,9 +108,11 @@
       <p class="settings-note">
         No modo Híbrido, a AlexIA pode consultar o Google Search (Gemini Grounding) e a YouTube Data API
         para perguntas públicas. Configure as chaves em <code>.env</code> usando o arquivo
-        <code>.env.example</code>. O Google Search pode gerar cobranças conforme o projeto e o uso.
-        Perguntas que aparentem conter dados pessoais são bloqueadas antes do envio; para autorizar
-        uma consulta específica, comece a mensagem com <code>AUTORIZO PESQUISA EXTERNA:</code>.
+        <code>.env.example</code>. O Google Search fica desativado por padrão: para habilitá-lo, defina
+        <code>GEMINI_SEARCH_ENABLED=true</code> e aceite as regras de billing/cobrança do Google.
+        A YouTube Data API funciona separadamente. Perguntas que aparentem conter dados pessoais são
+        bloqueadas antes do envio; para autorizar uma consulta específica, comece a mensagem com
+        <code>AUTORIZO PESQUISA EXTERNA:</code>.
         OpenAI e Claude ainda não estão integrados.
       </p>
       <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>

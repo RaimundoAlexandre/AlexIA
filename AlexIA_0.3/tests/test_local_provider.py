@@ -892,6 +892,73 @@ class LocalProviderTests(unittest.TestCase):
         )
 
 
+    def test_truncated_thinking_response_uses_fast_recovery_when_expanded_budget_cannot_fit(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        responses = [
+            {
+                "choices": [{
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "Raciocínio consumiu o limite.",
+                    },
+                    "finish_reason": "length",
+                }],
+                "usage": {"completion_tokens": 1100},
+            },
+            {
+                "choices": [{
+                    "message": {"content": "Resposta curta recuperada."},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"completion_tokens": 70},
+            },
+        ]
+
+        def fake_urlopen(request, timeout):
+            if not request.full_url.endswith("/v1/chat/completions"):
+                raise AssertionError("O teste esperava somente chamadas de geração.")
+            return FakeResponse(responses.pop(0))
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                return_value=2650,
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                side_effect=fake_urlopen,
+            ) as mocked_open,
+        ):
+            answer = generate_reply(
+                [{"role": "user", "content": "Resolva este problema complexo.\\n/think"}],
+                memory_context="",
+            )
+
+        self.assertEqual(answer, "Resposta curta recuperada.")
+        self.assertEqual(mocked_open.call_count, 2)
+        payloads = [
+            json.loads(call.args[0].data.decode("utf-8"))
+            for call in mocked_open.call_args_list
+        ]
+        self.assertEqual(payloads[0]["temperature"], 0.6)
+        self.assertEqual(payloads[1]["temperature"], 0.7)
+        self.assertTrue(payloads[1]["messages"][-1]["content"].endswith("/no_think"))
+
+
     def test_empty_response_after_fast_recovery_is_reported_with_diagnostics(self):
         class FakeResponse:
             def __enter__(self):

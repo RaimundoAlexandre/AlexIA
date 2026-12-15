@@ -744,6 +744,80 @@ class MessagePersistenceTests(unittest.TestCase):
             )
         )
 
+    def test_explicit_correction_is_saved_without_a_negative_vote(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Você conhece o canal Alexandre Galdino do YouTube?')"
+            )
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','É um canal de programação.')"
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(routes, "generate_demo_reply", return_value="Correção recebida."):
+            routes.send_message(
+                1,
+                MessageInput(
+                    content="O canal do link que te mandei fala de Path of Exile e de computador."
+                ),
+            )
+            summary = routes.feedback_learning_status()
+
+        self.assertTrue(
+            any(
+                lesson["lesson_key"] == "youtube.channel_identity"
+                for lesson in summary["lessons"]
+            )
+        )
+        self.assertTrue(
+            any(
+                lesson["lesson_key"] == "global.correction_reconciliation"
+                for lesson in summary["lessons"]
+            )
+        )
+
+    def test_learned_feedback_is_applied_in_a_different_conversation(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Nova conversa','now')"
+            )
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pesquise este canal do YouTube.')"
+            )
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta com vídeos de outro canal.')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            routes.message_feedback(
+                assistant_id,
+                FeedbackInput(
+                    rating=-1,
+                    comment="Os vídeos são de outro canal; confira o canal correto.",
+                ),
+            )
+
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None):
+            captured["memory_context"] = memory_context or ""
+            return "Resposta de teste."
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            routes.send_message(
+                2, MessageInput(content="Pesquise outro canal no YouTube.")
+            )
+
+        self.assertIn("canais homônimos", captured["memory_context"])
+        self.assertIn("vídeo pertence ao canal exato", captured["memory_context"])
+
     def test_message_feedback_rejects_user_messages(self):
         with self.connect_test_db() as db:
             user_id = db.execute(

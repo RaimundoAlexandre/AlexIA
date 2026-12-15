@@ -324,7 +324,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     disabled: metadata.notice || "A pesquisa Google está desativada nas configurações.",
     not_configured: metadata.notice || "A pesquisa externa ainda não está configurada.",
     error: metadata.notice || "Não foi possível concluir a pesquisa externa.",
-    no_results: metadata.notice || "A pesquisa não encontrou fontes suficientes."
+    no_results: metadata.notice || "A pesquisa não encontrou fontes suficientes.",
+    quota_exhausted: metadata.notice || "O limite de uso da pesquisa foi atingido.",
+    rate_limited: metadata.notice || "O serviço de pesquisa aplicou um limite temporário."
   };
 
   if (!metadata.notice_in_response && statusMessages[metadata.status]) {
@@ -347,6 +349,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const isGoogleResearch =
     String(metadata.provider || "").toLowerCase().includes("google");
+  const isTavilyResearch =
+    String(metadata.provider || "").toLowerCase().includes("tavily");
+  const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
   const section = document.createElement("section");
   section.className = "message-research";
   const heading = document.createElement("strong");
@@ -356,13 +361,15 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     ? "Fontes consultadas · YouTube"
     : isGoogleResearch
       ? "Fontes consultadas · Google"
-      : metadata.provider
+      : isTavilyResearch
+        ? "Fontes consultadas · Internet"
+        : metadata.provider
         ? "Fontes consultadas · " + metadata.provider
         : "Fontes consultadas";
   section.appendChild(heading);
 
   // A resposta principal já contém a síntese. O painel fica reservado aos links.
-  if (metadata.summary && !isYouTubeResearch && !isGoogleResearch) {
+  if (metadata.summary && !isYouTubeResearch && !isCompactWebResearch) {
     const summary = document.createElement("p");
     summary.className = "message-research-summary";
     summary.textContent = String(metadata.summary);
@@ -386,7 +393,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
-    if (source.snippet && !isYouTubeResearch && !isGoogleResearch) {
+    if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {
       const snippet = document.createElement("span");
       snippet.textContent = String(source.snippet);
       item.appendChild(snippet);
@@ -963,6 +970,9 @@ function closeResources() {
 async function refreshResearchStatus() {
   try {
     const status = await api("/research/status");
+    const tavily = status.tavily_search_configured
+      ? "Pesquisa na internet configurada"
+      : "Pesquisa na internet sem chave (Tavily)";
     const google = status.google_search_enabled
       ? (status.google_search_configured
           ? "Google Search habilitado (pode gerar custos)"
@@ -972,7 +982,7 @@ async function refreshResearchStatus() {
       ? "YouTube Data API configurada"
       : "YouTube Data API sem chave";
     $("research-status").textContent =
-      google + " · " + youtube +
+      tavily + " · " + youtube + " · " + google +
       " · Pesquisa executada somente no modo Híbrido com o modelo local.";
   } catch (error) {
     $("research-status").textContent =

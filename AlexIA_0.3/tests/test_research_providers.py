@@ -709,6 +709,21 @@ class ResearchProviderTests(unittest.TestCase):
         )
         self.assertEqual(selected, [2, 3, 4, 5])
 
+    def test_historical_selector_does_not_prioritize_every_gov_br_subdomain(self):
+        sources = (
+            {"url": "https://auniao.pb.gov.br/noticias/santos-dumont"},
+            {"url": "https://example.org/history"},
+            {"url": "https://www.gov.br/anac/aviacao.pdf"},
+            {"url": "https://www.almg.gov.br/historia/14-bis"},
+            {"url": "https://www2.fab.mil.br/musal/demoiselle"},
+        )
+        selected = providers._select_context_source_indices(
+            sources,
+            limit=3,
+            preferred_domains=["gov.br", "almg.gov.br", "fab.mil.br"],
+        )
+        self.assertEqual(selected, [2, 3, 4])
+
     def test_santos_dumont_aircraft_research_adds_precise_historical_guardrails(self):
         result = providers.ResearchResult(
             provider="Tavily Search",
@@ -731,11 +746,17 @@ class ResearchProviderTests(unittest.TestCase):
                 topic="general",
             )
         self.assertIn("configuração canard", context)
-        self.assertIn("não o descreva como o primeiro avião com asa fixa", context)
+        self.assertIn("primeiro voo motorizado de asa fixa do mundo", context)
+        self.assertIn("primeiro voo público bem-sucedido de um avião movido a", context)
+        self.assertIn("irmãos Wright em 17/12/1903", context)
         self.assertIn("campo de Bagatelle", context)
         self.assertIn("cerca de 60 m", context)
+        self.assertIn("220 m em cerca de 21 s", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
-        self.assertIn("empenagem na traseira", context)
+        self.assertIn("junta universal", context)
+        self.assertIn("torção das asas", context)
+        self.assertIn("transporte pessoal preferido", context)
+        self.assertIn("divergência interna de data", context)
         self.assertEqual(metadata["status"], "ok")
 
     def test_tavily_broad_research_uses_ten_results(self):

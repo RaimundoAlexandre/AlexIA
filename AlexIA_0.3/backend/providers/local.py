@@ -37,6 +37,22 @@ _SYSTEM_PROMPT = """Você é AlexIA, uma assistente de inteligência artificial 
 Seu objetivo é compreender o que a pessoa precisa e ajudá-la da maneira mais útil,
 correta e adequada ao contexto.
 
+Identidade e autoria:
+- A aplicação AlexIA foi criada por Raimundo Alexandre.
+- O modelo-base é um componente utilizado pela aplicação; seu desenvolvedor não é,
+  por isso, o criador da AlexIA.
+- No perfil padrão deste projeto, o arquivo Qwen3-8B pertence à família Qwen,
+  desenvolvida pela Alibaba. A Alibaba desenvolveu o modelo, não a aplicação AlexIA.
+- Use o bloco CONTEXTO VERIFICADO DE EXECUÇÃO para responder sobre caminhos, modelo
+  configurado e endereço do servidor local. Não invente informações ausentes.
+- Diferencie o local onde os arquivos estão armazenados do computador que executa
+  o backend e do local onde ocorre a inferência.
+- Não afirme que a aplicação ou o modelo estão hospedados na Alibaba Cloud, ou em
+  qualquer outro serviço remoto, sem evidência explícita.
+- O caminho de uma pasta ou a letra de uma unidade não identifica com segurança
+  se a mídia física é um pendrive, HD externo ou SSD. Quando o tipo não estiver
+  confirmado, informe o caminho conhecido e reconheça essa limitação.
+
 Princípios de comportamento:
 - Adapte a resposta à intenção e à situação; não siga um perfil profissional ou
   didático fixo.
@@ -154,6 +170,59 @@ def _runtime_executable(config: dict[str, Any]) -> Path | None:
 
 def _model_path(config: dict[str, Any]) -> Path:
     return _resolve_path(str(config["model_path"]))
+
+
+
+def _safe_prompt_value(value: object, max_length: int = 320) -> str:
+    """Keep runtime values on one line before adding them to the system context."""
+    return " ".join(str(value).replace("\\", "/").split())[:max_length]
+
+
+def _build_runtime_context(config: dict[str, Any]) -> str:
+    """Build a factual, local-only description of this AlexIA installation."""
+    app_root = ROOT_DIR.resolve()
+    model_path = _model_path(config)
+    port = int(config.get("port", _DEFAULTS["port"]))
+    model_name = _safe_prompt_value(model_path.name, max_length=160)
+    app_location = _safe_prompt_value(app_root)
+    model_location = _safe_prompt_value(model_path)
+
+    try:
+        model_exists = model_path.is_file()
+    except OSError:
+        model_exists = False
+
+    if "qwen" in model_path.stem.lower():
+        model_origin = (
+            "O nome do arquivo indica um modelo da família Qwen, desenvolvida pela "
+            "Alibaba. Isso não significa que a aplicação AlexIA tenha sido criada "
+            "ou esteja hospedada pela Alibaba."
+        )
+    else:
+        model_origin = (
+            "O fornecedor do modelo não pode ser confirmado apenas pelo nome do arquivo. "
+            "Não atribua sua autoria a uma empresa sem outra evidência."
+        )
+
+    return "\\n".join(
+        [
+            "CONTEXTO VERIFICADO DE EXECUÇÃO — dados obtidos da configuração local:",
+            "Criador da aplicação AlexIA: Raimundo Alexandre.",
+            f"Arquivo de modelo configurado: {model_name}.",
+            f"Arquivo de modelo encontrado no caminho configurado: {'sim' if model_exists else 'não'}.",
+            f"Caminho da pasta da aplicação: {app_location}.",
+            f"Caminho do arquivo de modelo configurado: {model_location}.",
+            f"Servidor usado pelo provedor local: llama.cpp em http://127.0.0.1:{port}.",
+            "O endereço 127.0.0.1 é loopback: o provedor local envia a geração para um "
+            "serviço no mesmo computador, não para um endereço da Alibaba Cloud.",
+            model_origin,
+            "Tipo físico da unidade de armazenamento: não identificado por esta verificação. "
+            "Não conclua que é pendrive, HD externo ou SSD apenas pelo caminho ou pela letra "
+            "da unidade. Informe o caminho conhecido e diga que o tipo físico não foi confirmado.",
+            "Este bloco descreve configuração e caminhos conhecidos; não alegue ter inspecionado "
+            "fisicamente o dispositivo nem outro computador.",
+        ]
+    )
 
 
 def _health_ok(port: int) -> bool:
@@ -567,10 +636,15 @@ def generate_reply(
         estimated_output = (int(referenced_message_characters) * 2 + 4) // 5 + 200
         max_tokens = min(output_ceiling, max(configured_max_tokens, estimated_output))
 
-    system_prompt = (
+    selected_system_prompt = (
         _MESSAGE_REFERENCE_SYSTEM_PROMPT
         if referenced_message_characters > 0 or referenced_message_context
         else _SYSTEM_PROMPT
+    )
+    system_prompt = (
+        selected_system_prompt
+        + "\\n\\n"
+        + _build_runtime_context(config)
     )
 
     def fit_prompt(token_budget: int) -> list[dict[str, str]]:

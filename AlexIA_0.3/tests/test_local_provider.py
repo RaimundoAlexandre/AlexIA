@@ -124,6 +124,22 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(config["port"], 8081)
         self.assertEqual(config["threads"], 0)
 
+    def test_detects_conversational_youtube_channel_knowledge_questions(self):
+        self.assertTrue(_is_youtube_channel_knowledge_question([
+            {"role": "user", "content": "vc conhece o canal Alexandre Galdino do YT?"}
+        ]))
+        self.assertTrue(_is_youtube_channel_knowledge_question([
+            {"role": "user", "content": "Você já ouviu falar do canal Ei Nerd?"}
+        ]))
+
+    def test_does_not_treat_explicit_channel_research_as_knowledge_question(self):
+        self.assertFalse(_is_youtube_channel_knowledge_question([
+            {"role": "user", "content": "Consegue pesquisar pra mim o canal Alexandre Galdino no YT?"}
+        ]))
+        self.assertFalse(_is_youtube_channel_knowledge_question([
+            {"role": "user", "content": "Qual foi o último vídeo do canal Alexandre Galdino?"}
+        ]))
+
     def test_system_prompt_defines_adaptive_generalist_behavior(self):
         self.assertIn("generalista", _SYSTEM_PROMPT.lower())
         self.assertIn("não siga um perfil", _SYSTEM_PROMPT.lower())

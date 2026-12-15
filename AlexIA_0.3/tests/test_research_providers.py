@@ -239,7 +239,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources[0]["validation_status"], "not_completed")
         self.assertEqual(result.metadata()["validation"]["status"], "lookup_failed")
         self.assertFalse(result.metadata()["validation"]["channel_resource_confirmed"])
-        self.assertIn("não puderam confirmar", result.summary)
+        self.assertIn("não pôde confirmar", result.summary)
 
     def test_youtube_title_matching_ignores_accents_case_and_punctuation(self):
         self.assertEqual(
@@ -248,9 +248,18 @@ class ResearchProviderTests(unittest.TestCase):
         )
 
     def test_youtube_results_do_not_guess_creator_identity(self):
-        payload = {
+        search_payload = {
             "items": [{
                 "id": {"channelId": "UC123"},
+                "snippet": {
+                    "title": "Canal Exemplo",
+                    "description": "Descrição inicial.",
+                },
+            }]
+        }
+        channel_payload = {
+            "items": [{
+                "id": "UC123",
                 "snippet": {
                     "title": "Canal Exemplo",
                     "description": "Conteúdo sobre programação.",
@@ -258,10 +267,18 @@ class ResearchProviderTests(unittest.TestCase):
             }]
         }
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
-             patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)):
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 side_effect=[
+                     FakeResponse(search_payload),
+                     FakeResponse(channel_payload),
+                 ],
+             ):
             result = providers.search_youtube_channels("Canal Exemplo")
         self.assertNotIn("creator", result.sources[0])
-        self.assertIn("não confirmam", result.summary)
+        self.assertEqual(result.sources[0]["official_status"], "not_confirmed")
+        self.assertFalse(result.metadata()["validation"]["official_identity_confirmed"])
+        self.assertIn("não comprova", result.summary)
 
     def test_google_search_reads_grounding_sources_queries_and_suggestions(self):
         payload = {
@@ -343,19 +360,29 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("bloqueada", context.casefold())
 
     def test_explicit_authorization_allows_a_sensitive_query_to_reach_provider(self):
-        payload = {"items": [{
+        search_payload = {"items": [{
             "id": {"channelId": "UC789"},
             "snippet": {"title": "Canal de teste", "description": "Descrição"},
         }]}
+        channel_payload = {"items": [{
+            "id": "UC789",
+            "snippet": {"title": "Canal de teste", "description": "Descrição atual"},
+        }]}
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
-             patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as mocked:
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 side_effect=[
+                     FakeResponse(search_payload),
+                     FakeResponse(channel_payload),
+                 ],
+             ) as mocked:
             _, metadata = providers.execute_research(
                 "AUTORIZO PESQUISA EXTERNA: Pesquise sobre meu CPF 123.456.789-09",
                 topic="youtube_channel",
             )
-        mocked.assert_called_once()
+        self.assertEqual(mocked.call_count, 2)
         self.assertEqual(metadata["status"], "ok")
-        query = parse_qs(urlparse(mocked.call_args.args[0].full_url).query)
+        query = parse_qs(urlparse(mocked.call_args_list[0].args[0].full_url).query)
         self.assertIn("meu CPF", query["q"][0])
 
     def test_google_search_is_disabled_by_default_even_when_key_exists(self):

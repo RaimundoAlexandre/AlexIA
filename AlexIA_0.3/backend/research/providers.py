@@ -217,7 +217,11 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
         )
     else:
         query = re.sub(
-            r"^\s*(?:pesquise|pesquisar|procure|busque)\s+"
+            r"^\s*(?:(?:por favor|pf)\s*[,;:]?\s*)?"
+            r"(?:(?:quero|preciso)\s+(?:que\s+(?:voce\s+)?)?)?"
+            r"(?:(?:voce\s+)?(?:pode|poderia)\s+)?"
+            r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize|"
+            r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa)\s+"
             r"(?:no\s+google|na\s+internet|na\s+web)?\s*"
             r"(?:sobre|a respeito de)?\s*",
             "",

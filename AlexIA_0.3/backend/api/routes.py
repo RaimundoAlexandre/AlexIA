@@ -850,6 +850,8 @@ def _send_message(
                 research_failure_reply = _build_research_failure_reply(
                     research_metadata
                 )
+                if isinstance(research_metadata, dict):
+                    research_metadata["notice_in_response"] = True
         elif (
             provider == "local"
             and operation_mode == "hybrid"
@@ -918,6 +920,8 @@ def _send_message(
                 research_failure_reply = _build_research_failure_reply(
                     research_metadata
                 )
+                if isinstance(research_metadata, dict):
+                    research_metadata["notice_in_response"] = True
 
         selected_history = select_relevant_history(history, question_analysis)
         model_user_content = content

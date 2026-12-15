@@ -183,14 +183,14 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     if len(candidates) == 1 and channel_resource_confirmed:
         lines = [f"Encontrei o canal **{candidates[0]['title']}**."]
     elif channel_resource_confirmed:
-        lines = ["Encontrei estes canais e confirmei seus metadados:"]
+        lines = ["Encontrei estes canais:"]
     elif len(candidates) == 1:
         lines = [
-            f"Encontrei **{candidates[0]['title']}**, mas não consegui confirmar "
-            "seus metadados atuais."
+            f"Encontrei um possível canal chamado **{candidates[0]['title']}**, "
+            "mas não consegui confirmar as informações atuais."
         ]
     else:
-        lines = ["Encontrei estes canais candidatos, ainda sem confirmação por ID:"]
+        lines = ["Encontrei estes possíveis canais:"]
 
     for candidate in candidates:
         if len(candidates) > 1:
@@ -220,17 +220,10 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
             )
 
     if asks_official:
-        if channel_resource_confirmed:
-            lines.append(
-                "A API confirmou que o canal existe, mas não comprova que a conta "
-                "pertença oficialmente à entidade. A autenticidade oficial permanece "
-                "não confirmada."
-            )
+        if len(candidates) == 1:
+            lines.append("Não consegui confirmar se este é o canal oficial.")
         else:
-            lines.append(
-                "Não consegui confirmar os metadados do canal nem sua autenticidade "
-                "oficial. Não vou apresentá-lo como oficial sem uma fonte independente."
-            )
+            lines.append("Não consegui confirmar qual deles é o canal oficial.")
 
     return "\n".join(lines)
 

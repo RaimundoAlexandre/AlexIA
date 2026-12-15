@@ -69,6 +69,54 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(query["q"], ["Curso em Vídeo"])
         self.assertNotIn("fake-key", json.dumps(result.metadata()))
 
+    def test_youtube_exact_title_match_filters_unrelated_candidates(self):
+        payload = {
+            "items": [
+                {
+                    "id": {"channelId": "UCEXACT"},
+                    "snippet": {
+                        "title": "Curso em Vídeo",
+                        "description": "Cursos de programação e tecnologia.",
+                    },
+                },
+                {
+                    "id": {"channelId": "UCGRAMMAR"},
+                    "snippet": {
+                        "title": "GramáticaEmVídeo - Prof. Fábio Alves",
+                        "description": "Conteúdo de gramática.",
+                    },
+                },
+                {
+                    "id": {"channelId": "UCCUTS"},
+                    "snippet": {
+                        "title": "CursoemVideo Cortes",
+                        "description": "Cortes de outro canal.",
+                    },
+                },
+            ]
+        }
+        with patch.object(providers, "_youtube_key", return_value="fake-key"), \\
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 return_value=FakeResponse(payload),
+             ):
+            result = providers.search_youtube_channels("Curso em Vídeo")
+
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(result.sources[0]["title"], "Curso em Vídeo")
+        self.assertEqual(
+            result.sources[0]["url"],
+            "https://www.youtube.com/channel/UCEXACT",
+        )
+        self.assertIn("título exatamente", result.summary)
+        self.assertIn("não confirma", result.summary)
+
+    def test_youtube_title_matching_ignores_accents_case_and_punctuation(self):
+        self.assertEqual(
+            providers._normalize_channel_title("  CURSO-em VÍDEO! "),
+            "cursoemvideo",
+        )
+
     def test_youtube_results_do_not_guess_creator_identity(self):
         payload = {
             "items": [{

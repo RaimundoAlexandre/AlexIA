@@ -1214,7 +1214,13 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertNotIn("Rafael Tavares", answer)
         self.assertEqual(result["research_metadata"]["status"], "ok")
 
-    def test_local_youtube_question_does_not_call_external_research_or_model(self):
+    def test_local_youtube_question_uses_local_model_without_external_research(self):
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["context"] = memory_context or ""
+            return "Não consigo confirmar o criador ou o link sem uma fonte."
+
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(
@@ -1226,9 +1232,7 @@ class MessagePersistenceTests(unittest.TestCase):
             patch.object(
                 routes,
                 "generate_local_reply",
-                side_effect=AssertionError(
-                    "No modo Local, não deve inventar dados de um canal."
-                ),
+                side_effect=fake_local_reply,
             ) as mocked_model,
         ):
             result = routes.send_message(
@@ -1237,9 +1241,11 @@ class MessagePersistenceTests(unittest.TestCase):
             )
 
         mocked_research.assert_not_called()
-        mocked_model.assert_not_called()
-        self.assertIn("No modo Local", result["assistant_message"])
-        self.assertEqual(result["research_metadata"]["status"], "local_only")
+        mocked_model.assert_called_once()
+        self.assertIn("Identifique o criador apenas quando houver base confiável", captured["context"])
+        self.assertIn("Não invente endereços, criadores", captured["context"])
+        self.assertIn("Não consigo confirmar", result["assistant_message"])
+        self.assertIsNone(result["research_metadata"])
 
     def test_hybrid_youtube_rejects_unverifiable_channel_url(self):
         metadata = {

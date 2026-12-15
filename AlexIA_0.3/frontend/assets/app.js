@@ -158,13 +158,71 @@ function renderMarkdown(container, markdown) {
   }
 }
 
+function attachMessageFeedback(wrapper, messageId, currentRating = null) {
+  const actions = document.createElement("div");
+  actions.className = "message-feedback-actions";
+
+  const helpful = document.createElement("button");
+  helpful.type = "button";
+  helpful.className = "message-feedback-button";
+  helpful.textContent = "Útil";
+  helpful.setAttribute("aria-label", "Avaliar resposta como útil");
+
+  const notHelpful = document.createElement("button");
+  notHelpful.type = "button";
+  notHelpful.className = "message-feedback-button";
+  notHelpful.textContent = "Não útil";
+  notHelpful.setAttribute("aria-label", "Avaliar resposta como não útil");
+
+  const status = document.createElement("span");
+  status.className = "message-feedback-status";
+  status.setAttribute("aria-live", "polite");
+
+  const buttons = new Map([[1, helpful], [-1, notHelpful]]);
+  const renderRating = (rating) => {
+    buttons.forEach((button, value) => {
+      const selected = value === rating;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+    status.textContent = rating === 1
+      ? "Avaliação positiva registrada."
+      : rating === -1
+        ? "Avaliação negativa registrada."
+        : "";
+  };
+
+  async function saveRating(rating) {
+    buttons.forEach((button) => { button.disabled = true; });
+    status.textContent = "Registrando avaliação...";
+    try {
+      await api("/messages/" + messageId + "/feedback", {
+        method: "POST",
+        body: JSON.stringify({ rating })
+      });
+      renderRating(rating);
+    } catch (error) {
+      status.textContent = "Não foi possível registrar: " + error.message;
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  helpful.addEventListener("click", () => saveRating(1));
+  notHelpful.addEventListener("click", () => saveRating(-1));
+  actions.append(helpful, notHelpful, status);
+  wrapper.appendChild(actions);
+  renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
+}
+
 function addMessage(
   role,
   content,
   messageId = null,
   generationStatus = "completed",
   generationError = null,
-  canRetry = true
+  canRetry = true,
+  feedbackRating = null
 ) {
   const row = document.createElement("article");
   row.className = "message " + role;
@@ -204,6 +262,15 @@ function addMessage(
     status.className = "message-generation-status";
     status.textContent = "A geração ainda está em andamento.";
     wrapper.appendChild(status);
+  }
+
+  if (
+    role === "assistant" &&
+    generationStatus === "completed" &&
+    messageId !== null &&
+    messageId !== undefined
+  ) {
+    attachMessageFeedback(wrapper, messageId, feedbackRating);
   }
 
   row.append(avatar, wrapper);
@@ -247,7 +314,8 @@ async function openConversation(id) {
       m.id,
       m.generation_status,
       m.generation_error,
-      index === data.messages.length - 1
+      index === data.messages.length - 1,
+      m.feedback_rating
     );
   });
   await loadConversations();

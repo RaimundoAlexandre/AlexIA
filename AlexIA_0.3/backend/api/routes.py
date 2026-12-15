@@ -450,7 +450,7 @@ def _send_message(
             feedback_context = build_feedback_context(db, content)
             if feedback_context:
                 memory_context = "\n\n".join(
-                    part for part in (memory_context, feedback_context) if part
+                    part for part in (feedback_context, memory_context) if part
                 )
 
         model_history = history + [{"role": "user", "content": content}]

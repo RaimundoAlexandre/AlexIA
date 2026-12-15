@@ -337,22 +337,25 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const sources = Array.isArray(metadata.sources) ? metadata.sources : [];
   if (!sources.length && !metadata.search_suggestions_html) return;
 
-  const section = document.createElement("section");
-  section.className = "message-research";
-  const heading = document.createElement("strong");
-  heading.className = "message-research-heading";
-  heading.textContent = metadata.provider
-    ? "Fontes consultadas · " + metadata.provider
-    : "Fontes consultadas";
-  section.appendChild(heading);
-
   const isYouTubeResearch =
     String(metadata.provider || "").toLowerCase().includes("youtube") ||
     sources.some(source =>
       source &&
       typeof source === "object" &&
-      source.kind === "youtube_channel"
+      String(source.kind || "").toLowerCase() === "youtube_channel"
     );
+
+  const section = document.createElement("section");
+  section.className = "message-research";
+  const heading = document.createElement("strong");
+  heading.className = "message-research-heading";
+  // O nome do provedor é um detalhe interno e não deve aparecer na interface.
+  heading.textContent = isYouTubeResearch
+    ? "Fontes consultadas"
+    : metadata.provider
+      ? "Fontes consultadas · " + metadata.provider
+      : "Fontes consultadas";
+  section.appendChild(heading);
 
   // Para canais, a resposta principal já apresenta o resumo e a ressalva.
   // O painel de fontes deve exibir somente o link, nunca a biografia do canal.

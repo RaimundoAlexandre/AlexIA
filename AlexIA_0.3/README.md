@@ -84,7 +84,7 @@ A pesquisa externa é opcional e somente é executada quando **Modo de operaçã
 ### Controle de consumo e cobrança
 
 - A modalidade Basic custa 1 crédito por consulta; a AlexIA fixa `search_depth=basic` e `auto_parameters=false`, impedindo que o serviço eleve automaticamente a pesquisa para Advanced (2 créditos).
-- Cada chamada Basic custa 1 crédito. A busca usa 5 resultados para perguntas focadas e 10 para pesquisas amplas. Quando há um perfil de fontes pertinente (por exemplo, história/aviação, programação ou câmbio), `include_domains_mode=prefer` dá preferência a fontes institucionais sem excluir os demais resultados. A AlexIA preserva até 8 links e envia no máximo 4 fontes de domínios diferentes ao contexto do Qwen3, mantendo a numeração alinhada ao painel da interface. O score retornado pela Tavily é preservado como relevância, não como medida de credibilidade. Não há busca avançada nem extração integral automática.
+- Cada chamada Basic custa 1 crédito. A busca usa 5 resultados para perguntas focadas e 10 para pesquisas amplas. Para história da aviação brasileira, a preferência por domínio inclui fontes específicas como ANAC/portais federais, FAB/MUSAL, ALMG, ALESP, MCT/CBPF e instituições científicas/museus. `include_domains_mode=prefer` favorece esses domínios sem excluir os demais. No contexto do Qwen3, fontes institucionais são priorizadas e depois diversificadas por domínio, com no máximo 4 trechos compactados. A numeração permanece alinhada ao painel da interface. O score da Tavily é relevância, não prova de credibilidade. Não há busca avançada nem extração integral automática.
 - O cache local reutiliza consultas iguais por 15 minutos, sem nova chamada enquanto o resultado estiver válido.
 - Respostas HTTP que indicam limite de uso ou cota esgotada interrompem a pesquisa. A AlexIA não tenta Google, Gemini ou outro provedor após essas falhas.
 - **A proteção contra cobrança depende também da conta Tavily:** crie a chave no plano gratuito Researcher e não ative Pay As You Go nem um plano pago. A aplicação fixa o consumo em 1 crédito por consulta, mas não consegue alterar ou inspecionar o plano comercial associado à chave.
@@ -160,3 +160,10 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 ## Fontes oficiais
 - llama.cpp: https://github.com/ggml-org/llama.cpp/releases
 - Qwen3-8B-GGUF: https://huggingface.co/Qwen/Qwen3-8B-GGUF
+
+
+## Cautela factual em pesquisas históricas de aviação
+
+- Para pesquisas que mencionem Santos Dumont, 14-Bis ou Demoiselle, a AlexIA prioriza contextualmente fontes institucionais específicas e inclui orientação para distinguir a configuração canard do 14-Bis da empenagem traseira do Demoiselle.
+- O contexto distingue o voo público de 23/10/1906 (cerca de 60 m em Bagatelle) do voo de 12/11/1906 (220 m), e não chama o 14-Bis de primeira aeronave com asa fixa ou motor de combustão.
+- As referências numéricas do texto devem corresponder aos identificadores das fontes entregues ao modelo; não podem ser inventadas, renumeradas ou associadas a afirmações que os trechos não comprovem.

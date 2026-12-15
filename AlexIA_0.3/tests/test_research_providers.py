@@ -95,11 +95,12 @@ class ResearchProviderTests(unittest.TestCase):
                 },
             ]
         }
-        with patch.object(providers, "_youtube_key", return_value="fake-key"), \\
-             patch.object(
-                 providers.urllib.request, "urlopen",
-                 return_value=FakeResponse(payload),
-             ):
+        with patch.object(
+            providers, "_youtube_key", return_value="fake-key"
+        ), patch.object(
+            providers.urllib.request, "urlopen",
+            return_value=FakeResponse(payload),
+        ):
             result = providers.search_youtube_channels("Curso em Vídeo")
 
         self.assertEqual(len(result.sources), 1)

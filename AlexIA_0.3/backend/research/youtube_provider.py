@@ -5,6 +5,7 @@ futuramente por uma API pública com autenticação e limites próprios.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import urllib.error
@@ -41,6 +42,19 @@ class ChannelCandidate:
     title: str
     handle: str | None
     url: str
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    channel_id: str
+    title: str
+    handle: str | None
+    url: str
+    description: str | None = None
+    verified: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -168,6 +182,48 @@ def _text(value: Any) -> str | None:
             if isinstance(item, dict)
         ).strip()
         return result or None
+    return None
+
+
+def _meta_content(page: str, key: str) -> str | None:
+    """Extrai conteúdo de meta tags sem depender da ordem dos atributos HTML."""
+    for tag in re.findall(r"<meta\b[^>]*>", page, flags=re.IGNORECASE):
+        attributes: dict[str, str] = {}
+        for match in re.finditer(
+            r"""([:\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+            tag,
+            flags=re.IGNORECASE,
+        ):
+            value = next(
+                (part for part in match.groups()[1:] if part is not None),
+                "",
+            )
+            attributes[match.group(1).lower()] = html.unescape(value).strip()
+        if (
+            attributes.get("property", "").casefold() == key.casefold()
+            or attributes.get("name", "").casefold() == key.casefold()
+        ):
+            return attributes.get("content") or None
+    return None
+
+
+def _channel_description_from_data(data: dict[str, Any] | None) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    for node in _walk(data):
+        for key in ("channelMetadataRenderer", "metadataChannelRenderer"):
+            renderer = node.get(key)
+            if isinstance(renderer, dict):
+                description = _text(renderer.get("description"))
+                if description:
+                    return description
+        renderer = node.get("metadata")
+        if isinstance(renderer, dict):
+            channel_metadata = renderer.get("channelMetadataRenderer")
+            if isinstance(channel_metadata, dict):
+                description = _text(channel_metadata.get("description"))
+                if description:
+                    return description
     return None
 
 
@@ -362,11 +418,11 @@ def _resolve_channel(
         url = f"https://www.youtube.com/{urllib.parse.quote(raw, safe='@._-')}"
         page = fetch_html(url, DEFAULT_TIMEOUT_SECONDS)
         external_id = re.search(r'"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', page)
-        title = re.search(r'property="og:title"\\s+content="([^"]+)"', page)
+        title = _meta_content(page, "og:title")
         if external_id:
             return ChannelCandidate(
                 external_id.group(1),
-                title.group(1).strip() if title else raw,
+                title or raw,
                 "/" + raw,
                 f"https://www.youtube.com/{raw}",
             )
@@ -436,6 +492,53 @@ def _resolve_channel(
     )
 
 
+def fetch_channel_info(
+    channel_reference: str,
+    *,
+    fetch_html: Callable[[str, float], str] | None = None,
+) -> ChannelInfo:
+    """Resolve um canal e recolhe apenas metadados públicos disponíveis."""
+    getter = fetch_html or _fetch_html
+    channel = _resolve_channel(channel_reference, getter)
+    description = None
+    page_url = channel.url.rstrip("/") + "/about?hl=pt-BR"
+    try:
+        page = getter(page_url, DEFAULT_TIMEOUT_SECONDS)
+    except YouTubeLookupError:
+        page = ""
+
+    if page:
+        external_id = re.search(
+            r'"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"',
+            page,
+        )
+        if external_id and external_id.group(1) != channel.channel_id:
+            raise YouTubeLookupError(
+                "A página aberta não corresponde ao canal que foi identificado.",
+                reason="channel_mismatch",
+            )
+        description = (
+            _meta_content(page, "og:description")
+            or _meta_content(page, "description")
+        )
+        if not description:
+            data = _extract_json_assignment(page, "ytInitialData")
+            description = _channel_description_from_data(data)
+
+    if description:
+        description = re.sub(r"[ \t\r\n]+", " ", html.unescape(description)).strip()
+        description = description[:1200] or None
+
+    return ChannelInfo(
+        channel_id=channel.channel_id,
+        title=channel.title,
+        handle=channel.handle,
+        url=channel.url,
+        description=description,
+        verified=True,
+    )
+
+
 def fetch_latest_video(
     channel_reference: str,
     *,
@@ -492,6 +595,22 @@ def fetch_latest_video(
         "Os vídeos listados não puderam ser confirmados como pertencentes ao canal solicitado.",
         reason="channel_mismatch",
     )
+
+
+def format_channel_info_answer(channel: ChannelInfo | dict[str, Any]) -> str:
+    """Formata somente os metadados do canal efetivamente confirmados."""
+    data = channel.to_dict() if isinstance(channel, ChannelInfo) else dict(channel)
+    lines = [f'Encontrei o canal **{data["title"]}** no YouTube.']
+    description = data.get("description")
+    if description:
+        lines.extend(["", f"**Sobre o canal:** {description}"])
+    else:
+        lines.extend([
+            "",
+            "A página consultada não disponibilizou uma descrição pública legível.",
+        ])
+    lines.extend(["", f'**Canal:** {data["url"]}'])
+    return "\n".join(lines)
 
 
 def format_latest_video_answer(video: LatestVideo | dict[str, Any]) -> str:

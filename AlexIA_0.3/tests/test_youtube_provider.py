@@ -105,6 +105,47 @@ class YouTubeHTMLProviderTests(unittest.TestCase):
         self.assertEqual(video.published_at, "2026-07-14")
         self.assertTrue(video.verified)
 
+    def test_fetches_verified_channel_title_link_and_public_description(self):
+        search_html = _script("ytInitialData", {"items": {"channelRenderer": {
+            "channelId": CHANNEL_ID,
+            "title": {"simpleText": "Ei Nerd"},
+            "navigationEndpoint": {
+                "browseEndpoint": {"canonicalBaseUrl": "/@einerdtv"}
+            },
+        }}})
+        about_html = (
+            '<html><head><meta content="Canal brasileiro de cultura pop '
+            '&amp; entretenimento." property="og:description"></head></html>'
+        )
+
+        def fake_fetch(url, timeout):
+            if "results?" in url:
+                return search_html
+            if "/about?" in url:
+                return about_html
+            raise AssertionError(url)
+
+        channel = provider.fetch_channel_info("Ei Nerd", fetch_html=fake_fetch)
+        self.assertEqual(channel.channel_id, CHANNEL_ID)
+        self.assertEqual(channel.title, "Ei Nerd")
+        self.assertEqual(channel.url, "https://www.youtube.com/@einerdtv")
+        self.assertEqual(
+            channel.description,
+            "Canal brasileiro de cultura pop & entretenimento.",
+        )
+        self.assertTrue(channel.verified)
+
+    def test_channel_info_answer_does_not_invent_a_description(self):
+        answer = provider.format_channel_info_answer({
+            "title": "Canal confirmado",
+            "url": "https://www.youtube.com/@canalconfirmado",
+            "description": None,
+        })
+        self.assertIn("Canal confirmado", answer)
+        self.assertIn("não disponibilizou uma descrição", answer.lower())
+        self.assertNotIn("música", answer.lower())
+        self.assertIn("https://www.youtube.com/@canalconfirmado", answer)
+
     def test_rejects_video_from_different_channel(self):
         search_html = _script("ytInitialData", {"items": {"channelRenderer": {
             "channelId": CHANNEL_ID,

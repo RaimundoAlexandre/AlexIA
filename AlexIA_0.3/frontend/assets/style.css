@@ -479,3 +479,32 @@ body {
 }
 .secondary-button:hover{background:#223247;color:#edf5fd}
 .secondary-button:disabled{opacity:.55;cursor:wait}
+
+
+.learning-lessons{
+  display:grid;
+  gap:6px;
+  margin:8px 0 12px;
+  padding:0;
+  list-style:none;
+}
+.learning-lessons[hidden]{display:none}
+.learning-lessons li{
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:10px;
+  padding:6px 8px;
+  color:#c8d6e5;
+  background:rgba(24,35,49,.58);
+  border-radius:6px;
+  font-size:11px;
+}
+.learning-lessons small{
+  color:#8296ab;
+  font-size:10px;
+  white-space:nowrap;
+}
+@media(max-width:480px){
+  .learning-lessons li{align-items:flex-start;flex-direction:column;gap:3px}
+}

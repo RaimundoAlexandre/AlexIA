@@ -680,38 +680,28 @@ def _send_message(
 
         if (
             provider == "local"
+            and operation_mode == "hybrid"
             and question_analysis.topic == "youtube_channel"
             and literal_message_reply is None
         ):
-            if operation_mode == "hybrid":
-                conversation_activity.set_state(conversation_id, "web_search")
-                try:
-                    research_context, research_metadata = execute_research(
-                        content,
-                        topic=question_analysis.topic,
-                    )
-                except Exception:
-                    research_context = ""
-                    research_metadata = {
-                        "status": "error",
-                        "provider": None,
-                        "sources": [],
-                        "notice": "Falha inesperada no componente de pesquisa.",
-                    }
-                youtube_research_reply = _build_youtube_research_reply(
+            conversation_activity.set_state(conversation_id, "web_search")
+            try:
+                research_context, research_metadata = execute_research(
                     content,
-                    research_metadata,
+                    topic=question_analysis.topic,
                 )
-            else:
+            except Exception:
+                research_context = ""
                 research_metadata = {
-                    "status": "local_only",
+                    "status": "error",
                     "provider": None,
                     "sources": [],
+                    "notice": "Falha inesperada no componente de pesquisa.",
                 }
-                youtube_research_reply = _build_youtube_research_reply(
-                    content,
-                    research_metadata,
-                )
+            youtube_research_reply = _build_youtube_research_reply(
+                content,
+                research_metadata,
+            )
         elif (
             provider == "local"
             and operation_mode == "hybrid"

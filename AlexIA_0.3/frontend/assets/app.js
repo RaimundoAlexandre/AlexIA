@@ -443,10 +443,8 @@ async function openConversation(id) {
   activeId = conversationId;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
-  let pendingStatusElement = null;
-
   data.messages.forEach((m, index) => {
-    const row = addMessage(
+    addMessage(
       m.role,
       m.content,
       m.id,
@@ -457,28 +455,25 @@ async function openConversation(id) {
       m.feedback_comment,
       m.feedback_category
     );
-    if (m.role === "user" && m.generation_status === "pending") {
-      pendingStatusElement = row.querySelector(".message-generation-status");
-    }
   });
 
   const activeRequest = activeConversationRequests.get(conversationId);
   if (activeRequest) {
-    if (!pendingStatusElement) {
-      const pending = document.createElement("article");
-      pending.className = "message assistant pending";
-      const activityContent = document.createElement("div");
-      activityContent.className = "message-content";
-      const activity = createActivityIndicator();
-      activityContent.appendChild(activity.indicator);
-      pending.appendChild(activityContent);
-      $("messages").appendChild(pending);
-      pendingStatusElement = activity.label;
-    }
+    // The saved pending user message and the live activity indicator have
+    // different purposes: retain both when reopening a queued conversation.
+    const pending = document.createElement("article");
+    pending.className = "message assistant pending";
+    const activityContent = document.createElement("div");
+    activityContent.className = "message-content";
+    const activity = createActivityIndicator();
+    activityContent.appendChild(activity.indicator);
+    pending.appendChild(activityContent);
+    $("messages").appendChild(pending);
+
     startActivityStatusPolling(
       activeRequest.requestId,
       conversationId,
-      pendingStatusElement
+      activity.label
     );
   } else if (
     activityTracker &&

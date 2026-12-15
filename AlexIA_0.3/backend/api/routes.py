@@ -653,6 +653,58 @@ def send_message(conversation_id: int, payload: MessageInput):
                 local_generation_gate.release(generation_lease)
 
 
+def _strip_redundant_web_sources(
+    answer: str,
+    research_metadata: dict | None,
+) -> str:
+    """Keep the UI source panel as the single bibliography for web research."""
+    if not isinstance(answer, str) or not isinstance(research_metadata, dict):
+        return answer
+    if research_metadata.get("status") != "ok":
+        return answer
+
+    provider_name = str(research_metadata.get("provider") or "").casefold()
+    if not any(name in provider_name for name in ("tavily", "google")):
+        return answer
+    sources = research_metadata.get("sources")
+    if not isinstance(sources, list) or not sources:
+        return answer
+
+    heading_pattern = re.compile(
+        r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*"
+        r"(?:fontes consultadas|fontes utilizadas|refer[eê]ncias|bibliografia)"
+        r"(?:\s*[·—-]\s*(?:internet|google|web))?\s*: ?"
+        r"(?:\*\*)?\s*$",
+        re.IGNORECASE,
+    )
+    lines = answer.splitlines()
+    for index, line in enumerate(lines):
+        if not heading_pattern.fullmatch(line.strip()):
+            continue
+
+        trailing = [item.strip() for item in lines[index + 1:] if item.strip()]
+        if not trailing:
+            continue
+
+        has_url = False
+        only_source_items = True
+        for item in trailing:
+            if heading_pattern.fullmatch(item):
+                continue
+            if not re.match(r"^(?:[-*•]\s+|\d+[.)]\s+)", item):
+                only_source_items = False
+                break
+            if not re.search(r"https?://", item, re.IGNORECASE):
+                only_source_items = False
+                break
+            has_url = True
+
+        if only_source_items and has_url:
+            return "\n".join(lines[:index]).rstrip()
+
+    return answer
+
+
 def _mark_generation_failed(message_id: int, error: str) -> None:
     detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
     with connect() as db:
@@ -977,6 +1029,9 @@ def _send_message(
         else:
             conversation_activity.set_state(conversation_id, "analysis")
             answer = generate_demo_reply(content)
+
+        if isinstance(research_metadata, dict):
+            answer = _strip_redundant_web_sources(answer, research_metadata)
 
         conversation_activity.set_state(conversation_id, "finalizing")
         # A conclusão da pergunta e a inserção da resposta são atômicas.

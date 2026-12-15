@@ -724,7 +724,7 @@ class ResearchProviderTests(unittest.TestCase):
         google.assert_not_called()
         self.assertEqual(metadata["status"], "quota_exhausted")
         self.assertEqual(metadata["provider"], "Tavily Search")
-        self.assertIn("não invente resultados", context)
+        self.assertIn("nem invente resultados", context)
 
     def test_tavily_http_plan_limit_is_returned_without_provider_body(self):
         error = HTTPError(

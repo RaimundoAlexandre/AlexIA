@@ -293,6 +293,8 @@ def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
             "pbs.org",
             "sciencemuseumgroup.org.uk",
             "museus.gov.br",
+            "fundaj.gov.br",
+            "agenciabrasil.ebc.com.br",
         ]
 
     return []
@@ -344,7 +346,11 @@ def _select_context_source_indices(
         host = source_host(source)
         if not host or host in seen_hosts:
             continue
-        if any(host == domain or host.endswith("." + domain) for domain in preferred):
+        if any(
+            host == domain
+            or (domain != "gov.br" and host.endswith("." + domain))
+            for domain in preferred
+        ):
             selected.append(index)
             seen_hosts.add(host)
             if len(selected) >= limit:
@@ -1408,16 +1414,31 @@ def execute_research(
         )
         if has_santos_dumont_aircraft:
             context_lines.append(
-                "CHECAGEM HISTÓRICA ESPECÍFICA — confronte estes pontos com os trechos citados: "
-                "o 14-Bis foi um biplano de configuração canard; não o descreva como o primeiro avião "
-                "com asa fixa ou o primeiro com motor de combustão, pois a ANAC também registra o voo "
-                "motorizado dos irmãos Wright em 17/12/1903. O marco do 14-Bis em 23/10/1906 ocorreu "
-                "no campo de Bagatelle, em Paris, e percorreu cerca de 60 m; o voo de 12/11/1906, "
-                "que alcançou 220 m, é outro evento e não deve ser confundido com o primeiro. "
-                "O Demoiselle é uma aeronave diferente: o modelo Nº 19 voou em 1907 e a família evoluiu "
-                "até o Nº 20 em 1909; era um monoplano com empenagem na traseira, não uma aeronave canard. "
-                "Não use a expressão 'Cercle Race' como local do voo. Se as fontes retornadas não sustentarem "
-                "um desses dados, informe a limitação em vez de inventar uma referência."
+                "REGRA DE PRECISÃO HISTÓRICA — obrigatória também em títulos, tabelas e conclusão: "
+                "o 14-Bis foi um biplano de configuração canard. A ANAC descreve um grande plano de "
+                "sustentação frontal e uma pequena asa traseira; não simplifique isso como se fosse a "
+                "empenagem traseira do Demoiselle. É incorreto afirmar que o 14-Bis realizou o primeiro "
+                "voo motorizado de asa fixa do mundo, ou que foi o primeiro avião com motor a combustão: "
+                "a própria ANAC registra o voo motorizado dos irmãos Wright em 17/12/1903. A formulação "
+                "correta para o marco de 1906 é: primeiro voo público bem-sucedido de um avião movido a "
+                "motor a gasolina, conforme a ANAC; não o primeiro voo motorizado mundial. "
+                "Separe rigorosamente os eventos: em 23/10/1906, em Bagatelle, Paris, o 14-Bis percorreu "
+                "cerca de 60 m no voo público que conquistou a Taça Archdeacon; em 12/11/1906, após "
+                "alterações na aeronave, um voo posterior percorreu 220 m em cerca de 21 s. Não combine "
+                "a distância, a data ou a descrição de um evento com o outro. "
+                "O Demoiselle é outro projeto: monoplano; o modelo Nº 19 voou em 1907 e a evolução "
+                "chegou ao Nº 20 em 1909. No Demoiselle, a cauda montada em junta universal se movia "
+                "para cima/baixo e para os lados, fazendo as funções de profundor e leme; o controle "
+                "de rolamento era feito por torção das asas. O MUSAL descreve-o como meio de transporte "
+                "pessoal preferido de Santos Dumont, e registra que os planos foram compartilhados. "
+                "Não apresente 'competição e transporte aéreo' como objetivos principais genéricos: "
+                "só mencione competição quando estiver claramente associada a um modelo/episódio e "
+                "sustentada por uma fonte específica. "
+                "A página de A União contém uma divergência interna de data (23 e 26 de outubro); "
+                "não a use como autoridade para resolver a data do primeiro voo. Prefira ANAC, CBPF, "
+                "MUSAL/FAB, ALMG, ALESP e fontes museológicas para os pontos técnicos e cronológicos. "
+                "Não use a expressão 'Cercle Race' como local do voo. Se os trechos retornados não "
+                "sustentarem algum dado, omita-o ou informe a limitação em vez de inventar."
             )
         if result.validation:
             validation = result.validation

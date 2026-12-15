@@ -346,14 +346,17 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     : "Fontes consultadas";
   section.appendChild(heading);
 
-  const isValidatedYouTube =
-    metadata.provider === "YouTube Data API" &&
-    metadata.validation &&
-    typeof metadata.validation === "object";
+  const isYouTubeResearch =
+    String(metadata.provider || "").toLowerCase().includes("youtube") ||
+    sources.some(source =>
+      source &&
+      typeof source === "object" &&
+      source.kind === "youtube_channel"
+    );
 
-  // A resposta principal já apresenta o resumo do canal e a ressalva relevante.
-  // Repetir a síntese técnica e a biografia integral aqui deixa a conversa poluída.
-  if (metadata.summary && !isValidatedYouTube) {
+  // Para canais, a resposta principal já apresenta o resumo e a ressalva.
+  // O painel de fontes deve exibir somente o link, nunca a biografia do canal.
+  if (metadata.summary && !isYouTubeResearch) {
     const summary = document.createElement("p");
     summary.className = "message-research-summary";
     summary.textContent = String(metadata.summary);
@@ -377,7 +380,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
-    if (source.snippet && !isValidatedYouTube) {
+    if (source.snippet && !isYouTubeResearch) {
       const snippet = document.createElement("span");
       snippet.textContent = String(source.snippet);
       item.appendChild(snippet);

@@ -878,12 +878,30 @@ class MessagePersistenceTests(unittest.TestCase):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
-            routes.send_message(
+            response = routes.send_message(
                 2, MessageInput(content="Pesquise outro canal no YouTube.")
             )
 
         self.assertIn("canais homônimos", captured["memory_context"])
         self.assertIn("vídeo pertence ao canal exato", captured["memory_context"])
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            before_rating = routes.feedback_learning_status()
+            self.assertEqual(before_rating["applications"]["total"], 1)
+            routes.message_feedback(
+                response["assistant_message_id"],
+                FeedbackInput(rating=1),
+            )
+            after_rating = routes.feedback_learning_status()
+
+        self.assertEqual(after_rating["applications"]["positive"], 1)
+        self.assertEqual(after_rating["applications"]["rated"], 1)
+        lesson = next(
+            item for item in after_rating["lessons"]
+            if item["lesson_key"] == "youtube.channel_identity"
+        )
+        self.assertEqual(lesson["application_count"], 1)
+        self.assertEqual(lesson["positive_outcomes"], 1)
 
     def test_message_feedback_rejects_user_messages(self):
         with self.connect_test_db() as db:

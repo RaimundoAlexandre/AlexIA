@@ -16,6 +16,7 @@ from backend.api.routes import (
     ResearchInput,
     ResearchReadInput,
 )
+from backend.research.youtube_provider import ChannelInfo
 from backend.providers.local import LocalModelError
 from backend.providers.generation_queue import (
     GenerationQueueFull,
@@ -680,6 +681,73 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Como Importar uma Build Planner", result["assistant_message"])
         self.assertIn("14/07/2026", result["assistant_message"])
         self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", result["assistant_message"])
+
+    def test_explicit_channel_research_uses_youtube_html_provider(self):
+        channel = ChannelInfo(
+            channel_id="UC" + "a" * 22,
+            title="Alexandre Galdino",
+            handle="/@alexandregaldino5508",
+            url="https://www.youtube.com/@alexandregaldino5508",
+            description="Canal pessoal com vídeos sobre jogos e tecnologia.",
+        )
+        captured = {}
+
+        def fake_lookup(target):
+            captured["target"] = target
+            return channel
+
+        question = "Consegue pesquisar pra mim o canal Alexandre Galdino no YT?"
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "fetch_channel_info", side_effect=fake_lookup),
+            patch.object(routes, "fetch_latest_video") as latest_lookup,
+            patch.object(routes, "generate_local_reply") as generate,
+            patch.object(routes, "search_web") as generic_search,
+        ):
+            result = routes.send_message(1, MessageInput(content=question))
+
+        self.assertEqual(captured["target"], "Alexandre Galdino")
+        latest_lookup.assert_not_called()
+        generate.assert_not_called()
+        generic_search.assert_not_called()
+        self.assertIn("Alexandre Galdino", result["assistant_message"])
+        self.assertIn("Canal pessoal com vídeos sobre jogos e tecnologia.", result["assistant_message"])
+        self.assertIn(channel.url, result["assistant_message"])
+
+    def test_ambiguous_channel_search_asks_user_to_choose_without_fabricating(self):
+        candidates = [
+            {
+                "title": "Alexandre Galdino",
+                "url": "https://www.youtube.com/@alexandregaldino5508",
+                "channel_id": "UC" + "a" * 22,
+            },
+            {
+                "title": "Alexandre Galdino",
+                "url": "https://www.youtube.com/@AlexandreGaldino-SiloPrime",
+                "channel_id": "UC" + "b" * 22,
+            },
+        ]
+        failure = routes.YouTubeLookupError(
+            "Há mais de um canal com esse nome.",
+            reason="ambiguous_channel",
+            candidates=candidates,
+        )
+        question = "Consegue pesquisar pra mim o canal Alexandre Galdino no YT?"
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "fetch_channel_info", side_effect=failure),
+            patch.object(routes, "generate_local_reply") as generate,
+            patch.object(routes, "search_web") as generic_search,
+        ):
+            result = routes.send_message(1, MessageInput(content=question))
+
+        generate.assert_not_called()
+        generic_search.assert_not_called()
+        self.assertIn("Qual deles é o correto?", result["assistant_message"])
+        self.assertIn(candidates[0]["url"], result["assistant_message"])
+        self.assertIn(candidates[1]["url"], result["assistant_message"])
 
     def test_latest_channel_video_can_be_requested_by_name_without_a_link(self):
         latest = routes.LatestVideo(

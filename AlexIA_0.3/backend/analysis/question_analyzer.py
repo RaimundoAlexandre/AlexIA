@@ -290,6 +290,12 @@ def analyze_question(
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
+    if non_youtube_channel_context:
+        guidance.append(
+            "Quando a pergunta tratar de canais de atendimento, TV por assinatura ou suporte de software, "
+            "explique somente a categoria solicitada. Não associe a pergunta a canais, empresas ou serviços "
+            "específicos que o usuário não mencionou. Não use um canal do YouTube como exemplo de canal de TV."
+        )
     if topic == "youtube_channel":
         guidance.append(
             "Para perguntas sobre canais do YouTube, aplique as preferências recuperadas para esse assunto e use "

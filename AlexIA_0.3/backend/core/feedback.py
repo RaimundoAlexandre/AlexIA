@@ -22,7 +22,8 @@ def _ensure_column(
     declaration: str,
 ) -> None:
     columns = {
-        row["name"] for row in db.execute(f"PRAGMA table_info('{table}')")
+        row["name"] if isinstance(row, sqlite3.Row) else row[1]
+        for row in db.execute(f"PRAGMA table_info('{table}')")
     }
     if column not in columns:
         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")

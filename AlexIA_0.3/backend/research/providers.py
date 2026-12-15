@@ -295,9 +295,81 @@ def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
             "museus.gov.br",
             "fundaj.gov.br",
             "agenciabrasil.ebc.com.br",
+            "uol.com.br",
         ]
 
     return []
+
+
+def _is_historical_research_query(query: str) -> bool:
+    """Identify history requests that need a stricter evidence policy."""
+    normalized = _normalized_search_text(query)
+    return any(
+        marker in normalized
+        for marker in (
+            "historia",
+            "historico",
+            "biografia",
+            "quem foi",
+            "legado",
+            "14-bis",
+            "14 bis",
+            "santos dumont",
+            "demoiselle",
+            "irmaos wright",
+        )
+    )
+
+
+_HISTORICAL_EXCLUDED_DOMAINS = (
+    # Social/video platforms are discovery surfaces, not documentary evidence
+    # for historical claims in a text-only research answer.
+    "facebook.com",
+    "fb.watch",
+    "youtube.com",
+    "youtu.be",
+    "instagram.com",
+    "tiktok.com",
+    "x.com",
+    "twitter.com",
+    "threads.net",
+    "reddit.com",
+    "pinterest.com",
+    # This specific article was already found to contain conflicting dates
+    # for the first public 14-Bis flight.
+    "auniao.pb.gov.br",
+)
+
+
+def _host_matches_domain(host: str, domain: str) -> bool:
+    normalized_host = (host or "").casefold().removeprefix("www.")
+    normalized_domain = (domain or "").casefold().removeprefix("www.")
+    return bool(normalized_domain) and (
+        normalized_host == normalized_domain
+        or normalized_host.endswith("." + normalized_domain)
+    )
+
+
+def _historical_excluded_domains(query: str) -> list[str]:
+    """Return a hard exclusion list for low-evidence historical result types."""
+    return list(_HISTORICAL_EXCLUDED_DOMAINS) if _is_historical_research_query(query) else []
+
+
+def _filter_historical_sources(
+    sources: tuple[dict[str, Any], ...],
+    query: str,
+) -> tuple[dict[str, Any], ...]:
+    """Remove social/video pages and a known conflicting historical page."""
+    excluded = _historical_excluded_domains(query)
+    if not excluded:
+        return tuple(sources)
+    filtered: list[dict[str, Any]] = []
+    for source in sources:
+        host = urllib.parse.urlparse(str(source.get("url") or "")).hostname or ""
+        if any(_host_matches_domain(host, domain) for domain in excluded):
+            continue
+        filtered.append(source)
+    return tuple(filtered)
 
 
 def _is_broad_research_query(query: str) -> bool:
@@ -325,8 +397,9 @@ def _select_context_source_indices(
     *,
     limit: int = 4,
     preferred_domains: list[str] | None = None,
+    preferred_only: bool = False,
 ) -> list[int]:
-    """Prefer institutional hosts, then diversify remaining source domains."""
+    """Prefer institutional hosts; optionally refuse weaker fallback domains."""
     selected: list[int] = []
     seen_hosts: set[str] = set()
 
@@ -355,6 +428,11 @@ def _select_context_source_indices(
             seen_hosts.add(host)
             if len(selected) >= limit:
                 return selected
+
+    # For historical research, a short list of institutional sources is better
+    # than filling the model context with social media or unrelated aggregators.
+    if preferred_only and selected:
+        return selected
 
     for index, source in enumerate(sources):
         host = source_host(source)

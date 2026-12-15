@@ -508,3 +508,30 @@ body {
 @media(max-width:480px){
   .learning-lessons li{align-items:flex-start;flex-direction:column;gap:3px}
 }
+
+
+/* Fontes de pesquisa externa vinculadas à resposta da AlexIA. */
+.message-research{
+  margin-top:14px;
+  padding:11px 13px;
+  border:1px solid var(--line);
+  border-radius:11px;
+  background:rgba(110,145,180,.055);
+  font-size:12px;
+  line-height:1.55;
+}
+.message-research-heading{display:block;color:#b9cce0;font-size:11px;font-weight:650;margin-bottom:6px}
+.message-research-summary{margin:5px 0 8px;color:#aebdd0;font-size:11px}
+.message-research-sources{display:grid;gap:7px;margin:0;padding-left:18px}
+.message-research-sources li{padding-left:2px}
+.message-research-sources a{color:#9dcfff;font-weight:600;overflow-wrap:anywhere}
+.message-research-sources span{display:block;margin-top:2px;color:#8f9fb2;font-size:11px}
+.message-research-notice{
+  margin-top:9px;padding:8px 10px;border:1px solid #66533c;border-radius:8px;
+  color:#e3c9a5;background:rgba(150,110,50,.09);font-size:11px;line-height:1.5;
+}
+.google-search-suggestions{
+  display:block;width:100%;min-height:86px;height:110px;margin-top:10px;
+  border:1px solid var(--line);border-radius:8px;background:#fff;
+}
+.research-status{margin-top:10px}

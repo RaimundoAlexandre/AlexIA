@@ -812,5 +812,129 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 700)
 
 
+    def test_empty_thinking_response_is_logged_and_retried_once_in_fast_mode(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        responses = [
+            {
+                "choices": [{
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "RACIOCÍNIO INTERNO QUE NÃO DEVE SER MOSTRADO",
+                    },
+                    "finish_reason": "stop",
+                }],
+                "usage": {
+                    "prompt_tokens": 300,
+                    "completion_tokens": 1100,
+                    "completion_tokens_details": {"reasoning_tokens": 1080},
+                },
+            },
+            {
+                "choices": [{
+                    "message": {"content": "Resposta recuperada em modo rápido."},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 300, "completion_tokens": 80},
+            },
+        ]
+
+        def fake_urlopen(request, timeout):
+            if not request.full_url.endswith("/v1/chat/completions"):
+                raise AssertionError("O teste esperava somente chamadas de geração.")
+            return FakeResponse(responses.pop(0))
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                side_effect=fake_urlopen,
+            ) as mocked_open,
+            self.assertLogs("backend.providers.local", level="INFO") as logs,
+        ):
+            answer = generate_reply(
+                [{"role": "user", "content": "Resolva o problema em etapas.\n/think"}],
+                memory_context="",
+            )
+
+        self.assertEqual(answer, "Resposta recuperada em modo rápido.")
+        self.assertEqual(mocked_open.call_count, 2)
+        payloads = [
+            json.loads(call.args[0].data.decode("utf-8"))
+            for call in mocked_open.call_args_list
+        ]
+        self.assertEqual(payloads[0]["temperature"], 0.6)
+        self.assertEqual(payloads[1]["temperature"], 0.7)
+        self.assertTrue(payloads[1]["messages"][-1]["content"].endswith("/no_think"))
+        self.assertNotIn(
+            "RACIOCÍNIO INTERNO QUE NÃO DEVE SER MOSTRADO",
+            json.dumps(payloads[1]["messages"], ensure_ascii=False),
+        )
+        self.assertTrue(
+            any("reasoning_tokens=1080" in item for item in logs.output),
+            logs.output,
+        )
+
+
+    def test_empty_response_after_fast_recovery_is_reported_with_diagnostics(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {
+                            "content": "",
+                            "reasoning_content": "Somente raciocínio interno.",
+                        },
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {"completion_tokens": 700},
+                }).encode("utf-8")
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ) as mocked_open,
+        ):
+            with self.assertRaisesRegex(
+                LocalModelError,
+                "sem produzir texto final.*reasoning_chars",
+            ):
+                generate_reply(
+                    [{"role": "user", "content": "Explique o problema.\n/think"}],
+                    memory_context="",
+                )
+
+        self.assertEqual(mocked_open.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

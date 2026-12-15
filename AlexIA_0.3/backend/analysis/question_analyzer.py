@@ -14,6 +14,7 @@ class QuestionAnalysis:
     topic: str
     requires_conversation_context: bool
     requires_current_information: bool
+    requires_web_search: bool
     preference_scope: str | None
     reasoning_mode: str
     guidance: tuple[str, ...]
@@ -73,6 +74,24 @@ def analyze_question(
             "preco atual",
         )
     )
+    is_explicit_search = text.startswith("autorizo pesquisa externa") or any(
+        term in text
+        for term in (
+            "pesquise no google", "pesquisar no google", "busque no google",
+            "procure no google", "pesquise na internet", "pesquisar na internet",
+            "procure na internet", "busque na web", "pesquise na web",
+            "pesquise sobre", "pesquise fontes", "fontes atualizadas",
+        )
+    )
+    is_portability = any(
+        term in text
+        for term in (
+            "letra da unidade", "letra do disco", "letra diferente",
+            "caminho relativo", "caminho absoluto", "ssd em outro computador",
+            "outro computador", "portabilidade", "aplicacao portatil",
+            "unidade externa", "drive letter",
+        )
+    )
     is_logic = any(
         term in text
         for term in (
@@ -82,6 +101,9 @@ def analyze_question(
             "resolva passo a passo",
             "deduza",
             "problema de logica",
+            "moeda falsa",
+            "balanca de dois pratos",
+            "todos os casos possiveis",
         )
     )
     is_programming = any(
@@ -129,6 +151,19 @@ def analyze_question(
         "nesse caso",
         "aquela resposta",
         "na pergunta anterior",
+        "nesse cenario",
+        "nessa situacao",
+        "pode explicar melhor",
+        "explica melhor",
+        "como assim",
+        "e se",
+        "mas e",
+        "entao",
+        "essa parte",
+        "qual deles",
+        "qual dessas",
+        "e depois",
+        "e quanto",
     )
     is_continuity = history_available and any(
         marker in text for marker in continuity_markers
@@ -146,6 +181,9 @@ def analyze_question(
     elif is_current:
         intent = "current_information_request"
         topic = "current_information"
+    elif is_portability:
+        intent = "continuity_follow_up" if is_continuity else "technical_advice"
+        topic = "portability"
     elif is_logic:
         intent = "reasoning_problem"
         topic = "logic"
@@ -202,20 +240,55 @@ def analyze_question(
     is_complex_programming = is_programming and any(
         marker in text for marker in complex_programming_markers
     )
+    multi_action_markers = (
+        "analise", "identifique", "corrija", "implemente", "desenvolva",
+        "compare", "explique", "demonstre", "apresente testes",
+        "apresente os testes", "verifique", "avalie", "calcule", "teste",
+    )
+    action_count = sum(1 for marker in multi_action_markers if marker in text)
+    numeric_values = re.findall(r"(?<!\w)\d+(?:[.,]\d+)?", text)
+    is_percentage_problem = (
+        ("%" in text or "por cento" in text)
+        and len(numeric_values) >= 2
+        and any(term in text for term in ("desconto", "aumento", "juros", "preco"))
+    )
+    code_fence = chr(96) * 3
+    is_code_task = code_fence in raw_question and any(
+        term in text for term in ("corrija", "depure", "teste")
+    )
+    is_explicit_multi_step = (
+        action_count >= 2
+        or is_percentage_problem
+        or is_code_task
+        or any(term in text for term in ("em seguida", "ao final", "por fim", "e depois"))
+    )
     reasoning_mode = (
         "thinking"
         if is_logic
         or is_complex_programming
+        or is_explicit_multi_step
         or any(marker in text for marker in reasoning_markers)
         else "fast"
     )
+    requires_web_search = is_youtube or is_current or is_explicit_search
 
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
     if topic == "youtube_channel":
         guidance.append(
-            "Para perguntas sobre canais do YouTube, aplique as preferências recuperadas para esse assunto. Seja breve, explique o tema principal e apresente o link oficial somente quando puder identificá-lo com segurança. Identifique o criador apenas quando houver base confiável; se não tiver certeza, não suponha nem associe o canal a uma pessoa por semelhança de nome. Não invente endereços, criadores ou estatísticas e não acrescente detalhes não solicitados."
+            "Para perguntas sobre canais do YouTube, aplique as preferências recuperadas para esse assunto e use "
+            "os resultados de pesquisa externa quando fornecidos. Diferencie canais homônimos; não escolha apenas "
+            "o primeiro resultado se houver ambiguidade. Informe o tema a partir da descrição disponível. "
+            "Identifique o criador apenas quando houver base confiável; se não tiver certeza, não suponha. "
+            "Use somente o link oficial retornado pela pesquisa. Não invente endereços, criadores ou estatísticas."
+        )
+    elif topic == "portability":
+        guidance.append(
+            "Para portabilidade entre unidades e computadores, derive os caminhos da raiz real da aplicação "
+            "(por exemplo, ROOT_DIR ou Path(__file__).resolve()). Não fixe C:, D: ou outra letra de unidade e "
+            "não dependa do diretório de trabalho atual. Diferencie caminhos configurados da identificação "
+            "física da unidade, que não deve ser presumida."
         )
     elif topic in ("currency", "current_information"):
         guidance.append(
@@ -244,7 +317,14 @@ def analyze_question(
 
     if is_continuity:
         guidance.append(
-            "Use somente o contexto anterior pertinente para interpretar referências como 'considerando' ou 'como mencionei'; não repita perguntas já respondidas."
+            "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
+            "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
+            "mensagem anterior."
+        )
+    if requires_web_search:
+        guidance.append(
+            "Quando a aplicação fornecer fontes externas, diferencie fatos confirmados de inferências. "
+            "Nunca afirme que pesquisou se a pesquisa não foi executada."
         )
 
     preference_scope = (
@@ -257,6 +337,7 @@ def analyze_question(
         topic=topic,
         requires_conversation_context=is_continuity,
         requires_current_information=is_current,
+        requires_web_search=requires_web_search,
         preference_scope=preference_scope,
         reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),
@@ -328,6 +409,8 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
         + ("NECESSÁRIO" if analysis.requires_conversation_context else "NÃO IDENTIFICADO COMO NECESSÁRIO"),
         "INFORMAÇÃO ATUALIZADA="
         + ("NECESSÁRIA" if analysis.requires_current_information else "NÃO EXIGIDA PELO CLASSIFICADOR"),
+        "PESQUISA EXTERNA="
+        + ("NECESSÁRIA QUANDO O MODO HÍBRIDO ESTIVER ATIVO" if analysis.requires_web_search else "NÃO NECESSÁRIA"),
         "DIRETRIZES:",
     ]
     lines.extend(f"- {item}" for item in analysis.guidance)

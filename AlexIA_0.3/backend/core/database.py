@@ -41,6 +41,7 @@ def initialize_database() -> None:
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
             generation_status TEXT NOT NULL DEFAULT 'completed',
             generation_error TEXT,
+            research_metadata TEXT,
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS settings (
@@ -60,6 +61,10 @@ def initialize_database() -> None:
         if "generation_error" not in message_columns:
             db.execute(
                 "ALTER TABLE messages ADD COLUMN generation_error TEXT"
+            )
+        if "research_metadata" not in message_columns:
+            db.execute(
+                "ALTER TABLE messages ADD COLUMN research_metadata TEXT"
             )
 
         # Uma geração pendente após reinicialização foi interrompida.

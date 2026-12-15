@@ -67,12 +67,14 @@ class DatabaseSchemaTests(unittest.TestCase):
                     }
                     self.assertIn("generation_status", columns)
                     self.assertIn("generation_error", columns)
+                    self.assertIn("research_metadata", columns)
                     message = db.execute(
-                        "SELECT generation_status,generation_error "
+                        "SELECT generation_status,generation_error,research_metadata "
                         "FROM messages WHERE id=1"
                     ).fetchone()
                     self.assertEqual(message["generation_status"], "completed")
                     self.assertIsNone(message["generation_error"])
+                    self.assertIsNone(message["research_metadata"])
 
     def test_pending_generation_is_recovered_as_failed_on_startup(self):
         with tempfile.TemporaryDirectory() as directory:

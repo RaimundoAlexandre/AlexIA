@@ -30,7 +30,7 @@ class MessagePersistenceTests(unittest.TestCase):
         try:
             db.executescript("""
                 CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT, updated_at TEXT);
-                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now', generation_status TEXT NOT NULL DEFAULT 'completed', generation_error TEXT, FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE);
+                CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now', generation_status TEXT NOT NULL DEFAULT 'completed', generation_error TEXT, research_metadata TEXT, FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE);
                 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 INSERT INTO settings(key,value) VALUES('feedback_learning_enabled','true');
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
@@ -1043,6 +1043,91 @@ class MessagePersistenceTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(saved["content"], question)
         self.assertNotIn("/think", saved["content"])
+
+
+    def test_hybrid_research_sources_are_sent_to_local_model_and_persisted(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Google Search (Gemini Grounding)",
+            "query": "Python 3.14",
+            "sources": [{
+                "title": "Documentação Python",
+                "url": "https://docs.python.org/3/",
+                "domain": "docs.python.org",
+                "snippet": "Documentação oficial.",
+                "kind": "web",
+            }],
+            "search_queries": ["Python 3.14 official"],
+            "search_suggestions_html": None,
+        }
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["history"] = history
+            captured["memory_context"] = memory_context
+            return "Resposta baseada na pesquisa."
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={"provider": "local", "mode": "hybrid"},
+             ), \
+             patch.object(
+                 routes,
+                 "execute_research",
+                 return_value=("PESQUISA EXTERNA VERIFICÁVEL\n[1] Documentação Python", metadata),
+             ) as mocked_research, \
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Pesquise no Google sobre Python 3.14."),
+            )
+
+        mocked_research.assert_called_once()
+        self.assertEqual(mocked_research.call_args.kwargs["topic"], "programming")
+        self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", captured["memory_context"])
+        self.assertEqual(result["research_metadata"]["status"], "ok")
+
+        with self.connect_test_db() as db:
+            row = db.execute(
+                "SELECT research_metadata FROM messages WHERE role='assistant'"
+            ).fetchone()
+        stored = __import__("json").loads(row["research_metadata"])
+        self.assertEqual(stored["sources"][0]["url"], "https://docs.python.org/3/")
+
+        conversation = routes.get_conversation(1)
+        assistant_message = next(
+            item for item in conversation["messages"] if item["role"] == "assistant"
+        )
+        self.assertEqual(
+            __import__("json").loads(assistant_message["research_metadata"])["status"],
+            "ok",
+        )
+
+    def test_local_mode_does_not_trigger_external_research(self):
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={"provider": "local", "mode": "local"},
+             ), \
+             patch.object(
+                 routes,
+                 "execute_research",
+             ) as mocked_research, \
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 return_value="Resposta local sem pesquisa.",
+             ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Pesquise no Google sobre Python 3.14."),
+            )
+
+        mocked_research.assert_not_called()
+        self.assertIsNone(result["research_metadata"])
 
 
 if __name__ == "__main__":

@@ -303,6 +303,99 @@ function attachMessageFeedback(
   details.hidden = currentRating !== -1;
 }
 
+function parseResearchMetadata(value) {
+  if (!value) return null;
+  if (typeof value === "object") return value;
+  if (typeof value !== "string") return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function appendResearchMetadata(wrapper, rawMetadata) {
+  const metadata = parseResearchMetadata(rawMetadata);
+  if (!metadata) return;
+
+  const statusMessages = {
+    privacy_blocked: metadata.notice || "A pesquisa externa foi bloqueada por privacidade.",
+    not_configured: metadata.notice || "A pesquisa externa ainda não está configurada.",
+    error: metadata.notice || "Não foi possível concluir a pesquisa externa.",
+    no_results: metadata.notice || "A pesquisa não encontrou fontes suficientes."
+  };
+
+  if (statusMessages[metadata.status]) {
+    const notice = document.createElement("div");
+    notice.className = "message-research-notice";
+    notice.textContent = statusMessages[metadata.status];
+    wrapper.appendChild(notice);
+  }
+
+  const sources = Array.isArray(metadata.sources) ? metadata.sources : [];
+  if (!sources.length && !metadata.search_suggestions_html) return;
+
+  const section = document.createElement("section");
+  section.className = "message-research";
+  const heading = document.createElement("strong");
+  heading.className = "message-research-heading";
+  heading.textContent = metadata.provider
+    ? "Fontes consultadas · " + metadata.provider
+    : "Fontes consultadas";
+  section.appendChild(heading);
+
+  if (metadata.summary) {
+    const summary = document.createElement("p");
+    summary.className = "message-research-summary";
+    summary.textContent = String(metadata.summary);
+    section.appendChild(summary);
+  }
+
+  const list = document.createElement("ul");
+  list.className = "message-research-sources";
+  for (const [index, source] of sources.slice(0, 8).entries()) {
+    if (!source || typeof source !== "object") continue;
+    let url;
+    try { url = new URL(String(source.url || "")); } catch { continue; }
+    if (url.protocol !== "https:") continue;
+
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent =
+      "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
+    item.appendChild(link);
+
+    if (source.snippet) {
+      const snippet = document.createElement("span");
+      snippet.textContent = String(source.snippet);
+      item.appendChild(snippet);
+    }
+    list.appendChild(item);
+  }
+  if (list.children.length) section.appendChild(list);
+  wrapper.appendChild(section);
+
+  // O HTML é fornecido pelo Google Search Grounding. Ele fica isolado em
+  // iframe sandbox, sem acesso à origem da AlexIA ou ao DOM da conversa.
+  if (typeof metadata.search_suggestions_html === "string" &&
+      metadata.search_suggestions_html.trim()) {
+    const frame = document.createElement("iframe");
+    frame.className = "google-search-suggestions";
+    frame.title = "Sugestões de pesquisa Google";
+    frame.setAttribute(
+      "sandbox",
+      "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    );
+    frame.loading = "lazy";
+    frame.srcdoc = metadata.search_suggestions_html;
+    section.appendChild(frame);
+  }
+}
+
 function addMessage(
   role,
   content,
@@ -312,7 +405,8 @@ function addMessage(
   canRetry = true,
   feedbackRating = null,
   feedbackComment = "",
-  feedbackCategory = "other"
+  feedbackCategory = "other",
+  researchMetadata = null
 ) {
   const row = document.createElement("article");
   row.className = "message " + role;
@@ -332,6 +426,7 @@ function addMessage(
   if (role === "assistant") renderMarkdown(body, content);
   else body.textContent = content;
   wrapper.append(label, body);
+  if (role === "assistant") appendResearchMetadata(wrapper, researchMetadata);
 
   if (role === "user" && generationStatus === "failed") {
     const status = document.createElement("div");
@@ -413,7 +508,8 @@ async function openConversation(id) {
       index === data.messages.length - 1,
       m.feedback_rating,
       m.feedback_comment,
-      m.feedback_category
+      m.feedback_category,
+      m.research_metadata
     );
   });
   await loadConversations();
@@ -568,7 +664,18 @@ async function sendMessage(event) {
     if (activeId === requestConversationId) {
       if (userRow.isConnected) {
         userRow.id = `message-${result.user_message_id}`;
-        addMessage("assistant", result.assistant_message, result.assistant_message_id);
+        addMessage(
+          "assistant",
+          result.assistant_message,
+          result.assistant_message_id,
+          "completed",
+          null,
+          true,
+          null,
+          "",
+          "other",
+          result.research_metadata
+        );
       } else {
         // A conversa foi aberta novamente durante a geração; recarrega as
         // mensagens persistidas em vez de tentar reutilizar elementos removidos.
@@ -835,6 +942,24 @@ function closeResources() {
   $("resources-panel").classList.add("hidden");
 }
 
+async function refreshResearchStatus() {
+  try {
+    const status = await api("/research/status");
+    const google = status.google_search_configured
+      ? "Google Search configurado"
+      : "Google Search sem chave";
+    const youtube = status.youtube_api_configured
+      ? "YouTube Data API configurada"
+      : "YouTube Data API sem chave";
+    $("research-status").textContent =
+      google + " · " + youtube +
+      " · A pesquisa só é executada no modo Híbrido com o modelo local.";
+  } catch (error) {
+    $("research-status").textContent =
+      "Não foi possível verificar a pesquisa externa: " + error.message;
+  }
+}
+
 async function refreshLocalStatus() {
   try {
     const status = await api("/local/status");
@@ -893,6 +1018,7 @@ async function loadSettings() {
   $("learning-enabled").checked = config.feedback_learning_enabled !== "false";
   $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
   await refreshLocalStatus();
+  await refreshResearchStatus();
   await refreshFeedbackLearningStatus();
 }
 
@@ -959,6 +1085,7 @@ $("settings-toggle").addEventListener("click", async () => {
   $("settings-panel").classList.remove("hidden");
   try {
     await refreshLocalStatus();
+    await refreshResearchStatus();
     await refreshFeedbackLearningStatus();
   } catch (error) {
     $("learning-status").textContent = error.message;

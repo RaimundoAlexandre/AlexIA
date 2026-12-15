@@ -151,5 +151,58 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(selected[1]["role"], "assistant")
         self.assertIn("SSD externo", selected[0]["content"])
 
+
+    def test_youtube_questions_require_external_research(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        self.assertTrue(result.requires_web_search)
+        self.assertEqual(result.topic, "youtube_channel")
+
+    def test_explicit_google_search_is_routed_to_external_research(self):
+        result = analyze_question("Pesquise no Google fontes recentes sobre Python 3.14.")
+        self.assertTrue(result.requires_web_search)
+        context = build_question_analysis_context(result)
+        self.assertIn("PESQUISA EXTERNA=NECESSÁRIA", context)
+
+    def test_portability_question_gets_application_root_guidance(self):
+        result = analyze_question(
+            "Se o SSD receber uma letra diferente em outro computador, "
+            "como a AlexIA deve localizar seus arquivos?"
+        )
+        self.assertEqual(result.topic, "portability")
+        guidance = " ".join(result.guidance)
+        self.assertIn("ROOT_DIR", guidance)
+        self.assertIn("Não fixe C:", guidance)
+
+    def test_percentage_question_uses_reasoning_without_explicit_step_by_step(self):
+        result = analyze_question(
+            "Um produto custa R$ 100, recebe desconto de 20% e depois aumento de 20%. "
+            "Qual é o preço final?"
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_multi_action_programming_request_uses_reasoning(self):
+        result = analyze_question(
+            "Analise esta função Python, identifique os erros, corrija o código "
+            "e apresente testes."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_short_follow_up_is_recognized_with_history(self):
+        result = analyze_question(
+            "Pode explicar melhor?",
+            history=[
+                {"role": "user", "content": "Como funciona um SSD externo?"},
+                {"role": "assistant", "content": "Ele armazena dados em memória flash."},
+            ],
+        )
+        self.assertTrue(result.requires_conversation_context)
+
+
+    def test_explicit_external_research_authorization_activates_search_route(self):
+        result = analyze_question(
+            "AUTORIZO PESQUISA EXTERNA: use a consulta autorizada para localizar a informação."
+        )
+        self.assertTrue(result.requires_web_search)
+
 if __name__ == "__main__":
     unittest.main()

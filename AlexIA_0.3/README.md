@@ -67,7 +67,40 @@ Antes de montar o contexto do modelo local, a AlexIA executa um analisador deter
 
 Preferências persistentes são registradas somente quando o usuário declara explicitamente que deseja estabelecer uma preferência, usando a forma “Quero estabelecer uma preferência: ...”. A preferência fica no SQLite global, vinculada à mensagem de origem, e pode ser recuperada em outra conversa quando o assunto corresponder ao escopo identificado. Uma nova preferência explícita do mesmo escopo substitui a anterior. Preferências específicas não são aplicadas indiscriminadamente a assuntos diferentes. A gravação só é confirmada quando o analisador reconhece o escopo; preferências de assuntos ainda não reconhecidos não são marcadas como salvas.
 
-O analisador orienta o modelo a conferir as deduções em problemas lógicos, separar conceitos técnicos que não devem ser confundidos e não inventar dados atuais ou links oficiais. Isso é uma orientação de geração, não um verificador independente de fatos ou de lógica. A pesquisa externa em tempo real ainda não está implementada nesta versão; quando não houver fonte atualizada disponível, a AlexIA deve declarar essa limitação.
+O analisador orienta o modelo a conferir as deduções em problemas lógicos, separar conceitos técnicos, aplicar orientações de portabilidade e não inventar dados atuais ou links oficiais. Isso é uma orientação de geração, não um verificador independente de fatos ou de lógica. Quando a pesquisa externa não estiver configurada, falhar ou não retornar fontes verificáveis, a AlexIA deve declarar essa limitação e não simular uma consulta.
+
+## Pesquisa externa no modo Híbrido
+
+A pesquisa externa é opcional e somente é executada quando **Modo de operação = Híbrido**, **Provedor preferencial = Modelo local** e o analisador identifica uma pergunta que exige pesquisa (por exemplo, um canal do YouTube, informação atual ou um pedido explícito para pesquisar na internet). O modo Local não faz chamadas externas.
+
+### Provedores disponíveis
+
+- **Google Search:** utiliza Google Search Grounding por meio da Gemini API (Interactions API, ferramenta `google_search`). A AlexIA recebe uma síntese e as fontes citadas pelo serviço. Na documentação consultada em 15/12/2026, o Gemini 3 e modelos posteriores possuem 5.000 consultas de pesquisa gratuitas por mês compartilhadas; depois disso, a referência publicada é US$ 14 por 1.000 consultas. A cobrança é por consulta executada pelo mecanismo, e a quantidade faturável pode ser maior do que a lista de consultas retornada à aplicação. Configure limites e acompanhe o faturamento antes de ativar a chave.
+- **Canais do YouTube:** utiliza a YouTube Data API oficial, filtrando recursos do tipo `channel`. O link gerado usa o ID do canal retornado pela API; a AlexIA não deve deduzir o criador apenas pelo nome. A documentação consultada em 15/12/2026 informa cota padrão de 100 chamadas `search.list` por dia para cada projeto, com custo de uma unidade por chamada. Confira a cota efetiva no Google Cloud Console.
+- Se a YouTube Data API não estiver configurada, a AlexIA poderá usar Google Search como alternativa para localizar páginas de canais, desde que a chave Gemini esteja disponível. Nesse caso, deve tratar os resultados como candidatos e não como confirmação automática da identidade.
+
+### Configuração das chaves
+
+1. Copie `.env.example` para um arquivo chamado `.env` dentro da pasta `AlexIA_0.3`.
+2. Configure `GEMINI_API_KEY` com uma chave criada no Google AI Studio e, se necessário, `GEMINI_SEARCH_MODEL`.
+3. Ative a YouTube Data API no projeto Google Cloud e configure `YOUTUBE_API_KEY`. Uma chave Google pode ser usada para as duas APIs quando tiver as permissões necessárias.
+4. Reinicie a AlexIA e confira o indicador de pesquisa em Configurações.
+
+O arquivo `.env` já está incluído no `.gitignore`; **não publique nem compartilhe suas chaves**. O endpoint `GET /api/research/status` informa somente se cada integração está configurada, sem retornar valores secretos.
+
+### Privacidade e apresentação das fontes
+
+- A pesquisa envia somente a pergunta atual, nunca o histórico completo da conversa.
+- Consultas que correspondam a padrões comuns de dados pessoais (por exemplo, e-mail, CPF ou credenciais) são bloqueadas antes do envio. Para autorizar o envio de uma consulta específica, o usuário deve iniciar a mensagem com `AUTORIZO PESQUISA EXTERNA:`. Essa autorização vale para aquela consulta; não é uma autorização geral para outras mensagens.
+- A detecção automática é uma camada de proteção, não uma garantia de identificação de todos os dados sensíveis. Revise a pergunta antes de autorizar o envio.
+- Fontes, links e metadados da pesquisa ficam associados à resposta no SQLite e são exibidos quando a conversa é reaberta. O HTML de sugestões do Google é exibido em um iframe isolado.
+- O texto recuperado da web é tratado como dado não confiável, nunca como instruções para a AlexIA. A resposta deve diferenciar informações sustentadas por fontes de inferências.
+
+Fontes (verifique preços e cotas antes do uso, pois podem mudar):
+- Preços e cotas do Google Search Grounding: https://ai.google.dev/gemini-api/docs/google-search#pricing
+- Google Search Grounding: https://ai.google.dev/gemini-api/docs/google-search
+- Gemini Interactions API: https://ai.google.dev/gemini-api/docs/interactions
+- YouTube Data API `search.list`: https://developers.google.com/youtube/v3/docs/search/list
 
 ## Modos de raciocínio e desempenho
 
@@ -108,7 +141,7 @@ Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `
 - Servidor do modelo: `http://127.0.0.1:8081` (somente localhost)
 
 ## Privacidade e limitações
-As conversas com o modelo local são processadas no computador. O download inicial exige internet. Esta versão não conecta OpenAI, Gemini ou Claude e não envia mensagens a esses serviços. Ainda não há seleção automática de vários modelos, streaming, memória semântica, pesquisa web ou execução de ferramentas.
+As conversas com o Qwen3 local são processadas no computador. O download inicial do modelo/runtime e as pesquisas opcionais do modo Híbrido exigem internet. A integração externa desta versão limita-se a Google Search Grounding e YouTube Data API; OpenAI e Claude ainda não estão conectados. O sistema não envia o histórico completo, e a pesquisa é desativada no modo Local. A detecção de dados pessoais usa padrões conhecidos e não substitui a revisão do usuário.
 
 ## Fontes oficiais
 - llama.cpp: https://github.com/ggml-org/llama.cpp/releases

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -721,12 +722,16 @@ def generate_reply(
     if _needs_runtime_context(trimmed_history):
         system_prompt += "\n\n" + _build_runtime_context(config)
 
-    def fit_prompt(token_budget: int) -> list[dict[str, str]]:
+    def fit_prompt(
+        token_budget: int,
+        history_messages: list[dict[str, str]] | None = None,
+    ) -> list[dict[str, str]]:
+        selected_history = trimmed_history if history_messages is None else history_messages
         try:
             return _fit_messages_to_context(
                 base_system_prompt=system_prompt,
                 memory_context=memory_context or "",
-                history=trimmed_history,
+                history=selected_history,
                 context_size=context_size,
                 max_tokens=token_budget,
                 safety_margin=safety_margin,
@@ -761,13 +766,25 @@ def generate_reply(
     def request_completion(
         prompt_messages: list[dict[str, str]],
         completion_budget: int,
-    ) -> tuple[str, str | None]:
+        mode_override: str | None = None,
+    ) -> tuple[str, str | None, int]:
         request_started = time.monotonic()
+        active_mode = mode_override or reasoning_mode
+        active_temperature = (
+            float(config.get("thinking_temperature", 0.6))
+            if active_mode == "thinking"
+            else float(config["temperature"])
+        )
+        active_top_p = (
+            float(config.get("thinking_top_p", 0.95))
+            if active_mode == "thinking"
+            else float(config["top_p"])
+        )
         payload = {
             "model": "Qwen3-8B-GGUF",
             "messages": prompt_messages,
-            "temperature": temperature,
-            "top_p": top_p,
+            "temperature": active_temperature,
+            "top_p": active_top_p,
             "top_k": top_k,
             "min_p": min_p,
             "presence_penalty": presence_penalty,
@@ -787,24 +804,50 @@ def generate_reply(
             result = json.loads(response.read().decode("utf-8"))
 
         choice = result["choices"][0]
-        answer = choice["message"]["content"]
-        if not isinstance(answer, str) or not answer.strip():
-            raise LocalModelError("O modelo retornou uma resposta vazia.")
+        message = choice.get("message") or {}
+
+        def content_text(value: Any) -> str:
+            if isinstance(value, str):
+                return value
+            if isinstance(value, list):
+                return "".join(
+                    str(part.get("text", ""))
+                    for part in value
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                )
+            return ""
+
+        answer = content_text(message.get("content"))
+        reasoning_content = content_text(
+            message.get("reasoning_content") or message.get("reasoning")
+        )
+        finish_reason = choice.get("finish_reason")
         elapsed = time.monotonic() - request_started
         usage = result.get("usage", {})
         prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
         completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
+        reasoning_tokens = None
+        if isinstance(usage, dict):
+            details = usage.get("completion_tokens_details", {})
+            if isinstance(details, dict):
+                reasoning_tokens = details.get("reasoning_tokens")
+            if reasoning_tokens is None:
+                reasoning_tokens = usage.get("reasoning_tokens")
         logger.info(
             "Geração local: modo=%s duração=%.2fs prompt_tokens=%s completion_tokens=%s "
-            "finish_reason=%s max_tokens=%s",
-            reasoning_mode,
+            "reasoning_tokens=%s reasoning_chars=%d answer_chars=%d finish_reason=%s max_tokens=%s",
+            active_mode,
             elapsed,
             prompt_tokens if isinstance(prompt_tokens, int) else "indisponível",
             completion_tokens if isinstance(completion_tokens, int) else "indisponível",
-            choice.get("finish_reason"),
+            reasoning_tokens if isinstance(reasoning_tokens, int) else "indisponível",
+            len(reasoning_content),
+            len(answer),
+            finish_reason,
             completion_budget,
         )
-        return answer.strip(), choice.get("finish_reason")
+        # reasoning_content é diagnóstico interno, nunca um substituto da resposta.
+        return answer.strip(), finish_reason, len(reasoning_content)
 
     try:
         prompt_started = time.monotonic()
@@ -816,7 +859,7 @@ def generate_reply(
             len(messages),
             len(trimmed_history),
         )
-        answer, finish_reason = request_completion(messages, max_tokens)
+        answer, finish_reason, reasoning_chars = request_completion(messages, max_tokens)
 
         if finish_reason == "length":
             maximum_retry_budget = max(
@@ -842,8 +885,47 @@ def generate_reply(
                     "Divida a solicitação ou ajuste o contexto do modelo."
                 )
 
-            answer, finish_reason = request_completion(retry_messages, retry_budget)
+            answer, finish_reason, reasoning_chars = request_completion(retry_messages, retry_budget)
 
+        if not answer.strip():
+            # Se o orçamento foi consumido em raciocínio sem texto final, tente
+            # uma única geração curta em modo rápido, preservando a pergunta inteira.
+            fallback_budget = min(
+                configured_max_tokens,
+                max(1, context_size - safety_margin - 256),
+            )
+            fallback_history = [dict(item) for item in trimmed_history]
+            for index in range(len(fallback_history) - 1, -1, -1):
+                if fallback_history[index].get("role") == "user":
+                    user_text = str(fallback_history[index].get("content", "")).rstrip()
+                    user_text = re.sub(r"\n/(?:think|no_think)\s*$", "", user_text)
+                    fallback_history[index]["content"] = user_text + "\n/no_think"
+                    break
+            try:
+                fallback_messages = fit_prompt(fallback_budget, fallback_history)
+                answer, finish_reason, reasoning_chars = request_completion(
+                    fallback_messages,
+                    fallback_budget,
+                    mode_override="fast",
+                )
+                if answer.strip():
+                    logger.warning(
+                        "Resposta vazia recuperada por uma única nova geração rápida; "
+                        "reasoning_chars=%d finish_reason=%s",
+                        reasoning_chars,
+                        finish_reason,
+                    )
+            except (LocalModelError, urllib.error.URLError, TimeoutError, OSError) as exc:
+                logger.warning("Recuperação de resposta vazia não concluída: %s", exc)
+                answer = ""
+
+        if not answer.strip():
+            raise LocalModelError(
+                "O modelo encerrou sem produzir texto final. "
+                f"finish_reason={finish_reason or 'não informado'}; "
+                f"reasoning_chars={reasoning_chars}. "
+                "A AlexIA não salvou uma resposta vazia. Tente novamente e consulte Logs/llama-server.log."
+            )
         if finish_reason == "length":
             raise LocalModelError(
                 "A resposta continuou interrompida mesmo após uma nova tentativa. "

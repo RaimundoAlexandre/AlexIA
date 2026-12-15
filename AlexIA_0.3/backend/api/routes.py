@@ -1,3 +1,4 @@
+import json
 import threading
 from contextlib import contextmanager
 
@@ -49,6 +50,7 @@ from backend.providers.generation_guard import (
     GenerationLease,
     local_generation_gate,
 )
+from backend.research.providers import execute_research, get_research_status
 
 router = APIRouter()
 
@@ -139,6 +141,12 @@ def update_config(payload: ConfigInput):
 @router.get("/local/status")
 def local_status():
     return get_local_status()
+
+
+@router.get("/research/status")
+def research_status():
+    """Informa se as APIs opcionais de pesquisa estão configuradas, sem revelar chaves."""
+    return get_research_status()
 
 
 @router.get("/conversations/{conversation_id}/activity")
@@ -326,7 +334,7 @@ def get_conversation(conversation_id: int):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         messages = db.execute(
-            "SELECT id,role,content,created_at,generation_status,generation_error,"
+            "SELECT id,role,content,created_at,generation_status,generation_error,research_metadata,"
             "(SELECT rating FROM assistant_feedback "
             "WHERE assistant_message_id=messages.id) AS feedback_rating,"
             "(SELECT comment FROM assistant_feedback "
@@ -379,6 +387,7 @@ def send_message(conversation_id: int, payload: MessageInput):
                 provider=provider,
                 generation_lease=generation_lease,
                 feedback_learning_enabled=feedback_learning_enabled,
+                operation_mode=str(config.get("mode", "local")),
             )
         finally:
             if generation_lease is not None:
@@ -403,10 +412,12 @@ def _send_message(
     generation_lease: GenerationLease | None,
     retry_message_id: int | None = None,
     feedback_learning_enabled: bool = True,
+    operation_mode: str = "local",
 ):
     content = payload.content.strip()
     applied_feedback_lesson_keys: list[str] = []
     preference_persisted = False
+    research_metadata: dict | None = None
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -561,6 +572,35 @@ def _send_message(
                 if part
             )
 
+        if (
+            provider == "local"
+            and operation_mode == "hybrid"
+            and question_analysis.requires_web_search
+            and literal_message_reply is None
+        ):
+            conversation_activity.set_state(conversation_id, "web_search")
+            try:
+                research_context, research_metadata = execute_research(
+                    content,
+                    topic=question_analysis.topic,
+                )
+            except Exception:
+                # Network/research failures must not prevent a local response.
+                research_context = (
+                    "A pesquisa externa não foi concluída por uma falha inesperada. "
+                    "Não afirme que pesquisou nem invente fontes ou resultados."
+                )
+                research_metadata = {
+                    "status": "error",
+                    "provider": None,
+                    "sources": [],
+                    "notice": "Falha inesperada no componente de pesquisa.",
+                }
+            if research_context:
+                memory_context = "\n\n".join(
+                    part for part in (memory_context, research_context) if part
+                )
+
         selected_history = select_relevant_history(history, question_analysis)
         model_user_content = content
         if provider == "local" and literal_message_reply is None:
@@ -620,8 +660,16 @@ def _send_message(
                 (user_message_id, conversation_id),
             )
             assistant_cursor = db.execute(
-                "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
-                (conversation_id, "assistant", answer),
+                "INSERT INTO messages(conversation_id,role,content,research_metadata) "
+                "VALUES(?,?,?,?)",
+                (
+                    conversation_id,
+                    "assistant",
+                    answer,
+                    json.dumps(research_metadata, ensure_ascii=False)
+                    if research_metadata
+                    else None,
+                ),
             )
             assistant_message_id = assistant_cursor.lastrowid
             if provider == "local" and literal_message_reply is None:
@@ -660,6 +708,7 @@ def _send_message(
         "assistant_message_id": assistant_message_id,
         "provider": provider,
         "source": "sqlite" if literal_message_reply is not None else provider,
+        "research_metadata": research_metadata,
     }
 
 
@@ -713,6 +762,7 @@ def retry_message(conversation_id: int, message_id: int):
                 generation_lease=generation_lease,
                 retry_message_id=message_id,
                 feedback_learning_enabled=feedback_learning_enabled,
+                operation_mode=str(config.get("mode", "local")),
             )
         finally:
             if generation_lease is not None:

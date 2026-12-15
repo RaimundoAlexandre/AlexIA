@@ -1,5 +1,6 @@
 import json
 import os
+import urllib.error
 import unittest
 from io import BytesIO
 from urllib.error import HTTPError
@@ -41,42 +42,80 @@ class ResearchProviderTests(unittest.TestCase):
             "Explique o que significa CPF."
         ))
 
-    def test_youtube_search_uses_official_channel_filter_and_official_link(self):
-        payload = {
+    def test_youtube_search_confirms_channel_id_and_returns_public_metadata(self):
+        search_payload = {
             "items": [{
                 "id": {"kind": "youtube#channel", "channelId": "UC123ABC"},
                 "snippet": {
                     "title": "Curso em Vídeo",
+                    "description": "Descrição inicial da busca.",
+                },
+            }]
+        }
+        channel_payload = {
+            "items": [{
+                "id": "UC123ABC",
+                "snippet": {
+                    "title": "Curso em Vídeo",
                     "description": "Canal de ensino de tecnologia e programação.",
+                    "customUrl": "@cursoemvideo",
+                    "publishedAt": "2013-05-10T12:00:00Z",
+                    "country": "BR",
                 },
             }]
         }
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
-             patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as mocked:
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 side_effect=[
+                     FakeResponse(search_payload),
+                     FakeResponse(channel_payload),
+                 ],
+            ) as mocked:
             result = providers.search_youtube_channels(
                 "Você conhece o canal Curso em Vídeo?"
             )
 
         self.assertEqual(result.provider, "YouTube Data API")
         self.assertEqual(len(result.sources), 1)
+        source = result.sources[0]
+        self.assertEqual(source["title"], "Curso em Vídeo")
         self.assertEqual(
-            result.sources[0]["url"],
+            source["url"],
             "https://www.youtube.com/channel/UC123ABC",
         )
-        request = mocked.call_args.args[0]
-        query = parse_qs(urlparse(request.full_url).query)
-        self.assertEqual(query["type"], ["channel"])
-        self.assertEqual(query["q"], ["Curso em Vídeo"])
+        self.assertEqual(source["handle"], "@cursoemvideo")
+        self.assertEqual(source["published_at"], "2013-05-10T12:00:00Z")
+        self.assertEqual(source["validation_status"], "confirmed_by_channels_list")
+        self.assertEqual(len(mocked.call_args_list), 2)
+
+        search_request = mocked.call_args_list[0].args[0]
+        search_query = parse_qs(urlparse(search_request.full_url).query)
+        self.assertEqual(urlparse(search_request.full_url).path, "/youtube/v3/search")
+        self.assertEqual(search_query["type"], ["channel"])
+        self.assertEqual(search_query["q"], ["Curso em Vídeo"])
+
+        detail_request = mocked.call_args_list[1].args[0]
+        detail_query = parse_qs(urlparse(detail_request.full_url).query)
+        self.assertEqual(urlparse(detail_request.full_url).path, "/youtube/v3/channels")
+        self.assertEqual(detail_query["part"], ["snippet"])
+        self.assertEqual(detail_query["id"], ["UC123ABC"])
+
+        validation = result.metadata()["validation"]
+        self.assertTrue(validation["channel_resource_confirmed"])
+        self.assertEqual(validation["validated_count"], 1)
+        self.assertFalse(validation["official_identity_confirmed"])
+        self.assertFalse(validation["verification_badge_exposed_by_api"])
         self.assertNotIn("fake-key", json.dumps(result.metadata()))
 
     def test_youtube_exact_title_match_filters_unrelated_candidates(self):
-        payload = {
+        search_payload = {
             "items": [
                 {
                     "id": {"channelId": "UCEXACT"},
                     "snippet": {
                         "title": "Curso em Vídeo",
-                        "description": "Cursos de programação e tecnologia.",
+                        "description": "Descrição da busca.",
                     },
                 },
                 {
@@ -95,11 +134,39 @@ class ResearchProviderTests(unittest.TestCase):
                 },
             ]
         }
+        channel_payload = {
+            "items": [
+                {
+                    "id": "UCEXACT",
+                    "snippet": {
+                        "title": "Curso em Vídeo",
+                        "description": "Cursos de programação e tecnologia.",
+                    },
+                },
+                {
+                    "id": "UCGRAMMAR",
+                    "snippet": {
+                        "title": "GramáticaEmVídeo - Prof. Fábio Alves",
+                        "description": "Conteúdo de gramática.",
+                    },
+                },
+                {
+                    "id": "UCCUTS",
+                    "snippet": {
+                        "title": "CursoemVideo Cortes",
+                        "description": "Cortes de outro canal.",
+                    },
+                },
+            ]
+        }
         with patch.object(
             providers, "_youtube_key", return_value="fake-key"
         ), patch.object(
             providers.urllib.request, "urlopen",
-            return_value=FakeResponse(payload),
+            side_effect=[
+                FakeResponse(search_payload),
+                FakeResponse(channel_payload),
+            ],
         ):
             result = providers.search_youtube_channels("Curso em Vídeo")
 
@@ -109,8 +176,70 @@ class ResearchProviderTests(unittest.TestCase):
             result.sources[0]["url"],
             "https://www.youtube.com/channel/UCEXACT",
         )
-        self.assertIn("título exatamente", result.summary)
-        self.assertIn("não confirma", result.summary)
+        self.assertEqual(result.sources[0]["validation_status"], "confirmed_by_channels_list")
+        self.assertIn("título corresponde exatamente", result.summary)
+        self.assertIn("não comprova", result.summary)
+        self.assertEqual(result.metadata()["validation"]["candidate_count"], 3)
+        self.assertEqual(result.metadata()["validation"]["validated_count"], 3)
+
+    def test_youtube_results_do_not_claim_official_identity(self):
+        search_payload = {
+            "items": [{
+                "id": {"channelId": "UC123"},
+                "snippet": {
+                    "title": "Canal Exemplo",
+                    "description": "Descrição inicial.",
+                },
+            }]
+        }
+        channel_payload = {
+            "items": [{
+                "id": "UC123",
+                "snippet": {
+                    "title": "Canal Exemplo",
+                    "description": "Conteúdo sobre programação.",
+                },
+            }]
+        }
+        with patch.object(providers, "_youtube_key", return_value="fake-key"), \
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 side_effect=[
+                     FakeResponse(search_payload),
+                     FakeResponse(channel_payload),
+                 ],
+            ):
+            result = providers.search_youtube_channels("Canal Exemplo")
+        self.assertNotIn("creator", result.sources[0])
+        self.assertEqual(result.sources[0]["official_status"], "not_confirmed")
+        self.assertFalse(result.metadata()["validation"]["official_identity_confirmed"])
+        self.assertIn("não comprova", result.summary)
+
+    def test_youtube_channel_details_failure_keeps_candidates_unverified(self):
+        search_payload = {
+            "items": [{
+                "id": {"channelId": "UC123"},
+                "snippet": {
+                    "title": "Canal Exemplo",
+                    "description": "Descrição da busca.",
+                },
+            }]
+        }
+        with patch.object(providers, "_youtube_key", return_value="fake-key"), \
+             patch.object(
+                 providers.urllib.request, "urlopen",
+                 side_effect=[
+                     FakeResponse(search_payload),
+                     urllib.error.URLError("offline"),
+                 ],
+            ):
+            result = providers.search_youtube_channels("Canal Exemplo")
+
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(result.sources[0]["validation_status"], "not_completed")
+        self.assertEqual(result.metadata()["validation"]["status"], "lookup_failed")
+        self.assertFalse(result.metadata()["validation"]["channel_resource_confirmed"])
+        self.assertIn("não puderam confirmar", result.summary)
 
     def test_youtube_title_matching_ignores_accents_case_and_punctuation(self):
         self.assertEqual(

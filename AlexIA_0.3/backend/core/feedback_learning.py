@@ -276,6 +276,24 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             ON assistant_feedback_learning_evidence(correction_message_id, lesson_key);
         CREATE INDEX IF NOT EXISTS idx_feedback_learning_lesson
             ON assistant_feedback_learning_evidence(lesson_key, created_at);
+
+        CREATE TABLE IF NOT EXISTS assistant_feedback_learning_applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            assistant_message_id INTEGER NOT NULL,
+            lesson_key TEXT NOT NULL,
+            applied_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            outcome_feedback_id INTEGER,
+            outcome_rating INTEGER CHECK(outcome_rating IN (-1, 1)),
+            outcome_category TEXT NOT NULL DEFAULT 'other',
+            outcome_at TEXT,
+            UNIQUE(assistant_message_id, lesson_key),
+            FOREIGN KEY(assistant_message_id)
+                REFERENCES messages(id) ON DELETE CASCADE,
+            FOREIGN KEY(outcome_feedback_id)
+                REFERENCES assistant_feedback(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_learning_applications_lesson
+            ON assistant_feedback_learning_applications(lesson_key, applied_at);
         """
     )
 
@@ -461,27 +479,94 @@ def record_explicit_correction(
     return lesson_keys
 
 
-def build_feedback_context(
+def get_applicable_feedback_lessons(
     db: sqlite3.Connection,
     current_question: str,
-) -> str:
-    """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
+) -> list[dict[str, Any]]:
+    """Retorna orientações pertinentes e métricas de uso/resultados anteriores."""
     topic = detect_feedback_topic(current_question)
     rows = db.execute(
         """
-        SELECT lesson.lesson_key, lesson.instruction,
+        SELECT lesson.lesson_key, lesson.instruction, lesson.scope,
                COUNT(evidence.id) AS evidence_count,
-               COUNT(DISTINCT evidence.conversation_id) AS conversation_count
+               COUNT(DISTINCT evidence.conversation_id) AS conversation_count,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+               ) AS application_count,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+                     AND application.outcome_rating=1
+               ) AS positive_outcomes,
+               (
+                   SELECT COUNT(*)
+                   FROM assistant_feedback_learning_applications AS application
+                   WHERE application.lesson_key=lesson.lesson_key
+                     AND application.outcome_rating=-1
+               ) AS negative_outcomes
         FROM assistant_feedback_lessons AS lesson
         JOIN assistant_feedback_learning_evidence AS evidence
           ON evidence.lesson_key=lesson.lesson_key
         WHERE lesson.scope IN ('global', ?)
-        GROUP BY lesson.lesson_key, lesson.instruction
+        GROUP BY lesson.lesson_key, lesson.instruction, lesson.scope
         ORDER BY evidence_count DESC, lesson.updated_at DESC
         LIMIT 8
         """,
         (topic,),
     ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def record_feedback_learning_application(
+    db: sqlite3.Connection,
+    assistant_message_id: int,
+    lesson_keys: list[str],
+) -> None:
+    """Registra quais orientações foram realmente incluídas na geração local."""
+    for lesson_key in dict.fromkeys(lesson_keys):
+        if lesson_key not in LESSON_CATALOG:
+            continue
+        db.execute(
+            """
+            INSERT OR IGNORE INTO assistant_feedback_learning_applications(
+                assistant_message_id, lesson_key
+            ) VALUES (?, ?)
+            """,
+            (assistant_message_id, lesson_key),
+        )
+
+
+def record_feedback_learning_outcome(
+    db: sqlite3.Connection,
+    feedback_id: int,
+    assistant_message_id: int,
+    rating: int,
+    category: str = "other",
+) -> int:
+    """Liga a avaliação da resposta às orientações aplicadas naquela geração."""
+    cursor = db.execute(
+        """
+        UPDATE assistant_feedback_learning_applications
+        SET outcome_feedback_id=?,
+            outcome_rating=?,
+            outcome_category=?,
+            outcome_at=datetime('now','localtime')
+        WHERE assistant_message_id=?
+        """,
+        (feedback_id, rating, category, assistant_message_id),
+    )
+    return cursor.rowcount
+
+
+def build_feedback_context(
+    db: sqlite3.Connection,
+    current_question: str,
+) -> str:
+    """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
+    rows = get_applicable_feedback_lessons(db, current_question)
 
     sections: list[str] = []
     if rows:
@@ -493,7 +578,10 @@ def build_feedback_context(
         for row in rows:
             lines.append(
                 f"- {row['instruction']} "
-                f"(evidências: {row['evidence_count']}; conversas: {row['conversation_count']})."
+                f"(evidências: {row['evidence_count']}; conversas: {row['conversation_count']}; "
+                f"aplicações: {row['application_count']}; "
+                f"avaliações posteriores: {row['positive_outcomes']} úteis / "
+                f"{row['negative_outcomes']} não úteis)."
             )
         sections.append("\n".join(lines))
 
@@ -573,11 +661,25 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
         ORDER BY last_evidence_at DESC
         """
     ).fetchall()
+    application_totals = db.execute(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN outcome_rating=1 THEN 1 ELSE 0 END) AS positive,
+               SUM(CASE WHEN outcome_rating=-1 THEN 1 ELSE 0 END) AS negative
+        FROM assistant_feedback_learning_applications
+        """
+    ).fetchone()
     return {
         "feedback": {
             "total": totals["total"] or 0,
             "positive": totals["positive"] or 0,
             "negative": totals["negative"] or 0,
+        },
+        "applications": {
+            "total": application_totals["total"] or 0,
+            "rated": (application_totals["positive"] or 0) + (application_totals["negative"] or 0),
+            "positive": application_totals["positive"] or 0,
+            "negative": application_totals["negative"] or 0,
         },
         "lessons": [dict(row) for row in lessons],
     }

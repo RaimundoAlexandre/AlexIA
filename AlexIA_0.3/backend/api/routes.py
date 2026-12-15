@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 from contextlib import contextmanager
 
@@ -51,6 +52,109 @@ from backend.providers.generation_guard import (
     local_generation_gate,
 )
 from backend.research.providers import execute_research, get_research_status
+
+def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
+    """Build a channel answer only from verifiable YouTube research metadata.
+
+    Do not let the language model fill missing search results with invented
+    channel descriptions, creators, or URLs.
+    """
+    research = metadata if isinstance(metadata, dict) else {}
+    status = research.get("status")
+
+    if status == "local_only":
+        return (
+            "No modo Local, a AlexIA não consulta a internet. Para verificar um "
+            "canal do YouTube, use o modo Híbrido com a YouTube Data API configurada. "
+            "Sem uma fonte verificável, não vou inventar informações ou links."
+        )
+    if status in {"not_configured", "disabled"}:
+        return (
+            "Não consegui verificar esse canal porque a YouTube Data API não está "
+            "configurada. A pesquisa de canais pode usar a cota padrão da API, sem "
+            "precisar habilitar o Google Search Grounding do Gemini. Configure "
+            "YOUTUBE_API_KEY para ativar essa consulta."
+        )
+    if status == "privacy_blocked":
+        notice = str(research.get("notice") or "").strip()
+        return (
+            "Não realizei a pesquisa externa porque a consulta foi bloqueada pela "
+            "proteção de privacidade. " + notice
+        ).strip()
+    if status == "no_results":
+        return (
+            "A pesquisa foi executada, mas não encontrou uma página de canal do "
+            "YouTube verificável para esse nome. Não vou inventar conteúdo, autoria "
+            "ou link."
+        )
+    if status != "ok":
+        return (
+            "A pesquisa externa não foi concluída. Não consigo confirmar as "
+            "informações desse canal e não vou completar a resposta com suposições."
+        )
+
+    candidates: list[dict[str, str]] = []
+    sources = research.get("sources")
+    if isinstance(sources, list):
+        channel_url_pattern = re.compile(
+            r"https://www\.youtube\.com/"
+            r"(?:@[A-Za-z0-9._-]{3,30}|channel/UC[A-Za-z0-9_-]{10,}|"
+            r"(?:c|user)/[A-Za-z0-9_-]{2,100})"
+        )
+        for source in sources:
+            if not isinstance(source, dict) or source.get("kind") != "youtube_channel":
+                continue
+            title = " ".join(str(source.get("title") or "").split())[:180]
+            url = str(source.get("url") or "").strip()
+            if not title or not channel_url_pattern.fullmatch(url):
+                continue
+            snippet = " ".join(str(source.get("snippet") or "").split())[:420]
+            candidates.append({"title": title, "url": url, "snippet": snippet})
+            if len(candidates) >= 3:
+                break
+
+    if not candidates:
+        return (
+            "A pesquisa não retornou um link verificável de canal do YouTube. "
+            "Não vou inventar o endereço nem afirmar que encontrei o canal correto."
+        )
+
+    if len(candidates) == 1:
+        lines = [
+            f"A pesquisa encontrou um candidato compatível: **{candidates[0]['title']}**."
+        ]
+    else:
+        lines = [
+            "A pesquisa encontrou estes canais candidatos. Confira qual corresponde ao que você procura:"
+        ]
+
+    for candidate in candidates:
+        if len(candidates) > 1:
+            lines.append(f"- **{candidate['title']}**")
+        if candidate["snippet"]:
+            lines.append(f"  Descrição disponível: {candidate['snippet']}")
+        lines.append(f"  Link: [Abrir canal]({candidate['url']})")
+
+    normalized_question = " ".join(question.casefold().split())
+    asks_creator = any(
+        phrase in normalized_question
+        for phrase in ("quem criou", "criador", "quem é o criador", "quem e o criador")
+    )
+    asks_official = "oficial" in normalized_question
+
+    if asks_creator:
+        lines.append(
+            "Os dados de pesquisa do canal não identificam quem o criou. "
+            "Não vou atribuir autoria sem uma fonte confiável que comprove isso."
+        )
+    if asks_official:
+        lines.append(
+            "A presença do resultado na pesquisa não comprova, por si só, que esta "
+            "seja a conta oficial da entidade mencionada."
+        )
+
+    return "\n".join(lines)
+
 
 router = APIRouter()
 
@@ -418,6 +522,8 @@ def _send_message(
     applied_feedback_lesson_keys: list[str] = []
     preference_persisted = False
     research_metadata: dict | None = None
+    youtube_research_reply: str | None = None
+    local_model_used = False
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -574,6 +680,40 @@ def _send_message(
 
         if (
             provider == "local"
+            and question_analysis.topic == "youtube_channel"
+            and literal_message_reply is None
+        ):
+            if operation_mode == "hybrid":
+                conversation_activity.set_state(conversation_id, "web_search")
+                try:
+                    research_context, research_metadata = execute_research(
+                        content,
+                        topic=question_analysis.topic,
+                    )
+                except Exception:
+                    research_context = ""
+                    research_metadata = {
+                        "status": "error",
+                        "provider": None,
+                        "sources": [],
+                        "notice": "Falha inesperada no componente de pesquisa.",
+                    }
+                youtube_research_reply = _build_youtube_research_reply(
+                    content,
+                    research_metadata,
+                )
+            else:
+                research_metadata = {
+                    "status": "local_only",
+                    "provider": None,
+                    "sources": [],
+                }
+                youtube_research_reply = _build_youtube_research_reply(
+                    content,
+                    research_metadata,
+                )
+        elif (
+            provider == "local"
             and operation_mode == "hybrid"
             and question_analysis.requires_web_search
             and literal_message_reply is None
@@ -618,7 +758,10 @@ def _send_message(
 
         if literal_message_reply is not None:
             answer = literal_message_reply
+        elif youtube_research_reply is not None:
+            answer = youtube_research_reply
         elif provider == "local":
+            local_model_used = True
             if generation_lease is None:
                 raise RuntimeError("Solicitação local sem bloqueio exclusivo.")
             conversation_activity.set_state(conversation_id, "analysis")
@@ -672,7 +815,7 @@ def _send_message(
                 ),
             )
             assistant_message_id = assistant_cursor.lastrowid
-            if provider == "local" and literal_message_reply is None:
+            if provider == "local" and literal_message_reply is None and local_model_used:
                 record_feedback_learning_application(
                     db,
                     assistant_message_id,

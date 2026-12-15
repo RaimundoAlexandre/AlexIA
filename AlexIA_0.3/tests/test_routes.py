@@ -1156,6 +1156,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 self.assertNotIn("Revista Veja", result["assistant_message"])
                 self.assertEqual(result["research_metadata"]["status"], status)
                 self.assertEqual(result["research_metadata"]["sources"], [])
+                self.assertTrue(result["research_metadata"]["notice_in_response"])
 
     def test_local_mode_explicit_research_does_not_call_web_or_local_model(self):
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -1183,6 +1184,7 @@ class MessagePersistenceTests(unittest.TestCase):
         mocked_research.assert_not_called()
         mocked_model.assert_not_called()
         self.assertEqual(result["research_metadata"]["status"], "local_only")
+        self.assertTrue(result["research_metadata"]["notice_in_response"])
         self.assertIn("modo Local", result["assistant_message"])
         self.assertIn("não vou apresentar referências", result["assistant_message"])
 

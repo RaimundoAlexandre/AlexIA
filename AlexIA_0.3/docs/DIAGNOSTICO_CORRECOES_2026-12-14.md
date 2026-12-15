@@ -127,3 +127,36 @@ Na primeira execução, o job Python 3.12 encontrou uma única expectativa desat
 Esta correção deve permanecer na branch `feature/alexia-0.4-research-learning`; não deve ser aplicada diretamente na `master`.
 
 Para reverter somente esta rodada, use o commit desta correção no GitHub Desktop e faça um revert do commit (não apague manualmente os arquivos). A reversão mantém o histórico auditável. O hash final e o resultado da CI serão registrados após a publicação.
+
+
+## 9. Nova arquitetura de consulta de canais pelo HTML do YouTube
+
+A pesquisa de vídeos por DuckDuckGo não é adequada para responder com segurança qual é o último vídeo de um canal conhecido. O buscador devolve amostras, não o histórico de uploads.
+
+A implementação distingue duas intenções:
+- Pesquisa de vídeos por assunto continua usando o provedor genérico DDGS.
+- Pergunta pelo último vídeo de um canal nomeado: o backend pesquisa o nome diretamente no YouTube, identifica um canal por correspondência exata (ou muito próxima e única), consulta a aba de vídeos e confirma o vídeo individualmente.
+
+O módulo independente backend/research/youtube_provider.py utiliza somente a biblioteca padrão do Python:
+- Faz consultas HTTP diretamente a páginas públicas do YouTube.
+- Extrai ytInitialData e ytInitialPlayerResponse com leitura balanceada de chaves.
+- Interpreta channelRenderer/videoRenderer e lockupViewModel.
+- Confere o ID do canal informado pelo player antes de atribuir o upload.
+- Usa publishDate/uploadDate quando disponíveis. Não converte rótulos relativos como "há 5 meses" em datas exatas.
+- Não baixa vídeos nem miniaturas, não utiliza chave nem consome cota da YouTube Data API.
+
+O backend monta a resposta diretamente com os metadados confirmados, sem pedir ao modelo local que escolha o vídeo mais recente.
+
+### Limitações explícitas desta primeira versão
+
+- A consulta principal lê a aba /videos. Shorts e transmissões em abas próprias ainda exigem ampliação e testes dedicados; a resposta identifica o vídeo mais recente encontrado na aba de vídeos, não garante cobrir todos os tipos de publicação.
+- O HTML e os objetos internos do YouTube não são uma API pública estável. Alterações de estrutura, bloqueios, consentimento ou limites podem interromper a consulta.
+- A pesquisa por nome exige correspondência forte. Se houver ambiguidade, a AlexIA informa a dúvida; não escolhe o primeiro resultado.
+- A data absoluta pode não estar disponível no HTML. Nesse caso, título e link são retornados após validação, mas a data não será inventada.
+
+### Preparação para uma API pública futura
+
+O provedor não depende de FastAPI, banco de dados, memória ou modelo local. A função fetch_latest_video() recebe uma referência de canal e retorna um objeto estruturado. Essa separação permite reutilização por uma API pública.
+
+A API pública deverá adicionar autenticação, rate limiting por usuário/chave, cache compartilhado, limites de concorrência, proteção contra abuso, observabilidade e política de uso. A implementação atual continua sendo um componente privado da AlexIA.
+

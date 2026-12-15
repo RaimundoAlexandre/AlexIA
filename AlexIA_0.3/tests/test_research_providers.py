@@ -596,8 +596,8 @@ class ResearchProviderTests(unittest.TestCase):
                     "content": "This result must be rejected.",
                 },
                 {
-                    "title": "Agência Brasil",
-                    "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
+                    "title": "Museu do Amanhã",
+                    "url": "https://museudoamanha.org.br/santos-dumont",
                     "content": "Santos Dumont foi um pioneiro da aviação brasileira.",
                     "published_date": "2024-05-01",
                 },
@@ -827,7 +827,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("a superfície de controle canard ficava na parte dianteira", context)
         self.assertIn("Não atribua ao 14-Bis a cauda articulada em junta universal", context)
         self.assertIn("É especificamente no Demoiselle que a cauda em junta universal", context)
-        self.assertIn("não afirme que o Demoiselle foi desenvolvido diretamente", context)
+        self.assertIn("nem afirme que o Demoiselle foi desenvolvido diretamente", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
         self.assertIn("controle de rolamento era feito por torção das asas", context)
         self.assertIn("transporte pessoal preferido", context)
@@ -916,8 +916,8 @@ class ResearchProviderTests(unittest.TestCase):
             query="quem foi Santos Dumont",
             summary="",
             sources=({
-                "title": "Museu do Amanhã",
-                "url": "https://museudoamanha.org.br/santos-dumont",
+                "title": "Agência Brasil",
+                "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
                 "domain": "agenciabrasil.ebc.com.br",
                 "snippet": "Santos Dumont foi um pioneiro da aviação brasileira.",
                 "kind": "web",

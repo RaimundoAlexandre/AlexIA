@@ -290,6 +290,19 @@ class ResearchProviderTests(unittest.TestCase):
             ("O que você sabe sobre o canal Curso em Vídeo?", "Curso em Vídeo"),
             ("Quem é o criador do canal Curso em Vídeo?", "Curso em Vídeo"),
             ("Me conte sobre o canal Curso em Vídeo.", "Curso em Vídeo"),
+            (
+                "Pesquise sobre o canal Curso em Vídeo e forneça o link do canal oficial, "
+                "explicando brevemente seu conteúdo.",
+                "Curso em Vídeo",
+            ),
+            (
+                "Pesquise sobre o canal Manual do Mundo e explique quem são os criadores.",
+                "Manual do Mundo",
+            ),
+            (
+                "Me fale sobre o canal Ciência Todo Dia, apresentando o conteúdo principal.",
+                "Ciência Todo Dia",
+            ),
         )
         for question, expected in cases:
             with self.subTest(question=question):

@@ -683,6 +683,61 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("country", body)
         self.assertEqual(result.sources[0]["score"], 0.94)
 
+    def test_historical_research_prefers_specific_institutional_domains(self):
+        domains = providers._preferred_tavily_domains(
+            "Pesquise a história do 14-Bis e do Demoiselle.",
+            "general",
+        )
+        self.assertIn("fab.mil.br", domains)
+        self.assertIn("almg.gov.br", domains)
+        self.assertIn("al.sp.gov.br", domains)
+        self.assertIn("mctic.gov.br", domains)
+        self.assertIn("cbpf.br", domains)
+
+        sources = (
+            {"url": "https://oglobo.globo.com/historia"},
+            {"url": "https://pt.wikipedia.org/wiki/14-bis"},
+            {"url": "https://www.almg.gov.br/historia/14-bis"},
+            {"url": "https://www.al.sp.gov.br/santos-dumont"},
+            {"url": "https://www.gov.br/anac/aviacao.pdf"},
+            {"url": "https://www.mctic.gov.br/arquivo.pdf"},
+        )
+        selected = providers._select_context_source_indices(
+            sources,
+            limit=4,
+            preferred_domains=domains,
+        )
+        self.assertEqual(selected, [2, 3, 4, 5])
+
+    def test_santos_dumont_aircraft_research_adds_precise_historical_guardrails(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="história do 14-Bis e diferença para o Demoiselle",
+            summary="",
+            sources=({
+                "title": "ANAC",
+                "url": "https://www.gov.br/anac/aviacao.pdf",
+                "domain": "gov.br",
+                "snippet": "14-Bis: voo público em Bagatelle, 60 metros, 23 de outubro de 1906.",
+                "kind": "web",
+            },),
+            search_queries=("14-Bis Demoiselle",),
+            usage={"credits": 1},
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result):
+            context, metadata = providers.execute_research(
+                "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+                topic="general",
+            )
+        self.assertIn("configuração canard", context)
+        self.assertIn("não o descreva como o primeiro avião com asa fixa", context)
+        self.assertIn("campo de Bagatelle", context)
+        self.assertIn("cerca de 60 m", context)
+        self.assertIn("modelo Nº 19 voou em 1907", context)
+        self.assertIn("empenagem na traseira", context)
+        self.assertEqual(metadata["status"], "ok")
+
     def test_tavily_broad_research_uses_ten_results(self):
         payload = {
             "results": [{"title": "Fonte", "url": "https://example.org", "content": "Conteúdo."}],
@@ -874,6 +929,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("- [FONTE 2]", context)
         self.assertNotIn("- [FONTE 6]", context)
         self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
+        self.assertIn("use exclusivamente o número que aparece em cada linha [FONTE N]", context)
         self.assertIn("Não trate objetos distintos como sinônimos", context)
         self.assertIn("Separe a data de um acontecimento histórico", context)
         self.assertIn("NÃO crie uma seção de fontes consultadas", context)

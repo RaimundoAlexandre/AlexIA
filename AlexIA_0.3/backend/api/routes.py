@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.core.feedback import record_feedback
 from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
     build_memory_context,
@@ -74,6 +75,11 @@ class MessageInput(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
 
 
+class FeedbackInput(BaseModel):
+    rating: int = Field(ge=-1, le=1)
+    comment: str = Field(default="", max_length=1000)
+
+
 class ConfigInput(BaseModel):
     mode: str = Field(pattern="^(local|hybrid)$")
     provider: str = Field(pattern="^(demo|local)$")
@@ -81,7 +87,7 @@ class ConfigInput(BaseModel):
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "app": "AlexIA", "version": "0.3.0"}
+    return {"status": "ok", "app": "AlexIA", "version": "0.4.0"}
 
 
 @router.get("/config")
@@ -139,6 +145,26 @@ def local_stop():
         return {"stopped": True}
     finally:
         local_generation_queue.finish_shutdown()
+
+
+@router.post("/messages/{message_id}/feedback")
+def message_feedback(message_id: int, payload: FeedbackInput):
+    """Registra uma avaliação explícita para uma resposta da AlexIA."""
+    if payload.rating not in (-1, 1):
+        raise HTTPException(
+            status_code=422,
+            detail="Use 1 para útil ou -1 para não útil.",
+        )
+    try:
+        with connect() as db:
+            result = record_feedback(
+                db, message_id, payload.rating, payload.comment
+            )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"saved": True, **result}
 
 
 @router.get("/messages/{message_id}")
@@ -219,8 +245,10 @@ def get_conversation(conversation_id: int):
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         messages = db.execute(
-            "SELECT id,role,content,created_at,generation_status,generation_error FROM messages "
-            "WHERE conversation_id=? ORDER BY id",
+            "SELECT id,role,content,created_at,generation_status,generation_error,"
+            "(SELECT rating FROM assistant_feedback "
+            "WHERE assistant_message_id=messages.id) AS feedback_rating "
+            "FROM messages WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()
     return {

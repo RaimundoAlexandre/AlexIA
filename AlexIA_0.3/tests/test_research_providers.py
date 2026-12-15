@@ -646,7 +646,7 @@ class ResearchProviderTests(unittest.TestCase):
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body["query"], "quem foi Santos Dumont")
         self.assertEqual(body["search_depth"], "basic")
-        self.assertEqual(body["max_results"], 10)
+        self.assertEqual(body["max_results"], 5)
         self.assertEqual(body["chunks_per_source"], 2)
         self.assertFalse(body["auto_parameters"])
         self.assertFalse(body["include_answer"])
@@ -658,12 +658,13 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["country"], "brazil")
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
-    def test_tavily_currency_topic_uses_supported_general_search_topic(self):
+    def test_tavily_currency_topic_uses_finance_and_brazilian_official_domains(self):
         payload = {
             "results": [{
                 "title": "Banco Central do Brasil",
                 "url": "https://www.bcb.gov.br/",
                 "content": "Informações oficiais sobre moedas e câmbio.",
+                "score": 0.94,
             }],
             "usage": {"credits": 1},
         }
@@ -673,10 +674,58 @@ class ResearchProviderTests(unittest.TestCase):
                  "urlopen",
                  return_value=FakeResponse(payload),
              ) as mocked:
-            providers.search_tavily("cotação do dólar", topic="currency")
+            result = providers.search_tavily("cotação do dólar", topic="currency")
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
-        self.assertEqual(body["topic"], "general")
+        self.assertEqual(body["topic"], "finance")
+        self.assertEqual(body["include_domains"], ["bcb.gov.br", "gov.br"])
+        self.assertEqual(body["include_domains_mode"], "prefer")
+        self.assertNotIn("country", body)
+        self.assertEqual(result.sources[0]["score"], 0.94)
+
+    def test_tavily_broad_research_uses_ten_results(self):
+        payload = {
+            "results": [{"title": "Fonte", "url": "https://example.org", "content": "Conteúdo."}],
+            "usage": {"credits": 1},
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            providers.search_tavily(
+                "Compare detalhadamente os impactos e as diferenças entre duas tecnologias."
+            )
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["max_results"], 10)
+
+    def test_tavily_history_queries_prefer_institutional_domains_without_restricting_web(self):
+        payload = {
+            "results": [{
+                "title": "Centro de Documentação da Aeronáutica",
+                "url": "https://www2.fab.mil.br/cendoc/index.php/biografia",
+                "content": "Santos-Dumont desenvolveu o 14-Bis.",
+                "score": 0.88,
+            }],
+            "usage": {"credits": 1},
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            result = providers.search_tavily(
+                "Pesquise a história do 14-Bis e de Santos Dumont."
+            )
+
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["include_domains_mode"], "prefer")
+        self.assertIn("fab.mil.br", body["include_domains"])
+        self.assertIn("museus.gov.br", body["include_domains"])
+        self.assertEqual(body["max_results"], 5)
+        self.assertEqual(result.sources[0]["score"], 0.88)
 
     def test_tavily_current_information_uses_news_search_topic(self):
         payload = {
@@ -786,13 +835,21 @@ class ResearchProviderTests(unittest.TestCase):
                 providers._request_json("https://api.tavily.com/search")
 
     def test_research_context_compacts_sources_but_preserves_full_source_metadata(self):
+        hosts = [
+            "wikipedia.org",
+            "wikipedia.org",
+            "fab.mil.br",
+            "ipt.br",
+            "uol.com.br",
+            "example.org",
+        ]
         sources = tuple({
             "title": f"Fonte {index}",
-            "url": f"https://example.org/source-{index}",
-            "domain": "example.org",
+            "url": f"https://{host}/source-{index}",
+            "domain": host,
             "snippet": ("Trecho relevante de pesquisa. " * 100),
             "kind": "web",
-        } for index in range(1, 7))
+        } for index, host in enumerate(hosts, start=1))
         result = providers.ResearchResult(
             provider="Tavily Search",
             query="quem foi Santos Dumont",
@@ -810,9 +867,12 @@ class ResearchProviderTests(unittest.TestCase):
 
         self.assertEqual(len(metadata["sources"]), 6)
         self.assertEqual(context.count("- [FONTE "), 4)
-        self.assertIn("- [FONTE 1] Fonte 1 | https://example.org/source-1", context)
-        self.assertIn("- [FONTE 4] Fonte 4 | https://example.org/source-4", context)
-        self.assertNotIn("- [FONTE 5]", context)
+        self.assertIn("- [FONTE 1] Fonte 1 | https://wikipedia.org/source-1", context)
+        self.assertIn("- [FONTE 3] Fonte 3 | https://fab.mil.br/source-3", context)
+        self.assertIn("- [FONTE 4] Fonte 4 | https://ipt.br/source-4", context)
+        self.assertIn("- [FONTE 5] Fonte 5 | https://uol.com.br/source-5", context)
+        self.assertNotIn("- [FONTE 2]", context)
+        self.assertNotIn("- [FONTE 6]", context)
         self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
         self.assertIn("NÃO crie uma seção de fontes consultadas", context)
         self.assertIn("a interface da AlexIA exibe automaticamente", context)

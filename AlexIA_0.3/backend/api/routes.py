@@ -119,13 +119,34 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
             "Não vou inventar o endereço nem afirmar que encontrei o canal correto."
         )
 
-    if len(candidates) == 1:
+    validation = research.get("validation")
+    validation = validation if isinstance(validation, dict) else {}
+    channel_resource_confirmed = (
+        validation.get("status") == "confirmed"
+        and validation.get("channel_resource_confirmed") is True
+    )
+
+    if len(candidates) == 1 and channel_resource_confirmed:
         lines = [
-            f"A pesquisa encontrou um candidato compatível: **{candidates[0]['title']}**."
+            "A consulta adicional da YouTube Data API confirmou que o ID corresponde "
+            "a um canal existente e recuperou seus metadados públicos: "
+            f"**{candidates[0]['title']}**."
+        ]
+    elif channel_resource_confirmed:
+        lines = [
+            "A consulta adicional da YouTube Data API confirmou os metadados dos "
+            "canais candidatos abaixo. Confira qual corresponde ao que você procura:"
+        ]
+    elif len(candidates) == 1:
+        lines = [
+            "A pesquisa encontrou um candidato compatível, mas não conseguiu "
+            "confirmar seus metadados atuais: **"
+            f"{candidates[0]['title']}**."
         ]
     else:
         lines = [
-            "A pesquisa encontrou estes canais candidatos. Confira qual corresponde ao que você procura:"
+            "A pesquisa encontrou estes canais candidatos, mas a consulta adicional "
+            "não confirmou seus metadados. Confira os resultados com cautela:"
         ]
 
     for candidate in candidates:
@@ -148,10 +169,20 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
             "Não vou atribuir autoria sem uma fonte confiável que comprove isso."
         )
     if asks_official:
-        lines.append(
-            "A presença do resultado na pesquisa não comprova, por si só, que esta "
-            "seja a conta oficial da entidade mencionada."
-        )
+        if channel_resource_confirmed:
+            lines.append(
+                "A consulta por ID confirmou a existência do canal e recuperou seus "
+                "metadados públicos, mas a YouTube Data API não expõe um campo público "
+                "de selo de verificação nem comprova a titularidade oficial da conta. "
+                "Portanto, a autenticidade oficial permanece não confirmada."
+            )
+        else:
+            lines.append(
+                "A consulta por ID não confirmou os metadados do canal. Além disso, "
+                "a YouTube Data API não expõe um campo público de selo de verificação "
+                "nem comprova a titularidade oficial da conta. Portanto, não posso "
+                "afirmar que seja o canal oficial."
+            )
 
     return "\n".join(lines)
 

@@ -345,21 +345,24 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       String(source.kind || "").toLowerCase() === "youtube_channel"
     );
 
+  const isGoogleResearch =
+    String(metadata.provider || "").toLowerCase().includes("google");
   const section = document.createElement("section");
   section.className = "message-research";
   const heading = document.createElement("strong");
   heading.className = "message-research-heading";
-  // Identifica a origem de forma simples, sem expor a API utilizada.
+  // Mostra o nome do serviço em linguagem natural, sem expor detalhes da integração.
   heading.textContent = isYouTubeResearch
     ? "Fontes consultadas · YouTube"
-    : metadata.provider
-      ? "Fontes consultadas · " + metadata.provider
-      : "Fontes consultadas";
+    : isGoogleResearch
+      ? "Fontes consultadas · Google"
+      : metadata.provider
+        ? "Fontes consultadas · " + metadata.provider
+        : "Fontes consultadas";
   section.appendChild(heading);
 
-  // Para canais, a resposta principal já apresenta o resumo e a ressalva.
-  // O painel de fontes deve exibir somente o link, nunca a biografia do canal.
-  if (metadata.summary && !isYouTubeResearch) {
+  // A resposta principal já contém a síntese. O painel fica reservado aos links.
+  if (metadata.summary && !isYouTubeResearch && !isGoogleResearch) {
     const summary = document.createElement("p");
     summary.className = "message-research-summary";
     summary.textContent = String(metadata.summary);
@@ -383,7 +386,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
-    if (source.snippet && !isYouTubeResearch) {
+    if (source.snippet && !isYouTubeResearch && !isGoogleResearch) {
       const snippet = document.createElement("span");
       snippet.textContent = String(source.snippet);
       item.appendChild(snippet);

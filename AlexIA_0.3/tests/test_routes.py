@@ -1214,6 +1214,116 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertNotIn("Rafael Tavares", answer)
         self.assertEqual(result["research_metadata"]["status"], "ok")
 
+    def test_hybrid_youtube_official_question_explains_id_validation_without_claiming_official(self):
+        metadata = {
+            "status": "ok",
+            "provider": "YouTube Data API",
+            "query": "Curso em Vídeo",
+            "sources": [{
+                "title": "Curso em Vídeo",
+                "url": "https://www.youtube.com/channel/UC1234567890abcdefghijk",
+                "domain": "youtube.com",
+                "snippet": "Cursos de programação e tecnologia.",
+                "kind": "youtube_channel",
+            }],
+            "validation": {
+                "method": "search.list + channels.list",
+                "status": "confirmed",
+                "candidate_count": 3,
+                "validated_count": 3,
+                "channel_resource_confirmed": True,
+                "official_identity_confirmed": False,
+                "verification_badge_exposed_by_api": False,
+            },
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(routes, "execute_research", return_value=("contexto", metadata)),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A resposta deve usar a validação e os metadados pesquisados."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(
+                    content=(
+                        "Pesquise sobre o canal Curso em Vídeo e forneça o link "
+                        "do canal oficial."
+                    )
+                ),
+            )
+
+        mocked_model.assert_not_called()
+        answer = result["assistant_message"]
+        self.assertIn("ID corresponde a um canal existente", answer)
+        self.assertIn("Curso em Vídeo", answer)
+        self.assertIn("não expõe um campo público", answer)
+        self.assertIn("autenticidade oficial permanece não confirmada", answer)
+        self.assertNotIn("é o canal oficial", answer)
+
+    def test_hybrid_youtube_official_question_reports_failed_id_validation(self):
+        metadata = {
+            "status": "ok",
+            "provider": "YouTube Data API",
+            "query": "Curso em Vídeo",
+            "sources": [{
+                "title": "Curso em Vídeo",
+                "url": "https://www.youtube.com/channel/UC1234567890abcdefghijk",
+                "domain": "youtube.com",
+                "snippet": "Descrição retornada pela busca.",
+                "kind": "youtube_channel",
+            }],
+            "validation": {
+                "method": "search.list + channels.list",
+                "status": "lookup_failed",
+                "candidate_count": 1,
+                "validated_count": 0,
+                "channel_resource_confirmed": False,
+                "official_identity_confirmed": False,
+                "verification_badge_exposed_by_api": False,
+            },
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(routes, "execute_research", return_value=("contexto", metadata)),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A resposta deve declarar que a validação por ID falhou."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(
+                    content=(
+                        "Pesquise sobre o canal Curso em Vídeo e forneça o link "
+                        "do canal oficial."
+                    )
+                ),
+            )
+
+        mocked_model.assert_not_called()
+        answer = result["assistant_message"]
+        self.assertIn("não conseguiu confirmar seus metadados atuais", answer)
+        self.assertIn("não posso afirmar que seja o canal oficial", answer)
+        self.assertNotIn("ID corresponde a um canal existente", answer)
+
     def test_local_youtube_question_uses_local_model_without_external_research(self):
         captured = {}
 

@@ -327,7 +327,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     no_results: metadata.notice || "A pesquisa não encontrou fontes suficientes."
   };
 
-  if (statusMessages[metadata.status]) {
+  if (!metadata.notice_in_response && statusMessages[metadata.status]) {
     const notice = document.createElement("div");
     notice.className = "message-research-notice";
     notice.textContent = statusMessages[metadata.status];

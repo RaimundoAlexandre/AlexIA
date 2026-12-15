@@ -666,6 +666,13 @@ def _send_message(
                             except YouTubeLookupError as exc:
                                 research_error = str(exc)
                                 research_backend = "youtube_html"
+                                research_payload = {
+                                    "provider": "youtube_html",
+                                    "scope": "youtube",
+                                    "backend": "youtube_html",
+                                    "results": [],
+                                    "count": 0,
+                                }
                                 research_latency_ms = int(
                                     (time.perf_counter() - youtube_started) * 1000
                                 )

@@ -1111,6 +1111,8 @@ class MessagePersistenceTests(unittest.TestCase):
             ("not_configured", "serviço de pesquisa externa não está configurado"),
             ("disabled", "pesquisa externa está desativada"),
             ("no_results", "não retornou fontes externas verificáveis"),
+            ("quota_exhausted", "limite de uso configurado no serviço de pesquisa"),
+            ("rate_limited", "limite temporário de consultas"),
             ("error", "Não foi possível concluir a pesquisa externa"),
         )
         for status, expected_text in failure_cases:

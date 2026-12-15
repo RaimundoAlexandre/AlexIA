@@ -106,7 +106,7 @@ def _fetch_html(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> str:
 
 def _extract_json_assignment(page: str, variable: str) -> dict[str, Any] | None:
     """Extrai um objeto JSON de uma atribuição JS percorrendo chaves balanceadas."""
-    match = re.search(rf"\\b{re.escape(variable)}\\b\\s*=", page)
+    match = re.search(rf"\b{re.escape(variable)}\b\s*=", page)
     if not match:
         return None
     start = page.find("{", match.end())
@@ -278,7 +278,7 @@ def parse_video_items(data: dict[str, Any]) -> list[dict[str, Any]]:
             for row in rows if isinstance(rows, list) else []:
                 for part in row.get("metadataParts", []) if isinstance(row, dict) else []:
                     value = _text((part or {}).get("text"))
-                    if value and re.search(r"\\b(ago|atrás)\\b", value, re.I):
+                    if value and re.search(r"\b(ago|atrás)\b", value, re.I):
                         published_text = value
                         break
                 if published_text:
@@ -361,8 +361,8 @@ def _resolve_channel(
     if raw.startswith("@"):
         url = f"https://www.youtube.com/{urllib.parse.quote(raw, safe='@._-')}"
         page = fetch_html(url, DEFAULT_TIMEOUT_SECONDS)
-        external_id = re.search(r'"externalId"\\s*:\\s*"(UC[A-Za-z0-9_-]{22})"', page)
-        title = re.search(r'<meta\\s+property=["\\']og:title["\\']\\s+content=["\\']([^"\\']+)', page)
+        external_id = re.search(r'"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', page)
+        title = re.search(r'<meta\s+property=["\\']og:title["\\']\s+content=["\\']([^"\\']+)', page)
         if external_id:
             return ChannelCandidate(
                 external_id.group(1),

@@ -119,6 +119,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     self.assertIn("assistant_feedback_events", tables)
                     self.assertIn("assistant_feedback_lessons", tables)
                     self.assertIn("assistant_feedback_learning_evidence", tables)
+                    self.assertIn("assistant_feedback_learning_applications", tables)
 
                     feedback_columns = {
                         row["name"] for row in db.execute(

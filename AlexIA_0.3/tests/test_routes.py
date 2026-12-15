@@ -132,6 +132,31 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertIn("foram removidas", metadata["citation_notice"])
 
+    def test_research_citation_validation_warns_when_model_returns_no_citations(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [
+                {"citation_id": "S01", "citation_number": 1},
+                {"citation_id": "S02", "citation_number": 2},
+            ],
+            "model_source_ids": ["S01", "S02"],
+        }
+        answer = "A pesquisa encontrou dois acontecimentos históricos distintos."
+
+        normalized = routes._normalize_research_citations(answer, metadata)
+
+        self.assertEqual(normalized, answer)
+        self.assertEqual(
+            metadata["citation_integrity"],
+            {
+                "status": "no_references",
+                "valid_references": 0,
+                "removed_references": 0,
+            },
+        )
+        self.assertIn("não apresentou citações vinculadas", metadata["citation_notice"])
+
     def test_research_citation_validation_preserves_legacy_messages_without_source_ids(self):
         metadata = {
             "status": "ok",

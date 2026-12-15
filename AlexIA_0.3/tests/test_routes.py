@@ -1209,7 +1209,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Manual do Mundo", answer)
         self.assertIn("Ciência, experiências", answer)
         self.assertIn("https://www.youtube.com/channel/UC1234567890abcdefghijk", answer)
-        self.assertIn("não identificam quem o criou", answer)
+        self.assertIn("A descrição consultada não identifica claramente quem criou o canal", answer)
         self.assertNotIn("Daniel Moraes", answer)
         self.assertNotIn("Rafael Tavares", answer)
         self.assertEqual(result["research_metadata"]["status"], "ok")
@@ -1341,7 +1341,7 @@ class MessagePersistenceTests(unittest.TestCase):
 
         mocked_model.assert_not_called()
         answer = result["assistant_message"]
-        self.assertIn("não conseguiu confirmar seus metadados atuais", answer)
+        self.assertIn("não consegui confirmar seus metadados atuais", answer)
         self.assertIn("não posso afirmar que seja o canal oficial", answer)
         self.assertNotIn("ID corresponde a um canal existente", answer)
 

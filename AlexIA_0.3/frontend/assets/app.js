@@ -6,8 +6,9 @@ let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
 let selectedProvider = "demo";
-let queueStatusTimer = null;
-let queueStatusLoading = false;
+let activityStatusTimer = null;
+let activityStatusLoading = false;
+let activityRevealTimer = null;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -259,39 +260,95 @@ async function newConversation() {
   $("message-input").focus();
 }
 
-function stopQueueStatusPolling() {
-  if (queueStatusTimer !== null) {
-    window.clearInterval(queueStatusTimer);
-    queueStatusTimer = null;
+const ACTIVITY_LABELS = Object.freeze({
+  preparing: "Preparando sua pergunta...",
+  memory_lookup: "Consultando a memória da conversa...",
+  knowledge_lookup: "Consultando a memória de conhecimento...",
+  queue_wait: "Aguardando processamento local...",
+  analysis: "Analisando as informações...",
+  finalizing: "Organizando a resposta...",
+  web_search: "Pesquisando na internet...",
+  source_compare: "Comparando informações entre fontes...",
+  verification: "Verificando os resultados..."
+});
+
+function createActivityIndicator() {
+  const indicator = document.createElement("div");
+  indicator.className = "activity-indicator";
+  indicator.setAttribute("role", "status");
+  indicator.setAttribute("aria-live", "polite");
+
+  const spinner = document.createElement("span");
+  spinner.className = "activity-spinner";
+  spinner.setAttribute("aria-hidden", "true");
+
+  const label = document.createElement("span");
+  label.className = "activity-label";
+  label.textContent = ACTIVITY_LABELS.preparing;
+
+  indicator.append(spinner, label);
+  return { indicator, label };
+}
+
+function stopActivityStatusPolling() {
+  if (activityStatusTimer !== null) {
+    window.clearInterval(activityStatusTimer);
+    activityStatusTimer = null;
+  }
+  if (activityRevealTimer !== null) {
+    window.clearTimeout(activityRevealTimer);
+    activityRevealTimer = null;
   }
 }
 
-async function refreshQueueStatus(conversationId, statusElement) {
-  if (queueStatusLoading || !statusElement?.isConnected) return;
-  queueStatusLoading = true;
+function activityLabelFor(status) {
+  const state = status?.state || "preparing";
+  const queue = status?.queue || {};
+
+  if (state === "memory_lookup" || state === "knowledge_lookup") {
+    return ACTIVITY_LABELS[state];
+  }
+  if (state === "queue_wait" && queue.state === "queued") {
+    return `Aguardando na fila local · posição ${queue.position}`;
+  }
+  if (state === "queue_wait" && queue.state === "running") {
+    return "Preparando o modelo local...";
+  }
+  return ACTIVITY_LABELS[state] || ACTIVITY_LABELS.analysis;
+}
+
+async function refreshActivityStatus(conversationId, labelElement) {
+  if (activityStatusLoading || !labelElement?.isConnected) return;
+  activityStatusLoading = true;
   try {
-    const status = await api(`/local/queue/${conversationId}`);
-    if (!statusElement.isConnected) return;
-    if (status.state === "queued") {
-      statusElement.textContent = `Na fila global · posição ${status.position}`;
-    } else if (status.state === "running") {
-      statusElement.textContent = "AlexIA está gerando sua resposta...";
-    } else {
-      statusElement.textContent = "Preparando solicitação local...";
+    const status = await api(`/conversations/${conversationId}/activity`);
+    if (!labelElement.isConnected) return;
+    const nextLabel = activityLabelFor(status);
+    if (labelElement.textContent !== nextLabel) {
+      labelElement.textContent = nextLabel;
     }
   } catch {
-    // Queue telemetry is informative; a temporary polling failure must not stop a message.
+    // A falha temporária do indicador não deve interromper a geração.
   } finally {
-    queueStatusLoading = false;
+    activityStatusLoading = false;
   }
 }
 
-function startQueueStatusPolling(conversationId, statusElement) {
-  stopQueueStatusPolling();
-  refreshQueueStatus(conversationId, statusElement);
-  queueStatusTimer = window.setInterval(
-    () => refreshQueueStatus(conversationId, statusElement),
-    1000
+function startActivityStatusPolling(conversationId, labelElement) {
+  stopActivityStatusPolling();
+
+  // Respostas rápidas não exibem um indicador que apareça e desapareça imediatamente.
+  activityRevealTimer = window.setTimeout(() => {
+    if (labelElement?.isConnected) {
+      labelElement.closest(".activity-indicator")?.classList.add("is-visible");
+    }
+    activityRevealTimer = null;
+  }, 400);
+
+  refreshActivityStatus(conversationId, labelElement);
+  activityStatusTimer = window.setInterval(
+    () => refreshActivityStatus(conversationId, labelElement),
+    750
   );
 }
 
@@ -335,17 +392,13 @@ async function sendMessage(event) {
 
     pending = document.createElement("article");
     pending.className = "message assistant pending";
-    const avatar = document.createElement("div");
-    avatar.className = "avatar";
-    avatar.textContent = "A";
-    const text = document.createElement("div");
-    text.className = "message-content";
-    text.textContent = "AlexIA está preparando sua resposta...";
-    pending.append(avatar, text);
+    const activityContent = document.createElement("div");
+    activityContent.className = "message-content";
+    const activity = createActivityIndicator();
+    activityContent.appendChild(activity.indicator);
+    pending.appendChild(activityContent);
     $("messages").appendChild(pending);
-    if (selectedProvider === "local") {
-      startQueueStatusPolling(requestConversationId, text);
-    }
+    startActivityStatusPolling(requestConversationId, activity.label);
 
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
@@ -397,7 +450,7 @@ async function sendMessage(event) {
     }
     await loadConversations().catch(() => {});
   } finally {
-    stopQueueStatusPolling();
+    stopActivityStatusPolling();
     busy = false;
     $("send-button").disabled = false;
     $("delete-chat").disabled = !activeId;
@@ -420,15 +473,13 @@ async function retryMessage(messageId) {
     showWelcome(false);
     pending = document.createElement("article");
     pending.className = "message assistant pending";
-    const text = document.createElement("div");
-    text.className = "message-content";
-    text.textContent = "AlexIA está tentando gerar a resposta novamente...";
-    pending.appendChild(text);
+    const activityContent = document.createElement("div");
+    activityContent.className = "message-content";
+    const activity = createActivityIndicator();
+    activityContent.appendChild(activity.indicator);
+    pending.appendChild(activityContent);
     $("messages").appendChild(pending);
-
-    if (selectedProvider === "local") {
-      startQueueStatusPolling(conversationId, text);
-    }
+    startActivityStatusPolling(conversationId, activity.label);
 
     await api(
       "/conversations/" + conversationId + "/messages/" + messageId + "/retry",
@@ -446,7 +497,7 @@ async function retryMessage(messageId) {
     }
     alert("Não foi possível tentar novamente: " + error.message);
   } finally {
-    stopQueueStatusPolling();
+    stopActivityStatusPolling();
     busy = false;
     $("send-button").disabled = false;
     $("delete-chat").disabled = !activeId;

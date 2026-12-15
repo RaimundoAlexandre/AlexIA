@@ -698,8 +698,8 @@ def _normalize_research_citations(
     valid_references = 0
     removed_references = 0
     citation_pattern = re.compile(
-        r"\\[\\[SRC:([A-Za-z0-9_-]{1,32})\\]\\]"
-        r"|\\[(\\d{1,3})\\]"
+        r"\[\[SRC:([A-Za-z0-9_-]{1,32})\]\]"
+        r"|\[(\d{1,3})\]"
     )
 
     def replace_reference(match: re.Match[str]) -> str:
@@ -717,8 +717,8 @@ def _normalize_research_citations(
 
     normalized = citation_pattern.sub(replace_reference, answer)
     if removed_references:
-        normalized = re.sub(r"[ \\t]{2,}", " ", normalized)
-        normalized = re.sub(r"\\s+([,.;!?])", r"\\1", normalized)
+        normalized = re.sub(r"[ \t]{2,}", " ", normalized)
+        normalized = re.sub(r"\s+([,.;!?])", r"\1", normalized)
         research_metadata["citation_notice"] = (
             "Algumas referências geradas não correspondiam aos identificadores "
             "das fontes apresentadas e foram removidas. Consulte os links abaixo."

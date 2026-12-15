@@ -1266,7 +1266,6 @@ class MessagePersistenceTests(unittest.TestCase):
         answer = result["assistant_message"]
         self.assertIn("Encontrei o canal **Curso em Vídeo**", answer)
         self.assertIn("Conteúdo: Cursos gratuitos de programação e tecnologia", answer)
-        self.assertIn("professor Gustavo Guanabara", answer) if False else None
         self.assertIn("A API confirmou que o canal existe", answer)
         self.assertIn("autenticidade oficial permanece não confirmada", answer)
         self.assertNotIn("comercial@example.com", answer)

@@ -133,7 +133,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(request.full_url.endswith("/v1beta/interactions"))
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body["tools"], [{"type": "google_search"}])
-        self.assertEqual(request.headers.get("Api-Revision"), "2026-05-20")
+        self.assertEqual(request.get_header("Api-revision"), "2026-05-20")
         self.assertNotIn("fake-key", json.dumps(result.metadata()))
 
     def test_google_parser_rejects_non_https_source_links(self):
@@ -161,7 +161,7 @@ class ResearchProviderTests(unittest.TestCase):
             )
         mocked.assert_not_called()
         self.assertEqual(metadata["status"], "privacy_blocked")
-        self.assertIn("bloqueada", context)
+        self.assertIn("bloqueada", context.casefold())
 
     def test_explicit_authorization_allows_a_sensitive_query_to_reach_provider(self):
         payload = {"items": [{

@@ -1096,7 +1096,8 @@ class MessagePersistenceTests(unittest.TestCase):
         stored = __import__("json").loads(row["research_metadata"])
         self.assertEqual(stored["sources"][0]["url"], "https://docs.python.org/3/")
 
-        conversation = routes.get_conversation(1)
+        with patch.object(routes, "connect", self.connect_test_db):
+            conversation = routes.get_conversation(1)
         assistant_message = next(
             item for item in conversation["messages"] if item["role"] == "assistant"
         )

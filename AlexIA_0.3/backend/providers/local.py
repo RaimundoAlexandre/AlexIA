@@ -745,7 +745,7 @@ def generate_reply(
             return _fit_messages_to_context(
                 base_system_prompt=system_prompt,
                 memory_context=memory_context or "",
-                history=trimmed_history,
+                history=selected_history,
                 context_size=context_size,
                 max_tokens=token_budget,
                 safety_margin=safety_margin,

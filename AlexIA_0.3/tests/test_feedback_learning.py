@@ -171,6 +171,64 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertNotIn("canais homônimos", context)
         self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
 
+    def test_explicit_category_creates_lesson_without_free_text_comment(self):
+        _, assistant_id = self.add_turn(
+            1, "Pesquise este canal no YouTube.", "Resposta."
+        )
+        feedback = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "",
+            "wrong_youtube_channel",
+        )
+        lessons = record_feedback_learning(
+            self.db,
+            feedback["feedback_id"],
+            assistant_id,
+            -1,
+            "",
+            "wrong_youtube_channel",
+        )
+
+        self.assertEqual(lessons, ["youtube.channel_identity"])
+        self.assertIn(
+            "canais homônimos",
+            build_feedback_context(self.db, "Pesquise outro canal no YouTube."),
+        )
+
+    def test_reset_removes_learned_rules_but_preserves_original_ratings(self):
+        _, assistant_id = self.add_turn(
+            1, "Pesquise um canal do YouTube.", "Resposta."
+        )
+        feedback = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "",
+            "wrong_youtube_channel",
+        )
+        record_feedback_learning(
+            self.db,
+            feedback["feedback_id"],
+            assistant_id,
+            -1,
+            "",
+            "wrong_youtube_channel",
+        )
+
+        from backend.core.feedback_learning import clear_feedback_learning
+        clear_feedback_learning(self.db)
+
+        summary = get_feedback_learning_summary(self.db)
+        self.assertEqual(summary["feedback"]["total"], 1)
+        self.assertEqual(summary["feedback"]["negative"], 1)
+        self.assertEqual(summary["lessons"], [])
+        self.assertEqual(
+            build_feedback_context(self.db, "Pesquise outro canal no YouTube."),
+            "",
+        )
+
     def test_learning_summary_is_auditable_without_exposing_raw_evidence(self):
         _, assistant_id = self.add_turn(
             1, "Pesquise um canal do YouTube.", "Resposta."

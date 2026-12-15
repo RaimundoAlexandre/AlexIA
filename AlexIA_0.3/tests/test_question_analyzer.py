@@ -220,10 +220,17 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertTrue(result.requires_web_search)
                 self.assertEqual(result.preference_scope, "youtube_channel")
 
-    def test_does_not_misclassify_customer_service_channel_as_youtube(self):
-        result = analyze_question("Qual é o canal de atendimento da empresa?")
-        self.assertNotEqual(result.topic, "youtube_channel")
-        self.assertFalse(result.requires_web_search)
+    def test_does_not_misclassify_non_youtube_channels_as_youtube(self):
+        questions = (
+            "Qual é o canal de atendimento da empresa?",
+            "Você conhece os canais de TV por assinatura?",
+            "Quais são os canais de suporte disponíveis?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertNotEqual(result.topic, "youtube_channel")
+                self.assertFalse(result.requires_web_search)
 
 
 

@@ -57,7 +57,7 @@ def analyze_question(
     )
     non_youtube_channel_context = bool(
         re.search(
-            r"\bcanal\s+(?:de\s+(?:atendimento|suporte|vendas|comunicacao)|"
+            r"\bcanais?\s+(?:de\s+(?:atendimento|suporte|vendas|comunicacao)|"
             r"de\s+(?:tv|televisao))\b",
             text,
         )

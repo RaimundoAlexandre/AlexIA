@@ -476,6 +476,9 @@ def build_feedback_context(
                    ORDER BY message.id DESC LIMIT 1
                ), '') AS question
         FROM assistant_feedback AS feedback
+        JOIN messages AS answer
+          ON answer.id=feedback.assistant_message_id
+         AND answer.role='assistant'
         """
     ).fetchall()
     positive = 0
@@ -510,9 +513,12 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
     totals = db.execute(
         """
         SELECT COUNT(*) AS total,
-               SUM(CASE WHEN rating=1 THEN 1 ELSE 0 END) AS positive,
-               SUM(CASE WHEN rating=-1 THEN 1 ELSE 0 END) AS negative
-        FROM assistant_feedback
+               SUM(CASE WHEN feedback.rating=1 THEN 1 ELSE 0 END) AS positive,
+               SUM(CASE WHEN feedback.rating=-1 THEN 1 ELSE 0 END) AS negative
+        FROM assistant_feedback AS feedback
+        JOIN messages AS answer
+          ON answer.id=feedback.assistant_message_id
+         AND answer.role='assistant'
         """
     ).fetchone()
     lessons = db.execute(

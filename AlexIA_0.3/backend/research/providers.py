@@ -1347,9 +1347,17 @@ def execute_research(
             "Síntese retornada: " + (result.summary or "Sem síntese textual."),
             (
                 "Responda em português, com uma síntese objetiva e específica, usando as evidências abaixo. "
-                "Priorize fontes oficiais, institucionais e primárias quando estiverem disponíveis. "
+                "Priorize fontes oficiais, institucionais e primárias quando estiverem disponíveis, sem presumir "
+                "que um domínio preferido seja prova automática de confiabilidade. "
                 "Não acrescente datas, locais, realizações ou afirmações que não sejam sustentados pelas fontes; "
                 "quando os trechos forem insuficientes, informe a limitação."
+            ),
+            (
+                "Diferencie entidades relacionadas, como modelos, protótipos, versões, invenções e eventos. "
+                "Não trate objetos distintos como sinônimos apenas por pertencerem à trajetória da mesma pessoa "
+                "ou aparecerem juntos nas fontes. "
+                "Separe a data de um acontecimento histórico da data de publicação ou atualização da página; "
+                "a data estimada pela Tavily pode refletir uma atualização posterior."
             ),
             (
                 "Use referências curtas [1], [2] junto às afirmações quando isso ajudar a identificar a evidência. "

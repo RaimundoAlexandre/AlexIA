@@ -30,6 +30,8 @@ class MessagePersistenceTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT, updated_at TEXT);
                 CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT, created_at TEXT NOT NULL DEFAULT 'now', generation_status TEXT NOT NULL DEFAULT 'completed', generation_error TEXT, FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE);
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO settings(key,value) VALUES('feedback_learning_enabled','true');
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)

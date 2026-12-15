@@ -10,7 +10,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from backend.api import routes
-from backend.api.routes import FeedbackInput, MessageInput
+from backend.api.routes import ConfigInput, FeedbackInput, MessageInput
 from backend.providers.local import LocalModelError
 from backend.providers.generation_queue import (
     GenerationQueueFull,
@@ -745,6 +745,59 @@ class MessagePersistenceTests(unittest.TestCase):
                 for lesson in summary["lessons"]
             )
         )
+
+    def test_learning_toggle_and_reset_preserve_feedback_history(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pesquise um canal do YouTube.')"
+            )
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta.')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            routes.update_config(
+                ConfigInput(
+                    mode="hybrid",
+                    provider="demo",
+                    feedback_learning_enabled=False,
+                )
+            )
+            disabled_result = routes.message_feedback(
+                assistant_id,
+                FeedbackInput(rating=-1, category="wrong_youtube_channel"),
+            )
+            disabled_status = routes.feedback_learning_status()
+
+            self.assertFalse(disabled_status["enabled"])
+            self.assertEqual(disabled_status["lessons"], [])
+            self.assertEqual(disabled_result["learning"]["lesson_count"], 0)
+
+            routes.update_config(
+                ConfigInput(
+                    mode="hybrid",
+                    provider="demo",
+                    feedback_learning_enabled=True,
+                )
+            )
+            enabled_result = routes.message_feedback(
+                assistant_id,
+                FeedbackInput(rating=-1, category="wrong_youtube_channel"),
+            )
+            self.assertIn(
+                "youtube.channel_identity",
+                enabled_result["learning"]["lessons"],
+            )
+
+            reset_result = routes.reset_feedback_learning()
+            final_status = routes.feedback_learning_status()
+
+        self.assertTrue(reset_result["feedback_history_preserved"])
+        self.assertTrue(final_status["enabled"])
+        self.assertEqual(final_status["feedback"]["total"], 1)
+        self.assertEqual(final_status["lessons"], [])
 
     def test_explicit_correction_is_saved_without_a_negative_vote(self):
         with self.connect_test_db() as db:

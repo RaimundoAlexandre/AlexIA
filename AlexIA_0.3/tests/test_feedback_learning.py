@@ -8,6 +8,8 @@ from backend.core.feedback_learning import (
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
+    record_feedback_learning_application,
+    record_feedback_learning_outcome,
 )
 
 
@@ -280,6 +282,84 @@ class FeedbackLearningTests(unittest.TestCase):
             build_feedback_context(self.db, "Pesquise outro canal no YouTube."),
             "",
         )
+
+    def test_applied_lessons_are_linked_to_later_positive_and_negative_ratings(self):
+        _, first_answer_id = self.add_turn(
+            1,
+            "Pesquise um canal no YouTube.",
+            "Resposta inicial incorreta.",
+        )
+        initial_feedback = record_feedback(
+            self.db,
+            first_answer_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade.",
+        )
+        record_feedback_learning(
+            self.db,
+            initial_feedback["feedback_id"],
+            first_answer_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade.",
+        )
+
+        _, second_answer_id = self.add_turn(
+            2,
+            "Pesquise outro canal no YouTube.",
+            "Resposta revisada com a identidade correta.",
+        )
+        record_feedback_learning_application(
+            self.db,
+            second_answer_id,
+            ["youtube.channel_identity"],
+        )
+        positive = record_feedback(self.db, second_answer_id, 1)
+        self.assertEqual(
+            record_feedback_learning_outcome(
+                self.db,
+                positive["feedback_id"],
+                second_answer_id,
+                1,
+            ),
+            1,
+        )
+
+        _, third_answer_id = self.add_turn(
+            2,
+            "Pesquise mais um canal no YouTube.",
+            "Resposta ainda associou um vídeo ao canal errado.",
+        )
+        record_feedback_learning_application(
+            self.db,
+            third_answer_id,
+            ["youtube.channel_identity"],
+        )
+        negative = record_feedback(
+            self.db,
+            third_answer_id,
+            -1,
+            "Um vídeo ainda veio de outro canal.",
+        )
+        self.assertEqual(
+            record_feedback_learning_outcome(
+                self.db,
+                negative["feedback_id"],
+                third_answer_id,
+                -1,
+            ),
+            1,
+        )
+
+        summary = get_feedback_learning_summary(self.db)
+        lesson = next(
+            item for item in summary["lessons"]
+            if item["lesson_key"] == "youtube.channel_identity"
+        )
+        self.assertEqual(lesson["application_count"], 2)
+        self.assertEqual(lesson["positive_outcomes"], 1)
+        self.assertEqual(lesson["negative_outcomes"], 1)
+        self.assertEqual(summary["applications"]["total"], 2)
+        self.assertEqual(summary["applications"]["rated"], 2)
 
     def test_learning_summary_is_auditable_without_exposing_raw_evidence(self):
         _, assistant_id = self.add_turn(

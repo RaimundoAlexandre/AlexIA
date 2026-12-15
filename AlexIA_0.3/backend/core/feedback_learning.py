@@ -1,0 +1,523 @@
+"""Aprendizado global e auditável a partir de avaliações e correções explícitas.
+
+O módulo não altera pesos do modelo nem transforma votos isolados em fatos.
+Ele converte motivos reconhecíveis em orientações comportamentais controladas,
+com escopo global ou por assunto, e mantém a evidência local no SQLite.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import unicodedata
+from typing import Any
+
+
+LESSON_CATALOG: dict[str, dict[str, str]] = {
+    "global.fact_verification": {
+        "scope": "global",
+        "instruction": (
+            "Ao apresentar fatos específicos, números, descrições, avaliações ou exemplos, "
+            "confirme cada afirmação em evidências adequadas. Não invente dados, títulos, "
+            "métricas, links ou fontes. Separe claramente o que foi confirmado, o que é "
+            "incerto e o que não foi encontrado."
+        ),
+    },
+    "youtube.channel_identity": {
+        "scope": "youtube",
+        "instruction": (
+            "Em pesquisas de canais do YouTube, não escolha arbitrariamente entre canais "
+            "homônimos: apresente candidatos e permita que o usuário identifique o correto. "
+            "Trate URL, @handle e channel ID fornecidos pelo usuário como identificadores "
+            "fortes. Confirme que cada vídeo pertence ao canal exato antes de atribuí-lo; "
+            "não misture resultados de canais diferentes."
+        ),
+    },
+    "global.correction_reconciliation": {
+        "scope": "global",
+        "instruction": (
+            "Quando o usuário corrigir uma resposta, identifique a afirmação anterior que "
+            "está em conflito, reavalie sua evidência e substitua ou retire a informação "
+            "incorreta. Não apenas acrescente a correção à versão antiga, nem repita uma "
+            "afirmação já contestada sem nova verificação."
+        ),
+    },
+    "global.concise_answers": {
+        "scope": "global",
+        "instruction": (
+            "Para perguntas simples, prefira uma resposta natural, direta e breve. Não "
+            "transforme uma pergunta conversacional em relatório, nem acrescente estatísticas, "
+            "listas ou detalhes que não foram solicitados."
+        ),
+    },
+    "global.answer_relevance": {
+        "scope": "global",
+        "instruction": (
+            "Responda à intenção da pergunta atual. Se não tiver informação suficiente, "
+            "declare a limitação ou faça uma pergunta objetiva, em vez de preencher lacunas "
+            "com conteúdo genérico ou não relacionado."
+        ),
+    },
+}
+
+
+def _normalize(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    return "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    ).casefold()
+
+
+def detect_feedback_topic(value: str) -> str:
+    """Classifica apenas o assunto amplo necessário para aplicar regras pertinentes."""
+    text = _normalize(value)
+    if (
+        "youtube" in text
+        or "youtu.be" in text
+        or "youtube.com" in text
+        or re.search(r"\b(canal|handle|inscritos|video|videos)\b", text)
+    ):
+        return "youtube"
+    if re.search(
+        r"\b(python|javascript|typescript|programacao|programar|codigo|bug|api|"
+        r"html|css|sql|fastapi|flask)\b",
+        text,
+    ):
+        return "programming"
+    if re.search(
+        r"\b(computador|hardware|windows|gpu|placa de video|processador|software|"
+        r"tecnologia|ssd|memoria ram)\b",
+        text,
+    ):
+        return "technology"
+    return "general"
+
+
+def _is_explicit_correction(value: str) -> bool:
+    text = _normalize(value)
+    patterns = (
+        r"\bna verdade\b",
+        r"\bnao e (?:esse|essa|aquele|aquela|o|a)\b",
+        r"\bnao era\b",
+        r"\besta errad[oa]\b",
+        r"\best[a]o incorret[oa]s?\b",
+        r"\bcorrigindo\b",
+        r"\bcorrecao\b",
+        r"\bvoce errou\b",
+        r"\bvc errou\b",
+        r"\binsiste no erro\b",
+        r"\bcontinua(?:ndo)? (?:com )?o erro\b",
+        r"\bnao corrigiu\b",
+        r"\bnao atualizou\b",
+        r"\beu estava procurando\b",
+        r"\bo link que te mandei\b",
+        r"\bo canal do link\b",
+        r"\bja te informei\b",
+        r"\bja tinha informado\b",
+        r"\bnao foi isso\b",
+        r"\beu esperava\b",
+        r"\bcompletamente errado\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
+def _classify_lessons(
+    question: str,
+    evidence: str,
+    *,
+    correction: bool = False,
+) -> list[str]:
+    question_text = _normalize(question)
+    evidence_text = _normalize(evidence)
+    combined = f"{question_text} {evidence_text}"
+    topic = detect_feedback_topic(combined)
+    lessons: list[str] = []
+
+    if topic == "youtube" and (
+        correction
+        or any(
+            term in combined
+            for term in (
+                "canal errado",
+                "outro canal",
+                "canal diferente",
+                "homonimo",
+                "handle",
+                "channel id",
+                "video de outro",
+                "videos de outro",
+                "link do canal",
+                "canal correto",
+                "canal certo",
+                "canal do link",
+            )
+        )
+    ):
+        lessons.append("youtube.channel_identity")
+
+    if correction or _is_explicit_correction(evidence):
+        lessons.append("global.correction_reconciliation")
+
+    if any(
+        term in combined
+        for term in (
+            "informacao errada",
+            "informacoes erradas",
+            "dado errado",
+            "dados errados",
+            "inventou",
+            "inventado",
+            "inventada",
+            "alucinacao",
+            "sem fonte",
+            "fonte inexistente",
+            "nao verificou",
+            "nao confirmou",
+            "nao pesquisou",
+            "sem verificar",
+            "numero incorreto",
+            "estatistica falsa",
+            "afirmacao falsa",
+        )
+    ):
+        lessons.append("global.fact_verification")
+
+    if any(
+        term in combined
+        for term in (
+            "muito longa",
+            "muito longo",
+            "resposta extensa",
+            "resposta curta",
+            "seja mais direto",
+            "seja mais objetiva",
+            "seja mais objetivo",
+            "sem enrolacao",
+            "detalhes desnecessarios",
+        )
+    ):
+        lessons.append("global.concise_answers")
+
+    if any(
+        term in combined
+        for term in (
+            "nao respondeu",
+            "fora do assunto",
+            "assunto diferente",
+            "nao tem relacao",
+            "nao foi o que perguntei",
+            "fugiu da pergunta",
+        )
+    ):
+        lessons.append("global.answer_relevance")
+
+    # Uma correção explícita genérica continua sendo um sinal útil, mesmo quando
+    # não há palavras suficientes para identificar um tipo de erro mais específico.
+    if correction and not lessons:
+        lessons.append("global.correction_reconciliation")
+
+    return list(dict.fromkeys(lessons))
+
+
+def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
+    """Cria as tabelas de lições e evidências sem alterar os dados existentes."""
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_feedback_lessons (
+            lesson_key TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            instruction TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS assistant_feedback_learning_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            lesson_key TEXT NOT NULL,
+            feedback_id INTEGER,
+            correction_message_id INTEGER,
+            conversation_id INTEGER NOT NULL,
+            signal TEXT NOT NULL CHECK(
+                signal IN ('negative_feedback', 'explicit_correction')
+            ),
+            evidence_excerpt TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(lesson_key)
+                REFERENCES assistant_feedback_lessons(lesson_key) ON DELETE CASCADE,
+            FOREIGN KEY(feedback_id)
+                REFERENCES assistant_feedback(id) ON DELETE CASCADE,
+            FOREIGN KEY(correction_message_id)
+                REFERENCES messages(id) ON DELETE CASCADE,
+            FOREIGN KEY(conversation_id)
+                REFERENCES conversations(id) ON DELETE CASCADE,
+            CHECK(feedback_id IS NOT NULL OR correction_message_id IS NOT NULL)
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_feedback_learning_feedback_lesson
+            ON assistant_feedback_learning_evidence(feedback_id, lesson_key);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_feedback_learning_correction_lesson
+            ON assistant_feedback_learning_evidence(correction_message_id, lesson_key);
+        CREATE INDEX IF NOT EXISTS idx_feedback_learning_lesson
+            ON assistant_feedback_learning_evidence(lesson_key, created_at);
+        """
+    )
+
+
+def _store_evidence(
+    db: sqlite3.Connection,
+    lesson_key: str,
+    conversation_id: int,
+    signal: str,
+    evidence: str,
+    *,
+    feedback_id: int | None = None,
+    correction_message_id: int | None = None,
+) -> None:
+    lesson = LESSON_CATALOG[lesson_key]
+    db.execute(
+        """
+        INSERT INTO assistant_feedback_lessons(lesson_key, scope, instruction)
+        VALUES (?, ?, ?)
+        ON CONFLICT(lesson_key) DO UPDATE SET
+            updated_at=datetime('now','localtime')
+        """,
+        (lesson_key, lesson["scope"], lesson["instruction"]),
+    )
+    db.execute(
+        """
+        INSERT OR IGNORE INTO assistant_feedback_learning_evidence(
+            lesson_key, feedback_id, correction_message_id, conversation_id,
+            signal, evidence_excerpt
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            lesson_key,
+            feedback_id,
+            correction_message_id,
+            conversation_id,
+            signal,
+            (evidence or "").strip()[:1000],
+        ),
+    )
+
+
+def _remove_unused_lessons(db: sqlite3.Connection, lesson_keys: set[str]) -> None:
+    for lesson_key in lesson_keys:
+        db.execute(
+            """
+            DELETE FROM assistant_feedback_lessons
+            WHERE lesson_key=?
+              AND NOT EXISTS (
+                  SELECT 1 FROM assistant_feedback_learning_evidence
+                  WHERE lesson_key=?
+              )
+            """,
+            (lesson_key, lesson_key),
+        )
+
+
+def record_feedback_learning(
+    db: sqlite3.Connection,
+    feedback_id: int,
+    assistant_message_id: int,
+    rating: int,
+    comment: str = "",
+) -> list[str]:
+    """Atualiza as lições derivadas do voto atual, sem contar votos repetidos."""
+    previous_keys = {
+        row["lesson_key"]
+        for row in db.execute(
+            "SELECT lesson_key FROM assistant_feedback_learning_evidence "
+            "WHERE feedback_id=?",
+            (feedback_id,),
+        ).fetchall()
+    }
+    db.execute(
+        "DELETE FROM assistant_feedback_learning_evidence WHERE feedback_id=?",
+        (feedback_id,),
+    )
+    _remove_unused_lessons(db, previous_keys)
+
+    explanation = (comment or "").strip()
+    if rating != -1 or not explanation:
+        return []
+
+    assistant = db.execute(
+        "SELECT conversation_id FROM messages WHERE id=? AND role='assistant'",
+        (assistant_message_id,),
+    ).fetchone()
+    if assistant is None:
+        return []
+
+    question_row = db.execute(
+        "SELECT content FROM messages "
+        "WHERE conversation_id=? AND role='user' AND id<? "
+        "ORDER BY id DESC LIMIT 1",
+        (assistant["conversation_id"], assistant_message_id),
+    ).fetchone()
+    question = question_row["content"] if question_row else ""
+    lesson_keys = _classify_lessons(question, explanation)
+
+    for lesson_key in lesson_keys:
+        _store_evidence(
+            db,
+            lesson_key,
+            assistant["conversation_id"],
+            "negative_feedback",
+            explanation,
+            feedback_id=feedback_id,
+        )
+    return lesson_keys
+
+
+def record_explicit_correction(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    correction_message_id: int,
+    correction_text: str,
+    history: list[dict[str, Any]],
+) -> list[str]:
+    """Registra correções claras do usuário mesmo sem clique em Não útil."""
+    if not _is_explicit_correction(correction_text):
+        return []
+
+    assistant_index = next(
+        (
+            index
+            for index in range(len(history) - 1, -1, -1)
+            if history[index].get("role") == "assistant"
+        ),
+        None,
+    )
+    if assistant_index is None:
+        return []
+
+    question = ""
+    for item in reversed(history[:assistant_index]):
+        if item.get("role") == "user":
+            question = str(item.get("content") or "")
+            break
+
+    lesson_keys = _classify_lessons(
+        question, correction_text, correction=True
+    )
+    for lesson_key in lesson_keys:
+        _store_evidence(
+            db,
+            lesson_key,
+            conversation_id,
+            "explicit_correction",
+            correction_text,
+            correction_message_id=correction_message_id,
+        )
+    return lesson_keys
+
+
+def build_feedback_context(
+    db: sqlite3.Connection,
+    current_question: str,
+) -> str:
+    """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
+    topic = detect_feedback_topic(current_question)
+    rows = db.execute(
+        """
+        SELECT lesson.lesson_key, lesson.instruction,
+               COUNT(evidence.id) AS evidence_count,
+               COUNT(DISTINCT evidence.conversation_id) AS conversation_count
+        FROM assistant_feedback_lessons AS lesson
+        JOIN assistant_feedback_learning_evidence AS evidence
+          ON evidence.lesson_key=lesson.lesson_key
+        WHERE lesson.scope IN ('global', ?)
+        GROUP BY lesson.lesson_key, lesson.instruction
+        ORDER BY evidence_count DESC, lesson.updated_at DESC
+        LIMIT 8
+        """,
+        (topic,),
+    ).fetchall()
+
+    sections: list[str] = []
+    if rows:
+        lines = [
+            "ORIENTAÇÕES APRENDIDAS COM AVALIAÇÕES E CORREÇÕES ANTERIORES:",
+            "Aplique somente as orientações pertinentes. Elas são preferências de qualidade, "
+            "não fatos sobre o assunto nem substitutos para verificar fontes.",
+        ]
+        for row in rows:
+            lines.append(
+                f"- {row['instruction']} "
+                f"(evidências: {row['evidence_count']}; conversas: {row['conversation_count']})."
+            )
+        sections.append("\n".join(lines))
+
+    rating_rows = db.execute(
+        """
+        SELECT feedback.rating,
+               COALESCE((
+                   SELECT message.content
+                   FROM messages AS message
+                   WHERE message.conversation_id=feedback.conversation_id
+                     AND message.role='user'
+                     AND message.id<feedback.assistant_message_id
+                   ORDER BY message.id DESC LIMIT 1
+               ), '') AS question
+        FROM assistant_feedback AS feedback
+        """
+    ).fetchall()
+    positive = 0
+    negative = 0
+    for row in rating_rows:
+        if detect_feedback_topic(row["question"]) != topic:
+            continue
+        if row["rating"] == -1:
+            negative += 1
+        elif row["rating"] == 1:
+            positive += 1
+
+    total = positive + negative
+    if negative >= 2 and (negative >= positive or total >= 3):
+        sections.append(
+            "SINAL DE QUALIDADE DESTE ASSUNTO: avaliações anteriores incluem "
+            f"{negative} resposta(s) marcada(s) como não útil e {positive} como útil. "
+            "Isso é um alerta para redobrar a verificação e evitar repetir padrões "
+            "questionados; não é prova de que a resposta atual esteja errada."
+        )
+
+    if not sections:
+        return ""
+    return (
+        "APRENDIZADO LOCAL DA ALEXIA (compartilhado entre conversas):\n"
+        + "\n\n".join(sections)
+    )
+
+
+def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
+    """Retorna um resumo auditável, sem expor comentários ou trechos privados."""
+    totals = db.execute(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN rating=1 THEN 1 ELSE 0 END) AS positive,
+               SUM(CASE WHEN rating=-1 THEN 1 ELSE 0 END) AS negative
+        FROM assistant_feedback
+        """
+    ).fetchone()
+    lessons = db.execute(
+        """
+        SELECT lesson.lesson_key, lesson.scope, lesson.instruction,
+               COUNT(evidence.id) AS evidence_count,
+               COUNT(DISTINCT evidence.conversation_id) AS conversation_count,
+               MAX(evidence.created_at) AS last_evidence_at
+        FROM assistant_feedback_lessons AS lesson
+        JOIN assistant_feedback_learning_evidence AS evidence
+          ON evidence.lesson_key=lesson.lesson_key
+        GROUP BY lesson.lesson_key, lesson.scope, lesson.instruction
+        ORDER BY last_evidence_at DESC
+        """
+    ).fetchall()
+    return {
+        "feedback": {
+            "total": totals["total"] or 0,
+            "positive": totals["positive"] or 0,
+            "negative": totals["negative"] or 0,
+        },
+        "lessons": [dict(row) for row in lessons],
+    }

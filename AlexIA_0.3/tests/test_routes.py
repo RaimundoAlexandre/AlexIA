@@ -665,9 +665,9 @@ class MessagePersistenceTests(unittest.TestCase):
                 worker_errors.append(exc)
 
         routes.conversation_activity.clear(1)
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(routes, "get_config", return_value={"provider": "demo"}), \\
-             patch.object(routes, "build_memory_context", side_effect=slow_memory_lookup), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(routes, "build_memory_context", side_effect=slow_memory_lookup), \
              patch.object(routes, "generate_demo_reply", return_value="Resposta concluída"):
             worker = threading.Thread(target=run_generation)
             worker.start()

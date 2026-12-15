@@ -82,5 +82,15 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("não uma prova", context)
 
 
+    def test_youtube_guidance_avoids_guessing_channel_creator(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        guidance = "\\n".join(result.guidance)
+
+        self.assertIn("preferências recuperadas", guidance)
+        self.assertIn("Identifique o criador apenas quando houver base confiável", guidance)
+        self.assertIn("não suponha", guidance)
+        self.assertIn("Não invente endereços, criadores", guidance)
+
+
 if __name__ == "__main__":
     unittest.main()

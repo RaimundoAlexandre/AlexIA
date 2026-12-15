@@ -1290,7 +1290,8 @@ class MessagePersistenceTests(unittest.TestCase):
             "O Curso em Vídeo é um dos maiores canais educacionais do YouTube na área "
             "de programação! Criado pelo professor Gustavo Guanabara, oferece cursos "
             "gratuitos em formato de videoaulas para quem quer aprender tecnologia do "
-            "zero. Para obter certificado, visite a plataforma e envie um e-mail "
+            "zero. Cursos de Algoritmo, PHP, Java, JavaScript, Python, HTML5, CSS3 e Git. "
+            "Para obter certificado, visite a plataforma e envie um e-mail "
             "para comercial@example.com."
         )
         summary = routes._summarize_youtube_description(description)

@@ -170,3 +170,12 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - O Demoiselle é descrito como monoplano; sua cauda articulada em junta universal fazia as funções de profundor e leme, enquanto o controle de rolamento era realizado por torção das asas. O MUSAL registra seu uso como transporte pessoal preferido de Santos Dumont e a divulgação dos planos. A resposta não deve generalizar "competição e transporte aéreo" como objetivo principal sem fonte específica.
 - Uma divergência de data na página de A União (23 e 26 de outubro) é identificada para que ela não seja usada como autoridade cronológica. Referências numéricas devem continuar alinhadas aos links exibidos no painel.
 - As referências numéricas do texto devem corresponder aos identificadores das fontes entregues ao modelo; não podem ser inventadas, renumeradas ou associadas a afirmações que os trechos não comprovem.
+
+## Integridade determinística das citações em pesquisas web
+
+- Cada resultado recebe um identificador estável por resposta (`S01`, `S02` etc.). As fontes selecionadas para o contexto do Qwen são colocadas primeiro na mesma ordem em que aparecem no painel da interface; fontes adicionais continuam disponíveis no painel, identificadas como não enviadas ao modelo.
+- O modelo deve copiar o marcador exato `[[SRC:S01]]` junto à afirmação sustentada pelo trecho. Ele não escolhe o número da referência nem fornece o link.
+- Depois da geração, o backend valida cada marcador contra a lista de IDs realmente enviada ao modelo e o converte no número que corresponde à mesma fonte no painel. Marcadores desconhecidos, fontes que não foram enviadas e referências numéricas livres (`[8]`) são removidos, com aviso visível na resposta.
+- O contexto agora recebe até quatro trechos de até 800 caracteres cada (antes eram 280), mantendo a pesquisa Tavily no modo Basic de um crédito por consulta e sem aumentar o contexto de 4.096 tokens.
+- Testes cobrem a ordem das fontes, a estabilidade dos IDs, os trechos ampliados, a conversão de citações válidas, a remoção de referências inventadas e a compatibilidade com mensagens antigas.
+- Limite importante: a validação garante que um marcador só pode apontar para uma fonte realmente enviada e que o número exibido corresponde ao link correto. Ela não prova automaticamente que o conteúdo dessa fonte sustenta semanticamente a frase; isso ainda depende da qualidade do trecho e da geração do modelo.

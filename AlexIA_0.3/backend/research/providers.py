@@ -168,7 +168,8 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
             r"(?:me\s+)?fale(?:\s+um\s+pouco)?|"
             r"(?:me\s+)?conte(?:\s+um\s+pouco)?|explique|"
             r"pesquise|pesquisar|procure|busque)"
-            r"(?:\s+(?:um\s+pouco\s+)?(?:sobre|a\s+respeito\s+de|do|da|de))?\s*",
+            r"(?:\s+(?:um\s+pouco\s+)?(?:sobre|a\s+respeito\s+de|"
+            r"do(?!\s+canal\b)|da|de))?\s*",
             "",
             query,
             flags=re.IGNORECASE,
@@ -176,7 +177,7 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
         query = re.sub(
             r"^\s*(?:(?:sobre|a\s+respeito\s+de)\s+)?"
             r"(?:(?:o|a|este|essa|esse)\s+canal(?:\s+do\s+youtube)?|"
-            r"canal\s+do\s+youtube)\s*",
+            r"do\s+canal(?:\s+do\s+youtube)?|canal\s+do\s+youtube)\s*",
             "",
             query,
             flags=re.IGNORECASE,

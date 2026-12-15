@@ -294,7 +294,7 @@ class MessagePersistenceTests(unittest.TestCase):
         worker_errors = []
 
         def fake_local_reply(history, memory_context=None, **kwargs):
-            content = history[-1]["content"]
+            content = history[-1]["content"].splitlines()[0]
             execution_order.append(content)
             if content == "primeira":
                 first_started.set()

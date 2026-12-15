@@ -721,11 +721,11 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_reasoning_mode_is_read_from_latest_user_message(self):
         self.assertEqual(
-            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\\n/think"}]),
+            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\n/think"}]),
             "thinking",
         )
         self.assertEqual(
-            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\\n/no_think"}]),
+            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\n/no_think"}]),
             "fast",
         )
         self.assertEqual(
@@ -761,7 +761,7 @@ class LocalProviderTests(unittest.TestCase):
             ) as mocked_open,
         ):
             answer = generate_reply(
-                [{"role": "user", "content": "Resolva esta questão de lógica.\\n/think"}],
+                [{"role": "user", "content": "Resolva esta questão de lógica.\n/think"}],
                 memory_context="",
             )
 
@@ -800,7 +800,7 @@ class LocalProviderTests(unittest.TestCase):
             ) as mocked_open,
         ):
             generate_reply(
-                [{"role": "user", "content": "Pergunta simples.\\n/no_think"}],
+                [{"role": "user", "content": "Pergunta simples.\n/no_think"}],
                 memory_context="",
             )
 

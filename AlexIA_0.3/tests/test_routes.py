@@ -681,6 +681,42 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("14/07/2026", result["assistant_message"])
         self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", result["assistant_message"])
 
+    def test_latest_channel_video_can_be_requested_by_name_without_a_link(self):
+        latest = routes.LatestVideo(
+            channel_id="UC" + "a" * 22,
+            channel_title="Alexandre Galdino",
+            channel_handle="/@alexandregaldino5508",
+            video_id="abcdefghijk",
+            title="Como Importar uma Build Planner no Path of Exile 2",
+            url="https://www.youtube.com/watch?v=abcdefghijk",
+            published_at="2026-07-14",
+        )
+        captured = {}
+
+        def fake_lookup(target):
+            captured["target"] = target
+            return latest
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "fetch_latest_video", side_effect=fake_lookup),
+            patch.object(routes, "generate_local_reply") as generate,
+            patch.object(routes, "search_web") as generic_search,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(
+                    content="Qual foi o último vídeo do canal Alexandre Galdino?"
+                ),
+            )
+            generate.assert_not_called()
+            generic_search.assert_not_called()
+
+        self.assertEqual(captured["target"], "Alexandre Galdino")
+        self.assertIn("Como Importar uma Build Planner", result["assistant_message"])
+        self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", result["assistant_message"])
+
     def test_research_pipeline_persists_all_attempts_when_search_fails(self):
         failure_metrics = [
             {"backend": "auto", "result_count": 0, "success": False, "latency_ms": 14},

@@ -10,6 +10,7 @@ from backend.providers.local import (
     _DEFAULTS,
     _SYSTEM_PROMPT,
     _build_current_datetime_context,
+    _is_youtube_channel_knowledge_question,
     _effective_threads,
     _build_server_command,
     _trim_history,

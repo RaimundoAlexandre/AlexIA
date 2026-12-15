@@ -874,6 +874,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("- [FONTE 2]", context)
         self.assertNotIn("- [FONTE 6]", context)
         self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
+        self.assertIn("Não trate objetos distintos como sinônimos", context)
+        self.assertIn("Separe a data de um acontecimento histórico", context)
         self.assertIn("NÃO crie uma seção de fontes consultadas", context)
         self.assertIn("a interface da AlexIA exibe automaticamente", context)
         snippets = [

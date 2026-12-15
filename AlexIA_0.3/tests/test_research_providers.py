@@ -372,5 +372,12 @@ class ResearchProviderTests(unittest.TestCase):
 
 
 
+    def test_safe_url_rejects_malformed_authority_without_raising(self):
+        self.assertIsNone(providers._safe_url("https://[invalid"))
+        self.assertIsNone(providers._safe_url("https://youtube.com:bad/@channel"))
+        self.assertIsNone(providers._safe_url("http://youtube.com/@channel"))
+
+
+
 if __name__ == "__main__":
     unittest.main()

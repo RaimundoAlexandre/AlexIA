@@ -368,8 +368,16 @@ def _safe_url(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     value = value.strip()
-    parsed = urllib.parse.urlparse(value)
-    if parsed.scheme != "https" or not parsed.netloc or len(value) > 2048:
+    if not value or len(value) > 2048:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(value)
+        hostname = parsed.hostname
+        # Accessing .port also validates malformed authority/port syntax.
+        parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.netloc or not hostname:
         return None
     return value
 

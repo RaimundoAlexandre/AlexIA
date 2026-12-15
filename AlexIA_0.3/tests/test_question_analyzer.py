@@ -210,6 +210,8 @@ class QuestionAnalyzerTests(unittest.TestCase):
             "Quem criou o canal Curso em Vídeo?",
             "Fale um pouco sobre o canal Curso em Vídeo.",
             "O que você sabe sobre o canal Curso em Vídeo?",
+            "Quem é o criador do canal Curso em Vídeo?",
+            "Me conte sobre o canal Curso em Vídeo.",
         )
         for question in questions:
             with self.subTest(question=question):

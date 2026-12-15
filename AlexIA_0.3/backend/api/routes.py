@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
@@ -60,6 +61,15 @@ def _conversation_operation(conversation_id: int, operation: str):
                 _CONVERSATION_OPERATIONS.pop(conversation_id, None)
 
 
+@contextmanager
+def _tracked_conversation_activity(conversation_id: int):
+    conversation_activity.set_state(conversation_id, "preparing")
+    try:
+        yield
+    finally:
+        conversation_activity.clear(conversation_id)
+
+
 class MessageInput(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
 
@@ -92,6 +102,15 @@ def update_config(payload: ConfigInput):
 @router.get("/local/status")
 def local_status():
     return get_local_status()
+
+
+@router.get("/conversations/{conversation_id}/activity")
+def conversation_activity_status(conversation_id: int):
+    """Retorna a etapa real do processamento e o estado da fila local."""
+    return {
+        "state": conversation_activity.get_state(conversation_id),
+        "queue": local_generation_queue.status_for(conversation_id),
+    }
 
 
 @router.get("/local/queue/{conversation_id}")
@@ -224,7 +243,8 @@ def delete_conversation(conversation_id: int):
 
 @router.post("/conversations/{conversation_id}/messages")
 def send_message(conversation_id: int, payload: MessageInput):
-    with _conversation_operation(conversation_id, "generation"):
+    with _conversation_operation(conversation_id, "generation"), \
+         _tracked_conversation_activity(conversation_id):
         provider = get_config().get("provider", "demo")
         ticket: GenerationTicket | None = None
         if provider == "local":
@@ -361,6 +381,7 @@ def _send_message(
                 )
             else:
                 referenced_message_context, referenced_message_characters = "", 0
+            conversation_activity.set_state(conversation_id, "memory_lookup")
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
@@ -372,7 +393,9 @@ def _send_message(
         elif provider == "local":
             if queue_ticket is None:
                 raise RuntimeError("Solicitação local sem reserva na fila FIFO.")
+            conversation_activity.set_state(conversation_id, "queue_wait")
             with local_generation_queue.acquire(queue_ticket):
+                conversation_activity.set_state(conversation_id, "analysis")
                 if referenced_message_context:
                     answer = generate_local_reply(
                         model_history,
@@ -388,8 +411,10 @@ def _send_message(
                         memory_context=memory_context,
                     )
         else:
+            conversation_activity.set_state(conversation_id, "analysis")
             answer = generate_demo_reply(content)
 
+        conversation_activity.set_state(conversation_id, "finalizing")
         # A conclusão da pergunta e a inserção da resposta são atômicas.
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -447,7 +472,8 @@ def _send_message(
 
 @router.post("/conversations/{conversation_id}/messages/{message_id}/retry")
 def retry_message(conversation_id: int, message_id: int):
-    with _conversation_operation(conversation_id, "generation"):
+    with _conversation_operation(conversation_id, "generation"), \
+         _tracked_conversation_activity(conversation_id):
         with connect() as db:
             message = db.execute(
                 "SELECT id,role,content,generation_status FROM messages "

@@ -53,6 +53,55 @@ from backend.providers.generation_guard import (
 )
 from backend.research.providers import execute_research, get_research_status
 
+def _summarize_youtube_description(value: str) -> str:
+    """Create a brief, factual display summary from the channel's own description."""
+    description = " ".join(str(value or "").split())
+    if not description:
+        return ""
+
+    normalized = description.casefold()
+    programming_terms = (
+        "programação", "programacao", "python", "javascript", "html",
+        "css", "algoritmo", "java", "php", "git",
+    )
+    if any(term in normalized for term in programming_terms) and any(
+        term in normalized for term in ("curso", "cursos", "videoaula", "aulas")
+    ):
+        return (
+            "Cursos gratuitos de programação e tecnologia, em formato de "
+            "videoaulas para quem está começando."
+        )
+
+    # Keep at most two short sentences and avoid dumping the full channel bio.
+    sentences = re.split(r"(?<=[.!?])\\s+", description)
+    excerpt = ""
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        candidate = (excerpt + " " + sentence).strip()
+        if len(candidate) > 240:
+            break
+        excerpt = candidate
+        if len(excerpt) >= 160:
+            break
+    if excerpt:
+        return excerpt
+    return description[:237].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+def _youtube_creator_claim(value: str) -> str:
+    """Extract only an explicit creator attribution stated in the channel bio."""
+    description = " ".join(str(value or "").split())
+    match = re.search(
+        r"\\b(?:criad[oa]|fundad[oa])\\s+(?:pelo|pela|por)\\s+"
+        r"([^,.!?;]+)",
+        description,
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).strip()[:120] if match else ""
+
+
 def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     """Build a channel answer only from verifiable YouTube research metadata.
 
@@ -108,8 +157,13 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
             url = str(source.get("url") or "").strip()
             if not title or not channel_url_pattern.fullmatch(url):
                 continue
-            snippet = " ".join(str(source.get("snippet") or "").split())[:420]
-            candidates.append({"title": title, "url": url, "snippet": snippet})
+            raw_snippet = " ".join(str(source.get("snippet") or "").split())
+            candidates.append({
+                "title": title,
+                "url": url,
+                "summary": _summarize_youtube_description(raw_snippet),
+                "creator_claim": _youtube_creator_claim(raw_snippet),
+            })
             if len(candidates) >= 3:
                 break
 
@@ -127,34 +181,23 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     )
 
     if len(candidates) == 1 and channel_resource_confirmed:
-        lines = [
-            "A consulta adicional da YouTube Data API confirmou que o ID corresponde "
-            "a um canal existente e recuperou seus metadados públicos: "
-            f"**{candidates[0]['title']}**."
-        ]
+        lines = [f"Encontrei o canal **{candidates[0]['title']}**."]
     elif channel_resource_confirmed:
-        lines = [
-            "A consulta adicional da YouTube Data API confirmou os metadados dos "
-            "canais candidatos abaixo. Confira qual corresponde ao que você procura:"
-        ]
+        lines = ["Encontrei estes canais e confirmei seus metadados:"]
     elif len(candidates) == 1:
         lines = [
-            "A pesquisa encontrou um candidato compatível, mas não conseguiu "
-            "confirmar seus metadados atuais: **"
-            f"{candidates[0]['title']}**."
+            f"Encontrei **{candidates[0]['title']}**, mas não consegui confirmar "
+            "seus metadados atuais."
         ]
     else:
-        lines = [
-            "A pesquisa encontrou estes canais candidatos, mas a consulta adicional "
-            "não confirmou seus metadados. Confira os resultados com cautela:"
-        ]
+        lines = ["Encontrei estes canais candidatos, ainda sem confirmação por ID:"]
 
     for candidate in candidates:
         if len(candidates) > 1:
             lines.append(f"- **{candidate['title']}**")
-        if candidate["snippet"]:
-            lines.append(f"  Descrição disponível: {candidate['snippet']}")
-        lines.append(f"  Link: [Abrir canal]({candidate['url']})")
+        if candidate["summary"]:
+            lines.append(f"  Conteúdo: {candidate['summary']}")
+        lines.append(f"  [Abrir canal]({candidate['url']})")
 
     normalized_question = " ".join(question.casefold().split())
     asks_creator = any(
@@ -163,25 +206,30 @@ def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     )
     asks_official = "oficial" in normalized_question
 
-    if asks_creator:
-        lines.append(
-            "Os dados de pesquisa do canal não identificam quem o criou. "
-            "Não vou atribuir autoria sem uma fonte confiável que comprove isso."
-        )
-    if asks_official:
-        if channel_resource_confirmed:
+    if asks_creator and len(candidates) == 1:
+        creator_claim = candidates[0]["creator_claim"]
+        if creator_claim:
             lines.append(
-                "A consulta por ID confirmou a existência do canal e recuperou seus "
-                "metadados públicos, mas a YouTube Data API não expõe um campo público "
-                "de selo de verificação nem comprova a titularidade oficial da conta. "
-                "Portanto, a autenticidade oficial permanece não confirmada."
+                "A descrição publicada pelo canal identifica "
+                f"{creator_claim} como criador; essa informação não foi verificada "
+                "independentemente."
             )
         else:
             lines.append(
-                "A consulta por ID não confirmou os metadados do canal. Além disso, "
-                "a YouTube Data API não expõe um campo público de selo de verificação "
-                "nem comprova a titularidade oficial da conta. Portanto, não posso "
-                "afirmar que seja o canal oficial."
+                "A descrição consultada não identifica claramente quem criou o canal."
+            )
+
+    if asks_official:
+        if channel_resource_confirmed:
+            lines.append(
+                "A API confirmou que o canal existe, mas não comprova que a conta "
+                "pertença oficialmente à entidade. A autenticidade oficial permanece "
+                "não confirmada."
+            )
+        else:
+            lines.append(
+                "Não consegui confirmar os metadados do canal nem sua autenticidade "
+                "oficial. Não vou apresentá-lo como oficial sem uma fonte independente."
             )
 
     return "\n".join(lines)

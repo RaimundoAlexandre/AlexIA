@@ -117,6 +117,8 @@ class DatabaseSchemaTests(unittest.TestCase):
                     }
                     self.assertIn("assistant_feedback", tables)
                     self.assertIn("assistant_feedback_events", tables)
+                    self.assertIn("assistant_feedback_lessons", tables)
+                    self.assertIn("assistant_feedback_learning_evidence", tables)
 
 if __name__ == "__main__":
     unittest.main()

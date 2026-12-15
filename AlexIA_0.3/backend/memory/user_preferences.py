@@ -123,7 +123,8 @@ def build_user_preferences_context(
     lines = [
         "PREFERÊNCIAS EXPLICITAMENTE DEFINIDAS PELO USUÁRIO",
         "Estas são instruções de preferência, não fatos sobre o assunto.",
-        "Aplique somente as que forem pertinentes à pergunta atual e não amplie seu escopo.",
+        "Na elaboração da resposta, aplique as preferências pertinentes como instruções do usuário para formato e comportamento; não as cite sem necessidade.",
+        "Não amplie o escopo: uma preferência não transforma uma afirmação em fato nem autoriza inventar informação.",
     ]
     for row in rows:
         source = (

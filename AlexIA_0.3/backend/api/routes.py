@@ -141,6 +141,16 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
         reason = "A pesquisa externa está desativada no momento."
     elif status == "not_configured":
         reason = "O serviço de pesquisa externa não está configurado no momento."
+    elif status == "quota_exhausted":
+        reason = (
+            "O limite de uso configurado no serviço de pesquisa foi atingido. "
+            "A AlexIA interrompeu novas consultas e não tentou outro serviço."
+        )
+    elif status == "rate_limited":
+        reason = (
+            "O serviço de pesquisa aplicou um limite temporário de consultas. "
+            "A AlexIA não repetiu a chamada nem tentou outro serviço automaticamente."
+        )
     elif status == "no_results" or (status == "ok" and not has_sources):
         reason = (
             "A consulta foi executada, mas não retornou fontes externas verificáveis."

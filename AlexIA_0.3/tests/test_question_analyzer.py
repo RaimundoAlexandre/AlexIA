@@ -160,6 +160,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
     def test_explicit_google_search_is_routed_to_external_research(self):
         result = analyze_question("Pesquise no Google fontes recentes sobre Python 3.14.")
         self.assertTrue(result.requires_web_search)
+        self.assertTrue(result.explicit_search_requested)
         context = build_question_analysis_context(result)
         self.assertIn("PESQUISA EXTERNA=NECESSÁRIA", context)
 
@@ -176,6 +177,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 result = analyze_question(question)
                 self.assertTrue(result.requires_web_search)
+                self.assertTrue(result.explicit_search_requested)
                 self.assertNotEqual(result.topic, "youtube_channel")
 
     def test_instructional_or_negated_search_phrases_do_not_trigger_google(self):

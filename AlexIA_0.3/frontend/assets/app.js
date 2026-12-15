@@ -395,7 +395,8 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   // O HTML é fornecido pelo Google Search Grounding. Ele fica isolado em
   // iframe sandbox, sem acesso à origem da AlexIA ou ao DOM da conversa.
-  if (typeof metadata.search_suggestions_html === "string" &&
+  if (!isYouTubeResearch &&
+      typeof metadata.search_suggestions_html === "string" &&
       metadata.search_suggestions_html.trim()) {
     const frame = document.createElement("iframe");
     frame.className = "google-search-suggestions";

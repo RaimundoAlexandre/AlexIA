@@ -8,6 +8,7 @@ from backend.core.database import connect
 from backend.core.feedback import record_feedback
 from backend.core.feedback_learning import (
     build_feedback_context,
+    clear_feedback_learning,
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
@@ -84,11 +85,16 @@ class MessageInput(BaseModel):
 class FeedbackInput(BaseModel):
     rating: int = Field(ge=-1, le=1)
     comment: str = Field(default="", max_length=1000)
+    category: str = Field(
+        default="other",
+        pattern="^(other|factual_accuracy|unverified_source|wrong_youtube_channel|off_topic|too_long)$",
+    )
 
 
 class ConfigInput(BaseModel):
     mode: str = Field(pattern="^(local|hybrid)$")
     provider: str = Field(pattern="^(demo|local)$")
+    feedback_learning_enabled: bool | None = None
 
 
 @router.get("/health")
@@ -108,6 +114,12 @@ def update_config(payload: ConfigInput):
     with connect() as db:
         db.execute("UPDATE settings SET value=? WHERE key='mode'", (payload.mode,))
         db.execute("UPDATE settings SET value=? WHERE key='provider'", (payload.provider,))
+        if payload.feedback_learning_enabled is not None:
+            db.execute(
+                "INSERT INTO settings(key,value) VALUES('feedback_learning_enabled',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("true" if payload.feedback_learning_enabled else "false",),
+            )
     return get_config()
 
 
@@ -164,14 +176,29 @@ def message_feedback(message_id: int, payload: FeedbackInput):
     try:
         with connect() as db:
             result = record_feedback(
-                db, message_id, payload.rating, payload.comment
-            )
-            learned_lessons = record_feedback_learning(
                 db,
-                result["feedback_id"],
                 message_id,
                 payload.rating,
                 payload.comment,
+                payload.category,
+            )
+            learning_enabled = db.execute(
+                "SELECT value FROM settings WHERE key='feedback_learning_enabled'"
+            ).fetchone()
+            is_learning_enabled = (
+                learning_enabled is None or learning_enabled["value"].lower() == "true"
+            )
+            learned_lessons = (
+                record_feedback_learning(
+                    db,
+                    result["feedback_id"],
+                    message_id,
+                    payload.rating,
+                    payload.comment,
+                    payload.category,
+                )
+                if is_learning_enabled
+                else []
             )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -181,6 +208,7 @@ def message_feedback(message_id: int, payload: FeedbackInput):
         "saved": True,
         **result,
         "learning": {
+            "enabled": is_learning_enabled,
             "lessons": learned_lessons,
             "lesson_count": len(learned_lessons),
         },
@@ -191,7 +219,20 @@ def message_feedback(message_id: int, payload: FeedbackInput):
 def feedback_learning_status():
     """Expõe um resumo local das avaliações e orientações aprendidas."""
     with connect() as db:
-        return get_feedback_learning_summary(db)
+        summary = get_feedback_learning_summary(db)
+        setting = db.execute(
+            "SELECT value FROM settings WHERE key='feedback_learning_enabled'"
+        ).fetchone()
+    summary["enabled"] = setting is None or setting["value"].lower() == "true"
+    return summary
+
+
+@router.delete("/feedback/learning")
+def reset_feedback_learning():
+    """Apaga as orientações aprendidas sem apagar o histórico dos votos."""
+    with connect() as db:
+        clear_feedback_learning(db)
+    return {"reset": True, "feedback_history_preserved": True}
 
 
 @router.get("/messages/{message_id}")
@@ -447,7 +488,12 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
-            feedback_context = build_feedback_context(db, content)
+            learning_setting = get_config().get("feedback_learning_enabled", "true")
+            feedback_context = (
+                build_feedback_context(db, content)
+                if str(learning_setting).lower() == "true"
+                else ""
+            )
             if feedback_context:
                 memory_context = "\n\n".join(
                     part for part in (feedback_context, memory_context) if part

@@ -966,5 +966,55 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertEqual(caught.exception.status_code, 404)
 
+    def test_explicit_youtube_preference_reaches_local_model_in_another_conversation(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Segunda conversa','now')"
+            )
+
+        preference = (
+            "Quero estabelecer uma preferência: quando eu perguntar se você conhece "
+            "um canal do YouTube, responda brevemente, explique o tema principal, "
+            "identifique o criador quando possível e apresente o link oficial. "
+            "Não inclua estatísticas ou informações complementares que eu não solicitar."
+        )
+        captured_contexts = []
+
+        def fake_local_reply(history, memory_context=None):
+            captured_contexts.append(memory_context or "")
+            return "Resposta de teste."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            first = routes.send_message(1, MessageInput(content=preference))
+            second = routes.send_message(
+                2, MessageInput(content="Você conhece o canal Curso em Vídeo?")
+            )
+
+        self.assertEqual(first["provider"], "local")
+        self.assertEqual(second["provider"], "local")
+        self.assertEqual(len(captured_contexts), 2)
+
+        second_context = captured_contexts[1]
+        self.assertIn("PREFERÊNCIAS EXPLICITAMENTE DEFINIDAS PELO USUÁRIO", second_context)
+        self.assertIn("ESCOPO=youtube_channel", second_context)
+        self.assertIn("identifique o criador quando possível", second_context)
+        self.assertIn("link oficial", second_context)
+        self.assertIn("Não invente endereços, criadores ou estatísticas", second_context)
+
+        with self.connect_test_db() as db:
+            saved = db.execute(
+                "SELECT scope,instruction,source_message_id FROM user_preferences "
+                "WHERE preference_key='youtube.channel_response'"
+            ).fetchone()
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved["scope"], "youtube_channel")
+        self.assertIn("identifique o criador quando possível", saved["instruction"])
+        self.assertIsNotNone(saved["source_message_id"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1209,12 +1209,12 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Manual do Mundo", answer)
         self.assertIn("Ciência, experiências", answer)
         self.assertIn("https://www.youtube.com/channel/UC1234567890abcdefghijk", answer)
-        self.assertIn("A descrição consultada não identifica claramente quem criou o canal", answer)
+        self.assertIn("Não encontrei uma informação confiável que identifique quem criou o canal.", answer)
         self.assertNotIn("Daniel Moraes", answer)
         self.assertNotIn("Rafael Tavares", answer)
         self.assertEqual(result["research_metadata"]["status"], "ok")
 
-    def test_hybrid_youtube_official_question_explains_id_validation_without_claiming_official(self):
+    def test_hybrid_youtube_official_question_presents_verified_channel_naturally(self):
         metadata = {
             "status": "ok",
             "provider": "YouTube Data API",

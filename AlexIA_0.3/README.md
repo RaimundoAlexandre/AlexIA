@@ -62,11 +62,12 @@ As avaliações continuam vinculadas à resposta e à conversa de origem, mas ta
 - **Controle do aprendizado:** começa ativado por solicitação do usuário, pode ser desligado nas Configurações e pode ser reiniciado sem apagar as avaliações originais.
 - **Correção explícita na conversa:** quando a mensagem seguinte contém uma correção reconhecível, a AlexIA registra a evidência e pode aplicar a orientação em conversas futuras, mesmo sem o usuário clicar em “Não útil”.
 - **Uso na geração:** as orientações aplicáveis são recuperadas do SQLite e acrescentadas ao contexto do modelo local antes da próxima geração. Assim, elas também podem ser utilizadas em novas conversas.
-- **Auditoria e controle:** `GET /api/feedback/learning` retorna o estado, a quantidade de avaliações e as orientações aprendidas, sem expor os comentários originais. `DELETE /api/feedback/learning` reinicia somente as orientações; `PUT /api/config` aceita `feedback_learning_enabled` para ativar ou desativar o mecanismo.
+- **Medição dos resultados:** a AlexIA registra quais orientações entraram em cada resposta do modelo local. Quando você avalia essa resposta, o resultado é associado às orientações usadas. As Configurações mostram quantas aplicações receberam avaliações úteis ou não úteis; esses números ajudam a detectar recorrência, mas não provam causalidade.
+- **Auditoria e controle:** `GET /api/feedback/learning` retorna o estado, a quantidade de avaliações, orientações, aplicações e resultados, sem expor os comentários originais. `DELETE /api/feedback/learning` reinicia as orientações ativas e suas evidências, preservando avaliações e o histórico de aplicações; `PUT /api/config` aceita `feedback_learning_enabled` para ativar ou desativar o mecanismo.
 - **Privacidade e limites:** comentários e evidências permanecem no banco local; somente instruções padronizadas são enviadas ao contexto do modelo. O mecanismo não altera os pesos nem treina o arquivo GGUF. Uma avaliação isolada não prova que uma resposta está errada, e a aprendizagem não garante ausência de novos erros.
 - **Provedor de demonstração:** não gera respostas com o modelo e, portanto, não aplica essas orientações. A integração é utilizada pelo provedor local `llama.cpp`.
 
-As tabelas de aprendizado são criadas por migração aditiva na inicialização. O histórico de conversas e as avaliações já existentes são preservados.
+As tabelas de aprendizado são criadas por migração aditiva na inicialização. O histórico de conversas e as avaliações já existentes são preservados. A quantidade de evidências ativas é limitada por orientação para manter o banco local compacto.
 
 ## Encerrar
 Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `llama-server` e depois encerra a API.

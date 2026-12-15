@@ -231,6 +231,9 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 result = analyze_question(question)
                 self.assertNotEqual(result.topic, "youtube_channel")
                 self.assertFalse(result.requires_web_search)
+                self.assertTrue(
+                    any("Não use um canal do YouTube" in item for item in result.guidance)
+                )
 
 
 

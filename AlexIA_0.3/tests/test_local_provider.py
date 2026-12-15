@@ -13,6 +13,7 @@ from backend.providers.local import (
     _effective_threads,
     _build_server_command,
     _trim_history,
+    _reasoning_mode_from_history,
     _count_prompt_tokens,
     _estimate_prompt_tokens,
     _fit_messages_to_context,
@@ -713,6 +714,102 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["messages"][1]["role"], "user")
         self.assertIn("CONTEÚDO ORIGINAL", payload["messages"][1]["content"])
 
+
+
+    def test_system_prompts_do_not_force_qwen_non_thinking_mode(self):
+        self.assertNotIn("/no_think", _SYSTEM_PROMPT)
+
+    def test_reasoning_mode_is_read_from_latest_user_message(self):
+        self.assertEqual(
+            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\\n/think"}]),
+            "thinking",
+        )
+        self.assertEqual(
+            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta.\\n/no_think"}]),
+            "fast",
+        )
+        self.assertEqual(
+            _reasoning_mode_from_history([{"role": "user", "content": "Pergunta comum."}]),
+            "fast",
+        )
+
+    def test_thinking_mode_uses_qwen_recommended_sampling_and_larger_budget(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Dedução conferida."},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 80},
+                }).encode("utf-8")
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ) as mocked_open,
+        ):
+            answer = generate_reply(
+                [{"role": "user", "content": "Resolva esta questão de lógica.\\n/think"}],
+                memory_context="",
+            )
+
+        payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(answer, "Dedução conferida.")
+        self.assertEqual(payload["temperature"], 0.6)
+        self.assertEqual(payload["top_p"], 0.95)
+        self.assertEqual(payload["top_k"], 20)
+        self.assertEqual(payload["min_p"], 0.0)
+        self.assertEqual(payload["max_tokens"], 1100)
+
+    def test_fast_mode_keeps_existing_sampling_profile(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Resposta direta."},
+                        "finish_reason": "stop",
+                    }]
+                }).encode("utf-8")
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                side_effect=_TokenizationUnavailable("endpoint não disponível"),
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ) as mocked_open,
+        ):
+            generate_reply(
+                [{"role": "user", "content": "Pergunta simples.\\n/no_think"}],
+                memory_context="",
+            )
+
+        payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(payload["temperature"], 0.7)
+        self.assertEqual(payload["top_p"], 0.8)
+        self.assertEqual(payload["top_k"], 20)
+        self.assertEqual(payload["min_p"], 0.0)
+        self.assertEqual(payload["max_tokens"], 700)
 
 
 if __name__ == "__main__":

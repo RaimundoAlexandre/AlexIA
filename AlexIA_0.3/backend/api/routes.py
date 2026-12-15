@@ -8,6 +8,7 @@ from backend.core.database import connect
 from backend.analysis.question_analyzer import (
     analyze_question,
     build_question_analysis_context,
+    select_relevant_history,
 )
 from backend.core.feedback import record_feedback
 from backend.core.feedback_learning import (
@@ -560,7 +561,20 @@ def _send_message(
                 if part
             )
 
-        model_history = history + [{"role": "user", "content": content}]
+        selected_history = select_relevant_history(history, question_analysis)
+        model_user_content = content
+        if provider == "local" and literal_message_reply is None:
+            # Qwen3 follows the latest /think or /no_think switch in the user prompt.
+            # This marker exists only in the transient model request, never in SQLite.
+            mode_marker = (
+                "/think"
+                if question_analysis.reasoning_mode == "thinking"
+                else "/no_think"
+            )
+            model_user_content = f"{content.rstrip()}\n{mode_marker}"
+        model_history = selected_history + [
+            {"role": "user", "content": model_user_content}
+        ]
 
         if literal_message_reply is not None:
             answer = literal_message_reply

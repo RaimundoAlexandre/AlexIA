@@ -3,6 +3,7 @@ import unittest
 from backend.analysis.question_analyzer import (
     analyze_question,
     build_question_analysis_context,
+    select_relevant_history,
 )
 
 
@@ -91,6 +92,64 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("não suponha", guidance)
         self.assertIn("Não invente endereços, criadores", guidance)
 
+
+    def test_logic_problem_uses_thinking_mode(self):
+        result = analyze_question(
+            "Há três caixas e todas as etiquetas estão erradas. Resolva o problema."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_youtube_question_uses_fast_mode(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        self.assertEqual(result.reasoning_mode, "fast")
+
+    def test_usb_connector_comparison_uses_fast_mode_and_concise_guidance(self):
+        result = analyze_question(
+            "USB-C necessariamente oferece mais velocidade que USB-A? "
+            "Explique a diferença entre conector, padrão USB e velocidade real."
+        )
+        self.assertEqual(result.topic, "technical_advice")
+        self.assertEqual(result.reasoning_mode, "fast")
+        self.assertTrue(any("poucos blocos curtos" in item for item in result.guidance))
+
+    def test_complex_programming_debugging_uses_thinking_mode(self):
+        result = analyze_question(
+            "Depure este código Python e encontre a causa do erro."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_standalone_question_keeps_only_latest_related_user_statement(self):
+        history = [
+            {"role": "user", "content": "Como resolver o problema das três caixas?"},
+            {"role": "assistant", "content": "Solução lógica extensa."},
+            {"role": "user", "content": "Estou pensando em comprar um SSD externo."},
+            {"role": "assistant", "content": "Recomendação técnica extensa."},
+        ]
+        analysis = analyze_question("USB-C é necessariamente mais rápido que USB-A?")
+        selected = select_relevant_history(history, analysis)
+
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["role"], "user")
+        self.assertIn("SSD externo", selected[0]["content"])
+        self.assertNotIn("Solução lógica extensa", str(selected))
+
+    def test_explicit_follow_up_keeps_relevant_complete_turn(self):
+        history = [
+            {"role": "user", "content": "Estou pensando em comprar um SSD externo."},
+            {"role": "assistant", "content": "Observe interface, velocidade e garantia."},
+            {"role": "user", "content": "Como resolver o problema das três caixas?"},
+            {"role": "assistant", "content": "Solução de lógica."},
+        ]
+        analysis = analyze_question(
+            "Considerando os critérios que mencionei, qual conexão USB é melhor?",
+            history=history,
+        )
+        selected = select_relevant_history(history, analysis)
+
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(selected[0]["role"], "user")
+        self.assertEqual(selected[1]["role"], "assistant")
+        self.assertIn("SSD externo", selected[0]["content"])
 
 if __name__ == "__main__":
     unittest.main()

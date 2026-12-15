@@ -1017,5 +1017,33 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIsNotNone(saved["source_message_id"])
 
 
+    def test_local_logic_request_gets_think_marker_without_persisting_it(self):
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["history"] = history
+            return "Resposta lógica de teste."
+
+        question = (
+            "Há três caixas, uma com maçãs, uma com laranjas e uma mista. "
+            "Todas as etiquetas estão erradas. Resolva passo a passo."
+        )
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(1, MessageInput(content=question))
+
+        self.assertTrue(captured["history"][-1]["content"].endswith("/think"))
+        self.assertEqual(result["user_message"], question)
+        with self.connect_test_db() as db:
+            saved = db.execute(
+                "SELECT content FROM messages WHERE role='user' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(saved["content"], question)
+        self.assertNotIn("/think", saved["content"])
+
+
 if __name__ == "__main__":
     unittest.main()

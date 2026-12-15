@@ -69,6 +69,20 @@ Preferências persistentes são registradas somente quando o usuário declara ex
 
 O analisador orienta o modelo a conferir as deduções em problemas lógicos, separar conceitos técnicos que não devem ser confundidos e não inventar dados atuais ou links oficiais. Isso é uma orientação de geração, não um verificador independente de fatos ou de lógica. A pesquisa externa em tempo real ainda não está implementada nesta versão; quando não houver fonte atualizada disponível, a AlexIA deve declarar essa limitação.
 
+## Modos de raciocínio e desempenho
+
+O Qwen3-8B possui modo de raciocínio e modo de resposta rápida. A AlexIA não força mais o modo rápido no prompt global: o QuestionAnalyzer seleciona o modo para cada pergunta e acrescenta `/think` ou `/no_think` somente à cópia transitória enviada ao modelo. O marcador não é gravado no SQLite nem aparece no histórico visível.
+
+- Problemas de lógica, depuração e tarefas de programação com várias etapas usam raciocínio.
+- Perguntas simples, identificação de canais, cotações sem ferramenta de pesquisa e comparações técnicas diretas usam resposta rápida.
+- Comparações técnicas diretas recebem instruções para responder em poucos blocos objetivos, cobrindo somente os conceitos solicitados.
+- O modo rápido mantém temperatura 0,7, Top-P 0,8 e Top-K 20. O modo de raciocínio usa temperatura 0,6, Top-P 0,95 e Top-K 20, conforme as recomendações oficiais do Qwen3. Ambos usam Min-P 0 e mantêm a penalidade de presença configurada.
+- O orçamento inicial de saída do modo de raciocínio é 1.100 tokens, limitado pelo contexto disponível. O modo rápido mantém o limite configurado de 700 tokens. Esses valores são conservadores para o perfil local de 4.096 tokens; não reproduzem o limite máximo de saída recomendado para servidores com contexto e memória muito maiores.
+- Em perguntas independentes, o modelo recebe no máximo a declaração anterior mais recente do mesmo assunto, sem a resposta antiga. Em continuações explícitas, recebe até duas interações completas relevantes. O histórico integral continua preservado no SQLite; somente o contexto enviado ao modelo é filtrado.
+- O backend registra duração da preparação do prompt, duração da geração, modo, contagem de tokens (quando o servidor informa) e motivo de encerramento. Isso permitirá distinguir demora de pré-processamento, excesso de histórico e geração longa.
+
+A janela configurada permanece em 4.096 tokens. O modelo Qwen3-8B aceita nativamente contexto maior, mas ampliar a janela no computador com 8 GB de VRAM e 16 GB de RAM exige medição de memória antes de qualquer mudança. Não se deve aumentar a janela ou as camadas de GPU apenas com base no limite teórico do modelo.
+
 ## Aprendizado global com avaliações e correções
 
 As avaliações continuam vinculadas à resposta e à conversa de origem, mas também alimentam um mecanismo de melhoria compartilhado entre as conversas locais:

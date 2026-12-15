@@ -12,5 +12,9 @@
   "top_k": 20,
   "presence_penalty": 1.5,
   "max_history_chars": 9000,
-  "startup_timeout_seconds": 240
+  "startup_timeout_seconds": 240,
+  "min_p": 0,
+  "thinking_temperature": 0.6,
+  "thinking_top_p": 0.95,
+  "thinking_max_tokens": 1100
 }

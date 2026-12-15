@@ -15,6 +15,7 @@ class QuestionAnalysis:
     requires_conversation_context: bool
     requires_current_information: bool
     preference_scope: str | None
+    reasoning_mode: str
     guidance: tuple[str, ...]
 
 
@@ -164,6 +165,51 @@ def analyze_question(
         intent = "general_question"
         topic = "general"
 
+    reasoning_markers = (
+        "passo a passo",
+        "raciocine",
+        "raciocinio",
+        "deduza",
+        "calcule",
+        "resolva o problema",
+        "analise em etapas",
+        "analise a causa",
+        "investigue a falha",
+        "depure",
+        "depurar",
+        "debug",
+        "corrija o bug",
+        "encontre o erro",
+        "refatore",
+        "otimize o codigo",
+        "arquitetura do sistema",
+        "planeje a implementacao",
+        "verifique a consistencia",
+        "varias etapas",
+    )
+    complex_programming_markers = (
+        "erro",
+        "bug",
+        "depur",
+        "debug",
+        "refator",
+        "otimiz",
+        "arquitetura",
+        "integrar",
+        "concorrencia",
+        "desempenho",
+    )
+    is_complex_programming = is_programming and any(
+        marker in text for marker in complex_programming_markers
+    )
+    reasoning_mode = (
+        "thinking"
+        if is_logic
+        or is_complex_programming
+        or any(marker in text for marker in reasoning_markers)
+        else "fast"
+    )
+
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
@@ -181,7 +227,7 @@ def analyze_question(
         )
     elif topic == "technical_advice":
         guidance.append(
-            "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. Evite generalizações e limites numéricos sem base; destaque dependências de modelo e compatibilidade."
+            "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. Evite generalizações e limites numéricos sem base; destaque dependências de modelo e compatibilidade. Em comparações técnicas diretas, responda de forma objetiva, em poucos blocos curtos, cobrindo somente os conceitos solicitados e sem acrescentar recomendações não pedidas."
         )
     elif topic == "programming":
         guidance.append(
@@ -212,8 +258,62 @@ def analyze_question(
         requires_conversation_context=is_continuity,
         requires_current_information=is_current,
         preference_scope=preference_scope,
+        reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),
     )
+
+
+def select_relevant_history(
+    history: list[dict[str, Any]] | None,
+    analysis: QuestionAnalysis,
+    max_turns: int = 2,
+) -> list[dict[str, str]]:
+    """Keep only same-topic history; preserve full turns for explicit follow-ups.
+
+    A standalone question keeps at most the latest matching user statement,
+    omitting the older assistant answer. Explicit follow-ups keep up to
+    max_turns matching user/assistant turns. This reduces prompt prefill work
+    without changing the persisted conversation history.
+    """
+    if not history:
+        return []
+
+    turns: list[list[dict[str, str]]] = []
+    current_turn: list[dict[str, str]] = []
+
+    for item in history:
+        role = item.get("role")
+        content = item.get("content", "")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        if role == "user":
+            if current_turn:
+                turns.append(current_turn)
+            current_turn = [{"role": "user", "content": content}]
+        elif current_turn:
+            current_turn.append({"role": "assistant", "content": content})
+
+    if current_turn:
+        turns.append(current_turn)
+
+    matching_turns = [
+        turn
+        for turn in turns
+        if analyze_question(turn[0]["content"]).topic == analysis.topic
+    ]
+
+    if analysis.requires_conversation_context:
+        selected = matching_turns[-max(1, max_turns):]
+        if not selected and turns:
+            selected = turns[-1:]
+        return [message for turn in selected for message in turn]
+
+    if not matching_turns:
+        return []
+
+    # For an independent question, a prior user statement can supply relevant
+    # constraints without forcing the model to reread a long earlier answer.
+    return [dict(matching_turns[-1][0])]
 
 
 def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
@@ -222,6 +322,8 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
         "ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA",
         f"INTENÇÃO={analysis.intent}",
         f"ASSUNTO={analysis.topic}",
+        "MODO DE GERAÇÃO="
+        + ("RACIOCÍNIO" if analysis.reasoning_mode == "thinking" else "RÁPIDO"),
         "CONTEXTO ANTERIOR="
         + ("NECESSÁRIO" if analysis.requires_conversation_context else "NÃO IDENTIFICADO COMO NECESSÁRIO"),
         "INFORMAÇÃO ATUALIZADA="

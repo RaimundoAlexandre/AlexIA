@@ -659,7 +659,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("facebook.com", body["exclude_domains"])
         self.assertIn("youtube.com", body["exclude_domains"])
         self.assertIn("auniao.pb.gov.br", body["exclude_domains"])
-        self.assertIn("uol.com.br", body["include_domains"])
+        self.assertIn("economia.uol.com.br", body["include_domains"])
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
     def test_tavily_currency_topic_uses_finance_and_brazilian_official_domains(self):
@@ -753,7 +753,7 @@ class ResearchProviderTests(unittest.TestCase):
             preferred_domains=[
                 "agenciabrasil.ebc.com.br",
                 "almg.gov.br",
-                "uol.com.br",
+                "economia.uol.com.br",
             ],
             preferred_only=True,
         )
@@ -827,6 +827,10 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("a superfície de controle canard ficava na parte dianteira", context)
         self.assertIn("Não atribua ao 14-Bis a cauda articulada em junta universal", context)
         self.assertIn("É especificamente no Demoiselle que a cauda em junta universal", context)
+        self.assertIn("Não descreva o Demoiselle como equipado com ailerons", context)
+        self.assertIn("pertenciam ao 14-Bis, não ao Demoiselle", context)
+        self.assertIn("voo curto de teste em 13/09/1906", context)
+        self.assertIn("como o voo público de cerca de 60 m", context)
         self.assertIn("nem afirme que o Demoiselle foi desenvolvido diretamente", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
         self.assertIn("controle de rolamento era feito por torção das asas", context)
@@ -993,7 +997,8 @@ class ResearchProviderTests(unittest.TestCase):
             "wikipedia.org",
             "fab.mil.br",
             "ipt.br",
-            "uol.com.br",
+            "economia.uol.com.br",
+            "brasilescola.uol.com.br",
             "example.org",
         ]
         sources = tuple({
@@ -1024,6 +1029,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("- [[SRC:S02]] Fonte 4 | https://ipt.br/source-4", context)
         self.assertIn("- [[SRC:S03]] Fonte 5 | https://uol.com.br/source-5", context)
         self.assertNotIn("wikipedia.org", context)
+        self.assertNotIn("brasilescola.uol.com.br", context)
         self.assertNotIn("example.org", context)
         self.assertEqual(
             [source["citation_id"] for source in metadata["sources"]],

@@ -80,6 +80,7 @@ def initialize_database() -> None:
             "mode": "hybrid",
             "provider": "demo",
             "model": "Qwen3-8B-Q4_K_M",
+            "feedback_learning_enabled": "true",
         }
         for key, value in defaults.items():
             db.execute(

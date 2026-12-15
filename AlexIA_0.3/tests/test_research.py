@@ -125,6 +125,25 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertTrue(service.should_research(question))
         self.assertEqual(service.infer_search_scope(question), "youtube")
 
+    def test_extracts_explicit_youtube_channel_name(self):
+        self.assertEqual(
+            service.extract_youtube_channel_name(
+                "Qual foi o último vídeo do canal Alexandre Galdino?"
+            ),
+            "Alexandre Galdino",
+        )
+        self.assertIsNone(
+            service.extract_youtube_channel_name("Qual foi o último vídeo do meu canal?")
+        )
+
+    def test_latest_video_request_is_distinguished_from_general_video_search(self):
+        self.assertTrue(service.is_latest_video_request(
+            "Qual foi o último vídeo publicado no canal Alexandre Galdino?"
+        ))
+        self.assertFalse(service.is_latest_video_request(
+            "Encontre vídeos sobre Path of Exile 2"
+        ))
+
     def test_channel_reference_is_reused_only_from_user_history(self):
         channel_url = "https://www.youtube.com/@alexandregaldino5508"
         history = [

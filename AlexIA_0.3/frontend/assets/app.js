@@ -346,7 +346,14 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     : "Fontes consultadas";
   section.appendChild(heading);
 
-  if (metadata.summary) {
+  const isValidatedYouTube =
+    metadata.provider === "YouTube Data API" &&
+    metadata.validation &&
+    typeof metadata.validation === "object";
+
+  // A resposta principal já apresenta o resumo do canal e a ressalva relevante.
+  // Repetir a síntese técnica e a biografia integral aqui deixa a conversa poluída.
+  if (metadata.summary && !isValidatedYouTube) {
     const summary = document.createElement("p");
     summary.className = "message-research-summary";
     summary.textContent = String(metadata.summary);
@@ -370,7 +377,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
-    if (source.snippet) {
+    if (source.snippet && !isValidatedYouTube) {
       const snippet = document.createElement("span");
       snippet.textContent = String(source.snippet);
       item.appendChild(snippet);

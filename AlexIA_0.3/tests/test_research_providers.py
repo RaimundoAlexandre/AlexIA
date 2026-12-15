@@ -646,7 +646,7 @@ class ResearchProviderTests(unittest.TestCase):
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body["query"], "quem foi Santos Dumont")
         self.assertEqual(body["search_depth"], "basic")
-        self.assertEqual(body["max_results"], 6)
+        self.assertEqual(body["max_results"], 10)
         self.assertEqual(body["chunks_per_source"], 2)
         self.assertFalse(body["auto_parameters"])
         self.assertFalse(body["include_answer"])
@@ -813,6 +813,9 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("- [FONTE 1] Fonte 1 | https://example.org/source-1", context)
         self.assertIn("- [FONTE 4] Fonte 4 | https://example.org/source-4", context)
         self.assertNotIn("- [FONTE 5]", context)
+        self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
+        self.assertIn("NÃO crie uma seção de fontes consultadas", context)
+        self.assertIn("a interface da AlexIA exibe automaticamente", context)
         snippets = [
             line.split(" | ", 2)[-1]
             for line in context.splitlines()

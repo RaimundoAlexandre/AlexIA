@@ -746,6 +746,9 @@ class ResearchProviderTests(unittest.TestCase):
                 topic="general",
             )
         self.assertIn("configuração canard", context)
+        self.assertIn("- [[SRC:S01]] ANAC | https://www.gov.br/anac/aviacao.pdf", context)
+        self.assertEqual(metadata["sources"][0]["citation_id"], "S01")
+        self.assertEqual(metadata["model_source_ids"], ["S01"])
         self.assertIn("primeiro voo motorizado de asa fixa do mundo", context)
         self.assertIn("primeiro voo público bem-sucedido de um avião movido a", context)
         self.assertIn("irmãos Wright em 17/12/1903", context)
@@ -944,15 +947,30 @@ class ResearchProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(len(metadata["sources"]), 6)
-        self.assertEqual(context.count("- [FONTE "), 4)
-        self.assertIn("- [FONTE 1] Fonte 1 | https://wikipedia.org/source-1", context)
-        self.assertIn("- [FONTE 3] Fonte 3 | https://fab.mil.br/source-3", context)
-        self.assertIn("- [FONTE 4] Fonte 4 | https://ipt.br/source-4", context)
-        self.assertIn("- [FONTE 5] Fonte 5 | https://uol.com.br/source-5", context)
-        self.assertNotIn("- [FONTE 2]", context)
-        self.assertNotIn("- [FONTE 6]", context)
+        self.assertEqual(context.count("- [[SRC:"), 4)
+        self.assertIn("- [[SRC:S01]] Fonte 3 | https://fab.mil.br/source-3", context)
+        self.assertIn("- [[SRC:S02]] Fonte 4 | https://ipt.br/source-4", context)
+        self.assertIn("- [[SRC:S03]] Fonte 1 | https://wikipedia.org/source-1", context)
+        self.assertIn("- [[SRC:S04]] Fonte 5 | https://uol.com.br/source-5", context)
+        self.assertNotIn("[[SRC:S05]]", context)
+        self.assertNotIn("[[SRC:S06]]", context)
+        self.assertEqual(
+            [source["citation_id"] for source in metadata["sources"]],
+            ["S01", "S02", "S03", "S04", "S05", "S06"],
+        )
+        self.assertEqual(
+            [source["title"] for source in metadata["sources"][:4]],
+            ["Fonte 3", "Fonte 4", "Fonte 1", "Fonte 5"],
+        )
+        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03", "S04"])
+        self.assertTrue(all(source["shown_to_model"] for source in metadata["sources"][:4]))
+        self.assertTrue(all(not source["shown_to_model"] for source in metadata["sources"][4:]))
+        self.assertEqual(
+            [source["citation_number"] for source in metadata["sources"]],
+            [1, 2, 3, 4, 5, 6],
+        )
         self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
-        self.assertIn("use exclusivamente o número que aparece em cada linha [FONTE N]", context)
+        self.assertIn("copie exatamente o marcador [[SRC:Snn]]", context)
         self.assertIn("Não trate objetos distintos como sinônimos", context)
         self.assertIn("Separe a data de um acontecimento histórico", context)
         self.assertIn("NÃO crie uma seção de fontes consultadas", context)
@@ -960,9 +978,9 @@ class ResearchProviderTests(unittest.TestCase):
         snippets = [
             line.split(" | ", 2)[-1]
             for line in context.splitlines()
-            if line.startswith("- [FONTE ")
+            if line.startswith("- [[SRC:")
         ]
-        self.assertTrue(all(len(snippet) <= 280 for snippet in snippets))
+        self.assertTrue(all(len(snippet) <= 800 for snippet in snippets))
         self.assertGreater(len(metadata["sources"][0]["snippet"]), 280)
         self.assertEqual(metadata["usage"], {"credits": 1})
 

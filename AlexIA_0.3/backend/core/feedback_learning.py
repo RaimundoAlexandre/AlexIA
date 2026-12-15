@@ -567,6 +567,7 @@ def build_feedback_context(
     applicable_lessons: list[dict[str, Any]] | None = None,
 ) -> str:
     """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
+    topic = detect_feedback_topic(current_question)
     rows = (
         applicable_lessons
         if applicable_lessons is not None

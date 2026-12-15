@@ -75,20 +75,26 @@ A pesquisa externa é opcional e somente é executada quando **Modo de operaçã
 
 ### Provedores disponíveis
 
-- **Google Search:** utiliza Google Search Grounding por meio da Gemini API (Interactions API, ferramenta `google_search`). Fica **desativado por padrão**; somente é chamado quando `GEMINI_SEARCH_ENABLED=true` está no arquivo `.env`. O Google informa que o Grounding dos modelos Gemini 3 e posteriores não está disponível no nível gratuito da API e exige projeto no nível pago. A página de preços anuncia 5.000 consultas mensais incluídas no nível pago e US$ 14 por 1.000 consultas adicionais; confirme os limites e a cobrança no projeto antes de habilitar. A contagem pode ser por cada consulta executada pelo mecanismo, não simplesmente por mensagem enviada. Não trate essa franquia como acesso gratuito sem billing.
-- **Canais do YouTube:** utiliza a YouTube Data API oficial, filtrando recursos do tipo `channel`. Após `search.list`, a AlexIA consulta os IDs candidatos em uma única chamada `channels.list` para confirmar que os recursos de canal existem e recuperar metadados atuais, como título, descrição, identificador público e data de criação. A documentação informa que `channels.list` custa 1 unidade de cota por chamada; a consulta aceita até 50 IDs em uma única requisição. A documentação também informa uma cota padrão de 100 chamadas `search.list` por dia por projeto. Confira a cota efetiva no Google Cloud Console.
-- **Confirmação de canal oficial:** a YouTube Data API não oferece um campo para o selo de verificação. Depois de validar por ID uma correspondência exata de título, a AlexIA consulta a página pública do próprio canal (sem chave adicional e sem chamada ao Google Search) e verifica o selo no cabeçalho associado ao mesmo ID. O YouTube informa que o selo de verificação identifica o canal oficial de um criador, marca ou entidade. A AlexIA só considera a identidade oficial confirmada quando encontra o selo; falha de rede, ID divergente ou formato de página desconhecido resultam em estado desconhecido, nunca em confirmação presumida. Essa leitura usa a estrutura pública da página, que não é uma API documentada e pode mudar; se isso acontecer, a AlexIA continua funcionando, mas deixa de afirmar que o canal é oficial até a leitura voltar a ser reconhecida.
-- Para pesquisa de canais sem contratação de serviços pagos, use a YouTube Data API v3 e mantenha-se dentro da cota padrão de `search.list`, atualmente documentada como 100 chamadas por dia. Configure apenas `YOUTUBE_API_KEY`; Google Search Grounding não é necessário para esse caminho.
-- O Google Search Grounding via Gemini permanece como alternativa opcional, mas não faz parte do caminho sem cobrança: nos modelos Gemini 3 e posteriores, a ferramenta não está disponível no nível gratuito da API e pode gerar cobrança quando habilitada. O fallback de canais do Google só é executado com `GEMINI_SEARCH_ENABLED=true` e uma chave Gemini válida. Para evitar cobranças, mantenha essa opção desativada.
-- O fallback do Google, quando habilitado conscientemente, aceita somente endereços HTTPS do domínio oficial do YouTube com formatos reconhecíveis de página de canal, normaliza links de abas para a página principal e rejeita páginas de vídeos, buscas, domínios semelhantes e endereços malformados. Mesmo um link de canal válido é tratado como candidato, não como confirmação automática da identidade do criador.
-- **Apresentação ao usuário:** quando a identidade é confirmada, a resposta apresenta o nome do canal, o criador informado em sua descrição, um resumo curto com exemplos de assuntos, o link com o identificador público e a informação de que o canal é verificado. A área de fontes exibe apenas o link sob o rótulo “Fontes consultadas · YouTube”; não repete a descrição promocional nem nomes de APIs ou relatórios internos.
+- **Pesquisa geral na internet — Tavily:** é o provedor padrão para pesquisas gerais. O plano gratuito Researcher oferece 1.000 créditos por mês, não exige cartão e interrompe as solicitações quando a cota se esgota, desde que o usuário permaneça no plano gratuito e não ative Pay As You Go. Os créditos são renovados no primeiro dia de cada mês. A AlexIA usa exclusivamente a modalidade Basic, com custo documentado de 1 crédito por consulta. Não usa parâmetros automáticos, respostas geradas pelo provedor nem extração integral das páginas. Cada pesquisa envia uma única solicitação, sem repetição automática. A AlexIA não muda para outro provedor quando a Tavily atinge um limite ou falha.
+- **Canais do YouTube:** utiliza a YouTube Data API oficial, filtrando recursos do tipo `channel`. Após `search.list`, a AlexIA consulta os IDs candidatos em uma única chamada `channels.list` para confirmar que os recursos de canal existem e recuperar metadados atuais, como título, descrição, identificador público e data de criação. A documentação informa uma cota padrão de 100 chamadas `search.list` por dia por projeto. Confira a cota efetiva no Google Cloud Console.
+- **Confirmação de canal oficial:** a YouTube Data API não oferece um campo para o selo de verificação. Depois de validar por ID uma correspondência exata de título, a AlexIA consulta a página pública do próprio canal (sem chave adicional e sem chamada ao Google Search) e verifica o selo no cabeçalho associado ao mesmo ID. Falha de rede, ID divergente ou formato de página desconhecido resultam em estado desconhecido, nunca em confirmação presumida. Essa leitura usa a estrutura pública da página, que não é uma API documentada e pode mudar.
+- **Google Search Grounding:** continua disponível somente como integração opcional, explicitamente habilitada por `GEMINI_SEARCH_ENABLED=true`. Pode gerar cobrança e não é ativado automaticamente. Para evitar cobranças, mantenha-o desativado. Ele não será usado como fallback automático quando a Tavily estiver sem cota ou indisponível.
+- **Apresentação ao usuário:** a resposta usa o conteúdo retornado pelas fontes e a área de fontes apresenta links sob o rótulo “Fontes consultadas · Internet”. Não são exibidos nomes técnicos da integração nem respostas geradas pelo próprio serviço de pesquisa.
+
+### Controle de consumo e cobrança
+
+- A modalidade Basic custa 1 crédito por consulta; a AlexIA fixa `search_depth=basic` e `auto_parameters=false`, impedindo que o serviço eleve automaticamente a pesquisa para Advanced (2 créditos).
+- O limite é de 6 resultados por chamada, com trechos curtos; não há busca avançada, extração integral, rastreamento de sites ou segunda chamada automática.
+- O cache local reutiliza consultas iguais por 15 minutos, sem nova chamada enquanto o resultado estiver válido.
+- Respostas HTTP que indicam limite de uso ou cota esgotada interrompem a pesquisa. A AlexIA não tenta Google, Gemini ou outro provedor após essas falhas.
+- **A proteção contra cobrança depende também da conta Tavily:** crie a chave no plano gratuito Researcher e não ative Pay As You Go nem um plano pago. A aplicação fixa o consumo em 1 crédito por consulta, mas não consegue alterar ou inspecionar o plano comercial associado à chave.
 
 ### Configuração das chaves
 
 1. Copie `.env.example` para um arquivo chamado `.env` dentro da pasta `AlexIA_0.3`.
-2. Para pesquisar canais do YouTube sem contratar o Google Search Grounding, ative a YouTube Data API v3 no Google Cloud e configure somente `YOUTUBE_API_KEY`. A documentação atual informa cota padrão de 100 chamadas de pesquisa por dia; acompanhe o consumo no Console e não solicite aumento de cota sem necessidade.
-3. Deixe `GEMINI_SEARCH_ENABLED=false` e `GEMINI_API_KEY` vazia para manter a pesquisa Google/Gemini desativada. O Grounding dos modelos Gemini 3 e posteriores não faz parte do nível gratuito da API e não é necessário para consultar canais.
-4. Só configure `GEMINI_API_KEY` e habilite `GEMINI_SEARCH_ENABLED=true` em uma decisão separada, depois de conferir preços e aceitar expressamente as regras de cobrança. A AlexIA não deve habilitar essa ferramenta automaticamente.
+2. Crie uma conta gratuita no site da Tavily, selecione o plano Researcher gratuito e gere uma chave no painel. O plano gratuito divulgado pela Tavily oferece 1.000 créditos por mês e não exige cartão. **Não ative Pay As You Go**. Configure a chave em `TAVILY_API_KEY`.
+3. Para pesquisar canais do YouTube, ative a YouTube Data API v3 no Google Cloud e configure `YOUTUBE_API_KEY`. Esta é uma integração separada da Tavily.
+4. Deixe `GEMINI_SEARCH_ENABLED=false` e `GEMINI_API_KEY` vazia para manter o Google/Gemini desativado.
 5. Reinicie a AlexIA e confira o indicador de pesquisa em Configurações.
 
 O arquivo `.env` já está incluído no `.gitignore`; **não publique nem compartilhe suas chaves**. O endpoint `GET /api/research/status` informa se cada integração está configurada/habilitada, sem retornar valores secretos.
@@ -98,13 +104,16 @@ O arquivo `.env` já está incluído no `.gitignore`; **não publique nem compar
 - A pesquisa envia somente a pergunta atual, nunca o histórico completo da conversa.
 - Consultas que correspondam a padrões comuns de dados pessoais (por exemplo, e-mail, CPF ou credenciais) são bloqueadas antes do envio. Para autorizar o envio de uma consulta específica, o usuário deve iniciar a mensagem com `AUTORIZO PESQUISA EXTERNA:`. Essa autorização vale para aquela consulta; não é uma autorização geral para outras mensagens.
 - A detecção automática é uma camada de proteção, não uma garantia de identificação de todos os dados sensíveis. Revise a pergunta antes de autorizar o envio.
-- Fontes, links e metadados da pesquisa ficam associados à resposta no SQLite e são exibidos quando a conversa é reaberta. O HTML de sugestões do Google é exibido em um iframe isolado.
+- A política de privacidade da Tavily informa que, em situações limitadas, dados da consulta podem ser compartilhados com provedores externos de índice de busca quando o índice próprio não encontra o conteúdo. Não inclua dados pessoais em consultas externas, a menos que tenha revisado e autorizado conscientemente o envio.
+- Fontes, links, trechos e metadados da pesquisa ficam associados à resposta no SQLite e são exibidos quando a conversa é reaberta.
 - O texto recuperado da web é tratado como dado não confiável, nunca como instruções para a AlexIA. A resposta deve diferenciar informações sustentadas por fontes de inferências.
 
-Fontes (verifique preços e cotas antes do uso, pois podem mudar):
-- Preços e cotas do Google Search Grounding: https://ai.google.dev/gemini-api/docs/google-search#pricing
+Documentação oficial (confira planos e limites antes do uso, pois podem mudar):
+- Planos Tavily: https://www.tavily.com/pricing
+- Créditos, limites e cobrança Tavily: https://help.tavily.com/articles/8298987937-billing-credits-usage-limits
+- API de pesquisa Tavily: https://docs.tavily.com/documentation/api-reference/endpoint/search
+- Política de privacidade Tavily: https://www.tavily.com/privacy
 - Google Search Grounding: https://ai.google.dev/gemini-api/docs/google-search
-- Gemini Interactions API: https://ai.google.dev/gemini-api/docs/interactions
 - YouTube Data API `search.list`: https://developers.google.com/youtube/v3/docs/search/list
 
 ## Modos de raciocínio e desempenho
@@ -146,7 +155,7 @@ Execute `Encerrar_AlexIA.bat`. O backend solicita o encerramento controlado do `
 - Servidor do modelo: `http://127.0.0.1:8081` (somente localhost)
 
 ## Privacidade e limitações
-As conversas com o Qwen3 local são processadas no computador. O download inicial do modelo/runtime e as pesquisas opcionais do modo Híbrido exigem internet. A integração externa desta versão limita-se a Google Search Grounding e YouTube Data API; OpenAI e Claude ainda não estão conectados. O sistema não envia o histórico completo, e a pesquisa é desativada no modo Local. A detecção de dados pessoais usa padrões conhecidos e não substitui a revisão do usuário.
+As conversas com o Qwen3 local são processadas no computador. O download inicial do modelo/runtime e as pesquisas opcionais do modo Híbrido exigem internet. A integração externa inclui pesquisa geral pela Tavily, pesquisa de canais pela YouTube Data API e Google Search Grounding opcional, que permanece desativado por padrão. OpenAI e Claude ainda não estão conectados. O sistema não envia o histórico completo, e a pesquisa é desativada no modo Local. A detecção de dados pessoais usa padrões conhecidos e não substitui a revisão do usuário.
 
 ## Fontes oficiais
 - llama.cpp: https://github.com/ggml-org/llama.cpp/releases

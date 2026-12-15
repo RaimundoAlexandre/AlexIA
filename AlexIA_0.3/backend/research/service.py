@@ -241,6 +241,10 @@ def extract_youtube_channel_reference(
 ) -> str | None:
     """Recupera um link de canal fornecido pelo usuário em mensagens anteriores."""
     normalized = _normalize(query)
+    direct_matches = list(_YOUTUBE_CHANNEL_URL_RE.finditer(query))
+    if direct_matches:
+        return direct_matches[-1].group(0).rstrip(".,!?;:)")
+
     refers_to_prior_channel = bool(
         re.search(
             r"\b(?:meu|minha|esse|essa|este|esta|desse|dessa|daquele|daquela)\s+canal\b|"
@@ -278,6 +282,42 @@ def build_research_query(
     if not channel_url or channel_url.casefold() in query.casefold():
         return query
     return f"{query} {channel_url}"
+
+
+def is_latest_video_request(query: str) -> bool:
+    """Identifica pedidos pelo vídeo mais recente de um canal."""
+    normalized = _normalize(query)
+    latest = re.search(
+        r"\b(?:últim[oa]s?|ultim[oa]s?|mais recente[s]?|mais novo[s]?)\b",
+        normalized,
+    )
+    video = re.search(
+        r"\b(?:vídeo[s]?|video[s]?|upload[s]?|publicaç(?:ão|ões))\b",
+        normalized,
+    )
+    return bool(latest and video)
+
+
+def extract_youtube_channel_name(query: str) -> str | None:
+    """Extrai o nome explícito do canal de uma pergunta em linguagem natural."""
+    if not isinstance(query, str):
+        return None
+    text = query.strip()
+    if _YOUTUBE_CHANNEL_URL_RE.search(text):
+        return None
+
+    patterns = (
+        r"\b(?:do|no|de|da)\s+canal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
+        r"\bcanal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            name = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n?.!,;:")
+            name = re.sub(r"\s+(?:no|do)\s+youtube$", "", name, flags=re.IGNORECASE)
+            if name and _normalize(name) not in {"meu", "minha", "que", "informado", "enviado"}:
+                return name[:120]
+    return None
 
 
 def _normalized_channel_name(value: str) -> str:

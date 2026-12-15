@@ -112,6 +112,15 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.reasoning_mode, "fast")
         self.assertTrue(any("poucos blocos curtos" in item for item in result.guidance))
 
+    def test_researched_comparison_and_explanation_use_fast_mode(self):
+        result = analyze_question(
+            "Pesquise a história do 14-Bis e compare com o Demoiselle. "
+            "Explique as diferenças de configuração, cite as datas dos voos "
+            "e diferencie os voos de 23 de outubro e 12 de novembro de 1906."
+        )
+        self.assertTrue(result.requires_web_search)
+        self.assertEqual(result.reasoning_mode, "fast")
+
     def test_complex_programming_debugging_uses_thinking_mode(self):
         result = analyze_question(
             "Depure este código Python e encontre a causa do erro."

@@ -98,6 +98,54 @@ class MessagePersistenceTests(unittest.TestCase):
             answer,
         )
 
+    def test_research_citations_resolve_only_ids_exposed_to_the_model(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [
+                {"citation_id": "S01", "citation_number": 1, "shown_to_model": True},
+                {"citation_id": "S02", "citation_number": 2, "shown_to_model": True},
+                {"citation_id": "S03", "citation_number": 3, "shown_to_model": True},
+                {"citation_id": "S08", "citation_number": 8, "shown_to_model": False},
+            ],
+            "model_source_ids": ["S01", "S02", "S03"],
+        }
+        answer = (
+            "O primeiro voo ocorreu em outubro [[SRC:S02]]. "
+            "O segundo aconteceu em novembro [[SRC:S01]]. "
+            "Referência numérica inventada [8] e fonte não enviada [[SRC:S08]]."
+        )
+
+        normalized = routes._normalize_research_citations(answer, metadata)
+
+        self.assertIn("outubro [2]", normalized)
+        self.assertIn("novembro [1]", normalized)
+        self.assertNotIn("[8]", normalized)
+        self.assertNotIn("[[SRC:", normalized)
+        self.assertEqual(
+            metadata["citation_integrity"],
+            {
+                "status": "references_removed",
+                "valid_references": 2,
+                "removed_references": 2,
+            },
+        )
+        self.assertIn("foram removidas", metadata["citation_notice"])
+
+    def test_research_citation_validation_preserves_legacy_messages_without_source_ids(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [{"url": "https://example.org/source"}],
+        }
+        answer = "Afirmação antiga com referência [1]."
+
+        self.assertEqual(
+            routes._normalize_research_citations(answer, metadata),
+            answer,
+        )
+        self.assertNotIn("citation_integrity", metadata)
+
     def test_failed_local_model_persists_user_message_as_failed(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \

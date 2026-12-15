@@ -495,6 +495,8 @@ class ResearchProviderTests(unittest.TestCase):
             ("O que você sabe sobre o canal Curso em Vídeo?", "Curso em Vídeo"),
             ("Quem é o criador do canal Curso em Vídeo?", "Curso em Vídeo"),
             ("Me conte sobre o canal Curso em Vídeo.", "Curso em Vídeo"),
+            ("Me conte sobre o canal Canal Nostalgia.", "Canal Nostalgia"),
+            ("Canal Nostalgia", "Canal Nostalgia"),
             (
                 "Pesquise sobre o canal Curso em Vídeo e forneça o link do canal oficial, "
                 "explicando brevemente seu conteúdo.",

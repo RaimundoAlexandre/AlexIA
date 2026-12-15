@@ -65,6 +65,7 @@ class ResearchProviderTests(unittest.TestCase):
             }]
         }
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
+             patch.object(providers, "_youtube_channel_page_verification", return_value=True), \
              patch.object(
                  providers.urllib.request, "urlopen",
                  side_effect=[
@@ -82,9 +83,11 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(source["title"], "Curso em Vídeo")
         self.assertEqual(
             source["url"],
-            "https://www.youtube.com/channel/UC123ABC",
+            "https://www.youtube.com/@cursoemvideo",
         )
         self.assertEqual(source["handle"], "@cursoemvideo")
+        self.assertEqual(source["verification_status"], "verified")
+        self.assertEqual(source["official_status"], "confirmed")
         self.assertEqual(source["published_at"], "2013-05-10T12:00:00Z")
         self.assertEqual(source["validation_status"], "confirmed_by_channels_list")
         self.assertEqual(len(mocked.call_args_list), 2)
@@ -104,8 +107,9 @@ class ResearchProviderTests(unittest.TestCase):
         validation = result.metadata()["validation"]
         self.assertTrue(validation["channel_resource_confirmed"])
         self.assertEqual(validation["validated_count"], 1)
-        self.assertFalse(validation["official_identity_confirmed"])
+        self.assertTrue(validation["official_identity_confirmed"])
         self.assertFalse(validation["verification_badge_exposed_by_api"])
+        self.assertTrue(validation["verification_badge_checked_on_public_page"])
         self.assertNotIn("fake-key", json.dumps(result.metadata()))
 
     def test_youtube_exact_title_match_filters_unrelated_candidates(self):
@@ -162,6 +166,8 @@ class ResearchProviderTests(unittest.TestCase):
         with patch.object(
             providers, "_youtube_key", return_value="fake-key"
         ), patch.object(
+            providers, "_youtube_channel_page_verification", return_value=None
+        ), patch.object(
             providers.urllib.request, "urlopen",
             side_effect=[
                 FakeResponse(search_payload),
@@ -178,7 +184,7 @@ class ResearchProviderTests(unittest.TestCase):
         )
         self.assertEqual(result.sources[0]["validation_status"], "confirmed_by_channels_list")
         self.assertIn("título corresponde exatamente", result.summary)
-        self.assertIn("não comprova", result.summary)
+        self.assertIn("não foi possível confirmar um selo", result.summary)
         self.assertEqual(result.metadata()["validation"]["candidate_count"], 3)
         self.assertEqual(result.metadata()["validation"]["validated_count"], 3)
 
@@ -202,6 +208,7 @@ class ResearchProviderTests(unittest.TestCase):
             }]
         }
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
+             patch.object(providers, "_youtube_channel_page_verification", return_value=None), \
              patch.object(
                  providers.urllib.request, "urlopen",
                  side_effect=[
@@ -213,7 +220,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("creator", result.sources[0])
         self.assertEqual(result.sources[0]["official_status"], "not_confirmed")
         self.assertFalse(result.metadata()["validation"]["official_identity_confirmed"])
-        self.assertIn("não comprova", result.summary)
+        self.assertIn("não foi possível confirmar", result.summary)
 
     def test_youtube_channel_details_failure_keeps_candidates_unverified(self):
         search_payload = {
@@ -267,6 +274,7 @@ class ResearchProviderTests(unittest.TestCase):
             }]
         }
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
+             patch.object(providers, "_youtube_channel_page_verification", return_value=None), \
              patch.object(
                  providers.urllib.request, "urlopen",
                  side_effect=[
@@ -279,6 +287,113 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources[0]["official_status"], "not_confirmed")
         self.assertFalse(result.metadata()["validation"]["official_identity_confirmed"])
         self.assertIn("não comprova", result.summary)
+
+    def test_youtube_page_parser_detects_legacy_verified_badge(self):
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UC123ABC"}
+            },
+            "header": {
+                "c4TabbedHeaderRenderer": {
+                    "badges": [{
+                        "metadataBadgeRenderer": {
+                            "style": "BADGE_STYLE_TYPE_VERIFIED"
+                        }
+                    }]
+                }
+            },
+        }
+        html = "var ytInitialData = " + json.dumps(payload) + ";</script>"
+
+        self.assertIs(
+            providers._parse_youtube_channel_verification(html, "UC123ABC"),
+            True,
+        )
+
+    def test_youtube_page_parser_detects_current_header_verified_badge(self):
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UC123ABC"}
+            },
+            "header": {
+                "pageHeaderRenderer": {
+                    "content": {
+                        "pageHeaderViewModel": {
+                            "title": {
+                                "dynamicTextViewModel": {
+                                    "text": {
+                                        "attachmentRuns": [{
+                                            "element": {
+                                                "type": {
+                                                    "imageType": {
+                                                        "image": {
+                                                            "sources": [{
+                                                                "clientResource": {
+                                                                    "imageName": "CHECK_CIRCLE_FILLED"
+                                                                }
+                                                            }]
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        html = "var ytInitialData = " + json.dumps(payload) + ";</script>"
+
+        self.assertIs(
+            providers._parse_youtube_channel_verification(html, "UC123ABC"),
+            True,
+        )
+
+    def test_youtube_page_parser_returns_false_when_recognized_header_has_no_badge(self):
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UC123ABC"}
+            },
+            "header": {"c4TabbedHeaderRenderer": {"badges": []}},
+        }
+        html = "var ytInitialData = " + json.dumps(payload) + ";</script>"
+
+        self.assertIs(
+            providers._parse_youtube_channel_verification(html, "UC123ABC"),
+            False,
+        )
+
+    def test_youtube_page_parser_fails_closed_for_mismatched_channel_id(self):
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UCSOMEONEELSE"}
+            },
+            "header": {
+                "c4TabbedHeaderRenderer": {
+                    "badges": [{
+                        "metadataBadgeRenderer": {
+                            "style": "BADGE_STYLE_TYPE_VERIFIED"
+                        }
+                    }]
+                }
+            },
+        }
+        html = "var ytInitialData = " + json.dumps(payload) + ";</script>"
+
+        self.assertIsNone(
+            providers._parse_youtube_channel_verification(html, "UC123ABC")
+        )
+
+    def test_youtube_page_parser_returns_unknown_for_unrecognized_layout(self):
+        self.assertIsNone(
+            providers._parse_youtube_channel_verification(
+                "var ytInitialData = {}; </script>",
+                "UC123ABC",
+            )
+        )
 
     def test_google_search_reads_grounding_sources_queries_and_suggestions(self):
         payload = {

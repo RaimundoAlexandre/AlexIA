@@ -522,8 +522,9 @@ def _send_message(
                 row["lesson_key"] for row in applicable_feedback_lessons
             ]
             feedback_context = (
-                build_feedback_context(db, content)
-                if feedback_learning_enabled
+                build_feedback_context(db, content, applicable_feedback_lessons)
+                if feedback_learning_enabled and provider == "local"
+                    and literal_message_reply is None
                 else ""
             )
             if feedback_context:

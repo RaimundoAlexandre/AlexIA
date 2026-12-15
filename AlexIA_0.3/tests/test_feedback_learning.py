@@ -109,6 +109,58 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertIn("canais homônimos", context)
         self.assertIn("Quando o usuário corrigir", context)
 
+    def test_correction_is_not_attached_to_an_older_answer(self):
+        history = [
+            {"id": 1, "role": "user", "content": "Pergunta original sobre um canal."},
+            {"id": 2, "role": "assistant", "content": "Resposta original."},
+            {"id": 3, "role": "user", "content": "Outra pergunta ainda sem resposta."},
+        ]
+        correction_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+            ("Na verdade, não era isso que eu perguntei.",),
+        ).lastrowid
+
+        lessons = record_explicit_correction(
+            self.db,
+            1,
+            correction_id,
+            "Na verdade, não era isso que eu perguntei.",
+            history,
+        )
+
+        self.assertEqual(lessons, [])
+        self.assertEqual(
+            build_feedback_context(self.db, "Outra pergunta sobre o canal."),
+            "",
+        )
+
+    def test_learning_evidence_is_bounded_per_rule(self):
+        from backend.core.feedback_learning import (
+            MAX_EVIDENCE_PER_LESSON,
+            _store_evidence,
+        )
+
+        for index in range(MAX_EVIDENCE_PER_LESSON + 7):
+            message_id = self.db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user',?)",
+                (f"Correção {index}",),
+            ).lastrowid
+            _store_evidence(
+                self.db,
+                "global.correction_reconciliation",
+                1,
+                "explicit_correction",
+                f"Correção {index}",
+                correction_message_id=message_id,
+            )
+
+        count = self.db.execute(
+            "SELECT COUNT(*) FROM assistant_feedback_learning_evidence "
+            "WHERE lesson_key='global.correction_reconciliation'"
+        ).fetchone()[0]
+        self.assertEqual(count, MAX_EVIDENCE_PER_LESSON)
+
     def test_negative_vote_without_explanation_is_not_promoted_to_a_rule(self):
         _, assistant_id = self.add_turn(
             1, "Pesquise um canal do YouTube.", "Resposta."

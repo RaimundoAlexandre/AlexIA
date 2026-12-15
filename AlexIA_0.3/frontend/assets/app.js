@@ -1,14 +1,14 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
+let busy = false;
 let conversationNavigationRequest = 0;
 let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
 let selectedProvider = "demo";
-const activeConversationRequests = new Map();
-let nextConversationRequestId = 1;
-let conversationCreationPromise = null;
-let activityTracker = null;
+let activityStatusTimer = null;
+let activityStatusLoading = false;
+let activityRevealTimer = null;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -380,37 +380,6 @@ function showWelcome(show) {
   $("messages").style.display = show ? "none" : "flex";
 }
 
-function hasActiveRequest(conversationId) {
-  return conversationId !== null &&
-    conversationId !== undefined &&
-    activeConversationRequests.has(Number(conversationId));
-}
-
-function updateConversationControls() {
-  const conversationBusy = hasActiveRequest(activeId);
-  $("send-button").disabled = conversationBusy;
-  $("delete-chat").disabled = conversationBusy || !activeId;
-  $("delete-chat").title = conversationBusy
-    ? "Aguarde a resposta desta conversa terminar antes de excluí-la."
-    : "Excluir esta conversa";
-}
-
-async function ensureConversationForMessage() {
-  if (activeId !== null) return Number(activeId);
-
-  if (!conversationCreationPromise) {
-    conversationCreationPromise = (async () => {
-      const created = await api("/conversations", { method: "POST" });
-      const conversationId = Number(created.conversation.id);
-      await openConversation(conversationId);
-      return conversationId;
-    })().finally(() => {
-      conversationCreationPromise = null;
-    });
-  }
-  return conversationCreationPromise;
-}
-
 async function loadConversations() {
   const items = await api("/conversations");
   const list = $("conversation-list");
@@ -424,23 +393,14 @@ async function loadConversations() {
     button.addEventListener("click", () => openConversation(item.id));
     list.appendChild(button);
   }
-  updateConversationControls();
+  $("delete-chat").disabled = busy || !activeId;
 }
 
 async function openConversation(id) {
-  const navigationId = ++conversationNavigationRequest;
+  const requestId = ++conversationNavigationRequest;
   const data = await api(`/conversations/${id}`);
-  if (navigationId !== conversationNavigationRequest) return;
-
-  const conversationId = Number(data.conversation.id);
-  if (
-    activityTracker &&
-    activityTracker.conversationId !== conversationId
-  ) {
-    stopActivityStatusPolling(activityTracker.requestId);
-  }
-
-  activeId = conversationId;
+  if (requestId !== conversationNavigationRequest) return;
+  activeId = id;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
   data.messages.forEach((m, index) => {
@@ -456,33 +416,6 @@ async function openConversation(id) {
       m.feedback_category
     );
   });
-
-  const activeRequest = activeConversationRequests.get(conversationId);
-  if (activeRequest) {
-    // The saved pending user message and the live activity indicator have
-    // different purposes: retain both when reopening a queued conversation.
-    const pending = document.createElement("article");
-    pending.className = "message assistant pending";
-    const activityContent = document.createElement("div");
-    activityContent.className = "message-content";
-    const activity = createActivityIndicator();
-    activityContent.appendChild(activity.indicator);
-    pending.appendChild(activityContent);
-    $("messages").appendChild(pending);
-
-    startActivityStatusPolling(
-      activeRequest.requestId,
-      conversationId,
-      activity.label
-    );
-  } else if (
-    activityTracker &&
-    activityTracker.conversationId === conversationId
-  ) {
-    stopActivityStatusPolling(activityTracker.requestId);
-  }
-
-  updateConversationControls();
   await loadConversations();
   $("sidebar").classList.remove("open");
 }
@@ -497,7 +430,6 @@ const ACTIVITY_LABELS = Object.freeze({
   preparing: "Preparando sua pergunta...",
   memory_lookup: "Consultando a memória da conversa...",
   knowledge_lookup: "Consultando a memória de conhecimento...",
-  queue_wait: "Aguardando processamento local...",
   analysis: "Analisando as informações...",
   finalizing: "Organizando a resposta...",
   web_search: "Pesquisando na internet...",
@@ -523,89 +455,57 @@ function createActivityIndicator() {
   return { indicator, label };
 }
 
-function stopActivityStatusPolling(requestId = null) {
-  if (!activityTracker) return;
-  if (requestId !== null && activityTracker.requestId !== requestId) return;
-
-  if (activityTracker.timer !== null) {
-    window.clearInterval(activityTracker.timer);
+function stopActivityStatusPolling() {
+  if (activityStatusTimer !== null) {
+    window.clearInterval(activityStatusTimer);
+    activityStatusTimer = null;
   }
-  if (activityTracker.revealTimer !== null) {
-    window.clearTimeout(activityTracker.revealTimer);
+  if (activityRevealTimer !== null) {
+    window.clearTimeout(activityRevealTimer);
+    activityRevealTimer = null;
   }
-  activityTracker = null;
 }
 
 function activityLabelFor(status) {
   const state = status?.state || "preparing";
-  const queue = status?.queue || {};
 
   if (state === "memory_lookup" || state === "knowledge_lookup") {
     return ACTIVITY_LABELS[state];
   }
-  if (state === "queue_wait" && queue.state === "queued") {
-    return `Aguardando na fila local · posição ${queue.position}`;
-  }
-  if (state === "queue_wait" && queue.state === "running") {
-    return "Preparando o modelo local...";
-  }
   return ACTIVITY_LABELS[state] || ACTIVITY_LABELS.analysis;
 }
 
-async function refreshActivityStatus(tracker) {
-  if (
-    activityTracker !== tracker ||
-    tracker.loading ||
-    !tracker.labelElement?.isConnected
-  ) return;
-
-  tracker.loading = true;
+async function refreshActivityStatus(conversationId, labelElement) {
+  if (activityStatusLoading || !labelElement?.isConnected) return;
+  activityStatusLoading = true;
   try {
-    const status = await api(
-      `/conversations/${tracker.conversationId}/activity`
-    );
-    if (
-      activityTracker !== tracker ||
-      !tracker.labelElement.isConnected
-    ) return;
-
+    const status = await api(`/conversations/${conversationId}/activity`);
+    if (!labelElement.isConnected) return;
     const nextLabel = activityLabelFor(status);
-    if (tracker.labelElement.textContent !== nextLabel) {
-      tracker.labelElement.textContent = nextLabel;
+    if (labelElement.textContent !== nextLabel) {
+      labelElement.textContent = nextLabel;
     }
   } catch {
     // A falha temporária do indicador não deve interromper a geração.
   } finally {
-    tracker.loading = false;
+    activityStatusLoading = false;
   }
 }
 
-function startActivityStatusPolling(requestId, conversationId, labelElement) {
+function startActivityStatusPolling(conversationId, labelElement) {
   stopActivityStatusPolling();
-  const tracker = {
-    requestId,
-    conversationId: Number(conversationId),
-    labelElement,
-    loading: false,
-    timer: null,
-    revealTimer: null
-  };
-  activityTracker = tracker;
 
   // Respostas rápidas não exibem um indicador que apareça e desapareça imediatamente.
-  tracker.revealTimer = window.setTimeout(() => {
-    if (
-      activityTracker === tracker &&
-      tracker.labelElement?.isConnected
-    ) {
-      tracker.labelElement.closest(".activity-indicator")?.classList.add("is-visible");
+  activityRevealTimer = window.setTimeout(() => {
+    if (labelElement?.isConnected) {
+      labelElement.closest(".activity-indicator")?.classList.add("is-visible");
     }
-    tracker.revealTimer = null;
+    activityRevealTimer = null;
   }, 400);
 
-  refreshActivityStatus(tracker);
-  tracker.timer = window.setInterval(
-    () => refreshActivityStatus(tracker),
+  refreshActivityStatus(conversationId, labelElement);
+  activityStatusTimer = window.setInterval(
+    () => refreshActivityStatus(conversationId, labelElement),
     750
   );
 }
@@ -614,88 +514,64 @@ async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
   const content = input.value.trim();
-  if (!content) return;
-
-  const initiallyActiveConversationId =
-    activeId === null ? null : Number(activeId);
-  const initiallyVisibleMaxMessageId = Array.from(
-    $("messages").querySelectorAll('[id^="message-"]')
-  ).reduce((maximum, element) => {
-    const id = Number(element.id.slice("message-".length));
-    return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
-  }, 0);
+  if (!content || busy) return;
 
   let requestConversationId = null;
   let previousMaxMessageId = 0;
   let pending = null;
-  let userRow = null;
-  let requestState = null;
+  busy = true;
+  $("send-button").disabled = true;
+  $("delete-chat").disabled = true;
+  $("delete-chat").title = "Aguarde a resposta terminar antes de excluir uma conversa.";
 
   try {
-    requestConversationId = await ensureConversationForMessage();
+    if (!activeId) {
+      const created = await api("/conversations", { method: "POST" });
+      requestConversationId = created.conversation.id;
+      await openConversation(requestConversationId);
+    } else {
+      requestConversationId = activeId;
+    }
     if (requestConversationId === null) {
       throw new Error("Não foi possível selecionar a conversa para esta mensagem.");
     }
 
-    if (hasActiveRequest(requestConversationId)) {
-      updateConversationControls();
-      return;
-    }
+    previousMaxMessageId = Array.from(
+      $("messages").querySelectorAll('[id^="message-"]')
+    ).reduce((maximum, element) => {
+      const id = Number(element.id.slice("message-".length));
+      return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
+    }, 0);
 
-    previousMaxMessageId =
-      initiallyActiveConversationId === requestConversationId
-        ? initiallyVisibleMaxMessageId
-        : activeId === requestConversationId
-          ? Array.from(
-              $("messages").querySelectorAll('[id^="message-"]')
-            ).reduce((maximum, element) => {
-              const id = Number(element.id.slice("message-".length));
-              return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
-            }, 0)
-          : 0;
+    showWelcome(false);
+    const userRow = addMessage("user", content);
+    input.value = "";
+    input.style.height = "auto";
 
-    requestState = {
-      requestId: nextConversationRequestId++,
-      conversationId: requestConversationId,
-      content
-    };
-    activeConversationRequests.set(requestConversationId, requestState);
-    updateConversationControls();
-
-    if (activeId === requestConversationId) {
-      showWelcome(false);
-      userRow = addMessage("user", content);
-      if (input.value.trim() === content) {
-        input.value = "";
-        input.style.height = "auto";
-      }
-
-      pending = document.createElement("article");
-      pending.className = "message assistant pending";
-      const activityContent = document.createElement("div");
-      activityContent.className = "message-content";
-      const activity = createActivityIndicator();
-      activityContent.appendChild(activity.indicator);
-      pending.appendChild(activityContent);
-      $("messages").appendChild(pending);
-      startActivityStatusPolling(
-        requestState.requestId,
-        requestConversationId,
-        activity.label
-      );
-    }
+    pending = document.createElement("article");
+    pending.className = "message assistant pending";
+    const activityContent = document.createElement("div");
+    activityContent.className = "message-content";
+    const activity = createActivityIndicator();
+    activityContent.appendChild(activity.indicator);
+    pending.appendChild(activityContent);
+    $("messages").appendChild(pending);
+    startActivityStatusPolling(requestConversationId, activity.label);
 
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
     });
-    pending?.remove();
+    pending.remove();
 
-    // A resposta continua vinculada à conversa original, mesmo após navegar.
+    // A resposta fica vinculada à conversa original. Se ela deixou de estar
+    // aberta, não inserimos a mensagem na conversa que estiver visível agora.
     if (activeId === requestConversationId) {
-      if (userRow?.isConnected) {
+      if (userRow.isConnected) {
         userRow.id = `message-${result.user_message_id}`;
         addMessage("assistant", result.assistant_message, result.assistant_message_id);
       } else {
+        // A conversa foi aberta novamente durante a geração; recarrega as
+        // mensagens persistidas em vez de tentar reutilizar elementos removidos.
         await openConversation(requestConversationId);
       }
     }
@@ -722,10 +598,8 @@ async function sendMessage(event) {
       }
     }
 
-    if (
-      !savedRequest &&
-      (requestConversationId === null || activeId === requestConversationId)
-    ) {
+    if (!savedRequest &&
+        (requestConversationId === null || activeId === requestConversationId)) {
       addMessage("assistant", "Não foi possível responder: " + error.message);
       if (!input.value.trim()) {
         input.value = content;
@@ -734,33 +608,25 @@ async function sendMessage(event) {
     }
     await loadConversations().catch(() => {});
   } finally {
-    if (
-      requestState &&
-      activeConversationRequests.get(requestConversationId) === requestState
-    ) {
-      activeConversationRequests.delete(requestConversationId);
-      stopActivityStatusPolling(requestState.requestId);
-    }
-    updateConversationControls();
-    if (activeId === requestConversationId) input.focus();
+    stopActivityStatusPolling();
+    busy = false;
+    $("send-button").disabled = false;
+    $("delete-chat").disabled = !activeId;
+    $("delete-chat").title = "Excluir esta conversa";
+    input.focus();
   }
 }
 
 async function retryMessage(messageId) {
-  if (activeId === null) return;
+  if (busy || !activeId) return;
 
-  const conversationId = Number(activeId);
-  if (hasActiveRequest(conversationId)) return;
-
-  const requestState = {
-    requestId: nextConversationRequestId++,
-    conversationId,
-    retryMessageId: messageId
-  };
-  activeConversationRequests.set(conversationId, requestState);
-  updateConversationControls();
-
+  const conversationId = activeId;
   let pending = null;
+  busy = true;
+  $("send-button").disabled = true;
+  $("delete-chat").disabled = true;
+  $("delete-chat").title = "Aguarde a nova tentativa terminar.";
+
   try {
     showWelcome(false);
     pending = document.createElement("article");
@@ -771,11 +637,7 @@ async function retryMessage(messageId) {
     activityContent.appendChild(activity.indicator);
     pending.appendChild(activityContent);
     $("messages").appendChild(pending);
-    startActivityStatusPolling(
-      requestState.requestId,
-      conversationId,
-      activity.label
-    );
+    startActivityStatusPolling(conversationId, activity.label);
 
     await api(
       "/conversations/" + conversationId + "/messages/" + messageId + "/retry",
@@ -790,17 +652,18 @@ async function retryMessage(messageId) {
     pending?.remove();
     if (activeId === conversationId) {
       await openConversation(conversationId).catch(() => {});
-      alert("Não foi possível tentar novamente: " + error.message);
     }
+    alert("Não foi possível tentar novamente: " + error.message);
   } finally {
-    if (activeConversationRequests.get(conversationId) === requestState) {
-      activeConversationRequests.delete(conversationId);
-      stopActivityStatusPolling(requestState.requestId);
-    }
-    updateConversationControls();
-    if (activeId === conversationId) $("message-input").focus();
+    stopActivityStatusPolling();
+    busy = false;
+    $("send-button").disabled = false;
+    $("delete-chat").disabled = !activeId;
+    $("delete-chat").title = "Excluir esta conversa";
+    $("message-input").focus();
   }
 }
+
 async function navigateToMessage(messageId) {
   try {
     const target = await api(`/messages/${messageId}`);
@@ -1073,15 +936,10 @@ $("message-input").addEventListener("keydown", (event) => {
 $("message-input").addEventListener("input", (event) => {
   event.target.style.height = "auto";
   event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
-  updateConversationControls();
 });
 $("delete-chat").addEventListener("click", async () => {
-  if (
-    activeId === null ||
-    hasActiveRequest(activeId) ||
-    !confirm("Excluir esta conversa permanentemente?")
-  ) return;
-  const conversationId = Number(activeId);
+  if (busy || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
+  const conversationId = activeId;
   $("delete-chat").disabled = true;
   try {
     await api(`/conversations/${conversationId}`, { method: "DELETE" });
@@ -1094,7 +952,7 @@ $("delete-chat").addEventListener("click", async () => {
   } catch (error) {
     alert(`Não foi possível excluir: ${error.message}`);
   } finally {
-    updateConversationControls();
+    $("delete-chat").disabled = busy || !activeId;
   }
 });
 $("settings-toggle").addEventListener("click", async () => {

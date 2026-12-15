@@ -12,7 +12,6 @@ _ALLOWED_STATES = frozenset({
     "preparing",
     "memory_lookup",
     "knowledge_lookup",
-    "queue_wait",
     "analysis",
     "finalizing",
     "web_search",

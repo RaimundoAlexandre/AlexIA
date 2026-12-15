@@ -34,11 +34,11 @@ from backend.providers.local import (
     get_local_status,
     stop_local_server,
 )
-from backend.providers.generation_queue import (
-    GenerationQueueFull,
-    GenerationQueueShuttingDown,
-    GenerationTicket,
-    local_generation_queue,
+from backend.providers.generation_guard import (
+    GenerationBusy,
+    GenerationShuttingDown,
+    GenerationLease,
+    local_generation_gate,
 )
 
 router = APIRouter()
@@ -134,16 +134,8 @@ def local_status():
 
 @router.get("/conversations/{conversation_id}/activity")
 def conversation_activity_status(conversation_id: int):
-    """Retorna a etapa real do processamento e o estado da fila local."""
-    return {
-        "state": conversation_activity.get_state(conversation_id),
-        "queue": local_generation_queue.status_for(conversation_id),
-    }
-
-
-@router.get("/local/queue/{conversation_id}")
-def local_queue_status(conversation_id: int):
-    return local_generation_queue.status_for(conversation_id)
+    """Retorna a etapa atual do processamento da conversa."""
+    return {"state": conversation_activity.get_state(conversation_id)}
 
 
 @router.get("/system/resources")
@@ -154,19 +146,19 @@ def system_resources():
 
 @router.post("/local/stop")
 def local_stop():
-    if not local_generation_queue.begin_shutdown():
+    if not local_generation_gate.begin_shutdown():
         raise HTTPException(
             status_code=409,
             detail=(
-                "Não é possível encerrar o modelo enquanto houver uma geração "
-                "em andamento ou aguardando na fila. Tente novamente quando a fila estiver vazia."
+                "Não é possível encerrar o modelo enquanto uma geração local "
+                "estiver em andamento. Aguarde a conclusão."
             ),
         )
     try:
         stop_local_server()
         return {"stopped": True}
     finally:
-        local_generation_queue.finish_shutdown()
+        local_generation_gate.finish_shutdown()
 
 
 @router.post("/messages/{message_id}/feedback")
@@ -362,14 +354,13 @@ def send_message(conversation_id: int, payload: MessageInput):
         feedback_learning_enabled = (
             str(config.get("feedback_learning_enabled", "true")).lower() == "true"
         )
-        ticket: GenerationTicket | None = None
+        generation_lease: GenerationLease | None = None
         if provider == "local":
             try:
-                # Reserve the FIFO position before loading history or preparing memory.
-                ticket = local_generation_queue.enqueue(conversation_id)
-            except GenerationQueueFull as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
-            except GenerationQueueShuttingDown as exc:
+                generation_lease = local_generation_gate.reserve(conversation_id)
+            except GenerationBusy as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except GenerationShuttingDown as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         try:
@@ -377,13 +368,12 @@ def send_message(conversation_id: int, payload: MessageInput):
                 conversation_id,
                 payload,
                 provider=provider,
-                queue_ticket=ticket,
+                generation_lease=generation_lease,
                 feedback_learning_enabled=feedback_learning_enabled,
             )
         finally:
-            if ticket is not None:
-                # Literal SQLite replies do not use the model and must leave no queue entry.
-                local_generation_queue.cancel(ticket)
+            if generation_lease is not None:
+                local_generation_gate.release(generation_lease)
 
 
 def _mark_generation_failed(message_id: int, error: str) -> None:
@@ -401,7 +391,7 @@ def _send_message(
     payload: MessageInput,
     *,
     provider: str,
-    queue_ticket: GenerationTicket | None,
+    generation_lease: GenerationLease | None,
     retry_message_id: int | None = None,
     feedback_learning_enabled: bool = True,
 ):
@@ -537,11 +527,10 @@ def _send_message(
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif provider == "local":
-            if queue_ticket is None:
-                raise RuntimeError("Solicitação local sem reserva na fila FIFO.")
-            conversation_activity.set_state(conversation_id, "queue_wait")
-            with local_generation_queue.acquire(queue_ticket):
-                conversation_activity.set_state(conversation_id, "analysis")
+            if generation_lease is None:
+                raise RuntimeError("Solicitação local sem bloqueio exclusivo.")
+            conversation_activity.set_state(conversation_id, "analysis")
+            with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(
                         model_history,
@@ -655,13 +644,13 @@ def retry_message(conversation_id: int, message_id: int):
         feedback_learning_enabled = (
             str(config.get("feedback_learning_enabled", "true")).lower() == "true"
         )
-        ticket: GenerationTicket | None = None
+        generation_lease: GenerationLease | None = None
         if provider == "local":
             try:
-                ticket = local_generation_queue.enqueue(conversation_id)
-            except GenerationQueueFull as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
-            except GenerationQueueShuttingDown as exc:
+                generation_lease = local_generation_gate.reserve(conversation_id)
+            except GenerationBusy as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except GenerationShuttingDown as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         try:
@@ -669,11 +658,10 @@ def retry_message(conversation_id: int, message_id: int):
                 conversation_id,
                 MessageInput(content=content),
                 provider=provider,
-                queue_ticket=ticket,
+                generation_lease=generation_lease,
                 retry_message_id=message_id,
                 feedback_learning_enabled=feedback_learning_enabled,
             )
         finally:
-            if ticket is not None:
-                local_generation_queue.cancel(ticket)
-
+            if generation_lease is not None:
+                local_generation_gate.release(generation_lease)

@@ -281,5 +281,96 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("Curso em Vídeo", context)
 
 
+    def test_youtube_query_normalization_handles_common_request_phrasings(self):
+        cases = (
+            ("Você conhece o canal Curso em Vídeo?", "Curso em Vídeo"),
+            ("Pesquise sobre o canal Curso em Vídeo.", "Curso em Vídeo"),
+            ("Quem criou o canal Curso em Vídeo?", "Curso em Vídeo"),
+            ("Fale um pouco sobre o canal do YouTube Curso em Vídeo.", "Curso em Vídeo"),
+            ("O que você sabe sobre o canal Curso em Vídeo?", "Curso em Vídeo"),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                query, authorized = providers._prepare_query(question, youtube=True)
+                self.assertFalse(authorized)
+                self.assertEqual(query, expected)
+
+    def test_youtube_fallback_accepts_only_channel_pages_and_normalizes_urls(self):
+        candidates = (
+            {"title": "Canal A", "url": "https://www.youtube.com/@canala/videos?view=0"},
+            {"title": "Canal B", "url": "https://youtube.com/channel/UC1234567890abcdef?feature=shared"},
+            {"title": "Vídeo", "url": "https://www.youtube.com/watch?v=abc123"},
+            {"title": "Busca", "url": "https://www.youtube.com/results?search_query=Canal"},
+            {"title": "Site falso", "url": "https://youtube.com.example.org/@canal"},
+            {"title": "URL com credenciais", "url": "https://usuario@youtube.com/@canalfalso"},
+            {"title": "Porta inválida", "url": "https://youtube.com:bad/@canalfalso"},
+        )
+        result = providers.ResearchResult(
+            provider="Google Search (Gemini Grounding)",
+            query="site:youtube.com canal",
+            summary="Texto genérico que não deve ser reaproveitado.",
+            sources=candidates,
+        )
+
+        filtered = providers._youtube_fallback_channels(result)
+
+        self.assertEqual(
+            [source["url"] for source in filtered.sources],
+            [
+                "https://www.youtube.com/@canala",
+                "https://www.youtube.com/channel/UC1234567890abcdef",
+            ],
+        )
+        self.assertTrue(all(source["kind"] == "youtube_channel" for source in filtered.sources))
+        self.assertIn("não confirmam", filtered.summary)
+        self.assertNotIn("Texto genérico", filtered.summary)
+
+    def test_youtube_fallback_rejects_results_without_a_channel_url(self):
+        result = providers.ResearchResult(
+            provider="Google Search (Gemini Grounding)",
+            query="site:youtube.com Canal Exemplo",
+            summary="O Google encontrou um vídeo.",
+            sources=({
+                "title": "Vídeo do canal",
+                "url": "https://www.youtube.com/watch?v=abc123",
+                "domain": "youtube.com",
+                "snippet": "Página de vídeo.",
+                "kind": "web",
+            },),
+        )
+
+        filtered = providers._youtube_fallback_channels(result)
+
+        self.assertEqual(filtered.sources, ())
+        self.assertIn("não retornou um endereço verificável", filtered.summary)
+
+    def test_youtube_research_does_not_present_video_search_as_channel(self):
+        video_result = providers.ResearchResult(
+            provider="Google Search (Gemini Grounding)",
+            query="site:youtube.com \"Canal Exemplo\" canal oficial",
+            summary="O Google encontrou um vídeo sobre o assunto.",
+            sources=({
+                "title": "Vídeo",
+                "url": "https://www.youtube.com/watch?v=video123",
+                "domain": "youtube.com",
+                "snippet": "Vídeo relacionado.",
+                "kind": "web",
+            },),
+        )
+        with patch.object(providers, "_youtube_key", return_value=""), \
+             patch.object(providers, "_gemini_key", return_value="fake-key"), \
+             patch.object(providers, "_gemini_search_enabled", return_value=True), \
+             patch.object(providers, "search_google", return_value=video_result):
+            context, metadata = providers.execute_research(
+                "Pesquise sobre o canal Canal Exemplo.",
+                topic="youtube_channel",
+            )
+
+        self.assertEqual(metadata["status"], "no_results")
+        self.assertEqual(metadata["sources"], [])
+        self.assertIn("não encontrou resultados suficientes", context)
+
+
+
 if __name__ == "__main__":
     unittest.main()

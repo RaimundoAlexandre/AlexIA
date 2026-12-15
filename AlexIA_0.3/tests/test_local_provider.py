@@ -944,7 +944,7 @@ class LocalProviderTests(unittest.TestCase):
             ) as mocked_open,
         ):
             answer = generate_reply(
-                [{"role": "user", "content": "Resolva este problema complexo.\\n/think"}],
+                [{"role": "user", "content": "Resolva este problema complexo.\n/think"}],
                 memory_context="",
             )
 

@@ -204,5 +204,26 @@ class QuestionAnalyzerTests(unittest.TestCase):
         )
         self.assertTrue(result.requires_web_search)
 
+    def test_recognizes_youtube_channel_requests_with_more_natural_phrasings(self):
+        questions = (
+            "Pesquise sobre o canal Curso em Vídeo.",
+            "Quem criou o canal Curso em Vídeo?",
+            "Fale um pouco sobre o canal Curso em Vídeo.",
+            "O que você sabe sobre o canal Curso em Vídeo?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.topic, "youtube_channel")
+                self.assertTrue(result.requires_web_search)
+                self.assertEqual(result.preference_scope, "youtube_channel")
+
+    def test_does_not_misclassify_customer_service_channel_as_youtube(self):
+        result = analyze_question("Qual é o canal de atendimento da empresa?")
+        self.assertNotEqual(result.topic, "youtube_channel")
+        self.assertFalse(result.requires_web_search)
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -153,14 +153,43 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
 
     query = " ".join(query.replace("\x00", " ").split())
     if youtube:
+        # Remove verbos e expressões de solicitação antes do nome do canal.
+        # Mantém o nome informado pelo usuário, inclusive quando há pontuação.
         query = re.sub(
-            r"^\s*(?:você\s+conhece|conhece|me\s+fale\s+sobre|pesquise\s+(?:o\s+)?)"
-            r"(?:\s+o)?\s+canal(?:\s+do\s+youtube)?\s*",
+            r"^\s*(?:(?:por\s+favor|pf)\s+)?"
+            r"(?:(?:você|voce)\s+)?"
+            r"(?:você\s+conhece|voce\s+conhece|conhece|"
+            r"quem\s+criou|quem\s+e\s+o\s+criador(?:\s+de)?|"
+            r"qual\s+e\s+o\s+criador(?:\s+de)?|"
+            r"o\s+que\s+(?:você|voce)\s+sabe|sabe\s+(?:algo\s+)?sobre|"
+            r"(?:me\s+)?fale(?:\s+um\s+pouco)?|"
+            r"(?:me\s+)?conte(?:\s+um\s+pouco)?|explique|"
+            r"pesquise|pesquisar|procure|busque)"
+            r"(?:\s+(?:um\s+pouco\s+)?(?:sobre|a\s+respeito\s+de|do|da|de))?\s*",
             "",
             query,
             flags=re.IGNORECASE,
         )
-        query = re.sub(r"\bcanal\s+do\s+youtube\b", "", query, flags=re.IGNORECASE)
+        query = re.sub(
+            r"^\s*(?:(?:sobre|a\s+respeito\s+de)\s+)?"
+            r"(?:(?:o|a|este|essa|esse)\s+)?"
+            r"canal(?:\s+do\s+youtube)?\s*",
+            "",
+            query,
+            flags=re.IGNORECASE,
+        )
+        query = re.sub(
+            r"\b(?:canal|canais)\s+do\s+youtube\b",
+            " ",
+            query,
+            flags=re.IGNORECASE,
+        )
+        query = re.sub(
+            r"\s+(?:no|do)\s+youtube\b",
+            "",
+            query,
+            flags=re.IGNORECASE,
+        )
         query = re.sub(r"\byoutube\b", "", query, flags=re.IGNORECASE)
     else:
         query = re.sub(
@@ -343,6 +372,83 @@ def _safe_url(value: Any) -> str | None:
     if parsed.scheme != "https" or not parsed.netloc or len(value) > 2048:
         return None
     return value
+
+
+def _youtube_channel_source(source: dict[str, str]) -> dict[str, str] | None:
+    """Accept only canonical-looking YouTube channel URLs, never videos/search pages."""
+    url = _safe_url(source.get("url"))
+    if not url:
+        return None
+
+    parsed = urllib.parse.urlparse(url)
+    hostname = (parsed.hostname or "").casefold()
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com"}
+        or parsed.username
+        or parsed.password
+        or port not in (None, 443)
+    ):
+        return None
+
+    path_parts = [
+        urllib.parse.unquote(part)
+        for part in parsed.path.split("/")
+        if part
+    ]
+    if not path_parts:
+        return None
+
+    first = path_parts[0]
+    if re.fullmatch(r"@[A-Za-z0-9._-]{3,30}", first):
+        canonical_path = "/" + first
+    elif (
+        first.casefold() in {"channel", "c", "user"}
+        and len(path_parts) >= 2
+        and re.fullmatch(r"[A-Za-z0-9_-]{2,100}", path_parts[1])
+    ):
+        canonical_path = "/" + first.casefold() + "/" + path_parts[1]
+        if first.casefold() == "channel" and not path_parts[1].startswith("UC"):
+            return None
+    else:
+        return None
+
+    normalized = dict(source)
+    normalized["url"] = "https://www.youtube.com" + canonical_path
+    normalized["domain"] = "youtube.com"
+    normalized["kind"] = "youtube_channel"
+    return normalized
+
+
+def _youtube_fallback_channels(result: ResearchResult) -> ResearchResult:
+    """Keep only recognizable channel pages from a Google fallback search."""
+    sources = tuple(
+        normalized
+        for source in result.sources
+        if (normalized := _youtube_channel_source(source)) is not None
+    )
+    if sources:
+        summary = (
+            "O Google retornou páginas candidatas de canais do YouTube. "
+            "Os endereços foram normalizados para a página principal de cada canal; "
+            "os resultados não confirmam, por si só, a identidade do criador."
+        )
+    else:
+        summary = (
+            "A pesquisa Google não retornou um endereço verificável de canal do YouTube. "
+            "Páginas de vídeos, buscas e resultados genéricos não são aceitos como link de canal."
+        )
+    return ResearchResult(
+        provider=result.provider,
+        query=result.query,
+        summary=summary,
+        sources=sources,
+        search_queries=result.search_queries,
+        search_suggestions_html=result.search_suggestions_html,
+    )
 
 
 def _extract_google_result(payload: dict[str, Any], query: str) -> ResearchResult:
@@ -589,7 +695,7 @@ def execute_research(
                 )
                 if authorized:
                     google_query = "AUTORIZO PESQUISA EXTERNA: " + google_query
-                result = search_google(google_query)
+                result = _youtube_fallback_channels(search_google(google_query))
             if result is None:
                 if youtube_error is not None:
                     raise youtube_error

@@ -43,12 +43,27 @@ def analyze_question(
     is_preference_setting = bool(
         re.search(r"\bquero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
-    is_youtube = (
-        ("youtube" in text and any(term in text for term in ("canal", "canais", "video")))
-        or (
-            any(term in text for term in ("canal", "canais"))
-            and any(term in text for term in ("conhece", "video", "youtube"))
+    has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
+    explicit_youtube_reference = "youtube" in text and any(
+        term in text for term in ("canal", "canais", "video")
+    )
+    implicit_youtube_request = has_channel_reference and bool(
+        re.search(
+            r"\b(?:conhece|conhecer|me\s+fale|fale|me\s+conte|conte|"
+            r"explique|pesquise|pesquisar|procure|busque|quem\s+criou|"
+            r"criador|o\s+que\s+(?:voce\s+)?sabe|sabe\s+algo)\b",
+            text,
         )
+    )
+    non_youtube_channel_context = bool(
+        re.search(
+            r"\bcanal\s+(?:de\s+(?:atendimento|suporte|vendas|comunicacao)|"
+            r"de\s+(?:tv|televisao))\b",
+            text,
+        )
+    )
+    is_youtube = explicit_youtube_reference or (
+        implicit_youtube_request and not non_youtube_channel_context
     )
     is_currency = any(
         term in text

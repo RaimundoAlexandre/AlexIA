@@ -1388,8 +1388,9 @@ def execute_research(
                 "Leia o trecho de cada fonte, não deduza fatos somente pelo título ou pelo domínio."
             ),
             (
-                "Ao citar evidências, use exclusivamente o número que aparece em cada linha [FONTE N]. "
-                "Não invente números, não renumere as fontes e não associe uma afirmação a uma fonte que não a sustenta. "
+                "Ao citar evidências, copie exatamente o marcador [[SRC:Snn]] que aparece no registro da fonte. "
+                "Não invente nem altere códigos e não associe uma afirmação a uma fonte que não a sustenta. "
+                "O servidor converte os códigos válidos nos números e links exibidos; não escreva [1], [2] ou URLs. "
                 "Se o trecho não comprovar um detalhe, não o apresente como confirmado."
             ),
             (

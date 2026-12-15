@@ -169,7 +169,7 @@ def analyze_question(
     ]
     if topic == "youtube_channel":
         guidance.append(
-            "Para perguntas sobre canais do YouTube, seja breve: explique o tema principal e apresente o link oficial somente quando puder identificá-lo com segurança. Não invente o endereço nem acrescente estatísticas ou detalhes não solicitados."
+            "Para perguntas sobre canais do YouTube, aplique as preferências recuperadas para esse assunto. Seja breve, explique o tema principal e apresente o link oficial somente quando puder identificá-lo com segurança. Identifique o criador apenas quando houver base confiável; se não tiver certeza, não suponha nem associe o canal a uma pessoa por semelhança de nome. Não invente endereços, criadores ou estatísticas e não acrescente detalhes não solicitados."
         )
     elif topic in ("currency", "current_information"):
         guidance.append(

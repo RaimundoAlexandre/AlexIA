@@ -555,6 +555,22 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(request.get_header("Api-revision"), "2026-05-20")
         self.assertNotIn("fake-key", json.dumps(result.metadata()))
 
+    def test_general_google_query_normalization_removes_only_request_prefix(self):
+        cases = (
+            ("Pesquise quem foi Santos Dumont.", "quem foi Santos Dumont"),
+            ("Procure informações sobre a história do Brasil.", "informações sobre a história do Brasil"),
+            ("Você poderia pesquisar a história da internet?", "a história da internet"),
+            ("Quero que você pesquise sobre a NASA.", "a NASA"),
+            ("Faça uma pesquisa sobre energia solar.", "energia solar"),
+            ("Pesquise no Google sobre Python.", "Python"),
+            ("Por favor, busque na internet fontes sobre astronomia.", "fontes sobre astronomia"),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                query, authorized = providers._prepare_query(question)
+                self.assertFalse(authorized)
+                self.assertEqual(query, expected)
+
     def test_google_parser_rejects_non_https_source_links(self):
         payload = {
             "steps": [{

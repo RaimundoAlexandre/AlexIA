@@ -121,6 +121,43 @@ def _youtube_creator_claim(value: str) -> str:
     return match.group(1).strip()[:120] if match else ""
 
 
+
+
+def _build_research_failure_reply(metadata: dict | None) -> str:
+    """Report unavailable web research without asking the local model to improvise."""
+    research = metadata if isinstance(metadata, dict) else {}
+    status = research.get("status")
+    sources = research.get("sources")
+    has_sources = isinstance(sources, list) and bool(sources)
+
+    if status == "local_only":
+        reason = "No modo Local, a AlexIA não consulta a internet."
+    elif status == "privacy_blocked":
+        reason = (
+            "A consulta foi bloqueada pela proteção de privacidade antes do envio; "
+            "nenhum dado foi enviado ao serviço externo."
+        )
+    elif status == "disabled":
+        reason = "A pesquisa externa está desativada no momento."
+    elif status == "not_configured":
+        reason = "O serviço de pesquisa externa não está configurado no momento."
+    elif status == "no_results" or (status == "ok" and not has_sources):
+        reason = (
+            "A consulta foi executada, mas não retornou fontes externas verificáveis."
+        )
+    else:
+        reason = (
+            "Não foi possível concluir a pesquisa externa ou obter fontes verificáveis."
+        )
+
+    return (
+        reason
+        + " Por isso, não vou apresentar referências como se tivessem sido consultadas "
+        "nem afirmar que as informações foram confirmadas pela internet. Posso responder "
+        "com o conhecimento interno do modelo, deixando claro que não houve pesquisa externa."
+    )
+
+
 def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     """Build a channel answer only from verifiable YouTube research metadata.
 
@@ -631,6 +668,7 @@ def _send_message(
     preference_persisted = False
     research_metadata: dict | None = None
     youtube_research_reply: str | None = None
+    research_failure_reply: str | None = None
     local_model_used = False
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
@@ -788,6 +826,32 @@ def _send_message(
 
         if (
             provider == "local"
+            and operation_mode != "hybrid"
+            and (
+                question_analysis.explicit_search_requested
+                or question_analysis.requires_current_information
+            )
+            and literal_message_reply is None
+        ):
+            # Explicit web requests must not silently degrade into an unverified
+            # local-model answer when the application is in Local mode.
+            research_metadata = {
+                "status": "local_only",
+                "provider": None,
+                "sources": [],
+                "notice": "O modo Local não realiza pesquisas na internet.",
+            }
+            if question_analysis.topic == "youtube_channel":
+                youtube_research_reply = _build_youtube_research_reply(
+                    content,
+                    research_metadata,
+                )
+            else:
+                research_failure_reply = _build_research_failure_reply(
+                    research_metadata
+                )
+        elif (
+            provider == "local"
             and operation_mode == "hybrid"
             and question_analysis.topic == "youtube_channel"
             and literal_message_reply is None
@@ -834,9 +898,25 @@ def _send_message(
                     "sources": [],
                     "notice": "Falha inesperada no componente de pesquisa.",
                 }
-            if research_context:
+            sources = (
+                research_metadata.get("sources")
+                if isinstance(research_metadata, dict)
+                else None
+            )
+            research_succeeded = (
+                isinstance(research_metadata, dict)
+                and research_metadata.get("status") == "ok"
+                and isinstance(sources, list)
+                and bool(sources)
+                and bool(research_context)
+            )
+            if research_succeeded:
                 memory_context = "\n\n".join(
                     part for part in (memory_context, research_context) if part
+                )
+            else:
+                research_failure_reply = _build_research_failure_reply(
+                    research_metadata
                 )
 
         selected_history = select_relevant_history(history, question_analysis)
@@ -858,6 +938,8 @@ def _send_message(
             answer = literal_message_reply
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
+        elif research_failure_reply is not None:
+            answer = research_failure_reply
         elif provider == "local":
             local_model_used = True
             if generation_lease is None:

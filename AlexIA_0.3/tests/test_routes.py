@@ -67,6 +67,37 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_redundant_source_bibliography_is_removed_for_web_research_only(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [{"url": "https://example.org/source"}],
+        }
+        answer = (
+            "Santos Dumont foi um pioneiro da aviação. [1]\\n\\n"
+            "**Fontes consultadas:**\\n"
+            "- [FONTE 1] [Fonte de teste](https://example.org/source)\\n\\n"
+            "**Fontes consultadas · Internet**\\n"
+            "- [Fonte de teste](https://example.org/source)"
+        )
+        cleaned = routes._strip_redundant_web_sources(answer, metadata)
+        self.assertEqual(cleaned, "Santos Dumont foi um pioneiro da aviação. [1]")
+
+        youtube_metadata = {
+            "status": "ok",
+            "provider": "YouTube Data API",
+            "sources": [{"url": "https://youtube.com/@canal"}],
+        }
+        self.assertEqual(
+            routes._strip_redundant_web_sources(answer, youtube_metadata),
+            answer,
+        )
+        failed_metadata = {**metadata, "status": "error"}
+        self.assertEqual(
+            routes._strip_redundant_web_sources(answer, failed_metadata),
+            answer,
+        )
+
     def test_failed_local_model_persists_user_message_as_failed(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \

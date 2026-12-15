@@ -96,7 +96,7 @@ def _gemini_search_enabled() -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
-def _youtube_key()
+def _youtube_key() -> str:
     _load_dotenv()
     return (
         os.getenv("YOUTUBE_API_KEY", "").strip()

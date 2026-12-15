@@ -178,6 +178,21 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
   status.className = "message-feedback-status";
   status.setAttribute("aria-live", "polite");
 
+  const details = document.createElement("div");
+  details.className = "message-feedback-details";
+  details.hidden = true;
+
+  const explanation = document.createElement("textarea");
+  explanation.rows = 2;
+  explanation.maxLength = 1000;
+  explanation.placeholder = "O que ficou incorreto ou precisa melhorar? (opcional)";
+  explanation.setAttribute("aria-label", "Explique o motivo da avaliação negativa");
+
+  const sendCorrection = document.createElement("button");
+  sendCorrection.type = "button";
+  sendCorrection.className = "message-feedback-submit";
+  sendCorrection.textContent = "Enviar correção";
+
   const buttons = new Map([[1, helpful], [-1, notHelpful]]);
   const renderRating = (rating) => {
     buttons.forEach((button, value) => {
@@ -185,33 +200,63 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", selected ? "true" : "false");
     });
-    status.textContent = rating === 1
-      ? "Avaliação positiva registrada."
-      : rating === -1
-        ? "Avaliação negativa registrada."
-        : "";
   };
 
-  async function saveRating(rating) {
+  async function saveRating(rating, comment = "") {
     buttons.forEach((button) => { button.disabled = true; });
+    sendCorrection.disabled = true;
     status.textContent = "Registrando avaliação...";
     try {
-      await api("/messages/" + messageId + "/feedback", {
+      const result = await api("/messages/" + messageId + "/feedback", {
         method: "POST",
-        body: JSON.stringify({ rating })
+        body: JSON.stringify({ rating, comment })
       });
       renderRating(rating);
+      if (rating === 1) {
+        status.textContent = "Avaliação positiva registrada.";
+      } else if (comment.trim()) {
+        status.textContent = result.learning?.lesson_count
+          ? "Correção registrada para orientar respostas futuras."
+          : "Comentário salvo; ainda não foi identificada uma orientação específica.";
+      } else {
+        status.textContent = "Avaliação negativa registrada. Explique o motivo (opcional).";
+      }
+      return true;
     } catch (error) {
       status.textContent = "Não foi possível registrar: " + error.message;
+      return false;
     } finally {
       buttons.forEach((button) => { button.disabled = false; });
+      sendCorrection.disabled = false;
     }
   }
 
-  helpful.addEventListener("click", () => saveRating(1));
-  notHelpful.addEventListener("click", () => saveRating(-1));
+  helpful.addEventListener("click", async () => {
+    details.hidden = true;
+    await saveRating(1);
+  });
+  notHelpful.addEventListener("click", async () => {
+    if (await saveRating(-1)) {
+      details.hidden = false;
+      explanation.focus();
+    }
+  });
+  sendCorrection.addEventListener("click", async () => {
+    const comment = explanation.value.trim();
+    if (!comment) {
+      status.textContent = "Digite uma explicação ou deixe a avaliação negativa sem comentário.";
+      explanation.focus();
+      return;
+    }
+    if (await saveRating(-1, comment)) {
+      details.hidden = true;
+      explanation.value = "";
+    }
+  });
+
+  details.append(explanation, sendCorrection);
   actions.append(helpful, notHelpful, status);
-  wrapper.appendChild(actions);
+  wrapper.append(actions, details);
   renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
 }
 

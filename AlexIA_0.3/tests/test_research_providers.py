@@ -658,6 +658,46 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["country"], "brazil")
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
+    def test_tavily_currency_topic_uses_supported_general_search_topic(self):
+        payload = {
+            "results": [{
+                "title": "Banco Central do Brasil",
+                "url": "https://www.bcb.gov.br/",
+                "content": "Informações oficiais sobre moedas e câmbio.",
+            }],
+            "usage": {"credits": 1},
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            providers.search_tavily("cotação do dólar", topic="currency")
+
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["topic"], "general")
+
+    def test_tavily_current_information_uses_news_search_topic(self):
+        payload = {
+            "results": [{
+                "title": "Notícia",
+                "url": "https://example.org/news",
+                "content": "Informação recente.",
+            }],
+            "usage": {"credits": 1},
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            providers.search_tavily("notícias atuais", topic="current_information")
+
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["topic"], "news")
+
     def test_tavily_missing_key_fails_before_network_request(self):
         with patch.object(providers, "_tavily_key", return_value=""), \
              patch.object(providers.urllib.request, "urlopen") as mocked:

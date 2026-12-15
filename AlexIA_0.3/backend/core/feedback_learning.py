@@ -13,6 +13,8 @@ import unicodedata
 from typing import Any
 
 
+MAX_EVIDENCE_PER_LESSON = 100
+
 LESSON_CATALOG: dict[str, dict[str, str]] = {
     "global.fact_verification": {
         "scope": "global",
@@ -314,6 +316,20 @@ def _store_evidence(
             (evidence or "").strip()[:1000],
         ),
     )
+    # O conjunto de evidências permanece pequeno e previsível no SSD/pendrive.
+    db.execute(
+        """
+        DELETE FROM assistant_feedback_learning_evidence
+        WHERE lesson_key=?
+          AND id NOT IN (
+              SELECT id FROM assistant_feedback_learning_evidence
+              WHERE lesson_key=?
+              ORDER BY created_at DESC, id DESC
+              LIMIT ?
+          )
+        """,
+        (lesson_key, lesson_key, MAX_EVIDENCE_PER_LESSON),
+    )
 
 
 def _remove_unused_lessons(db: sqlite3.Connection, lesson_keys: set[str]) -> None:
@@ -418,16 +434,11 @@ def record_explicit_correction(
     if not _is_explicit_correction(correction_text):
         return []
 
-    assistant_index = next(
-        (
-            index
-            for index in range(len(history) - 1, -1, -1)
-            if history[index].get("role") == "assistant"
-        ),
-        None,
-    )
-    if assistant_index is None:
+    # A correção deve responder diretamente à última resposta. Não associe
+    # um texto novo a uma resposta antiga se houve outra mensagem após ela.
+    if not history or history[-1].get("role") != "assistant":
         return []
+    assistant_index = len(history) - 1
 
     question = ""
     for item in reversed(history[:assistant_index]):

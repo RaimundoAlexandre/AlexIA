@@ -18,6 +18,7 @@ from backend.providers.generation_queue import (
 )
 from backend.memory.conversation_memory import ensure_memory_schema
 from backend.core.feedback import ensure_feedback_schema
+from backend.core.feedback_learning import ensure_feedback_learning_schema
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -33,6 +34,7 @@ class MessagePersistenceTests(unittest.TestCase):
             """)
             ensure_memory_schema(db)
             ensure_feedback_schema(db)
+            ensure_feedback_learning_schema(db)
             db.commit()
         finally:
             db.close()
@@ -709,6 +711,38 @@ class MessagePersistenceTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(saved["rating"], 1)
         self.assertEqual(saved["comment"], "Boa resposta.")
+
+    def test_negative_feedback_creates_learning_rule_and_can_be_audited(self):
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pesquise este canal do YouTube.')"
+            )
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta com vídeos de outro canal.')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            result = routes.message_feedback(
+                assistant_id,
+                FeedbackInput(
+                    rating=-1,
+                    comment="Os vídeos são de outro canal; confira o canal correto.",
+                ),
+            )
+            summary = routes.feedback_learning_status()
+
+        self.assertTrue(result["saved"])
+        self.assertIn("youtube.channel_identity", result["learning"]["lessons"])
+        self.assertGreaterEqual(result["learning"]["lesson_count"], 1)
+        self.assertEqual(summary["feedback"]["negative"], 1)
+        self.assertTrue(
+            any(
+                lesson["lesson_key"] == "youtube.channel_identity"
+                for lesson in summary["lessons"]
+            )
+        )
 
     def test_message_feedback_rejects_user_messages(self):
         with self.connect_test_db() as db:

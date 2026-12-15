@@ -295,7 +295,7 @@ def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
             "museus.gov.br",
             "fundaj.gov.br",
             "agenciabrasil.ebc.com.br",
-            "uol.com.br",
+            "economia.uol.com.br",
         ]
 
     return []

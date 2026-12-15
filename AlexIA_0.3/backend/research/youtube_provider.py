@@ -278,7 +278,7 @@ def parse_video_items(data: dict[str, Any]) -> list[dict[str, Any]]:
             for row in rows if isinstance(rows, list) else []:
                 for part in row.get("metadataParts", []) if isinstance(row, dict) else []:
                     value = _text((part or {}).get("text"))
-                    if value and re.search(r"\b(ago|atrás)\b", value, re.I):
+                    if value and re.search(r"\b(ago|atrás|há)\b", value, re.I):
                         published_text = value
                         break
                 if published_text:

@@ -640,5 +640,43 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(result["source"], "sqlite")
 
 
+
+    def test_activity_endpoint_reports_memory_lookup_and_clears_after_completion(self):
+        memory_started = threading.Event()
+        allow_memory_to_finish = threading.Event()
+        worker_errors = []
+
+        def slow_memory_lookup(*_args, **_kwargs):
+            memory_started.set()
+            if not allow_memory_to_finish.wait(timeout=3):
+                raise RuntimeError("O teste não liberou a consulta à memória a tempo.")
+            return ""
+
+        def run_generation():
+            try:
+                routes.send_message(1, MessageInput(content="Pergunta durante a consulta"))
+            except Exception as exc:
+                worker_errors.append(exc)
+
+        routes.conversation_activity.clear(1)
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \\
+             patch.object(routes, "build_memory_context", side_effect=slow_memory_lookup), \\
+             patch.object(routes, "generate_demo_reply", return_value="Resposta concluída"):
+            worker = threading.Thread(target=run_generation)
+            worker.start()
+            try:
+                self.assertTrue(memory_started.wait(timeout=2))
+                status = routes.conversation_activity_status(1)
+                self.assertEqual(status["state"], "memory_lookup")
+                self.assertEqual(status["queue"]["state"], "idle")
+            finally:
+                allow_memory_to_finish.set()
+                worker.join(timeout=3)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(worker_errors, [])
+        self.assertEqual(routes.conversation_activity_status(1)["state"], "idle")
+
 if __name__ == "__main__":
     unittest.main()

@@ -419,7 +419,9 @@ def _youtube_channel_source(source: dict[str, str]) -> dict[str, str] | None:
         and re.fullmatch(r"[A-Za-z0-9_-]{2,100}", path_parts[1])
     ):
         canonical_path = "/" + first.casefold() + "/" + path_parts[1]
-        if first.casefold() == "channel" and not path_parts[1].startswith("UC"):
+        if first.casefold() == "channel" and not re.fullmatch(
+            r"UC[A-Za-z0-9_-]{10,}", path_parts[1]
+        ):
             return None
     else:
         return None

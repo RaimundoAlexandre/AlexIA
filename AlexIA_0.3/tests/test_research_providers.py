@@ -246,7 +246,7 @@ class ResearchProviderTests(unittest.TestCase):
             summary="Resultado oficial encontrado.",
             sources=({
                 "title": "Curso em Vídeo",
-                "url": "https://www.youtube.com/channel/UC123",
+                "url": "https://www.youtube.com/channel/UC1234567890abcdefghijkl",
                 "domain": "youtube.com",
                 "snippet": "Canal de ensino.",
                 "kind": "web",
@@ -298,12 +298,13 @@ class ResearchProviderTests(unittest.TestCase):
     def test_youtube_fallback_accepts_only_channel_pages_and_normalizes_urls(self):
         candidates = (
             {"title": "Canal A", "url": "https://www.youtube.com/@canala/videos?view=0"},
-            {"title": "Canal B", "url": "https://youtube.com/channel/UC1234567890abcdef?feature=shared"},
+            {"title": "Canal B", "url": "https://youtube.com/channel/UC1234567890abcdefghijkl?feature=shared"},
             {"title": "Vídeo", "url": "https://www.youtube.com/watch?v=abc123"},
             {"title": "Busca", "url": "https://www.youtube.com/results?search_query=Canal"},
             {"title": "Site falso", "url": "https://youtube.com.example.org/@canal"},
             {"title": "URL com credenciais", "url": "https://usuario@youtube.com/@canalfalso"},
             {"title": "Porta inválida", "url": "https://youtube.com:bad/@canalfalso"},
+            {"title": "ID de canal inválido", "url": "https://youtube.com/channel/UC"},
         )
         result = providers.ResearchResult(
             provider="Google Search (Gemini Grounding)",

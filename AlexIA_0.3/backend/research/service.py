@@ -131,9 +131,14 @@ def should_research(text: str) -> bool:
         candidate,
     )
 
+    channel_lookup_request = re.search(
+        r"\\b(?:pesquis\\w*|procur\\w*|encontr\\w*|busc\\w*|localiz\\w*)\\b"
+        r".{0,100}\\bcanal\\b",
+        candidate,
+    )
     return bool(
         explicit_at_start or specific_results or recent_content
-        or freshness_request or time_sensitive_question
+        or freshness_request or time_sensitive_question or channel_lookup_request
     )
 
 
@@ -299,7 +304,7 @@ def is_latest_video_request(query: str) -> bool:
 
 
 def extract_youtube_channel_name(query: str) -> str | None:
-    """Extrai o nome explícito do canal de uma pergunta em linguagem natural."""
+    """Extrai o nome do canal e remove referências finais como 'no YT'."""
     if not isinstance(query, str):
         return None
     text = query.strip()
@@ -307,17 +312,42 @@ def extract_youtube_channel_name(query: str) -> str | None:
         return None
 
     patterns = (
-        r"\b(?:do|no|de|da)\s+canal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
-        r"\bcanal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
+        r"\\b(?:do|no|de|da)\\s+canal(?:\\s+do\\s+youtube)?\\s+(?:do\\s+)?(?:chamado\\s+)?(.+?)\\s*[?.!]*$",
+        r"\\bcanal(?:\\s+do\\s+youtube)?\\s+(?:do\\s+)?(?:chamado\\s+)?(.+?)\\s*[?.!]*$",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
-        if match:
-            name = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n?.!,;:")
-            name = re.sub(r"\s+(?:no|do)\s+youtube$", "", name, flags=re.IGNORECASE)
-            if name and _normalize(name) not in {"meu", "minha", "que", "informado", "enviado"}:
-                return name[:120]
+        if not match:
+            continue
+        name = re.sub(r"\\s+", " ", match.group(1)).strip(" \\t\\r\\n?.!,;:")
+        name = re.sub(
+            r"\\s+(?:no|na|do|da|em)\\s+(?:youtube|you\\s*tube|yt)$",
+            "",
+            name,
+            flags=re.IGNORECASE,
+        )
+        name = re.sub(r"\\s+(?:no|do)\\s+youtube$", "", name, flags=re.IGNORECASE)
+        if name and _normalize(name) not in {"meu", "minha", "que", "informado", "enviado"}:
+            return name[:120]
     return None
+
+
+def is_channel_lookup_request(query: str) -> bool:
+    """Identifica pedidos de pesquisa sobre um canal, distintos de busca por vídeos."""
+    if not isinstance(query, str) or is_latest_video_request(query):
+        return False
+    normalized = _normalize(query)
+    if not re.search(r"\\bcanal\\b|\\byoutube\\.com/@", normalized):
+        return False
+    if re.search(r"\\b(?:vídeos?|videos?|shorts?|transmissões?|lives?)\\b", normalized):
+        return False
+    action = re.search(
+        r"\\b(?:pesquis\\w*|procur\\w*|encontr\\w*|busc\\w*|"
+        r"localiz\\w*|ache|achar|me\\s+fale|fale|me\\s+diga|diga|"
+        r"me\\s+mostre|mostrar|quero\\s+saber)\\b",
+        normalized,
+    )
+    return bool(action)
 
 
 def _normalized_channel_name(value: str) -> str:

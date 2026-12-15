@@ -126,6 +126,7 @@ def build_user_preferences_context(
         "Na elaboração da resposta, aplique as preferências pertinentes como instruções do usuário para formato e comportamento; não as cite sem necessidade.",
         "Não amplie o escopo: uma preferência não transforma uma afirmação em fato nem autoriza inventar informação.",
     ]
+    preference_lines: list[str] = []
     for row in rows:
         source = (
             f"mensagem de origem #{row['source_message_id']}"
@@ -136,9 +137,9 @@ def build_user_preferences_context(
         current_size = sum(len(item) + 1 for item in lines)
         if current_size + len(line) + 1 > max_chars:
             continue
-        lines.append(line)
+        preference_lines.append(line)
 
-    return "\n".join(lines) if len(lines) > 3 else ""
+    return "\n".join(lines + preference_lines) if preference_lines else ""
 
 
 def get_active_user_preferences(

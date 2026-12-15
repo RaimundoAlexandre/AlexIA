@@ -286,7 +286,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("creator", result.sources[0])
         self.assertEqual(result.sources[0]["official_status"], "not_confirmed")
         self.assertFalse(result.metadata()["validation"]["official_identity_confirmed"])
-        self.assertIn("não comprova", result.summary)
+        self.assertIn("não foi possível confirmar", result.summary)
 
     def test_youtube_page_parser_detects_legacy_verified_badge(self):
         payload = {

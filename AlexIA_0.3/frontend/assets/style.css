@@ -423,3 +423,59 @@ body {
 }
 .message-feedback-submit:hover{background:#294764}
 .message-feedback-submit:disabled{opacity:.55;cursor:wait}
+
+
+/* Feedback learning controls: compact, optional and visible only when needed. */
+.message-feedback-category{
+  flex:1 1 100%;
+  min-width:0;
+  max-width:320px;
+  padding:7px 9px;
+  color:#dce8f5;
+  background:#151f2b;
+  border:1px solid #34465a;
+  border-radius:8px;
+  font:inherit;
+  font-size:11px;
+}
+.message-feedback-category:focus-visible{
+  outline:2px solid #8ab4f8;
+  outline-offset:2px;
+}
+.learning-settings{
+  margin-top:18px;
+  padding:13px 0 4px;
+  border-top:1px solid rgba(144,164,187,.16);
+}
+.learning-settings-heading{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  color:#dbe7f4;
+  font-size:12px;
+}
+.learning-toggle{
+  display:flex !important;
+  align-items:center !important;
+  grid-template-columns:none !important;
+  gap:7px !important;
+  margin:0 !important;
+  color:#aebed0;
+  font-size:11px !important;
+  white-space:nowrap;
+}
+.learning-toggle input{accent-color:#8fc5ff}
+.learning-settings .settings-note{margin:8px 0 10px}
+.secondary-button{
+  padding:7px 10px;
+  color:#bac9d9;
+  background:#182331;
+  border:1px solid #34465a;
+  border-radius:8px;
+  font:inherit;
+  font-size:11px;
+  cursor:pointer;
+}
+.secondary-button:hover{background:#223247;color:#edf5fd}
+.secondary-button:disabled{opacity:.55;cursor:wait}

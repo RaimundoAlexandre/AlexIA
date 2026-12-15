@@ -659,7 +659,7 @@ class LocalProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(answer, "Resposta completa")
-        self.assertEqual(budgets, [700, 1536])
+        self.assertEqual(budgets, [1000, 1536])
 
     def test_generate_reply_rejects_message_retrieval_when_finish_reason_is_missing(self):
         class FakeResponse:
@@ -871,7 +871,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["top_p"], 0.8)
         self.assertEqual(payload["top_k"], 20)
         self.assertEqual(payload["min_p"], 0.0)
-        self.assertEqual(payload["max_tokens"], 700)
+        self.assertEqual(payload["max_tokens"], 1000)
 
 
     def test_empty_thinking_response_is_logged_and_retried_once_in_fast_mode(self):

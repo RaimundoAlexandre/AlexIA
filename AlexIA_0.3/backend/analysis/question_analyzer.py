@@ -15,6 +15,7 @@ class QuestionAnalysis:
     requires_conversation_context: bool
     requires_current_information: bool
     requires_web_search: bool
+    explicit_search_requested: bool
     preference_scope: str | None
     reasoning_mode: str
     guidance: tuple[str, ...]
@@ -367,6 +368,7 @@ def analyze_question(
         requires_conversation_context=is_continuity,
         requires_current_information=is_current,
         requires_web_search=requires_web_search,
+        explicit_search_requested=is_explicit_search,
         preference_scope=preference_scope,
         reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),

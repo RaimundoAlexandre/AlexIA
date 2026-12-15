@@ -1464,9 +1464,8 @@ def execute_research(
                 context_lines.append(
                     "Observação da validação: " + str(validation["notice"])
                 )
-        # Each source is a low-priority, independently removable context record.
-        # Prefer institutional domains and then different hosts. Reference numbers
-        # remain aligned with the full UI list; the Tavily score remains relevance only.
+        # Put the exact sources shown to the model first in the UI list. Citation IDs
+        # are minted once here, then carried unchanged through the prompt, metadata and UI.
         if topic == "youtube_channel":
             selected_indices = list(range(min(4, len(result.sources))))
         else:
@@ -1476,13 +1475,38 @@ def execute_research(
                 limit=4,
                 preferred_domains=preferred_domains,
             )
-        for source_index in selected_indices:
-            source = result.sources[source_index]
-            index = source_index + 1
+
+        selected_set = set(selected_indices)
+        display_indices = selected_indices + [
+            index for index in range(len(result.sources))
+            if index not in selected_set
+        ]
+        display_sources: list[dict[str, Any]] = []
+        for display_number, source_index in enumerate(display_indices, start=1):
+            source = dict(result.sources[source_index])
+            source["citation_id"] = f"S{display_number:02d}"
+            source["citation_number"] = display_number
+            source["shown_to_model"] = source_index in selected_set
+            display_sources.append(source)
+
+        metadata["sources"] = display_sources
+        metadata["model_source_ids"] = [
+            source["citation_id"]
+            for source in display_sources
+            if source["shown_to_model"]
+        ]
+
+        # Each evidence record remains independently removable when the prompt
+        # budget is tight. Longer excerpts give the local model enough context to
+        # distinguish nearby dates, events and aircraft configurations.
+        for source in display_sources:
+            if not source["shown_to_model"]:
+                continue
+            citation_id = source["citation_id"]
             title = " ".join(str(source.get("title") or "Fonte").split())[:140]
             url = str(source.get("url") or "").strip()
-            snippet = " ".join(str(source.get("snippet") or "").split())[:280]
-            source_details = f"- [FONTE {index}] {title} | {url}"
+            snippet = " ".join(str(source.get("snippet") or "").split())[:800]
+            source_details = f"- [[SRC:{citation_id}]] {title} | {url}"
             if snippet:
                 source_details += " | " + snippet
             if source.get("published_at"):

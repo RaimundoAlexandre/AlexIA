@@ -387,6 +387,114 @@ class ResearchProviderTests(unittest.TestCase):
             providers._parse_youtube_channel_verification(html, "UC123ABC")
         )
 
+    def test_youtube_page_parser_checks_current_header_after_empty_legacy_badges(self):
+        title = {
+            "dynamicTextViewModel": {
+                "text": {
+                    "attachmentRuns": [{
+                        "element": {
+                            "type": {
+                                "imageType": {
+                                    "image": {
+                                        "sources": [{
+                                            "clientResource": {
+                                                "imageName": "CHECK_CIRCLE_FILLED"
+                                            }
+                                        }]
+                                    }
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        }
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UC123ABC"}
+            },
+            "header": {
+                "c4TabbedHeaderRenderer": {"badges": []},
+                "pageHeaderRenderer": {
+                    "content": {
+                        "pageHeaderViewModel": {"title": title}
+                    }
+                },
+            },
+        }
+        html = "var ytInitialData = " + json.dumps(payload) + ";</script>"
+
+        self.assertIs(
+            providers._parse_youtube_channel_verification(html, "UC123ABC"),
+            True,
+        )
+
+    def test_youtube_channel_page_verification_fetches_public_youtube_page(self):
+        payload = {
+            "metadata": {
+                "channelMetadataRenderer": {"externalId": "UC123ABC"}
+            },
+            "header": {
+                "c4TabbedHeaderRenderer": {
+                    "badges": [{
+                        "metadataBadgeRenderer": {
+                            "style": "BADGE_STYLE_TYPE_VERIFIED"
+                        }
+                    }]
+                }
+            },
+        }
+        html = (
+            "var ytInitialData = " + json.dumps(payload) + ";</script>"
+        ).encode("utf-8")
+
+        class FakePageResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def geturl(self):
+                return "https://www.youtube.com/channel/UC123ABC"
+
+            def read(self, size):
+                return html[:size]
+
+        with patch.object(
+            providers.urllib.request, "urlopen", return_value=FakePageResponse()
+        ) as mocked:
+            result = providers._youtube_channel_page_verification("UC123ABC")
+
+        self.assertIs(result, True)
+        request = mocked.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "https://www.youtube.com/channel/UC123ABC",
+        )
+        self.assertEqual(mocked.call_args.kwargs["timeout"], 8)
+
+    def test_youtube_channel_page_verification_rejects_external_redirect(self):
+        class FakeExternalResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def geturl(self):
+                return "https://example.com/channel/UC123ABC"
+
+            def read(self, size):
+                raise AssertionError("External redirects must be rejected before reading.")
+
+        with patch.object(
+            providers.urllib.request, "urlopen", return_value=FakeExternalResponse()
+        ):
+            self.assertIsNone(
+                providers._youtube_channel_page_verification("UC123ABC")
+            )
+
     def test_youtube_page_parser_returns_unknown_for_unrecognized_layout(self):
         self.assertIsNone(
             providers._parse_youtube_channel_verification(

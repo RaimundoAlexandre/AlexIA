@@ -319,7 +319,7 @@ class ResearchProviderTests(unittest.TestCase):
             [source["url"] for source in filtered.sources],
             [
                 "https://www.youtube.com/@canala",
-                "https://www.youtube.com/channel/UC1234567890abcdef",
+                "https://www.youtube.com/channel/UC1234567890abcdefghijkl",
             ],
         )
         self.assertTrue(all(source["kind"] == "youtube_channel" for source in filtered.sources))

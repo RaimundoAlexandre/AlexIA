@@ -266,7 +266,7 @@ def analyze_question(
     )
     multi_action_markers = (
         "analise", "identifique", "corrija", "implemente", "desenvolva",
-        "compare", "explique", "demonstre", "apresente testes",
+        "apresente testes",
         "apresente os testes", "verifique", "avalie", "calcule", "teste",
     )
     action_count = sum(1 for marker in multi_action_markers if marker in text)

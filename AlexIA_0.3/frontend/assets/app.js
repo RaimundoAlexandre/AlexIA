@@ -349,9 +349,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   section.className = "message-research";
   const heading = document.createElement("strong");
   heading.className = "message-research-heading";
-  // O nome do provedor é um detalhe interno e não deve aparecer na interface.
+  // Identifica a origem de forma simples, sem expor a API utilizada.
   heading.textContent = isYouTubeResearch
-    ? "Fontes consultadas"
+    ? "Fontes consultadas · YouTube"
     : metadata.provider
       ? "Fontes consultadas · " + metadata.provider
       : "Fontes consultadas";

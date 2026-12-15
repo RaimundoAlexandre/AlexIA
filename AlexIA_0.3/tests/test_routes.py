@@ -1000,6 +1000,7 @@ class MessagePersistenceTests(unittest.TestCase):
 
         second_context = captured_contexts[1]
         self.assertIn("PREFERÊNCIAS EXPLICITAMENTE DEFINIDAS PELO USUÁRIO", second_context)
+        self.assertIn("aplique as preferências pertinentes como instruções do usuário", second_context)
         self.assertIn("ESCOPO=youtube_channel", second_context)
         self.assertIn("identifique o criador quando possível", second_context)
         self.assertIn("link oficial", second_context)

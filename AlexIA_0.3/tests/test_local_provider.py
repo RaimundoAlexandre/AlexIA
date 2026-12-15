@@ -405,7 +405,11 @@ class LocalProviderTests(unittest.TestCase):
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["messages"][-1]["content"], "Pergunta atual.")
         self.assertNotIn(
-            "CONTEXTO VERIFICADO DE EXECUÇÃO",
+            "Caminho da pasta da aplicação:",
+            payload["messages"][0]["content"],
+        )
+        self.assertNotIn(
+            "Servidor usado pelo provedor local:",
             payload["messages"][0]["content"],
         )
 

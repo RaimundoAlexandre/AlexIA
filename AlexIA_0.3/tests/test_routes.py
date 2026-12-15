@@ -1342,7 +1342,7 @@ class MessagePersistenceTests(unittest.TestCase):
         mocked_model.assert_not_called()
         answer = result["assistant_message"]
         self.assertIn("não consegui confirmar seus metadados atuais", answer)
-        self.assertIn("não posso afirmar que seja o canal oficial", answer)
+        self.assertIn("Não vou apresentá-lo como oficial sem uma fonte independente", answer)
         self.assertNotIn("ID corresponde a um canal existente", answer)
 
     def test_local_youtube_question_uses_local_model_without_external_research(self):

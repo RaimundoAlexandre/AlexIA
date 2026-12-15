@@ -101,5 +101,22 @@ class DatabaseSchemaTests(unittest.TestCase):
                     self.assertEqual(message["generation_status"], "failed")
                     self.assertIn("interrompida", message["generation_error"].lower())
 
+    def test_feedback_schema_is_created_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "feedback.sqlite3"
+            with patch.object(database, "DB_PATH", database_path), \
+                 patch.object(database, "ensure_directories"):
+                database.initialize_database()
+                database.initialize_database()
+                with database.connect() as db:
+                    tables = {
+                        row["name"]
+                        for row in db.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        )
+                    }
+                    self.assertIn("assistant_feedback", tables)
+                    self.assertIn("assistant_feedback_events", tables)
+
 if __name__ == "__main__":
     unittest.main()

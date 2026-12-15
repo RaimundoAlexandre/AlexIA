@@ -323,6 +323,130 @@ def _normalize_channel_title(value: str) -> str:
     return "".join(char for char in without_accents.casefold() if char.isalnum())
 
 
+def _iter_json_objects(value: Any):
+    """Yield nested dictionaries from a decoded YouTube page payload."""
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _iter_json_objects(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _iter_json_objects(child)
+
+
+def _parse_youtube_channel_verification(
+    html: str,
+    channel_id: str,
+) -> bool | None:
+    """Read the public channel page badge, fail-closed on unknown page layouts."""
+    if not isinstance(html, str) or not re.fullmatch(r"[A-Za-z0-9_-]{3,100}", channel_id):
+        return None
+
+    initial_data = None
+    for match in re.finditer(r"(?:var\s+)?ytInitialData\s*=\s*", html):
+        try:
+            initial_data, _ = json.JSONDecoder().raw_decode(html[match.end():].lstrip())
+            break
+        except (json.JSONDecodeError, TypeError):
+            continue
+    if not isinstance(initial_data, dict):
+        return None
+
+    metadata = initial_data.get("metadata", {})
+    channel_metadata = (
+        metadata.get("channelMetadataRenderer")
+        if isinstance(metadata, dict)
+        else None
+    )
+    if (
+        not isinstance(channel_metadata, dict)
+        or channel_metadata.get("externalId") != channel_id
+    ):
+        return None
+
+    header = initial_data.get("header")
+    if not isinstance(header, dict):
+        return None
+
+    # Legacy and still-served channel header renderers expose the verified
+    # badge as BADGE_STYLE_TYPE_VERIFIED.
+    for key in ("c4TabbedHeaderRenderer", "interactiveTabbedHeaderRenderer"):
+        renderer = header.get(key)
+        if isinstance(renderer, dict) and isinstance(renderer.get("badges"), list):
+            return any(
+                isinstance(item, dict)
+                and isinstance(item.get("metadataBadgeRenderer"), dict)
+                and item["metadataBadgeRenderer"].get("style") == "BADGE_STYLE_TYPE_VERIFIED"
+                for item in renderer["badges"]
+            )
+
+    # The current pageHeaderViewModel layout attaches CHECK_CIRCLE_FILLED
+    # to the channel title when the channel has the standard verification badge.
+    page_header = header.get("pageHeaderRenderer")
+    if isinstance(page_header, dict):
+        content = page_header.get("content", {})
+        view_model = (
+            content.get("pageHeaderViewModel")
+            if isinstance(content, dict)
+            else None
+        )
+        title = view_model.get("title") if isinstance(view_model, dict) else None
+        if isinstance(title, dict):
+            image_names = {
+                str(client_resource.get("imageName") or "")
+                for node in _iter_json_objects(title)
+                if isinstance((client_resource := node.get("clientResource")), dict)
+            }
+            if "CHECK_CIRCLE_FILLED" in image_names:
+                return True
+            if any(
+                isinstance(node.get("attachmentRuns"), list)
+                for node in _iter_json_objects(title)
+            ):
+                return False
+
+    return None
+
+
+def _youtube_channel_page_verification(channel_id: str) -> bool | None:
+    """Check the public YouTube page for its verified badge without credentials.
+
+    YouTube Data API v3 does not expose this badge. This supplemental check is
+    deliberately conservative and optional: network errors or layout changes
+    return None and never count as proof of an official identity.
+    """
+    if not isinstance(channel_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{3,100}", channel_id
+    ):
+        return None
+
+    request = urllib.request.Request(
+        f"https://www.youtube.com/channel/{channel_id}",
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            final_url = urllib.parse.urlparse(response.geturl())
+            if final_url.scheme != "https" or final_url.hostname not in {
+                "youtube.com",
+                "www.youtube.com",
+                "m.youtube.com",
+            }:
+                return None
+            html = response.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        return None
+
+    return _parse_youtube_channel_verification(html, channel_id)
+
+
 def search_youtube_channels(query: str) -> ResearchResult:
     """Search candidates, then confirm their channel resources by ID."""
     key = _youtube_key()
@@ -482,8 +606,10 @@ def search_youtube_channels(query: str) -> ResearchResult:
         handle = str(snippet.get("customUrl") or "").strip()
         published_at = str(snippet.get("publishedAt") or "").strip()
         country = str(snippet.get("country") or "").strip()
-        if handle:
-            source["handle"] = handle[:100]
+        if handle and re.fullmatch(r"@?[A-Za-z0-9._-]{3,30}", handle):
+            normalized_handle = handle if handle.startswith("@") else "@" + handle
+            source["handle"] = normalized_handle
+            source["url"] = "https://www.youtube.com/" + normalized_handle
         if published_at:
             source["published_at"] = published_at[:40]
         if country:
@@ -504,20 +630,45 @@ def search_youtube_channels(query: str) -> ResearchResult:
             if _normalize_channel_title(source.get("title", "")) == normalized_query
         ]
         if exact_matches:
-            # A precise title match is useful for ranking, but does not prove
-            # that the account belongs to the named person, brand or institution.
-            validated_sources = exact_matches
-            summary = (
-                "A YouTube Data API confirmou pelo ID que o recurso do canal existe "
-                "e retornou seus metadados públicos. O título corresponde exatamente "
-                "ao nome pesquisado. Isso não comprova que a conta seja a oficial da "
-                "entidade nem que possua selo de verificação."
-            )
+            # A title match ranks candidates; only a badge read from that exact
+            # channel's own public page can confirm its official identity.
+            validated_sources = exact_matches[:3]
+            for source in validated_sources:
+                badge = _youtube_channel_page_verification(source["channel_id"])
+                source["verification_status"] = (
+                    "verified" if badge is True
+                    else "not_verified" if badge is False
+                    else "unavailable"
+                )
+                source["official_status"] = (
+                    "confirmed" if badge is True else "not_confirmed"
+                )
+
+            verified_matches = [
+                source for source in validated_sources
+                if source["verification_status"] == "verified"
+            ]
+            if len(verified_matches) == 1:
+                validated_sources = verified_matches
+                summary = (
+                    "O canal corresponde ao nome pesquisado e possui selo de "
+                    "verificação na própria página pública do YouTube."
+                )
+            elif len(verified_matches) > 1:
+                validated_sources = verified_matches
+                summary = (
+                    "Mais de um canal com o nome pesquisado possui selo de "
+                    "verificação. A identidade pretendida permanece ambígua."
+                )
+            else:
+                summary = (
+                    "O título corresponde exatamente ao nome pesquisado, mas não "
+                    "foi possível confirmar um selo de verificação na página pública."
+                )
         else:
             summary = (
-                "A YouTube Data API confirmou pelo ID que os recursos dos canais "
-                "existem e retornou seus metadados públicos, mas nenhum título "
-                "corresponde exatamente ao nome pesquisado. A autenticidade oficial "
+                "A pesquisa confirmou os recursos dos canais, mas nenhum título "
+                "corresponde exatamente ao nome pesquisado. A identidade oficial "
                 "não foi confirmada."
             )
         validation_status = "confirmed"
@@ -534,12 +685,16 @@ def search_youtube_channels(query: str) -> ResearchResult:
             "candidate_count": len(candidates),
             "validated_count": len(seen_ids),
             "channel_resource_confirmed": bool(seen_ids),
-            "official_identity_confirmed": False,
+            "official_identity_confirmed": any(
+                source.get("verification_status") == "verified"
+                for source in validated_sources
+            ),
             "verification_badge_exposed_by_api": False,
+            "verification_badge_checked_on_public_page": bool(exact_matches),
             "notice": (
-                "A API pública confirma a existência do recurso e fornece seus "
-                "metadados, mas não expõe um campo de selo de verificação nem "
-                "comprova a titularidade oficial da conta."
+                "O selo foi considerado confirmado somente quando identificado "
+                "no cabeçalho da página pública correspondente ao mesmo ID do canal. "
+                "Falha de leitura ou formato desconhecido não confirma a identidade."
             ),
         },
     )

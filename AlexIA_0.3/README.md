@@ -58,10 +58,11 @@ A memória estruturada de decisões, sugestões e evidências é mantida por con
 As avaliações continuam vinculadas à resposta e à conversa de origem, mas também alimentam um mecanismo de melhoria compartilhado entre as conversas locais:
 
 - **Não útil sem explicação:** o voto é armazenado. Um único voto não cria automaticamente uma regra; avaliações negativas repetidas no mesmo assunto geram um alerta de qualidade no contexto futuro.
-- **Não útil com explicação:** ao clicar em “Não útil”, a interface oferece um campo opcional para indicar o que precisa ser corrigido. Motivos reconhecidos são convertidos em orientações de um catálogo controlado, com escopo global ou específico do assunto.
+- **Não útil com explicação ou categoria:** a interface oferece categorias para informação incorreta, fonte não verificada, canal/vídeo errado, resposta fora do assunto e resposta longa, além de comentário livre. Isso reduz a dependência de detectar o problema somente por palavras.
+- **Controle do aprendizado:** começa ativado por solicitação do usuário, pode ser desligado nas Configurações e pode ser reiniciado sem apagar as avaliações originais.
 - **Correção explícita na conversa:** quando a mensagem seguinte contém uma correção reconhecível, a AlexIA registra a evidência e pode aplicar a orientação em conversas futuras, mesmo sem o usuário clicar em “Não útil”.
 - **Uso na geração:** as orientações aplicáveis são recuperadas do SQLite e acrescentadas ao contexto do modelo local antes da próxima geração. Assim, elas também podem ser utilizadas em novas conversas.
-- **Auditoria:** `GET /api/feedback/learning` retorna a quantidade de avaliações e as orientações aprendidas, sem expor os comentários originais.
+- **Auditoria e controle:** `GET /api/feedback/learning` retorna o estado, a quantidade de avaliações e as orientações aprendidas, sem expor os comentários originais. `DELETE /api/feedback/learning` reinicia somente as orientações; `PUT /api/config` aceita `feedback_learning_enabled` para ativar ou desativar o mecanismo.
 - **Privacidade e limites:** comentários e evidências permanecem no banco local; somente instruções padronizadas são enviadas ao contexto do modelo. O mecanismo não altera os pesos nem treina o arquivo GGUF. Uma avaliação isolada não prova que uma resposta está errada, e a aprendizagem não garante ausência de novos erros.
 - **Provedor de demonstração:** não gera respostas com o modelo e, portanto, não aplica essas orientações. A integração é utilizada pelo provedor local `llama.cpp`.
 

@@ -120,5 +120,16 @@ class DatabaseSchemaTests(unittest.TestCase):
                     self.assertIn("assistant_feedback_lessons", tables)
                     self.assertIn("assistant_feedback_learning_evidence", tables)
 
+                    feedback_columns = {
+                        row["name"] for row in db.execute(
+                            "PRAGMA table_info('assistant_feedback')"
+                        )
+                    }
+                    self.assertIn("category", feedback_columns)
+                    learning_setting = db.execute(
+                        "SELECT value FROM settings WHERE key='feedback_learning_enabled'"
+                    ).fetchone()
+                    self.assertEqual(learning_setting["value"], "true")
+
 if __name__ == "__main__":
     unittest.main()

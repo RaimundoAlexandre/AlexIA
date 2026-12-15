@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -307,6 +308,15 @@ def _request_json(
     return parsed
 
 
+def _normalize_channel_title(value: str) -> str:
+    """Normalize accents, case and punctuation for exact channel-title matching."""
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    without_accents = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+    return "".join(char for char in without_accents.casefold() if char.isalnum())
+
+
 def search_youtube_channels(query: str) -> ResearchResult:
     """Search channel resources through the official YouTube Data API."""
     key = _youtube_key()
@@ -364,12 +374,30 @@ def search_youtube_channels(query: str) -> ResearchResult:
         if len(sources) >= 5:
             break
 
-    summary = (
-        "Canais candidatos encontrados pela YouTube Data API. "
-        "Os resultados não confirmam, por si só, a identidade do criador."
-        if sources
-        else "A YouTube Data API não encontrou canais para a consulta informada."
-    )
+    if sources:
+        normalized_query = _normalize_channel_title(safe_query)
+        exact_matches = [
+            source for source in sources
+            if _normalize_channel_title(source.get("title", "")) == normalized_query
+        ]
+        if exact_matches:
+            # Do not dilute an exact title match with unrelated channels that
+            # merely share one or more query words.
+            sources = exact_matches
+            summary = (
+                "A YouTube Data API encontrou canal(is) com título exatamente "
+                "correspondente ao nome pesquisado. A correspondência do título "
+                "não confirma, por si só, a autenticidade oficial da conta nem "
+                "a identidade do criador."
+            )
+        else:
+            summary = (
+                "A YouTube Data API encontrou canais candidatos, mas nenhum título "
+                "corresponde exatamente ao nome pesquisado. Os resultados não "
+                "confirmam, por si só, a identidade do criador."
+            )
+    else:
+        summary = "A YouTube Data API não encontrou canais para a consulta informada."
     result = ResearchResult(
         provider="YouTube Data API",
         query=safe_query,

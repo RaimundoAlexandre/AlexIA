@@ -413,7 +413,7 @@ class LocalProviderTests(unittest.TestCase):
             + len(current_question) - 1
         )
 
-        with self.assertRaisesRegex(LocalModelError, "nem a primeira fonte cabe"):
+        with self.assertRaisesRegex(LocalModelError, "primeira fonte excede a janela de contexto"):
             _fit_messages_to_context(
                 base_system_prompt="system",
                 memory_context=memory,

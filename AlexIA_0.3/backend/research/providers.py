@@ -1056,11 +1056,10 @@ def search_tavily(
     if cached:
         return cached
 
-    tavily_topic = (
-        "finance" if topic == "currency"
-        else "news" if topic == "current_information"
-        else "general"
-    )
+    # Tavily Search currently accepts only "general" and "news" topics.
+    # Currency/financial questions use general search rather than an unsupported
+    # "finance" topic value.
+    tavily_topic = "news" if topic == "current_information" else "general"
     payload: dict[str, Any] = {
         "query": safe_query,
         "search_depth": "basic",

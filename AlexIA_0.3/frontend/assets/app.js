@@ -232,14 +232,16 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
   }
 
   helpful.addEventListener("click", async () => {
-    details.hidden = true;
-    await saveRating(1);
+    if (await saveRating(1)) {
+      currentRating = 1;
+      details.hidden = true;
+    }
   });
   notHelpful.addEventListener("click", async () => {
-    if (await saveRating(-1)) {
-      details.hidden = false;
-      explanation.focus();
-    }
+    if (currentRating !== -1 && !(await saveRating(-1))) return;
+    currentRating = -1;
+    details.hidden = false;
+    explanation.focus();
   });
   sendCorrection.addEventListener("click", async () => {
     const comment = explanation.value.trim();

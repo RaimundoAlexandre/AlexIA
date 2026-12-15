@@ -179,14 +179,14 @@ class FeedbackLearningTests(unittest.TestCase):
             self.db,
             assistant_id,
             -1,
-            "Não mostre o dado pessoal privado 123456.",
+            "Os vídeos são de outro canal; não mostre o dado pessoal privado 123456.",
         )
         record_feedback_learning(
             self.db,
             feedback["feedback_id"],
             assistant_id,
             -1,
-            "Não mostre o dado pessoal privado 123456.",
+            "Os vídeos são de outro canal; não mostre o dado pessoal privado 123456.",
         )
 
         summary = get_feedback_learning_summary(self.db)

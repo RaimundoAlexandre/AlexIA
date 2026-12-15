@@ -342,3 +342,42 @@ body {
   .activity-indicator { transition: none; }
   .activity-spinner { animation: none; border-top-color: #8ebce8; }
 }
+
+
+/* Avaliações das respostas: controles compactos e discretos. */
+.message-feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.message-feedback-button {
+  border: 1px solid #34465a;
+  background: #151f2b;
+  color: #aebed0;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background .16s, border-color .16s, color .16s;
+}
+.message-feedback-button:hover {
+  background: #223247;
+  color: #e7f1fc;
+}
+.message-feedback-button.selected {
+  border-color: #6b9bc9;
+  background: #20354b;
+  color: #d9ecff;
+}
+.message-feedback-button:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+.message-feedback-status {
+  color: #8195aa;
+  font-size: 11px;
+}

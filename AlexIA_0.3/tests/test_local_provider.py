@@ -8,6 +8,7 @@ from pathlib import Path
 from backend.providers.local import (
     _DEFAULTS,
     _SYSTEM_PROMPT,
+    _build_runtime_context,
     _effective_threads,
     _build_server_command,
     _trim_history,
@@ -136,6 +137,34 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("evidência", _SYSTEM_PROMPT.lower())
         self.assertIn("origem original", _SYSTEM_PROMPT.lower())
         self.assertIn("ator e evidência", _SYSTEM_PROMPT.lower())
+
+
+    def test_system_prompt_identifies_the_application_creator_separately_from_model_vendor(self):
+        self.assertIn("Raimundo Alexandre", _SYSTEM_PROMPT)
+        self.assertIn("Alibaba", _SYSTEM_PROMPT)
+        self.assertIn("não é", _SYSTEM_PROMPT.lower())
+
+    def test_runtime_context_reports_application_model_and_local_server_paths(self):
+        with patch("backend.providers.local.ROOT_DIR", Path("E:/AlexIA")):
+            context = _build_runtime_context(dict(_DEFAULTS))
+
+        self.assertIn("Criador da aplicação AlexIA: Raimundo Alexandre", context)
+        self.assertIn("Qwen3-8B-Q4_K_M.gguf", context)
+        self.assertIn("Alibaba", context)
+        self.assertIn("E:/AlexIA", context)
+        self.assertIn("127.0.0.1:8081", context)
+        self.assertIn("Tipo físico da unidade de armazenamento: não identificado", context)
+        self.assertIn("não conclua que é pendrive", context.lower())
+
+    def test_runtime_context_does_not_guess_model_vendor_for_unknown_filename(self):
+        config = dict(_DEFAULTS)
+        config["model_path"] = "Modelos/Geral/modelo-personalizado.gguf"
+
+        with patch("backend.providers.local.ROOT_DIR", Path("E:/AlexIA")):
+            context = _build_runtime_context(config)
+
+        self.assertIn("fornecedor do modelo não pode ser confirmado", context.lower())
+        self.assertNotIn("desenvolvida pela Alibaba", context)
 
     def test_token_counter_prefers_dedicated_chat_input_tokens_endpoint(self):
         class FakeResponse:
@@ -427,6 +456,50 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("conteúdo original", messages[1]["content"])
         self.assertNotIn("LOW_PRIORITY", messages[0]["content"])
         self.assertEqual(messages[-1]["content"], "pergunta atual")
+
+    def test_generate_reply_includes_verified_project_context_in_system_message(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Resposta de teste."},
+                        "finish_reason": "stop",
+                    }]
+                }).encode("utf-8")
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch(
+                "backend.providers.local._build_runtime_context",
+                return_value="CONTEXTO LOCAL VERIFICADO PARA TESTE",
+            ),
+            patch(
+                "backend.providers.local._count_prompt_tokens",
+                return_value=1,
+            ),
+            patch(
+                "backend.providers.local.urllib.request.urlopen",
+                return_value=FakeResponse(),
+            ) as mocked_open,
+        ):
+            answer = generate_reply(
+                [{"role": "user", "content": "Quem criou a AlexIA e onde ela executa?"}],
+                memory_context="",
+            )
+
+        payload = json.loads(mocked_open.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(answer, "Resposta de teste.")
+        self.assertIn(
+            "CONTEXTO LOCAL VERIFICADO PARA TESTE",
+            payload["messages"][0]["content"],
+        )
 
     def test_generate_reply_retries_once_when_generation_hits_token_limit(self):
         class FakeResponse:

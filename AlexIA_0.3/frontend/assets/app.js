@@ -828,11 +828,33 @@ async function refreshFeedbackLearningStatus() {
   const status = await api("/feedback/learning");
   $("learning-enabled").checked = status.enabled !== false;
   const feedback = status.feedback || {};
-  const lessonCount = Array.isArray(status.lessons) ? status.lessons.length : 0;
+  const lessons = Array.isArray(status.lessons) ? status.lessons : [];
   const total = Number(feedback.total || 0);
+  const positive = Number(feedback.positive || 0);
+  const negative = Number(feedback.negative || 0);
   $("learning-status").textContent = status.enabled
-    ? `Ativo · ${lessonCount} orientações aprendidas · ${total} avaliações registradas.`
+    ? `Ativo · ${lessons.length} orientações aprendidas · ${total} avaliações (${positive} úteis / ${negative} não úteis).`
     : `Desativado · ${total} avaliações preservadas; novas correções não serão aplicadas.`;
+
+  const labels = {
+    "global.fact_verification": "Verificar fatos e fontes",
+    "youtube.channel_identity": "Confirmar a identidade de canais e vídeos",
+    "global.correction_reconciliation": "Substituir informações quando houver correção",
+    "global.concise_answers": "Manter respostas proporcionais à pergunta",
+    "global.answer_relevance": "Responder ao assunto solicitado"
+  };
+  const list = $("learning-lessons");
+  list.replaceChildren();
+  for (const lesson of lessons) {
+    const item = document.createElement("li");
+    const title = document.createElement("span");
+    title.textContent = labels[lesson.lesson_key] || lesson.lesson_key;
+    const count = document.createElement("small");
+    count.textContent = `${Number(lesson.evidence_count || 0)} evidência(s) · ${Number(lesson.conversation_count || 0)} conversa(s)`;
+    item.append(title, count);
+    list.appendChild(item);
+  }
+  list.hidden = lessons.length === 0;
 }
 
 async function loadSettings() {

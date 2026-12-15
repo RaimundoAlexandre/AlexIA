@@ -376,6 +376,13 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     section.appendChild(summary);
   }
 
+  if (metadata.citation_notice) {
+    const citationNotice = document.createElement("div");
+    citationNotice.className = "message-research-notice";
+    citationNotice.textContent = String(metadata.citation_notice);
+    section.appendChild(citationNotice);
+  }
+
   const list = document.createElement("ul");
   list.className = "message-research-sources";
   for (const [index, source] of sources.slice(0, 8).entries()) {
@@ -384,13 +391,17 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     try { url = new URL(String(source.url || "")); } catch { continue; }
     if (url.protocol !== "https:") continue;
 
+    const displayNumber =
+      Number.isInteger(source.citation_number) && source.citation_number > 0
+        ? source.citation_number
+        : index + 1;
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent =
-      "[" + (index + 1) + "] " + String(source.title || source.domain || url.hostname);
+      "[" + displayNumber + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
     if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {

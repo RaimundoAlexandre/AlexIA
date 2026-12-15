@@ -337,6 +337,7 @@ def record_feedback_learning(
     assistant_message_id: int,
     rating: int,
     comment: str = "",
+    category: str = "other",
 ) -> list[str]:
     """Atualiza as lições derivadas do voto atual, sem contar votos repetidos."""
     previous_keys = {
@@ -354,7 +355,18 @@ def record_feedback_learning(
     _remove_unused_lessons(db, previous_keys)
 
     explanation = (comment or "").strip()
-    if rating != -1 or not explanation:
+    if rating != -1:
+        return []
+
+    category_lessons = {
+        "factual_accuracy": ["global.fact_verification"],
+        "unverified_source": ["global.fact_verification"],
+        "wrong_youtube_channel": ["youtube.channel_identity"],
+        "off_topic": ["global.answer_relevance"],
+        "too_long": ["global.concise_answers"],
+    }
+    selected_lessons = category_lessons.get(category, [])
+    if not explanation and not selected_lessons:
         return []
 
     assistant = db.execute(
@@ -371,7 +383,9 @@ def record_feedback_learning(
         (assistant["conversation_id"], assistant_message_id),
     ).fetchone()
     question = question_row["content"] if question_row else ""
-    lesson_keys = _classify_lessons(question, explanation)
+    lesson_keys = list(dict.fromkeys(
+        selected_lessons + _classify_lessons(question, explanation)
+    ))
 
     for lesson_key in lesson_keys:
         _store_evidence(
@@ -506,6 +520,12 @@ def build_feedback_context(
         "APRENDIZADO LOCAL DA ALEXIA (compartilhado entre conversas):\n"
         + "\n\n".join(sections)
     )
+
+
+def clear_feedback_learning(db: sqlite3.Connection) -> None:
+    """Remove apenas as orientações derivadas; preserva votos e eventos originais."""
+    db.execute("DELETE FROM assistant_feedback_learning_evidence")
+    db.execute("DELETE FROM assistant_feedback_lessons")
 
 
 def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from backend.core.paths import DB_PATH, ensure_directories
 from backend.memory.conversation_memory import ensure_memory_schema
 from backend.core.feedback import ensure_feedback_schema
+from backend.core.feedback_learning import ensure_feedback_learning_schema
 
 
 @contextmanager
@@ -87,3 +88,4 @@ def initialize_database() -> None:
             )
         ensure_memory_schema(db)
         ensure_feedback_schema(db)
+        ensure_feedback_learning_schema(db)

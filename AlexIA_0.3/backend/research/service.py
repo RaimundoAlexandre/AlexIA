@@ -312,21 +312,20 @@ def extract_youtube_channel_name(query: str) -> str | None:
         return None
 
     patterns = (
-        r"\\b(?:do|no|de|da)\\s+canal(?:\\s+do\\s+youtube)?\\s+(?:do\\s+)?(?:chamado\\s+)?(.+?)\\s*[?.!]*$",
-        r"\\bcanal(?:\\s+do\\s+youtube)?\\s+(?:do\\s+)?(?:chamado\\s+)?(.+?)\\s*[?.!]*$",
+        r"\b(?:do|no|de|da)\s+canal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
+        r"\bcanal(?:\s+do\s+youtube)?\s+(?:do\s+)?(?:chamado\s+)?(.+?)\s*[?.!]*$",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
         if not match:
             continue
-        name = re.sub(r"\\s+", " ", match.group(1)).strip(" \\t\\r\\n?.!,;:")
+        name = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n?.!,;:")
         name = re.sub(
-            r"\\s+(?:no|na|do|da|em)\\s+(?:youtube|you\\s*tube|yt)$",
+            r"\s+(?:no|na|do|da|em)\s+(?:youtube|you\s*tube|yt)$",
             "",
             name,
             flags=re.IGNORECASE,
         )
-        name = re.sub(r"\\s+(?:no|do)\\s+youtube$", "", name, flags=re.IGNORECASE)
         if name and _normalize(name) not in {"meu", "minha", "que", "informado", "enviado"}:
             return name[:120]
     return None
@@ -337,14 +336,14 @@ def is_channel_lookup_request(query: str) -> bool:
     if not isinstance(query, str) or is_latest_video_request(query):
         return False
     normalized = _normalize(query)
-    if not re.search(r"\\bcanal\\b|\\byoutube\\.com/@", normalized):
+    if not re.search(r"\bcanal\b|\byoutube\.com/@", normalized):
         return False
-    if re.search(r"\\b(?:vídeos?|videos?|shorts?|transmissões?|lives?)\\b", normalized):
+    if re.search(r"\b(?:vídeos?|videos?|shorts?|transmissões?|lives?)\b", normalized):
         return False
     action = re.search(
-        r"\\b(?:pesquis\\w*|procur\\w*|encontr\\w*|busc\\w*|"
-        r"localiz\\w*|ache|achar|me\\s+fale|fale|me\\s+diga|diga|"
-        r"me\\s+mostre|mostrar|quero\\s+saber)\\b",
+        r"\b(?:pesquis\w*|procur\w*|encontr\w*|busc\w*|"
+        r"localiz\w*|ache|achar|me\s+fale|fale|me\s+diga|diga|"
+        r"me\s+mostre|mostrar|quero\s+saber)\b",
         normalized,
     )
     return bool(action)

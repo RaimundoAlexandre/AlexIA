@@ -316,7 +316,11 @@ def get_conversation(conversation_id: int):
         messages = db.execute(
             "SELECT id,role,content,created_at,generation_status,generation_error,"
             "(SELECT rating FROM assistant_feedback "
-            "WHERE assistant_message_id=messages.id) AS feedback_rating "
+            "WHERE assistant_message_id=messages.id) AS feedback_rating,"
+            "(SELECT comment FROM assistant_feedback "
+            "WHERE assistant_message_id=messages.id) AS feedback_comment,"
+            "(SELECT category FROM assistant_feedback "
+            "WHERE assistant_message_id=messages.id) AS feedback_category "
             "FROM messages WHERE conversation_id=? ORDER BY id",
             (conversation_id,),
         ).fetchall()

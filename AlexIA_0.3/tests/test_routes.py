@@ -1106,7 +1106,58 @@ class MessagePersistenceTests(unittest.TestCase):
             "ok",
         )
 
-    def test_local_mode_does_not_trigger_external_research(self):
+    def test_hybrid_general_research_failure_never_generates_or_invents_sources(self):
+        failure_cases = (
+            ("not_configured", "serviço de pesquisa externa não está configurado"),
+            ("disabled", "pesquisa externa está desativada"),
+            ("no_results", "não retornou fontes externas verificáveis"),
+            ("error", "Não foi possível concluir a pesquisa externa"),
+        )
+        for status, expected_text in failure_cases:
+            with self.subTest(status=status):
+                metadata = {
+                    "status": status,
+                    "provider": "Google/YouTube",
+                    "sources": [],
+                    "notice": "Falha simulada para teste.",
+                }
+                with patch.object(routes, "connect", self.connect_test_db), \
+                     patch.object(
+                         routes,
+                         "get_config",
+                         return_value={"provider": "local", "mode": "hybrid"},
+                     ), \
+                     patch.object(
+                         routes,
+                         "execute_research",
+                         return_value=("Aviso de pesquisa indisponível.", metadata),
+                     ) as mocked_research, \
+                     patch.object(
+                         routes,
+                         "generate_local_reply",
+                         side_effect=AssertionError(
+                             "O modelo local não pode improvisar quando a pesquisa falha."
+                         ),
+                     ) as mocked_model:
+                    result = routes.send_message(
+                        1,
+                        MessageInput(
+                            content=(
+                                "Pesquise quem foi Santos Dumont e apresente um breve "
+                                "resumo, incluindo as fontes consultadas."
+                            )
+                        ),
+                    )
+
+                mocked_research.assert_called_once()
+                mocked_model.assert_not_called()
+                self.assertIn(expected_text, result["assistant_message"])
+                self.assertNotIn("Wikipedia", result["assistant_message"])
+                self.assertNotIn("Revista Veja", result["assistant_message"])
+                self.assertEqual(result["research_metadata"]["status"], status)
+                self.assertEqual(result["research_metadata"]["sources"], [])
+
+    def test_local_mode_explicit_research_does_not_call_web_or_local_model(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(
                  routes,
@@ -1120,15 +1171,20 @@ class MessagePersistenceTests(unittest.TestCase):
              patch.object(
                  routes,
                  "generate_local_reply",
-                 return_value="Resposta local sem pesquisa.",
-             ):
+                 side_effect=AssertionError(
+                     "O modelo local não deve simular uma pesquisa externa."
+                 ),
+             ) as mocked_model:
             result = routes.send_message(
                 1,
                 MessageInput(content="Pesquise no Google sobre Python 3.14."),
             )
 
         mocked_research.assert_not_called()
-        self.assertIsNone(result["research_metadata"])
+        mocked_model.assert_not_called()
+        self.assertEqual(result["research_metadata"]["status"], "local_only")
+        self.assertIn("modo Local", result["assistant_message"])
+        self.assertIn("não vou apresentar referências", result["assistant_message"])
 
 
 

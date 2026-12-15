@@ -188,6 +188,26 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
             flags=re.IGNORECASE,
         )
         query = re.sub(r"\byoutube\b", "", query, flags=re.IGNORECASE)
+
+        # Remove follow-up instructions so the API receives the channel name,
+        # not the full natural-language request (for example, "e forneça o link").
+        query = re.sub(
+            r"\s*(?:,|;)?\s*(?:e\s+)?"
+            r"(?:explicando|detalhando|incluindo|mostrando|informando|"
+            r"apresentando|descrevendo)\b.*$",
+            "",
+            query,
+            flags=re.IGNORECASE,
+        )
+        query = re.sub(
+            r"\s+e\s+(?:me\s+)?"
+            r"(?:forne[cç]a|fornecer|mostre|apresente|explique|resuma|"
+            r"informe|diga|identifique|liste|traga|inclua|retorne|indique|"
+            r"compartilhe|descreva|detalhe)\b.*$",
+            "",
+            query,
+            flags=re.IGNORECASE,
+        )
     else:
         query = re.sub(
             r"^\s*(?:pesquise|pesquisar|procure|busque)\s+"

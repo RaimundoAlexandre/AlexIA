@@ -745,6 +745,43 @@ class ResearchProviderTests(unittest.TestCase):
             ):
                 providers._request_json("https://api.tavily.com/search")
 
+    def test_research_context_compacts_sources_but_preserves_full_source_metadata(self):
+        sources = tuple({
+            "title": f"Fonte {index}",
+            "url": f"https://example.org/source-{index}",
+            "domain": "example.org",
+            "snippet": ("Trecho relevante de pesquisa. " * 100),
+            "kind": "web",
+        } for index in range(1, 7))
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=sources,
+            search_queries=("quem foi Santos Dumont",),
+            usage={"credits": 1},
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result):
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.",
+                topic="general",
+            )
+
+        self.assertEqual(len(metadata["sources"]), 6)
+        self.assertEqual(context.count("- [FONTE "), 4)
+        self.assertIn("- [FONTE 1] Fonte 1 | https://example.org/source-1", context)
+        self.assertIn("- [FONTE 4] Fonte 4 | https://example.org/source-4", context)
+        self.assertNotIn("- [FONTE 5]", context)
+        snippets = [
+            line.split(" | ", 2)[-1]
+            for line in context.splitlines()
+            if line.startswith("- [FONTE ")
+        ]
+        self.assertTrue(all(len(snippet) <= 280 for snippet in snippets))
+        self.assertGreater(len(metadata["sources"][0]["snippet"]), 280)
+        self.assertEqual(metadata["usage"], {"credits": 1})
+
     def test_personal_query_is_blocked_before_external_request(self):
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
              patch.object(providers, "_gemini_key", return_value="fake-key"), \

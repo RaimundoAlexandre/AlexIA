@@ -1131,5 +1131,176 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIsNone(result["research_metadata"])
 
 
+
+    def test_hybrid_youtube_query_without_sources_does_not_call_local_model(self):
+        metadata = {
+            "status": "not_configured",
+            "provider": "YouTube Data API",
+            "sources": [],
+            "notice": "Configure YOUTUBE_API_KEY para pesquisar canais.",
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(
+                routes,
+                "execute_research",
+                return_value=("Pesquisa não configurada.", metadata),
+            ),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "O modelo não deve responder sem fontes verificáveis."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Pesquise sobre o canal Manual do Mundo."),
+            )
+
+        mocked_model.assert_not_called()
+        self.assertIn("Não consegui verificar", result["assistant_message"])
+        self.assertIn("YOUTUBE_API_KEY", result["assistant_message"])
+        self.assertNotIn("Rafael Tavares", result["assistant_message"])
+        self.assertEqual(result["research_metadata"]["status"], "not_configured")
+
+    def test_hybrid_youtube_creator_question_uses_only_channel_metadata(self):
+        metadata = {
+            "status": "ok",
+            "provider": "YouTube Data API",
+            "query": "Manual do Mundo",
+            "sources": [{
+                "title": "Manual do Mundo",
+                "url": "https://www.youtube.com/channel/UC1234567890abcdefghijk",
+                "domain": "youtube.com",
+                "snippet": "Ciência, experiências e curiosidades explicadas de forma prática.",
+                "kind": "youtube_channel",
+            }],
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(routes, "execute_research", return_value=("contexto", metadata)),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A resposta de canal deve ser montada com os metadados pesquisados."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Quem criou o canal Manual do Mundo?"),
+            )
+
+        mocked_model.assert_not_called()
+        answer = result["assistant_message"]
+        self.assertIn("Manual do Mundo", answer)
+        self.assertIn("Ciência, experiências", answer)
+        self.assertIn("https://www.youtube.com/channel/UC1234567890abcdefghijk", answer)
+        self.assertIn("não identificam quem o criou", answer)
+        self.assertNotIn("Daniel Moraes", answer)
+        self.assertNotIn("Rafael Tavares", answer)
+        self.assertEqual(result["research_metadata"]["status"], "ok")
+
+    def test_local_youtube_question_does_not_call_external_research_or_model(self):
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "local"},
+            ),
+            patch.object(routes, "execute_research") as mocked_research,
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "No modo Local, não deve inventar dados de um canal."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Você conhece o canal Curso em Vídeo?"),
+            )
+
+        mocked_research.assert_not_called()
+        mocked_model.assert_not_called()
+        self.assertIn("No modo Local", result["assistant_message"])
+        self.assertEqual(result["research_metadata"]["status"], "local_only")
+
+    def test_hybrid_youtube_rejects_unverifiable_channel_url(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Google Search (Gemini Grounding)",
+            "sources": [{
+                "title": "Site falso",
+                "url": "https://youtube.com.example.org/@manual",
+                "domain": "youtube.com.example.org",
+                "snippet": "Resultado não confiável.",
+                "kind": "youtube_channel",
+            }],
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(routes, "execute_research", return_value=("contexto", metadata)),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError("O modelo não deve inventar outro link."),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Você conhece o canal Manual do Mundo?"),
+            )
+
+        mocked_model.assert_not_called()
+        self.assertIn("não retornou um link verificável", result["assistant_message"])
+        self.assertNotIn("youtube.com.example.org", result["assistant_message"])
+
+    def test_generic_tv_channel_question_adds_guardrail_without_search(self):
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["context"] = memory_context or ""
+            return "Canais de TV por assinatura são distribuídos por operadoras."
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "local"},
+            ),
+            patch.object(routes, "execute_research") as mocked_research,
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Você conhece os canais de TV por assinatura?"),
+            )
+
+        mocked_research.assert_not_called()
+        self.assertIn("Não use um canal do YouTube", captured["context"])
+        self.assertNotIn("Manual do Mundo", result["assistant_message"])
+
 if __name__ == "__main__":
     unittest.main()

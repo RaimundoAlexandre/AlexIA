@@ -19,6 +19,8 @@ A AlexIA distingue perguntas conversacionais de pedidos de pesquisa:
 
 Perguntas conversacionais devem receber respostas breves e naturais quando o modelo já possuir conhecimento confiável. O modelo não deve inventar descrição, apresentador, contagem de inscritos, URL oficial ou fatos atuais. Um link só deve ser incluído quando houver segurança sobre o endereço. Quando a identidade não for conhecida, deve reconhecer a incerteza em vez de fingir familiaridade.
 
+Para perguntas como "Você conhece o canal Alexandre Galdino?", o provedor local acrescenta uma orientação curta e condicional ao prompt: só confirmar familiaridade ou descrever o canal quando houver evidência confiável. Um link fornecido pelo usuário pode confirmar a identidade do canal, mas não comprova o nicho, o apresentador ou os temas publicados. Sem base suficiente, a resposta deve admitir a incerteza e oferecer pesquisa. Essa orientação não é adicionada às perguntas comuns, nem às solicitações explícitas de pesquisa.
+
 ## Fluxo de pesquisa de canal
 
 1. O backend detecta um pedido explícito de pesquisa de canal.

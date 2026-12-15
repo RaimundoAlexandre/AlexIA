@@ -342,7 +342,11 @@ def delete_conversation(conversation_id: int):
 def send_message(conversation_id: int, payload: MessageInput):
     with _conversation_operation(conversation_id, "generation"), \
          _tracked_conversation_activity(conversation_id):
-        provider = get_config().get("provider", "demo")
+        config = get_config()
+        provider = config.get("provider", "demo")
+        feedback_learning_enabled = (
+            str(config.get("feedback_learning_enabled", "true")).lower() == "true"
+        )
         ticket: GenerationTicket | None = None
         if provider == "local":
             try:
@@ -359,6 +363,7 @@ def send_message(conversation_id: int, payload: MessageInput):
                 payload,
                 provider=provider,
                 queue_ticket=ticket,
+                feedback_learning_enabled=feedback_learning_enabled,
             )
         finally:
             if ticket is not None:
@@ -383,6 +388,7 @@ def _send_message(
     provider: str,
     queue_ticket: GenerationTicket | None,
     retry_message_id: int | None = None,
+    feedback_learning_enabled: bool = True,
 ):
     content = payload.content.strip()
     if not content:
@@ -411,13 +417,14 @@ def _send_message(
                 (conversation_id, "user", content),
             )
             user_message_id = cursor.lastrowid
-            record_explicit_correction(
-                db,
-                conversation_id,
-                user_message_id,
-                content,
-                history,
-            )
+            if feedback_learning_enabled:
+                record_explicit_correction(
+                    db,
+                    conversation_id,
+                    user_message_id,
+                    content,
+                    history,
+                )
 
             if not history:
                 title = content[:48] + ("…" if len(content) > 48 else "")
@@ -489,10 +496,9 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
-            learning_setting = get_config().get("feedback_learning_enabled", "true")
             feedback_context = (
                 build_feedback_context(db, content)
-                if str(learning_setting).lower() == "true"
+                if feedback_learning_enabled
                 else ""
             )
             if feedback_context:
@@ -612,7 +618,11 @@ def retry_message(conversation_id: int, message_id: int):
                 )
             content = message["content"]
 
-        provider = get_config().get("provider", "demo")
+        config = get_config()
+        provider = config.get("provider", "demo")
+        feedback_learning_enabled = (
+            str(config.get("feedback_learning_enabled", "true")).lower() == "true"
+        )
         ticket: GenerationTicket | None = None
         if provider == "local":
             try:
@@ -629,6 +639,7 @@ def retry_message(conversation_id: int, message_id: int):
                 provider=provider,
                 queue_ticket=ticket,
                 retry_message_id=message_id,
+                feedback_learning_enabled=feedback_learning_enabled,
             )
         finally:
             if ticket is not None:

@@ -292,6 +292,7 @@ def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
             "ipt.br",
             "pbs.org",
             "sciencemuseumgroup.org.uk",
+            "museus.gov.br",
         ]
 
     return []

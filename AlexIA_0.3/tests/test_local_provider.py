@@ -361,6 +361,42 @@ class LocalProviderTests(unittest.TestCase):
         characters = sum(len(item["content"]) for item in messages)
         self.assertEqual(estimate, (characters + 1) // 2 + 24 * len(messages))
 
+    def test_context_budget_discards_research_sources_before_rejecting_current_question(self):
+        current_question = "Pesquise quem foi Santos Dumont."
+        memory_header = (
+            "PESQUISA EXTERNA VERIFICÁVEL.\n"
+            "Use as fontes abaixo e cite [n] quando sustentar fatos.\n"
+            "Fontes disponíveis:\n"
+        )
+        source_one = "- [FONTE 1] Museu de referência | https://example.org/1"
+        source_two = "- [FONTE 2] Enciclopédia | https://example.org/2"
+        source_three = "- [FONTE 3] Página complementar | https://example.org/3"
+        memory = memory_header + "\n".join(
+            (source_one, source_two, source_three)
+        )
+        # The budget fits the header, question and first two sources, but not all three.
+        prompt_budget = (
+            len("system")
+            + len(memory_header)
+            + len(source_one)
+            + len(source_two)
+            + len(current_question)
+        )
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=[{"role": "user", "content": current_question}],
+            context_size=prompt_budget + 40 + 20,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertIn(source_one, messages[0]["content"])
+        self.assertIn(source_two, messages[0]["content"])
+        self.assertNotIn(source_three, messages[0]["content"])
+        self.assertEqual(messages[-1]["content"], current_question)
+
     def test_context_budget_reports_when_current_question_cannot_fit(self):
         with self.assertRaisesRegex(LocalModelError, "pergunta atual"):
             _fit_messages_to_context(

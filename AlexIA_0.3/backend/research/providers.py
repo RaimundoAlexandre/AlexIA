@@ -64,7 +64,6 @@ def _load_dotenv() -> None:
         "GEMINI_SEARCH_MODEL",
         "GEMINI_SEARCH_ENABLED",
         "YOUTUBE_API_KEY",
-        "GOOGLE_API_KEY",
     }
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
@@ -97,11 +96,9 @@ def _gemini_search_enabled() -> bool:
 
 
 def _youtube_key() -> str:
+    """Read the dedicated YouTube key; unrelated Google keys are not interchangeable."""
     _load_dotenv()
-    return (
-        os.getenv("YOUTUBE_API_KEY", "").strip()
-        or os.getenv("GOOGLE_API_KEY", "").strip()
-    )
+    return os.getenv("YOUTUBE_API_KEY", "").strip()
 
 
 def get_research_status() -> dict[str, Any]:

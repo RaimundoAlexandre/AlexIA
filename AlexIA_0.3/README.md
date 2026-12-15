@@ -1,8 +1,8 @@
-# AlexIA 0.3 — Integração com modelo local
+# AlexIA 0.4 — Interface, memória e avaliação de respostas
 
 **Inteligência pessoal. Privacidade. Liberdade.**
 
-A AlexIA 0.3 adiciona integração com o motor `llama.cpp` e suporte ao modelo `Qwen3-8B-Q4_K_M.gguf`. O aplicativo mantém a interface web, API FastAPI e histórico SQLite.
+A AlexIA 0.4 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento e permitindo avaliar respostas como úteis ou não úteis. As avaliações ficam registradas localmente no SQLite, junto ao histórico da conversa.
 
 > **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 

@@ -158,7 +158,13 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-function attachMessageFeedback(wrapper, messageId, currentRating = null) {
+function attachMessageFeedback(
+  wrapper,
+  messageId,
+  currentRating = null,
+  currentComment = "",
+  currentCategory = "other"
+) {
   const actions = document.createElement("div");
   actions.className = "message-feedback-actions";
 
@@ -217,6 +223,11 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", selected ? "true" : "false");
     });
+    status.textContent = rating === 1
+      ? "Avaliação positiva registrada."
+      : rating === -1
+        ? "Avaliação negativa registrada."
+        : "";
   };
 
   async function saveRating(rating, comment = "", selectedCategory = "other") {
@@ -275,10 +286,21 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
     }
   });
 
+  const validCategories = new Set([
+    "other",
+    "factual_accuracy",
+    "unverified_source",
+    "wrong_youtube_channel",
+    "off_topic",
+    "too_long"
+  ]);
+  category.value = validCategories.has(currentCategory) ? currentCategory : "other";
+  explanation.value = String(currentComment || "");
   details.append(category, explanation, sendCorrection);
   actions.append(helpful, notHelpful, status);
   wrapper.append(actions, details);
   renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
+  details.hidden = currentRating !== -1;
 }
 
 function addMessage(
@@ -288,7 +310,9 @@ function addMessage(
   generationStatus = "completed",
   generationError = null,
   canRetry = true,
-  feedbackRating = null
+  feedbackRating = null,
+  feedbackComment = "",
+  feedbackCategory = "other"
 ) {
   const row = document.createElement("article");
   row.className = "message " + role;
@@ -336,7 +360,13 @@ function addMessage(
     messageId !== null &&
     messageId !== undefined
   ) {
-    attachMessageFeedback(wrapper, messageId, feedbackRating);
+    attachMessageFeedback(
+      wrapper,
+      messageId,
+      feedbackRating,
+      feedbackComment,
+      feedbackCategory
+    );
   }
 
   row.append(avatar, wrapper);
@@ -381,7 +411,9 @@ async function openConversation(id) {
       m.generation_status,
       m.generation_error,
       index === data.messages.length - 1,
-      m.feedback_rating
+      m.feedback_rating,
+      m.feedback_comment,
+      m.feedback_category
     );
   });
   await loadConversations();

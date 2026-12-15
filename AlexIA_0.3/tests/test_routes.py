@@ -694,25 +694,37 @@ class MessagePersistenceTests(unittest.TestCase):
 
         with patch.object(routes, "connect", self.connect_test_db):
             result = routes.message_feedback(
-                assistant_id, FeedbackInput(rating=1, comment="Boa resposta.")
+                assistant_id,
+                FeedbackInput(
+                    rating=-1,
+                    comment="Os vídeos são de outro canal.",
+                    category="wrong_youtube_channel",
+                ),
             )
             conversation = routes.get_conversation(1)
 
         self.assertTrue(result["saved"])
-        self.assertEqual(result["rating"], 1)
+        self.assertEqual(result["rating"], -1)
         assistant_message = next(
             item for item in conversation["messages"] if item["id"] == assistant_id
         )
-        self.assertEqual(assistant_message["feedback_rating"], 1)
+        self.assertEqual(assistant_message["feedback_rating"], -1)
+        self.assertEqual(
+            assistant_message["feedback_comment"], "Os vídeos são de outro canal."
+        )
+        self.assertEqual(
+            assistant_message["feedback_category"], "wrong_youtube_channel"
+        )
 
         with self.connect_test_db() as db:
             saved = db.execute(
-                "SELECT rating,comment FROM assistant_feedback "
+                "SELECT rating,comment,category FROM assistant_feedback "
                 "WHERE assistant_message_id=?",
                 (assistant_id,),
             ).fetchone()
-        self.assertEqual(saved["rating"], 1)
-        self.assertEqual(saved["comment"], "Boa resposta.")
+        self.assertEqual(saved["rating"], -1)
+        self.assertEqual(saved["comment"], "Os vídeos são de outro canal.")
+        self.assertEqual(saved["category"], "wrong_youtube_channel")
 
     def test_negative_feedback_creates_learning_rule_and_can_be_audited(self):
         with self.connect_test_db() as db:

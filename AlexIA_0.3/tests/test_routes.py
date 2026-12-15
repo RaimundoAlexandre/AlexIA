@@ -197,6 +197,32 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("apresente o link oficial", captured_context["memory_context"])
 
 
+    def test_unrecognized_preference_is_not_claimed_as_persisted(self):
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["memory_context"] = memory_context or ""
+            return "Essa preferência ainda não pode ser armazenada automaticamente."
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            routes.send_message(
+                1,
+                MessageInput(
+                    content=(
+                        "Quero estabelecer uma preferência: quando eu perguntar sobre astronomia, "
+                        "explique com analogias visuais."
+                    )
+                ),
+            )
+
+        self.assertIn("NÃO FOI ARMAZENADA", captured["memory_context"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT COUNT(*) FROM user_preferences").fetchone()[0]
+        self.assertEqual(row, 0)
+
+
     def test_delete_is_rejected_while_generation_is_running(self):
         generation_started = threading.Event()
         allow_generation_to_finish = threading.Event()

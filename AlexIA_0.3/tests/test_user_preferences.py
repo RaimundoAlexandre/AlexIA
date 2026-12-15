@@ -118,6 +118,19 @@ class UserPreferenceTests(unittest.TestCase):
         )
         self.assertEqual(get_active_user_preferences(self.db), [])
 
+    def test_unknown_preference_scope_is_not_saved_as_active(self):
+        content = (
+            "Quero estabelecer uma preferência: quando eu perguntar sobre astronomia, "
+            "explique com analogias visuais."
+        )
+        message_id = self.add_user_message(1, content)
+
+        self.assertFalse(
+            persist_explicit_user_preference(self.db, message_id, content)
+        )
+        self.assertEqual(get_active_user_preferences(self.db), [])
+
+
     def test_overlong_preference_is_rejected_instead_of_silently_truncated(self):
         content = "Quero estabelecer uma preferência: " + ("x" * 1300)
         message_id = self.add_user_message(1, content)

@@ -46,7 +46,7 @@ def _normalize(value: str) -> str:
     ).casefold()
 
 
-def _preference_identity(instruction: str) -> tuple[str, str]:
+def _preference_identity(instruction: str) -> tuple[str, str] | None:
     normalized = _normalize(instruction)
     if "youtube" in normalized and "canal" in normalized:
         return "youtube.channel_response", "youtube_channel"
@@ -59,7 +59,7 @@ def _preference_identity(instruction: str) -> tuple[str, str]:
         return "programming.response", "programming"
     if any(term in normalized for term in ("ssd", "pendrive", "hardware", "windows")):
         return "technical_advice.response", "technical_advice"
-    return "custom.explicit_preference", "custom"
+    return None
 
 
 def persist_explicit_user_preference(
@@ -78,7 +78,10 @@ def persist_explicit_user_preference(
     if not instruction or len(instruction) > MAX_PREFERENCE_LENGTH:
         return False
 
-    preference_key, scope = _preference_identity(instruction)
+    identity = _preference_identity(instruction)
+    if identity is None:
+        return False
+    preference_key, scope = identity
     db.execute(
         """
         INSERT INTO user_preferences(

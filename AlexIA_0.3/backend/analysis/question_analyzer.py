@@ -83,6 +83,17 @@ def analyze_question(
             "problema de logica",
         )
     )
+    is_programming = any(
+        term in text
+        for term in (
+            "python",
+            "javascript",
+            "programacao",
+            "programar",
+            "codigo",
+            "desenvolvimento de software",
+        )
+    )
     is_technical = any(
         term in text
         for term in (
@@ -137,6 +148,9 @@ def analyze_question(
     elif is_logic:
         intent = "reasoning_problem"
         topic = "logic"
+    elif is_programming:
+        intent = "programming_help"
+        topic = "programming"
     elif is_technical:
         intent = "continuity_follow_up" if is_continuity else "technical_advice"
         topic = "technical_advice"
@@ -169,6 +183,10 @@ def analyze_question(
         guidance.append(
             "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. Evite generalizações e limites numéricos sem base; destaque dependências de modelo e compatibilidade."
         )
+    elif topic == "programming":
+        guidance.append(
+            "Explique o código e as decisões técnicas com precisão. Não invente APIs, bibliotecas ou resultados de execução; diferencie código testado de código apenas proposto."
+        )
     elif topic == "identity":
         guidance.append(
             "Diferencie a aplicação AlexIA, seu criador e o modelo-base; não atribua ao fornecedor do modelo a autoria da aplicação."
@@ -183,7 +201,11 @@ def analyze_question(
             "Use somente o contexto anterior pertinente para interpretar referências como 'considerando' ou 'como mencionei'; não repita perguntas já respondidas."
         )
 
-    preference_scope = topic if topic not in ("general", "user_preferences", "current_information") else None
+    preference_scope = (
+        topic
+        if topic not in ("general", "user_preferences", "current_information")
+        else None
+    )
     return QuestionAnalysis(
         intent=intent,
         topic=topic,

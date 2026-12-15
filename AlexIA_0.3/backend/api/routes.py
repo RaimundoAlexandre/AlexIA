@@ -405,6 +405,7 @@ def _send_message(
 ):
     content = payload.content.strip()
     applied_feedback_lesson_keys: list[str] = []
+    preference_persisted = False
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -431,7 +432,9 @@ def _send_message(
                 (conversation_id, "user", content),
             )
             user_message_id = cursor.lastrowid
-            persist_explicit_user_preference(db, user_message_id, content)
+            preference_persisted = persist_explicit_user_preference(
+                db, user_message_id, content
+            )
             if feedback_learning_enabled:
                 record_explicit_correction(
                     db,
@@ -482,6 +485,9 @@ def _send_message(
 
             content = saved["content"]
             user_message_id = retry_message_id
+            preference_persisted = persist_explicit_user_preference(
+                db, user_message_id, content
+            )
             rows = db.execute(
                 "SELECT id,role,content FROM messages "
                 "WHERE conversation_id=? AND id<>? ORDER BY id",
@@ -513,6 +519,17 @@ def _send_message(
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
             )
+            preference_storage_context = ""
+            if (
+                question_analysis.intent == "preference_setting"
+                and not preference_persisted
+            ):
+                preference_storage_context = (
+                    "A PREFERÊNCIA FOI IDENTIFICADA, MAS NÃO FOI ARMAZENADA: "
+                    "o sistema ainda não reconhece automaticamente o assunto ou escopo "
+                    "desta preferência. Não afirme que ela foi salva para outras conversas. "
+                    "Explique essa limitação com clareza."
+                )
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
@@ -536,6 +553,7 @@ def _send_message(
                 for part in (
                     analysis_context,
                     user_preferences_context,
+                    preference_storage_context,
                     feedback_context,
                     memory_context,
                 )

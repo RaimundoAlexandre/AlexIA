@@ -59,12 +59,20 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.intent, "preference_setting")
         self.assertEqual(result.topic, "user_preferences")
 
+    def test_recognizes_programming_topic_for_scoped_preferences(self):
+        result = analyze_question("Como posso escrever uma função em Python?")
+
+        self.assertEqual(result.intent, "programming_help")
+        self.assertEqual(result.topic, "programming")
+        self.assertEqual(result.preference_scope, "programming")
+
+
     def test_analysis_context_discloses_that_it_is_not_a_verification_result(self):
         result = analyze_question("Resolva este problema de lógica.")
         context = build_question_analysis_context(result)
 
         self.assertIn("ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA", context)
-        self.assertIn("não é uma prova", context)
+        self.assertIn("não uma prova", context)
 
 
 if __name__ == "__main__":

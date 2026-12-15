@@ -89,14 +89,22 @@ def analyze_question(
             "preco atual",
         )
     )
-    is_explicit_search = text.startswith("autorizo pesquisa externa") or any(
-        term in text
-        for term in (
-            "pesquise no google", "pesquisar no google", "busque no google",
-            "procure no google", "pesquise na internet", "pesquisar na internet",
-            "procure na internet", "busque na web", "pesquise na web",
-            "pesquise sobre", "pesquise fontes", "fontes atualizadas",
-        )
+    search_command = re.match(
+        r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
+        r"(?:(?:quero|preciso)\s+(?:que\s+(?:voce\s+)?)?)?"
+        r"(?:(?:voce\s+)?(?:pode|poderia)\s+)?"
+        r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize)\b",
+        text,
+    )
+    search_request = re.match(
+        r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
+        r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa\b",
+        text,
+    )
+    is_explicit_search = (
+        text.startswith("autorizo pesquisa externa")
+        or bool(search_command or search_request)
+        or text.startswith("fontes atualizadas")
     )
     is_portability = any(
         term in text

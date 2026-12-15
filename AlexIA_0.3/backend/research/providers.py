@@ -368,17 +368,21 @@ def _parse_youtube_channel_verification(
     if not isinstance(header, dict):
         return None
 
+    recognized_badge_container = False
+
     # Legacy and still-served channel header renderers expose the verified
     # badge as BADGE_STYLE_TYPE_VERIFIED.
     for key in ("c4TabbedHeaderRenderer", "interactiveTabbedHeaderRenderer"):
         renderer = header.get(key)
         if isinstance(renderer, dict) and isinstance(renderer.get("badges"), list):
-            return any(
+            recognized_badge_container = True
+            if any(
                 isinstance(item, dict)
                 and isinstance(item.get("metadataBadgeRenderer"), dict)
                 and item["metadataBadgeRenderer"].get("style") == "BADGE_STYLE_TYPE_VERIFIED"
                 for item in renderer["badges"]
-            )
+            ):
+                return True
 
     # The current pageHeaderViewModel layout attaches CHECK_CIRCLE_FILLED
     # to the channel title when the channel has the standard verification badge.
@@ -403,9 +407,9 @@ def _parse_youtube_channel_verification(
                 isinstance(node.get("attachmentRuns"), list)
                 for node in _iter_json_objects(title)
             ):
-                return False
+                recognized_badge_container = True
 
-    return None
+    return False if recognized_badge_container else None
 
 
 def _youtube_channel_page_verification(channel_id: str) -> bool | None:

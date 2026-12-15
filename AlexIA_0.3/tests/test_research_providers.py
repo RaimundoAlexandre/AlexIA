@@ -1011,7 +1011,7 @@ class ResearchProviderTests(unittest.TestCase):
             search_queries=("quem foi Santos Dumont",),
             usage={"credits": 1},
         )
-        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \\
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
              patch.object(providers, "search_tavily", return_value=result):
             context, metadata = providers.execute_research(
                 "Pesquise quem foi Santos Dumont.",

@@ -85,6 +85,7 @@ def record_feedback(
         (feedback["id"], previous_rating, rating, safe_comment),
     )
     return {
+        "feedback_id": feedback["id"],
         "assistant_message_id": assistant_message_id,
         "rating": rating,
         "updated": previous_rating is not None,

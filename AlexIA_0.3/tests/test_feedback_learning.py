@@ -1,0 +1,201 @@
+import sqlite3
+import unittest
+
+from backend.core.feedback import ensure_feedback_schema, record_feedback
+from backend.core.feedback_learning import (
+    build_feedback_context,
+    ensure_feedback_learning_schema,
+    get_feedback_learning_summary,
+    record_explicit_correction,
+    record_feedback_learning,
+)
+
+
+class FeedbackLearningTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.executescript(
+            """
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT 'now'
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT 'now'
+            );
+            INSERT INTO conversations(id, title) VALUES
+                (1, 'Primeira conversa'),
+                (2, 'Outra conversa');
+            """
+        )
+        ensure_feedback_schema(self.db)
+        ensure_feedback_learning_schema(self.db)
+
+    def tearDown(self):
+        self.db.close()
+
+    def add_turn(self, conversation_id, question, answer):
+        user_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+            (conversation_id, "user", question),
+        ).lastrowid
+        assistant_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+            (conversation_id, "assistant", answer),
+        ).lastrowid
+        return user_id, assistant_id
+
+    def test_negative_feedback_comment_creates_topic_lesson_for_other_chats(self):
+        _, assistant_id = self.add_turn(
+            1,
+            "Você conhece este canal do YouTube?",
+            "Resposta com identificação incorreta.",
+        )
+        feedback = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "Você associou vídeos de outro canal. Precisa conferir o canal correto.",
+        )
+        lessons = record_feedback_learning(
+            self.db,
+            feedback["feedback_id"],
+            assistant_id,
+            -1,
+            "Você associou vídeos de outro canal. Precisa conferir o canal correto.",
+        )
+
+        self.assertIn("youtube.channel_identity", lessons)
+        context = build_feedback_context(
+            self.db, "Pesquise este canal no YouTube."
+        )
+        self.assertIn("APRENDIZADO LOCAL DA ALEXIA", context)
+        self.assertIn("canais homônimos", context)
+        self.assertNotIn("Resposta com identificação incorreta", context)
+
+        unrelated_context = build_feedback_context(
+            self.db, "Como faço uma lista em Python?"
+        )
+        self.assertNotIn("canais homônimos", unrelated_context)
+
+    def test_explicit_correction_creates_lessons_without_rating_button(self):
+        history = [
+            {"id": 1, "role": "user", "content": "Você conhece o canal Alexandre Galdino do YouTube?"},
+            {"id": 2, "role": "assistant", "content": "É um canal sobre programação."},
+        ]
+        correction_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+            ("O canal do link que te mandei fala de Path of Exile e de computador.",),
+        ).lastrowid
+
+        lessons = record_explicit_correction(
+            self.db,
+            1,
+            correction_id,
+            "O canal do link que te mandei fala de Path of Exile e de computador.",
+            history,
+        )
+
+        self.assertIn("youtube.channel_identity", lessons)
+        self.assertIn("global.correction_reconciliation", lessons)
+        context = build_feedback_context(self.db, "Outra pesquisa de canal no YouTube")
+        self.assertIn("canais homônimos", context)
+        self.assertIn("Quando o usuário corrigir", context)
+
+    def test_negative_vote_without_explanation_is_not_promoted_to_a_rule(self):
+        _, assistant_id = self.add_turn(
+            1, "Pesquise um canal do YouTube.", "Resposta."
+        )
+        feedback = record_feedback(self.db, assistant_id, -1)
+        lessons = record_feedback_learning(
+            self.db, feedback["feedback_id"], assistant_id, -1, ""
+        )
+
+        self.assertEqual(lessons, [])
+        context = build_feedback_context(self.db, "Pesquise outro canal do YouTube.")
+        self.assertNotIn("canais homônimos", context)
+        self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
+
+    def test_repeated_negative_votes_create_topic_caution_without_guessing_a_rule(self):
+        for index in range(2):
+            _, assistant_id = self.add_turn(
+                1 if index == 0 else 2,
+                "Encontre este canal no YouTube.",
+                f"Resposta {index}.",
+            )
+            feedback = record_feedback(self.db, assistant_id, -1)
+            record_feedback_learning(
+                self.db, feedback["feedback_id"], assistant_id, -1, ""
+            )
+
+        context = build_feedback_context(
+            self.db, "Pesquise outro canal no YouTube."
+        )
+        self.assertIn("SINAL DE QUALIDADE DESTE ASSUNTO", context)
+        self.assertIn("2 resposta(s) marcada(s) como não útil", context)
+
+    def test_changing_negative_rating_to_positive_removes_its_learned_evidence(self):
+        _, assistant_id = self.add_turn(
+            1, "Pesquise um canal do YouTube.", "Resposta."
+        )
+        negative = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade do canal.",
+        )
+        record_feedback_learning(
+            self.db,
+            negative["feedback_id"],
+            assistant_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade do canal.",
+        )
+        self.assertIn(
+            "canais homônimos",
+            build_feedback_context(self.db, "Pesquise no YouTube."),
+        )
+
+        positive = record_feedback(self.db, assistant_id, 1, "")
+        record_feedback_learning(
+            self.db, positive["feedback_id"], assistant_id, 1, ""
+        )
+        context = build_feedback_context(self.db, "Pesquise no YouTube.")
+        self.assertNotIn("canais homônimos", context)
+        self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
+
+    def test_learning_summary_is_auditable_without_exposing_raw_evidence(self):
+        _, assistant_id = self.add_turn(
+            1, "Pesquise um canal do YouTube.", "Resposta."
+        )
+        feedback = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "Não mostre o dado pessoal privado 123456.",
+        )
+        record_feedback_learning(
+            self.db,
+            feedback["feedback_id"],
+            assistant_id,
+            -1,
+            "Não mostre o dado pessoal privado 123456.",
+        )
+
+        summary = get_feedback_learning_summary(self.db)
+        self.assertEqual(summary["feedback"]["total"], 1)
+        self.assertEqual(summary["feedback"]["negative"], 1)
+        serialized = str(summary)
+        self.assertNotIn("123456", serialized)
+        self.assertTrue(summary["lessons"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -48,7 +48,7 @@ def _normalize(value: str) -> str:
 
 def _preference_identity(instruction: str) -> tuple[str, str] | None:
     normalized = _normalize(instruction)
-    if "youtube" in normalized and "canal" in normalized:
+    if "youtube" in normalized and any(term in normalized for term in ("canal", "canais")):
         return "youtube.channel_response", "youtube_channel"
     if any(
         term in normalized

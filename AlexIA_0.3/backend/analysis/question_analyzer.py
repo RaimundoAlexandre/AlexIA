@@ -42,9 +42,9 @@ def analyze_question(
         re.search(r"\bquero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
     is_youtube = (
-        ("youtube" in text and any(term in text for term in ("canal", "video")))
+        ("youtube" in text and any(term in text for term in ("canal", "canais", "video")))
         or (
-            "canal" in text
+            any(term in text for term in ("canal", "canais"))
             and any(term in text for term in ("conhece", "video", "youtube"))
         )
     )

@@ -15,6 +15,13 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.preference_scope, "youtube_channel")
         self.assertTrue(any("link oficial" in item for item in result.guidance))
 
+    def test_recognizes_plural_youtube_channels(self):
+        result = analyze_question("Quais canais do YouTube ensinam Python?")
+
+        self.assertEqual(result.topic, "youtube_channel")
+        self.assertEqual(result.preference_scope, "youtube_channel")
+
+
     def test_recognizes_logic_problem_and_adds_consistency_guidance(self):
         result = analyze_question(
             "João tem três caixas e todas as etiquetas estão erradas. Como resolver?"

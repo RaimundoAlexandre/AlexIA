@@ -125,6 +125,35 @@ class ResearchServiceTests(unittest.TestCase):
         self.assertTrue(service.should_research(question))
         self.assertEqual(service.infer_search_scope(question), "youtube")
 
+    def test_channel_lookup_intent_and_extraction_handle_natural_language(self):
+        question = "Consegue pesquisar pra mim o canal Alexandre Galdino no YT?"
+        self.assertTrue(service.should_research(question))
+        self.assertEqual(service.infer_search_scope(question), "youtube")
+        self.assertTrue(service.is_channel_lookup_request(question))
+        self.assertEqual(
+            service.extract_youtube_channel_name(question),
+            "Alexandre Galdino",
+        )
+
+        self.assertTrue(service.is_channel_lookup_request(
+            "Pesquise o canal Ei Nerd no YouTube."
+        ))
+        self.assertEqual(
+            service.extract_youtube_channel_name("Pesquise o canal Ei Nerd no YouTube."),
+            "Ei Nerd",
+        )
+
+    def test_channel_recognition_question_is_conversational_not_a_search(self):
+        question = "Você conhece o canal Ei Nerd?"
+        self.assertFalse(service.should_research(question))
+        self.assertFalse(service.is_channel_lookup_request(question))
+
+    def test_channel_lookup_does_not_capture_video_topic_searches(self):
+        question = "Encontre vídeos sobre builds de Necromancer no Path of Exile 2."
+        self.assertFalse(service.is_channel_lookup_request(question))
+        self.assertTrue(service.should_research(question))
+        self.assertEqual(service.infer_search_scope(question), "youtube")
+
     def test_extracts_explicit_youtube_channel_name(self):
         self.assertEqual(
             service.extract_youtube_channel_name(

@@ -382,5 +382,25 @@ class ResearchProviderTests(unittest.TestCase):
 
 
 
+
+    def test_youtube_api_does_not_accept_generic_google_api_key(self):
+        with patch.object(providers, "_load_dotenv"), \
+             patch.dict(os.environ, {"GOOGLE_API_KEY": "generic-google-key"}, clear=True):
+            self.assertEqual(providers._youtube_key(), "")
+            status = providers.get_research_status()
+
+        self.assertFalse(status["youtube_api_configured"])
+        self.assertFalse(status["google_search_configured"])
+
+    def test_gemini_key_does_not_replace_youtube_data_api_key(self):
+        with patch.object(providers, "_load_dotenv"), \
+             patch.dict(os.environ, {"GEMINI_API_KEY": "gemini-key"}, clear=True):
+            self.assertEqual(providers._youtube_key(), "")
+            with self.assertRaisesRegex(
+                providers.ResearchError,
+                "chave da YouTube Data API não está configurada",
+            ):
+                providers.search_youtube_channels("Curso em Vídeo")
+
 if __name__ == "__main__":
     unittest.main()

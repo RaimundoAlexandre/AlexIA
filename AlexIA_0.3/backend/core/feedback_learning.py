@@ -146,6 +146,7 @@ def _classify_lessons(
                 "channel id",
                 "video de outro",
                 "videos de outro",
+                "videos sao de outro canal",
                 "link do canal",
                 "canal correto",
                 "canal certo",

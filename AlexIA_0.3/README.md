@@ -179,3 +179,13 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - O contexto agora recebe até quatro trechos de até 800 caracteres cada (antes eram 280), mantendo a pesquisa Tavily no modo Basic de um crédito por consulta e sem aumentar o contexto de 4.096 tokens.
 - Testes cobrem a ordem das fontes, a estabilidade dos IDs, os trechos ampliados, a conversão de citações válidas, a remoção de referências inventadas e a compatibilidade com mensagens antigas.
 - Limite importante: a validação garante que um marcador só pode apontar para uma fonte realmente enviada e que o número exibido corresponde ao link correto. Ela não prova automaticamente que o conteúdo dessa fonte sustenta semanticamente a frase; isso ainda depende da qualidade do trecho e da geração do modelo.
+
+## Controle de qualidade de fontes históricas — 15/12/2026
+
+- Consultas históricas identificadas pelo assunto agora usam uma política de evidências mais restrita. Os domínios institucionais, governamentais e museológicos configurados são priorizados; quando pelo menos um deles é encontrado, somente esses resultados são encaminhados ao Qwen e exibidos no painel.
+- Se a pesquisa não encontra uma fonte desse conjunto, a AlexIA informa que não há evidência institucional suficiente, em vez de preencher as vagas com páginas arbitrárias.
+- A consulta Tavily Basic inclui uma lista de exclusão para redes sociais e plataformas de vídeo em pesquisas históricas. A mesma lista é aplicada localmente, e a página de A União já identificada com divergência de data é removida dessas fontes.
+- UOL foi incluído entre os domínios históricos preferenciais: a reportagem de 23/10/2026 distingue explicitamente a Taça Archdeacon do prêmio de 1.500 francos do Aeroclube da França, concedido após o voo de 12/11/1906.
+- O contexto do Qwen deixou de conter instruções contraditórias de referência numérica. Agora solicita somente marcadores [[SRC:Snn]], que o backend converte para os números da interface.
+- Os guardrails históricos explicitam que a cauda em junta universal e o controle de rolamento por torção das asas são características do Demoiselle, não devem ser atribuídas ao 14-Bis. Também separam a Taça Archdeacon de 23/10 do prêmio do Aeroclube da França de 12/11.
+- A busca permanece em uma única chamada Tavily Basic por pergunta; sem Google/Gemini automático, sem aumento de contexto, VRAM ou camadas de GPU.

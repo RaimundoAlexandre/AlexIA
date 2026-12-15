@@ -185,7 +185,13 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Consultas históricas identificadas pelo assunto agora usam uma política de evidências mais restrita. Os domínios institucionais, governamentais e museológicos configurados são priorizados; quando pelo menos um deles é encontrado, somente esses resultados são encaminhados ao Qwen e exibidos no painel.
 - Se a pesquisa não encontra uma fonte desse conjunto, a AlexIA informa que não há evidência institucional suficiente, em vez de preencher as vagas com páginas arbitrárias.
 - A consulta Tavily Basic inclui uma lista de exclusão para redes sociais e plataformas de vídeo em pesquisas históricas. A mesma lista é aplicada localmente, e a página de A União já identificada com divergência de data é removida dessas fontes.
-- UOL foi incluído entre os domínios históricos preferenciais: a reportagem de 23/10/2026 distingue explicitamente a Taça Archdeacon do prêmio de 1.500 francos do Aeroclube da França, concedido após o voo de 12/11/1906.
+- A preferência histórica do UOL foi restringida ao domínio editorial `economia.uol.com.br`; isso impede que subdomínios educacionais ou genéricos, como Brasil Escola, sejam aceitos automaticamente apenas por compartilharem o domínio `uol.com.br`.
 - O contexto do Qwen deixou de conter instruções contraditórias de referência numérica. Agora solicita somente marcadores [[SRC:Snn]], que o backend converte para os números da interface.
 - Os guardrails históricos explicitam que a cauda em junta universal e o controle de rolamento por torção das asas são características do Demoiselle, não devem ser atribuídas ao 14-Bis. Também separam a Taça Archdeacon de 23/10 do prêmio do Aeroclube da França de 12/11.
 - A busca permanece em uma única chamada Tavily Basic por pergunta; sem Google/Gemini automático, sem aumento de contexto, VRAM ou camadas de GPU.
+
+### Reforço das diferenças entre 14-Bis e Demoiselle — 15/12/2026
+
+- O contexto histórico agora proíbe explicitamente atribuir ailerons ao Demoiselle: o controle lateral descrito para ele é por torção/empenamento das asas. Os ailerons mencionados nas cronologias de novembro de 1906 pertencem ao 14-Bis.
+- O contexto também evita chamar 23/10/1906 de primeiro voo da aeronave sem qualificação: o marco a destacar é o voo público de cerca de 60 metros. Testes curtos anteriores, incluindo referências a setembro, só devem ser citados quando sustentados por uma fonte recuperada.
+- Os testes de regressão verificam a rejeição de `brasilescola.uol.com.br` como fonte preferencial genérica e a preservação do domínio editorial da reportagem do UOL.

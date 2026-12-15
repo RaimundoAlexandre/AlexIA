@@ -61,6 +61,14 @@ O provedor local verifica o motivo de encerramento informado pelo llama.cpp. Qua
 
 A memória estruturada de decisões, sugestões e evidências é mantida por conversa. Busca semântica, embeddings, sumarização hierárquica e processamento incremental avançado da memória permanecem etapas futuras.
 
+## Análise de perguntas e preferências explícitas
+
+Antes de montar o contexto do modelo local, a AlexIA executa um analisador determinístico em Python. Ele identifica padrões conhecidos de intenção e assunto — como perguntas sobre identidade, canais do YouTube, problemas de lógica, orientação técnica, cotações e perguntas que retomam o contexto anterior — e prepara diretrizes curtas para a resposta. Essa etapa não faz uma segunda chamada ao modelo e não afirma que a resposta já foi verificada. Assuntos desconhecidos permanecem classificados de forma geral.
+
+Preferências persistentes são registradas somente quando o usuário declara explicitamente que deseja estabelecer uma preferência, usando a forma “Quero estabelecer uma preferência: ...”. A preferência fica no SQLite global, vinculada à mensagem de origem, e pode ser recuperada em outra conversa quando o assunto corresponder ao escopo identificado. Uma nova preferência explícita do mesmo escopo substitui a anterior. Preferências específicas não são aplicadas indiscriminadamente a assuntos diferentes.
+
+O analisador orienta o modelo a conferir as deduções em problemas lógicos, separar conceitos técnicos que não devem ser confundidos e não inventar dados atuais ou links oficiais. Isso é uma orientação de geração, não um verificador independente de fatos ou de lógica. A pesquisa externa em tempo real ainda não está implementada nesta versão; quando não houver fonte atualizada disponível, a AlexIA deve declarar essa limitação.
+
 ## Aprendizado global com avaliações e correções
 
 As avaliações continuam vinculadas à resposta e à conversa de origem, mas também alimentam um mecanismo de melhoria compartilhado entre as conversas locais:

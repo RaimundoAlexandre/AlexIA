@@ -5,6 +5,10 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.analysis.question_analyzer import (
+    analyze_question,
+    build_question_analysis_context,
+)
 from backend.core.feedback import record_feedback
 from backend.core.feedback_learning import (
     build_feedback_context,
@@ -21,6 +25,10 @@ from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
+)
+from backend.memory.user_preferences import (
+    build_user_preferences_context,
+    persist_explicit_user_preference,
 )
 from backend.memory.message_retrieval import (
     build_literal_message_reply,
@@ -423,6 +431,7 @@ def _send_message(
                 (conversation_id, "user", content),
             )
             user_message_id = cursor.lastrowid
+            persist_explicit_user_preference(db, user_message_id, content)
             if feedback_learning_enabled:
                 record_explicit_correction(
                     db,
@@ -499,6 +508,11 @@ def _send_message(
             else:
                 referenced_message_context, referenced_message_characters = "", 0
             conversation_activity.set_state(conversation_id, "memory_lookup")
+            question_analysis = analyze_question(content, history=history)
+            analysis_context = build_question_analysis_context(question_analysis)
+            user_preferences_context = build_user_preferences_context(
+                db, question_analysis
+            )
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
@@ -517,10 +531,16 @@ def _send_message(
                     and literal_message_reply is None
                 else ""
             )
-            if feedback_context:
-                memory_context = "\n\n".join(
-                    part for part in (feedback_context, memory_context) if part
+            memory_context = "\n\n".join(
+                part
+                for part in (
+                    analysis_context,
+                    user_preferences_context,
+                    feedback_context,
+                    memory_context,
                 )
+                if part
+            )
 
         model_history = history + [{"role": "user", "content": content}]
 

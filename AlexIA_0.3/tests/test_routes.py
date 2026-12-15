@@ -17,6 +17,7 @@ from backend.providers.generation_guard import (
     GenerationShuttingDown,
 )
 from backend.memory.conversation_memory import ensure_memory_schema
+from backend.memory.user_preferences import ensure_user_preferences_schema
 from backend.core.feedback import ensure_feedback_schema
 from backend.core.feedback_learning import ensure_feedback_learning_schema
 
@@ -35,6 +36,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)
+            ensure_user_preferences_schema(db)
             ensure_feedback_schema(db)
             ensure_feedback_learning_schema(db)
             db.commit()
@@ -159,6 +161,41 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIsInstance(result["user_message_id"], int)
         self.assertIsInstance(result["assistant_message_id"], int)
         self.assertEqual(self.message_count(), 2)
+
+    def test_explicit_preference_is_reused_in_a_different_conversation(self):
+        preference = (
+            "Quero estabelecer uma preferência: quando eu perguntar se você conhece "
+            "um canal do YouTube, responda de maneira breve, explique o tema principal "
+            "e apresente o link oficial, sem trazer estatísticas ou informações desnecessárias."
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "demo"}), \
+             patch.object(routes, "generate_demo_reply", return_value="Preferência registrada."):
+            routes.send_message(1, MessageInput(content=preference))
+
+        with self.connect_test_db() as db:
+            db.execute(
+                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra conversa','now')"
+            )
+
+        captured_context = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured_context["memory_context"] = memory_context or ""
+            return "Resposta breve sobre o canal."
+
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
+            result = routes.send_message(
+                2, MessageInput(content="Você conhece o canal Curso em Vídeo?")
+            )
+
+        self.assertEqual(result["assistant_message"], "Resposta breve sobre o canal.")
+        self.assertIn("PREFERÊNCIAS EXPLICITAMENTE DEFINIDAS", captured_context["memory_context"])
+        self.assertIn("ESCOPO=youtube_channel", captured_context["memory_context"])
+        self.assertIn("apresente o link oficial", captured_context["memory_context"])
+
 
     def test_delete_is_rejected_while_generation_is_running(self):
         generation_started = threading.Event()

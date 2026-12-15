@@ -9,6 +9,7 @@ from backend.providers.local import (
     _DEFAULTS,
     _SYSTEM_PROMPT,
     _build_runtime_context,
+    _needs_runtime_context,
     _effective_threads,
     _build_server_command,
     _trim_history,
@@ -155,6 +156,37 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("127.0.0.1:8081", context)
         self.assertIn("Tipo físico da unidade de armazenamento: não identificado", context)
         self.assertIn("não conclua que é pendrive", context.lower())
+        self.assertIn("\nCriador da aplicação AlexIA", context)
+        self.assertNotIn("\\nCriador da aplicação AlexIA", context)
+
+    def test_runtime_context_is_requested_only_for_relevant_latest_questions(self):
+        self.assertTrue(
+            _needs_runtime_context([
+                {"role": "user", "content": "Quem criou a AlexIA e onde ela executa?"}
+            ])
+        )
+        self.assertTrue(
+            _needs_runtime_context([
+                {"role": "user", "content": "Qual modelo-base está configurado?"}
+            ])
+        )
+        self.assertTrue(
+            _needs_runtime_context([
+                {"role": "user", "content": "A AlexIA está em um SSD externo?"}
+            ])
+        )
+        self.assertFalse(
+            _needs_runtime_context([
+                {"role": "user", "content": "Onde a AlexIA está instalada?"},
+                {"role": "assistant", "content": "O contexto do ambiente foi consultado."},
+                {"role": "user", "content": "Explique uma lista em Python."},
+            ])
+        )
+        self.assertFalse(
+            _needs_runtime_context([
+                {"role": "user", "content": "Como funciona uma função em JavaScript?"}
+            ])
+        )
 
     def test_runtime_context_does_not_guess_model_vendor_for_unknown_filename(self):
         config = dict(_DEFAULTS)
@@ -372,6 +404,10 @@ class LocalProviderTests(unittest.TestCase):
         request = mocked_open.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["messages"][-1]["content"], "Pergunta atual.")
+        self.assertNotIn(
+            "CONTEXTO VERIFICADO DE EXECUÇÃO",
+            payload["messages"][0]["content"],
+        )
 
     def test_generate_reply_includes_memory_and_counts_context_before_generation(self):
         class FakeResponse:
@@ -478,7 +514,7 @@ class LocalProviderTests(unittest.TestCase):
             patch("backend.providers.local.ensure_local_server"),
             patch(
                 "backend.providers.local._build_runtime_context",
-                return_value="CONTEXTO LOCAL VERIFICADO PARA TESTE",
+                return_value="CONTEXTO LOCAL VERIFICADO PARA TESTE\nSEGUNDA LINHA",
             ),
             patch(
                 "backend.providers.local._count_prompt_tokens",
@@ -498,6 +534,10 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(answer, "Resposta de teste.")
         self.assertIn(
             "CONTEXTO LOCAL VERIFICADO PARA TESTE",
+            payload["messages"][0]["content"],
+        )
+        self.assertIn(
+            "\n\nCONTEXTO LOCAL VERIFICADO PARA TESTE\nSEGUNDA LINHA",
             payload["messages"][0]["content"],
         )
 

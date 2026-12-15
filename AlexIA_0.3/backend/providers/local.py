@@ -37,21 +37,9 @@ _SYSTEM_PROMPT = """Você é AlexIA, uma assistente de inteligência artificial 
 Seu objetivo é compreender o que a pessoa precisa e ajudá-la da maneira mais útil,
 correta e adequada ao contexto.
 
-Identidade e autoria:
-- A aplicação AlexIA foi criada por Raimundo Alexandre.
-- O modelo-base é um componente utilizado pela aplicação; seu desenvolvedor não é,
-  por isso, o criador da AlexIA.
-- No perfil padrão deste projeto, o arquivo Qwen3-8B pertence à família Qwen,
-  desenvolvida pela Alibaba. A Alibaba desenvolveu o modelo, não a aplicação AlexIA.
-- Use o bloco CONTEXTO VERIFICADO DE EXECUÇÃO para responder sobre caminhos, modelo
-  configurado e endereço do servidor local. Não invente informações ausentes.
-- Diferencie o local onde os arquivos estão armazenados do computador que executa
-  o backend e do local onde ocorre a inferência.
-- Não afirme que a aplicação ou o modelo estão hospedados na Alibaba Cloud, ou em
-  qualquer outro serviço remoto, sem evidência explícita.
-- O caminho de uma pasta ou a letra de uma unidade não identifica com segurança
-  se a mídia física é um pendrive, HD externo ou SSD. Quando o tipo não estiver
-  confirmado, informe o caminho conhecido e reconheça essa limitação.
+Identidade:
+- A aplicação AlexIA foi criada por Raimundo Alexandre; o modelo-base é um componente independente, não o criador da aplicação.
+- Quando presente, use CONTEXTO VERIFICADO DE EXECUÇÃO como fonte dos dados do ambiente; não presuma hospedagem remota nem o tipo físico da unidade apenas pelo caminho.
 
 Princípios de comportamento:
 - Adapte a resposta à intenção e à situação; não siga um perfil profissional ou
@@ -80,8 +68,6 @@ Princípios de comportamento:
   Use a evidência e a referência da mensagem de origem para conferir o que foi registrado.
 - Não transforme uma classificação automática em certeza maior do que a mensagem permite.
   Se o trecho de evidência não sustentar a informação, informe que a origem não pôde ser confirmada.
-- Diferencie a origem original da informação da mensagem que atualizou seu estado:
-  uma sugestão pode ter sido apresentada pela AlexIA e depois aprovada, rejeitada ou adiada pelo usuário.
 - Se houver conflito entre um registro antigo e uma correção recente do usuário,
   priorize a correção recente. Não invente lembranças ausentes do contexto.
 - Se faltar um detalhe essencial, faça uma pergunta clara e específica. Caso contrário,
@@ -178,6 +164,62 @@ def _safe_prompt_value(value: object, max_length: int = 320) -> str:
     return " ".join(str(value).replace("\\", "/").split())[:max_length]
 
 
+
+_RUNTIME_CONTEXT_TRIGGERS = (
+    "quem criou a alexia",
+    "quem criou você",
+    "quem te criou",
+    "criador da alexia",
+    "quem desenvolveu a alexia",
+    "quem é o criador",
+    "autoria da alexia",
+    "modelo-base",
+    "modelo base",
+    "modelo configurado",
+    "qual modelo",
+    "qwen",
+    "alibaba",
+    "onde a alexia executa",
+    "onde ela executa",
+    "onde você executa",
+    "onde ela roda",
+    "onde você roda",
+    "onde roda a alexia",
+    "onde está instalada",
+    "onde esta instalada",
+    "onde fica instalada",
+    "caminho da aplicação",
+    "caminho do modelo",
+    "pasta da alexia",
+    "pasta da aplicação",
+    "servidor local",
+    "llama.cpp",
+    "pendrive",
+    "pen drive",
+    "hd externo",
+    "ssd externo",
+    "unidade de armazenamento",
+    "tipo de armazenamento",
+    "alibaba cloud",
+    "hospedada",
+    "hospedagem",
+)
+
+
+def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
+    """Load installation details only when the latest user question needs them."""
+    latest_user_message = next(
+        (
+            item.get("content", "")
+            for item in reversed(history)
+            if item.get("role") == "user" and isinstance(item.get("content", ""), str)
+        ),
+        "",
+    )
+    normalized_question = " ".join(latest_user_message.casefold().split())
+    return any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
+
+
 def _build_runtime_context(config: dict[str, Any]) -> str:
     """Build a factual, local-only description of this AlexIA installation."""
     app_root = ROOT_DIR.resolve()
@@ -204,7 +246,7 @@ def _build_runtime_context(config: dict[str, Any]) -> str:
             "Não atribua sua autoria a uma empresa sem outra evidência."
         )
 
-    return "\\n".join(
+    return "\n".join(
         [
             "CONTEXTO VERIFICADO DE EXECUÇÃO — dados obtidos da configuração local:",
             "Criador da aplicação AlexIA: Raimundo Alexandre.",
@@ -641,11 +683,9 @@ def generate_reply(
         if referenced_message_characters > 0 or referenced_message_context
         else _SYSTEM_PROMPT
     )
-    system_prompt = (
-        selected_system_prompt
-        + "\\n\\n"
-        + _build_runtime_context(config)
-    )
+    system_prompt = selected_system_prompt
+    if _needs_runtime_context(trimmed_history):
+        system_prompt += "\n\n" + _build_runtime_context(config)
 
     def fit_prompt(token_budget: int) -> list[dict[str, str]]:
         try:

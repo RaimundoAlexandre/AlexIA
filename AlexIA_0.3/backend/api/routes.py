@@ -6,6 +6,12 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.feedback import record_feedback
+from backend.core.feedback_learning import (
+    build_feedback_context,
+    get_feedback_learning_summary,
+    record_explicit_correction,
+    record_feedback_learning,
+)
 from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
     build_memory_context,
@@ -160,11 +166,32 @@ def message_feedback(message_id: int, payload: FeedbackInput):
             result = record_feedback(
                 db, message_id, payload.rating, payload.comment
             )
+            learned_lessons = record_feedback_learning(
+                db,
+                result["feedback_id"],
+                message_id,
+                payload.rating,
+                payload.comment,
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"saved": True, **result}
+    return {
+        "saved": True,
+        **result,
+        "learning": {
+            "lessons": learned_lessons,
+            "lesson_count": len(learned_lessons),
+        },
+    }
+
+
+@router.get("/feedback/learning")
+def feedback_learning_status():
+    """Expõe um resumo local das avaliações e orientações aprendidas."""
+    with connect() as db:
+        return get_feedback_learning_summary(db)
 
 
 @router.get("/messages/{message_id}")
@@ -342,6 +369,13 @@ def _send_message(
                 (conversation_id, "user", content),
             )
             user_message_id = cursor.lastrowid
+            record_explicit_correction(
+                db,
+                conversation_id,
+                user_message_id,
+                content,
+                history,
+            )
 
             if not history:
                 title = content[:48] + ("…" if len(content) > 48 else "")
@@ -413,6 +447,11 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
+            feedback_context = build_feedback_context(db, content)
+            if feedback_context:
+                memory_context = "\n\n".join(
+                    part for part in (memory_context, feedback_context) if part
+                )
 
         model_history = history + [{"role": "user", "content": content}]
 

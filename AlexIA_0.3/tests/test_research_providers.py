@@ -586,6 +586,165 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(len(result.sources), 1)
         self.assertEqual(result.sources[0]["url"], "https://example.com/page")
 
+    def test_tavily_search_uses_basic_one_credit_and_normalizes_sources(self):
+        payload = {
+            "query": "who was Santos Dumont",
+            "results": [
+                {
+                    "title": "HTTP result",
+                    "url": "http://example.org/not-secure",
+                    "content": "This result must be rejected.",
+                },
+                {
+                    "title": "Museu do Amanhã",
+                    "url": "https://museudoamanha.org.br/santos-dumont",
+                    "content": "Santos Dumont foi um pioneiro da aviação brasileira.",
+                    "published_date": "2024-05-01",
+                },
+                {
+                    "title": "Duplicate",
+                    "url": "https://museudoamanha.org.br/santos-dumont",
+                    "content": "Duplicated source must be ignored.",
+                },
+            ],
+            "usage": {"credits": 1},
+            "request_id": "req-tavily-123",
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-secret"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            result = providers.search_tavily(
+                "Pesquise quem foi Santos Dumont."
+            )
+            cached = providers.search_tavily(
+                "Pesquise quem foi Santos Dumont."
+            )
+
+        self.assertEqual(result.provider, "Tavily Search")
+        self.assertEqual(result.query, "quem foi Santos Dumont")
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(
+            result.sources[0]["url"],
+            "https://museudoamanha.org.br/santos-dumont",
+        )
+        self.assertEqual(
+            result.sources[0]["snippet"],
+            "Santos Dumont foi um pioneiro da aviação brasileira.",
+        )
+        self.assertEqual(result.sources[0]["published_at"], "2024-05-01")
+        self.assertEqual(result.metadata()["usage"], {"credits": 1})
+        self.assertEqual(result.metadata()["request_id"], "req-tavily-123")
+        self.assertEqual(cached.sources, result.sources)
+        self.assertEqual(mocked.call_count, 1)
+
+        request = mocked.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.tavily.com/search")
+        self.assertEqual(request.get_header("Authorization"), "Bearer tavily-secret")
+        body = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(body["query"], "quem foi Santos Dumont")
+        self.assertEqual(body["search_depth"], "basic")
+        self.assertEqual(body["max_results"], 6)
+        self.assertEqual(body["chunks_per_source"], 2)
+        self.assertFalse(body["auto_parameters"])
+        self.assertFalse(body["include_answer"])
+        self.assertFalse(body["include_raw_content"])
+        self.assertTrue(body["include_usage"])
+        self.assertTrue(body["safe_search"])
+        self.assertEqual(body["topic"], "general")
+        self.assertEqual(body["language"], "pt")
+        self.assertEqual(body["country"], "brazil")
+        self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
+
+    def test_tavily_missing_key_fails_before_network_request(self):
+        with patch.object(providers, "_tavily_key", return_value=""), \
+             patch.object(providers.urllib.request, "urlopen") as mocked:
+            with self.assertRaisesRegex(
+                providers.ResearchError,
+                "TAVILY_API_KEY",
+            ):
+                providers.search_tavily("Pesquise sobre Santos Dumont.")
+        mocked.assert_not_called()
+
+    def test_execute_research_prefers_tavily_over_explicitly_enabled_google(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=({
+                "title": "Museu do Amanhã",
+                "url": "https://museudoamanha.org.br/santos-dumont",
+                "domain": "museudoamanha.org.br",
+                "snippet": "Santos Dumont foi um pioneiro da aviação brasileira.",
+                "kind": "web",
+            },),
+            search_queries=("quem foi Santos Dumont",),
+            usage={"credits": 1},
+            request_id="req-tavily-123",
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "_gemini_key", return_value="gemini-key"), \
+             patch.object(providers, "_gemini_search_enabled", return_value=True), \
+             patch.object(providers, "search_tavily", return_value=result) as tavily, \
+             patch.object(providers, "search_google") as google:
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.",
+                topic="general",
+            )
+
+        tavily.assert_called_once_with(
+            "Pesquise quem foi Santos Dumont.",
+            topic="general",
+        )
+        google.assert_not_called()
+        self.assertEqual(metadata["provider"], "Tavily Search")
+        self.assertEqual(metadata["usage"], {"credits": 1})
+        self.assertIn("Museu do Amanhã", context)
+        self.assertIn("https://museudoamanha.org.br/santos-dumont", context)
+
+    def test_tavily_quota_exhaustion_does_not_fall_back_to_google(self):
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "_gemini_key", return_value="gemini-key"), \
+             patch.object(providers, "_gemini_search_enabled", return_value=True), \
+             patch.object(
+                 providers,
+                 "search_tavily",
+                 side_effect=providers.ResearchError(
+                     "O limite de uso configurado na conta do serviço de pesquisa foi atingido."
+                 ),
+             ), \
+             patch.object(providers, "search_google") as google:
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.",
+                topic="general",
+            )
+
+        google.assert_not_called()
+        self.assertEqual(metadata["status"], "quota_exhausted")
+        self.assertEqual(metadata["provider"], "Tavily Search")
+        self.assertIn("não invente resultados", context)
+
+    def test_tavily_http_plan_limit_is_returned_without_provider_body(self):
+        error = HTTPError(
+            "https://api.tavily.com/search",
+            432,
+            "Usage limit",
+            {},
+            BytesIO(b"private tavily account details"),
+        )
+        with patch.object(
+            providers.urllib.request,
+            "urlopen",
+            side_effect=error,
+        ):
+            with self.assertRaisesRegex(
+                providers.ResearchError,
+                "limite de uso configurado",
+            ):
+                providers._request_json("https://api.tavily.com/search")
+
     def test_personal_query_is_blocked_before_external_request(self):
         with patch.object(providers, "_youtube_key", return_value="fake-key"), \
              patch.object(providers, "_gemini_key", return_value="fake-key"), \
@@ -650,15 +809,18 @@ class ResearchProviderTests(unittest.TestCase):
     def test_research_status_never_exposes_credential_values(self):
         with patch.object(providers, "_load_dotenv"), \
              patch.dict(os.environ, {
+                 "TAVILY_API_KEY": "tavily-secret",
                  "GEMINI_API_KEY": "gemini-secret",
                  "YOUTUBE_API_KEY": "youtube-secret",
                  "GEMINI_SEARCH_ENABLED": "true",
              }, clear=True):
             status = providers.get_research_status()
         serialized = json.dumps(status)
+        self.assertTrue(status["tavily_search_configured"])
         self.assertTrue(status["google_search_configured"])
         self.assertTrue(status["google_search_enabled"])
         self.assertTrue(status["youtube_api_configured"])
+        self.assertNotIn("tavily-secret", serialized)
         self.assertNotIn("gemini-secret", serialized)
         self.assertNotIn("youtube-secret", serialized)
         self.assertFalse(status["credential_values_exposed"])
@@ -678,7 +840,7 @@ class ResearchProviderTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(
                 providers.ResearchError,
-                "cota ou o limite",
+                "limite temporário de requisições",
             ):
                 providers._request_json("https://example.invalid")
 

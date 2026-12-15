@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#171717"><title>AlexIA</title>
-<link rel="stylesheet" href="/assets/style.css?v=20261215-feedback-learning1">
+<link rel="stylesheet" href="/assets/style.css?v=20261215-feedback-learning2">
 </head>
 <body>
 <div class="app">
@@ -93,11 +93,19 @@
         <option value="demo">Demonstração</option><option value="local">Modelo local (llama.cpp)</option>
       </select></label>
       <div class="local-status" id="local-status">Verificando instalação do modelo local...</div>
+      <section class="learning-settings" aria-labelledby="learning-settings-title">
+        <div class="learning-settings-heading">
+          <strong id="learning-settings-title">Aprendizado com avaliações</strong>
+          <label class="learning-toggle"><input id="learning-enabled" type="checkbox" checked><span>Ativado</span></label>
+        </div>
+        <p id="learning-status" class="settings-note">As avaliações e correções podem orientar respostas futuras em outras conversas.</p>
+        <button id="reset-learning" class="secondary-button" type="button">Reiniciar orientações aprendidas</button>
+      </section>
       <p class="settings-note">OpenAI, Gemini e Claude serão adicionados em uma etapa futura. Nenhum dado é enviado a esses serviços nesta versão.</p>
       <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
       <p id="settings-feedback" class="feedback" aria-live="polite"></p>
     </div>
   </div>
 </div>
-<script src="/assets/app.js?v=20261215-feedback-learning1"></script>
+<script src="/assets/app.js?v=20261215-feedback-learning2"></script>
 </body></html>

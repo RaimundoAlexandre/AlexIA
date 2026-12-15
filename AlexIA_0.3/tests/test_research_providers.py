@@ -596,8 +596,8 @@ class ResearchProviderTests(unittest.TestCase):
                     "content": "This result must be rejected.",
                 },
                 {
-                    "title": "Museu do Amanhã",
-                    "url": "https://museudoamanha.org.br/santos-dumont",
+                    "title": "Agência Brasil",
+                    "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
                     "content": "Santos Dumont foi um pioneiro da aviação brasileira.",
                     "published_date": "2024-05-01",
                 },
@@ -817,7 +817,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("primeiro voo motorizado de asa fixa do mundo", context)
         self.assertIn("primeiro voo público bem-sucedido de um avião movido a", context)
         self.assertIn("irmãos Wright em 17/12/1903", context)
-        self.assertIn("campo de Bagatelle", context)
+        self.assertIn("em Bagatelle", context)
         self.assertIn("cerca de 60 m", context)
         self.assertIn("Taça/Prêmio Archdeacon", context)
         self.assertIn("3.000 francos", context)
@@ -918,7 +918,7 @@ class ResearchProviderTests(unittest.TestCase):
             sources=({
                 "title": "Museu do Amanhã",
                 "url": "https://museudoamanha.org.br/santos-dumont",
-                "domain": "museudoamanha.org.br",
+                "domain": "agenciabrasil.ebc.com.br",
                 "snippet": "Santos Dumont foi um pioneiro da aviação brasileira.",
                 "kind": "web",
             },),
@@ -943,8 +943,8 @@ class ResearchProviderTests(unittest.TestCase):
         google.assert_not_called()
         self.assertEqual(metadata["provider"], "Tavily Search")
         self.assertEqual(metadata["usage"], {"credits": 1})
-        self.assertIn("Museu do Amanhã", context)
-        self.assertIn("https://museudoamanha.org.br/santos-dumont", context)
+        self.assertIn("Agência Brasil", context)
+        self.assertIn("https://agenciabrasil.ebc.com.br/santos-dumont", context)
 
     def test_tavily_quota_exhaustion_does_not_fall_back_to_google(self):
         with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
@@ -987,7 +987,7 @@ class ResearchProviderTests(unittest.TestCase):
             ):
                 providers._request_json("https://api.tavily.com/search")
 
-    def test_research_context_compacts_sources_but_preserves_full_source_metadata(self):
+    def test_historical_research_context_keeps_only_preferred_sources_and_preserves_full_metadata(self):
         hosts = [
             "wikipedia.org",
             "wikipedia.org",
@@ -1011,42 +1011,40 @@ class ResearchProviderTests(unittest.TestCase):
             search_queries=("quem foi Santos Dumont",),
             usage={"credits": 1},
         )
-        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \\
              patch.object(providers, "search_tavily", return_value=result):
             context, metadata = providers.execute_research(
                 "Pesquise quem foi Santos Dumont.",
                 topic="general",
             )
 
-        self.assertEqual(len(metadata["sources"]), 6)
-        self.assertEqual(context.count("- [[SRC:"), 4)
+        self.assertEqual(len(metadata["sources"]), 3)
+        self.assertEqual(context.count("- [[SRC:"), 3)
         self.assertIn("- [[SRC:S01]] Fonte 3 | https://fab.mil.br/source-3", context)
         self.assertIn("- [[SRC:S02]] Fonte 4 | https://ipt.br/source-4", context)
-        self.assertIn("- [[SRC:S03]] Fonte 1 | https://wikipedia.org/source-1", context)
-        self.assertIn("- [[SRC:S04]] Fonte 5 | https://uol.com.br/source-5", context)
-        self.assertNotIn("[[SRC:S05]]", context)
-        self.assertNotIn("[[SRC:S06]]", context)
+        self.assertIn("- [[SRC:S03]] Fonte 5 | https://uol.com.br/source-5", context)
+        self.assertNotIn("wikipedia.org", context)
+        self.assertNotIn("example.org", context)
         self.assertEqual(
             [source["citation_id"] for source in metadata["sources"]],
-            ["S01", "S02", "S03", "S04", "S05", "S06"],
+            ["S01", "S02", "S03"],
         )
         self.assertEqual(
-            [source["title"] for source in metadata["sources"][:4]],
-            ["Fonte 3", "Fonte 4", "Fonte 1", "Fonte 5"],
+            [source["title"] for source in metadata["sources"]],
+            ["Fonte 3", "Fonte 4", "Fonte 5"],
         )
-        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03", "S04"])
-        self.assertTrue(all(source["shown_to_model"] for source in metadata["sources"][:4]))
-        self.assertTrue(all(not source["shown_to_model"] for source in metadata["sources"][4:]))
+        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03"])
+        self.assertTrue(all(source["shown_to_model"] for source in metadata["sources"]))
         self.assertEqual(
             [source["citation_number"] for source in metadata["sources"]],
-            [1, 2, 3, 4, 5, 6],
+            [1, 2, 3],
         )
         self.assertIn("Priorize fontes oficiais, institucionais e primárias", context)
         self.assertIn("copie exatamente o marcador [[SRC:Snn]]", context)
         self.assertIn("Não trate objetos distintos como sinônimos", context)
         self.assertIn("Separe a data de um acontecimento histórico", context)
-        self.assertIn("NÃO crie uma seção de fontes consultadas", context)
-        self.assertIn("a interface da AlexIA exibe automaticamente", context)
+        self.assertIn("Não crie bibliografia ou lista de links", context)
+        self.assertIn("a interface exibirá os links no painel Fontes consultadas", context)
         snippets = [
             line.split(" | ", 2)[-1]
             for line in context.splitlines()

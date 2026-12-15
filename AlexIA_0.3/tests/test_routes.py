@@ -10,13 +10,14 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from backend.api import routes
-from backend.api.routes import MessageInput
+from backend.api.routes import FeedbackInput, MessageInput
 from backend.providers.local import LocalModelError
 from backend.providers.generation_queue import (
     GenerationQueueFull,
     GenerationQueueShuttingDown,
 )
 from backend.memory.conversation_memory import ensure_memory_schema
+from backend.core.feedback import ensure_feedback_schema
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -31,6 +32,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 INSERT INTO conversations(id,title,updated_at) VALUES(1,'Teste','now');
             """)
             ensure_memory_schema(db)
+            ensure_feedback_schema(db)
             db.commit()
         finally:
             db.close()
@@ -677,6 +679,49 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(worker_errors, [])
         self.assertEqual(routes.conversation_activity_status(1)["state"], "idle")
+
+
+    def test_message_feedback_route_persists_rating_and_restores_it_in_history(self):
+        with self.connect_test_db() as db:
+            assistant_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta para avaliar')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            result = routes.message_feedback(
+                assistant_id, FeedbackInput(rating=1, comment="Boa resposta.")
+            )
+            conversation = routes.get_conversation(1)
+
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["rating"], 1)
+        assistant_message = next(
+            item for item in conversation["messages"] if item["id"] == assistant_id
+        )
+        self.assertEqual(assistant_message["feedback_rating"], 1)
+
+        with self.connect_test_db() as db:
+            saved = db.execute(
+                "SELECT rating,comment FROM assistant_feedback "
+                "WHERE assistant_message_id=?",
+                (assistant_id,),
+            ).fetchone()
+        self.assertEqual(saved["rating"], 1)
+        self.assertEqual(saved["comment"], "Boa resposta.")
+
+    def test_message_feedback_rejects_user_messages(self):
+        with self.connect_test_db() as db:
+            user_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pergunta do usuário')"
+            ).lastrowid
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            with self.assertRaises(HTTPException) as caught:
+                routes.message_feedback(user_id, FeedbackInput(rating=-1))
+
+        self.assertEqual(caught.exception.status_code, 404)
 
 if __name__ == "__main__":
     unittest.main()

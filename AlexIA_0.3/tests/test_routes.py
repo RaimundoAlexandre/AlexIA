@@ -1221,10 +1221,12 @@ class MessagePersistenceTests(unittest.TestCase):
             "query": "Curso em Vídeo",
             "sources": [{
                 "title": "Curso em Vídeo",
-                "url": "https://www.youtube.com/channel/UC1234567890abcdefghijk",
+                "url": "https://www.youtube.com/@cursoemvideo",
                 "domain": "youtube.com",
-                "snippet": "O Curso em Vídeo é um dos maiores canais educacionais na área de programação! Criado pelo professor Gustavo Guanabara, oferece cursos gratuitos em videoaulas para aprender tecnologia do zero. Patrocínios e parcerias: comercial@example.com",
+                "snippet": "O Curso em Vídeo é um dos maiores canais educacionais na área de programação! Criado pelo professor Gustavo Guanabara, oferece cursos gratuitos em videoaulas para aprender tecnologia do zero. Cursos de Algoritmo, PHP, Java, JavaScript, Python, HTML5, CSS3 e Git. Patrocínios e parcerias: comercial@example.com",
                 "kind": "youtube_channel",
+                "verification_status": "verified",
+                "official_status": "confirmed",
             }],
             "validation": {
                 "method": "search.list + channels.list",
@@ -1232,8 +1234,9 @@ class MessagePersistenceTests(unittest.TestCase):
                 "candidate_count": 3,
                 "validated_count": 3,
                 "channel_resource_confirmed": True,
-                "official_identity_confirmed": False,
+                "official_identity_confirmed": True,
                 "verification_badge_exposed_by_api": False,
+                "verification_badge_checked_on_public_page": True,
             },
         }
         with (
@@ -1264,9 +1267,17 @@ class MessagePersistenceTests(unittest.TestCase):
 
         mocked_model.assert_not_called()
         answer = result["assistant_message"]
-        self.assertIn("Encontrei o canal **Curso em Vídeo**", answer)
-        self.assertIn("Conteúdo: Cursos gratuitos de programação e tecnologia", answer)
-        self.assertIn("Não consegui confirmar se este é o canal oficial.", answer)
+        self.assertIn(
+            "O **Curso em Vídeo** é um canal educacional criado pelo professor Gustavo Guanabara.",
+            answer,
+        )
+        self.assertIn("Oferece cursos gratuitos de programação e tecnologia", answer)
+        self.assertIn("Python", answer)
+        self.assertIn("JavaScript", answer)
+        self.assertIn("HTML5", answer)
+        self.assertIn("**Canal oficial:**", answer)
+        self.assertIn("https://www.youtube.com/@cursoemvideo", answer)
+        self.assertIn("selo de verificação do YouTube", answer)
         self.assertNotIn("API", answer)
         self.assertNotIn("metadados", answer)
         self.assertNotIn("autenticidade", answer)
@@ -1285,11 +1296,14 @@ class MessagePersistenceTests(unittest.TestCase):
         summary = routes._summarize_youtube_description(description)
         creator = routes._youtube_creator_claim(description)
 
-        self.assertEqual(
+        self.assertIn(
+            "Oferece cursos gratuitos de programação e tecnologia em formato de "
+            "videoaulas, voltados principalmente a iniciantes.",
             summary,
-            "Cursos gratuitos de programação e tecnologia, em formato de "
-            "videoaulas para quem está começando.",
         )
+        self.assertIn("Python", summary)
+        self.assertIn("JavaScript", summary)
+        self.assertNotIn("comercial@example.com", summary)
         self.assertEqual(creator, "professor Gustavo Guanabara")
         self.assertNotIn("comercial@example.com", summary)
 

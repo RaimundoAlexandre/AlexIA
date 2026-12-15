@@ -26,6 +26,7 @@ from backend.research.service import (
     format_sources_markdown,
     infer_search_scope,
     is_latest_video_request,
+    is_channel_lookup_request,
     extract_youtube_channel_name,
     read_web_page,
     search_web,
@@ -34,7 +35,9 @@ from backend.research.service import (
 from backend.research.youtube_provider import (
     LatestVideo,
     YouTubeLookupError,
+    fetch_channel_info,
     fetch_latest_video,
+    format_channel_info_answer,
     format_latest_video_answer,
 )
 from backend.memory.conversation_memory import (
@@ -645,9 +648,6 @@ def _send_message(
                             try:
                                 latest_video = fetch_latest_video(target)
                                 youtube_direct_answer = format_latest_video_answer(latest_video)
-                                research_latency_ms = int(
-                                    (time.perf_counter() - youtube_started) * 1000
-                                )
                                 research_backend = "youtube_html"
                                 research_payload = {
                                     "provider": "youtube_html",
@@ -655,43 +655,121 @@ def _send_message(
                                     "backend": "youtube_html",
                                     "results": [latest_video.to_dict()],
                                     "count": 1,
-                                    "backend_metrics": [{
-                                        "backend": "youtube_html",
-                                        "result_count": 1,
-                                        "success": True,
-                                        "latency_ms": research_latency_ms,
-                                    }],
-                                }
-                                research_backend_metrics = research_payload["backend_metrics"]
-                            except YouTubeLookupError as exc:
-                                research_error = str(exc)
-                                research_backend = "youtube_html"
-                                research_payload = {
-                                    "provider": "youtube_html",
-                                    "scope": "youtube",
-                                    "backend": "youtube_html",
-                                    "results": [],
-                                    "count": 0,
                                 }
                                 research_latency_ms = int(
                                     (time.perf_counter() - youtube_started) * 1000
                                 )
                                 research_backend_metrics = [{
                                     "backend": "youtube_html",
-                                    "result_count": 0,
-                                    "success": False,
+                                    "result_count": 1,
+                                    "success": True,
                                     "latency_ms": research_latency_ms,
                                 }]
+                            except YouTubeLookupError as exc:
+                                research_backend = "youtube_html"
+                                research_payload = {
+                                    "provider": "youtube_html",
+                                    "scope": "youtube",
+                                    "backend": "youtube_html",
+                                    "results": exc.candidates,
+                                    "count": len(exc.candidates),
+                                }
+                                research_latency_ms = int(
+                                    (time.perf_counter() - youtube_started) * 1000
+                                )
                                 if exc.reason == "ambiguous_channel" and exc.candidates:
                                     choices = "\n".join(
-                                        f'- {item["title"]}: {item["url"]}'
+                                        f'- [{item["title"]}]({item["url"]})'
                                         for item in exc.candidates
                                     )
-                                    research_error += "\nCanais encontrados:\n" + choices
+                                    youtube_direct_answer = (
+                                        "Encontrei mais de um canal com esse nome. "
+                                        "Qual deles é o correto?\n\n" + choices
+                                    )
+                                    research_backend_metrics = [{
+                                        "backend": "youtube_html",
+                                        "result_count": len(exc.candidates),
+                                        "success": True,
+                                        "latency_ms": research_latency_ms,
+                                    }]
+                                else:
+                                    research_error = str(exc)
+                                    research_backend_metrics = [{
+                                        "backend": "youtube_html",
+                                        "result_count": 0,
+                                        "success": False,
+                                        "latency_ms": research_latency_ms,
+                                    }]
                         else:
                             research_error = (
                                 "Não identifiquei o nome do canal nem um link na conversa. "
                                 "Informe o nome do canal ou envie o link uma vez."
+                            )
+                    elif selected_scope == "youtube" and is_channel_lookup_request(content):
+                        channel_reference = extract_youtube_channel_reference(content, history)
+                        channel_name = extract_youtube_channel_name(content)
+                        target = channel_reference or channel_name
+                        if target:
+                            youtube_started = time.perf_counter()
+                            try:
+                                channel_info = fetch_channel_info(target)
+                                youtube_direct_answer = format_channel_info_answer(channel_info)
+                                research_backend = "youtube_html"
+                                research_payload = {
+                                    "provider": "youtube_html",
+                                    "scope": "youtube",
+                                    "backend": "youtube_html",
+                                    "results": [channel_info.to_dict()],
+                                    "count": 1,
+                                }
+                                research_latency_ms = int(
+                                    (time.perf_counter() - youtube_started) * 1000
+                                )
+                                research_backend_metrics = [{
+                                    "backend": "youtube_html",
+                                    "result_count": 1,
+                                    "success": True,
+                                    "latency_ms": research_latency_ms,
+                                }]
+                            except YouTubeLookupError as exc:
+                                research_backend = "youtube_html"
+                                research_payload = {
+                                    "provider": "youtube_html",
+                                    "scope": "youtube",
+                                    "backend": "youtube_html",
+                                    "results": exc.candidates,
+                                    "count": len(exc.candidates),
+                                }
+                                research_latency_ms = int(
+                                    (time.perf_counter() - youtube_started) * 1000
+                                )
+                                if exc.reason == "ambiguous_channel" and exc.candidates:
+                                    choices = "\n".join(
+                                        f'- [{item["title"]}]({item["url"]})'
+                                        for item in exc.candidates
+                                    )
+                                    youtube_direct_answer = (
+                                        "Encontrei mais de um canal com esse nome. "
+                                        "Qual deles é o correto?\n\n" + choices
+                                    )
+                                    research_backend_metrics = [{
+                                        "backend": "youtube_html",
+                                        "result_count": len(exc.candidates),
+                                        "success": True,
+                                        "latency_ms": research_latency_ms,
+                                    }]
+                                else:
+                                    research_error = str(exc)
+                                    research_backend_metrics = [{
+                                        "backend": "youtube_html",
+                                        "result_count": 0,
+                                        "success": False,
+                                        "latency_ms": research_latency_ms,
+                                    }]
+                        else:
+                            research_error = (
+                                "Não identifiquei qual canal você deseja pesquisar. "
+                                "Informe o nome do canal ou envie seu link."
                             )
                     else:
                         with connect() as db:

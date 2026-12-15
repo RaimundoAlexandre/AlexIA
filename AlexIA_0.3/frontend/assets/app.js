@@ -864,8 +864,12 @@ async function refreshFeedbackLearningStatus() {
   const total = Number(feedback.total || 0);
   const positive = Number(feedback.positive || 0);
   const negative = Number(feedback.negative || 0);
+  const applications = status.applications || {};
+  const applicationTotal = Number(applications.total || 0);
+  const applicationPositive = Number(applications.positive || 0);
+  const applicationNegative = Number(applications.negative || 0);
   $("learning-status").textContent = status.enabled
-    ? `Ativo · ${lessons.length} orientações aprendidas · ${total} avaliações (${positive} úteis / ${negative} não úteis).`
+    ? `Ativo · ${lessons.length} orientações aprendidas · ${total} avaliações · ${applicationTotal} aplicações (${applicationPositive} úteis / ${applicationNegative} não úteis).`
     : `Desativado · ${total} avaliações preservadas; novas correções não serão aplicadas.`;
 
   const labels = {
@@ -882,7 +886,7 @@ async function refreshFeedbackLearningStatus() {
     const title = document.createElement("span");
     title.textContent = labels[lesson.lesson_key] || lesson.lesson_key;
     const count = document.createElement("small");
-    count.textContent = `${Number(lesson.evidence_count || 0)} evidência(s) · ${Number(lesson.conversation_count || 0)} conversa(s)`;
+    count.textContent = `${Number(lesson.evidence_count || 0)} evidência(s) · ${Number(lesson.conversation_count || 0)} conversa(s) · ${Number(lesson.application_count || 0)} aplicação(ões) · ${Number(lesson.positive_outcomes || 0)} úteis / ${Number(lesson.negative_outcomes || 0)} não úteis`;
     item.append(title, count);
     list.appendChild(item);
   }

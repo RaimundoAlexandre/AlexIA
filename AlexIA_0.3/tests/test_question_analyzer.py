@@ -163,6 +163,33 @@ class QuestionAnalyzerTests(unittest.TestCase):
         context = build_question_analysis_context(result)
         self.assertIn("PESQUISA EXTERNA=NECESSÁRIA", context)
 
+    def test_natural_general_research_requests_are_routed_to_google(self):
+        questions = (
+            "Pesquise quem foi Santos Dumont.",
+            "Procure informações sobre a história do Brasil.",
+            "Busque fontes sobre energia solar.",
+            "Você poderia pesquisar a história da internet?",
+            "Quero que você pesquise sobre a NASA.",
+            "Faça uma pesquisa sobre a camada de ozônio.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertTrue(result.requires_web_search)
+                self.assertNotEqual(result.topic, "youtube_channel")
+
+    def test_instructional_or_negated_search_phrases_do_not_trigger_google(self):
+        questions = (
+            "Como pesquisar no Google sobre Python?",
+            "Explique como funciona uma pesquisa na internet.",
+            "Não pesquise sobre meus dados pessoais.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertFalse(result.requires_web_search)
+
+
     def test_portability_question_gets_application_root_guidance(self):
         result = analyze_question(
             "Se o SSD receber uma letra diferente em outro computador, "

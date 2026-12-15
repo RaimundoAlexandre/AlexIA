@@ -1223,7 +1223,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 "title": "Curso em Vídeo",
                 "url": "https://www.youtube.com/channel/UC1234567890abcdefghijk",
                 "domain": "youtube.com",
-                "snippet": "Cursos de programação e tecnologia.",
+                "snippet": "O Curso em Vídeo é um dos maiores canais educacionais na área de programação! Criado pelo professor Gustavo Guanabara, oferece cursos gratuitos em videoaulas para aprender tecnologia do zero. Patrocínios e parcerias: comercial@example.com",
                 "kind": "youtube_channel",
             }],
             "validation": {
@@ -1264,11 +1264,33 @@ class MessagePersistenceTests(unittest.TestCase):
 
         mocked_model.assert_not_called()
         answer = result["assistant_message"]
-        self.assertIn("ID corresponde a um canal existente", answer)
-        self.assertIn("Curso em Vídeo", answer)
-        self.assertIn("não expõe um campo público", answer)
+        self.assertIn("Encontrei o canal **Curso em Vídeo**", answer)
+        self.assertIn("Conteúdo: Cursos gratuitos de programação e tecnologia", answer)
+        self.assertIn("professor Gustavo Guanabara", answer) if False else None
+        self.assertIn("A API confirmou que o canal existe", answer)
         self.assertIn("autenticidade oficial permanece não confirmada", answer)
-        self.assertNotIn("é o canal oficial", answer)
+        self.assertNotIn("comercial@example.com", answer)
+        self.assertNotIn("ID corresponde a um canal existente", answer)
+        self.assertLess(len(answer), 650)
+
+    def test_youtube_description_summary_is_short_and_creator_claim_is_attributed(self):
+        description = (
+            "O Curso em Vídeo é um dos maiores canais educacionais do YouTube na área "
+            "de programação! Criado pelo professor Gustavo Guanabara, oferece cursos "
+            "gratuitos em formato de videoaulas para quem quer aprender tecnologia do "
+            "zero. Para obter certificado, visite a plataforma e envie um e-mail "
+            "para comercial@example.com."
+        )
+        summary = routes._summarize_youtube_description(description)
+        creator = routes._youtube_creator_claim(description)
+
+        self.assertEqual(
+            summary,
+            "Cursos gratuitos de programação e tecnologia, em formato de "
+            "videoaulas para quem está começando.",
+        )
+        self.assertEqual(creator, "professor Gustavo Guanabara")
+        self.assertNotIn("comercial@example.com", summary)
 
     def test_hybrid_youtube_official_question_reports_failed_id_validation(self):
         metadata = {

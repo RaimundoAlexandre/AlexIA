@@ -6,6 +6,14 @@ A AlexIA 0.4 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B
 
 > **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 
+## Identidade e identificação do ambiente
+
+A aplicação AlexIA foi criada por **Raimundo Alexandre**. O modelo-base é um componente separado da aplicação: o perfil padrão utiliza o arquivo `Qwen3-8B-Q4_K_M.gguf`, da família Qwen, desenvolvida pela Alibaba. A Alibaba é responsável pelo modelo Qwen, não pela criação da aplicação AlexIA.
+
+No provedor local, a geração é enviada ao servidor `llama.cpp` pelo endereço `127.0.0.1`, que é um endereço de loopback do próprio computador. O contexto enviado ao modelo informa os caminhos configurados da pasta da aplicação e do arquivo de modelo. Isso permite responder com mais precisão sobre onde os arquivos estão armazenados e onde a geração local é solicitada.
+
+A letra ou o caminho de uma unidade não prova se o dispositivo físico é um pendrive, HD externo ou SSD. A AlexIA deve informar o caminho que consegue verificar e declarar quando o tipo físico da mídia não estiver identificado. Também não deve afirmar que está hospedada na Alibaba Cloud sem evidência específica.
+
 ## Requisitos
 - Windows 10/11 x64.
 - Python 3.10 ou superior no PATH.

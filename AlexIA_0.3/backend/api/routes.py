@@ -12,6 +12,7 @@ from backend.core.feedback_learning import (
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
+    remove_feedback_learning_evidence,
 )
 from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
@@ -188,8 +189,8 @@ def message_feedback(message_id: int, payload: FeedbackInput):
             is_learning_enabled = (
                 learning_enabled is None or learning_enabled["value"].lower() == "true"
             )
-            learned_lessons = (
-                record_feedback_learning(
+            if is_learning_enabled:
+                learned_lessons = record_feedback_learning(
                     db,
                     result["feedback_id"],
                     message_id,
@@ -197,9 +198,9 @@ def message_feedback(message_id: int, payload: FeedbackInput):
                     payload.comment,
                     payload.category,
                 )
-                if is_learning_enabled
-                else []
-            )
+            else:
+                remove_feedback_learning_evidence(db, result["feedback_id"])
+                learned_lessons = []
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

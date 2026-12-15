@@ -1423,7 +1423,7 @@ def execute_research(
                 "correta para o marco de 1906 é: primeiro voo público bem-sucedido de um avião movido a "
                 "motor a gasolina, conforme a ANAC; não o primeiro voo motorizado mundial. "
                 "Separe rigorosamente os eventos: em 23/10/1906, em Bagatelle, Paris, o 14-Bis percorreu "
-                "cerca de 60 m no voo público que conquistou a Taça Archdeacon; em 12/11/1906, após "
+                "cerca de 60 m no voo público no campo de Bagatelle, em Paris, que conquistou a Taça Archdeacon; em 12/11/1906, após "
                 "alterações na aeronave, um voo posterior percorreu 220 m em cerca de 21 s. Não combine "
                 "a distância, a data ou a descrição de um evento com o outro. "
                 "O Demoiselle é outro projeto: monoplano; o modelo Nº 19 voou em 1907 e a evolução "

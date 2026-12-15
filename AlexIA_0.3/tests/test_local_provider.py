@@ -375,11 +375,12 @@ class LocalProviderTests(unittest.TestCase):
             (source_one, source_two, source_three)
         )
         # The budget fits the header, question and first two sources, but not all three.
+        composed_memory_with_two_sources = "\\n".join(
+            memory_header.splitlines() + [source_one, source_two]
+        )
         prompt_budget = (
             len("system")
-            + len(memory_header)
-            + len(source_one)
-            + len(source_two)
+            + len(composed_memory_with_two_sources)
             + len(current_question)
         )
         messages = _fit_messages_to_context(

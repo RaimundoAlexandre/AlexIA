@@ -716,8 +716,9 @@ def execute_research(
                         "GEMINI_SEARCH_ENABLED=true conscientemente."
                     )
                 raise ResearchError(
-                    "Configure YOUTUBE_API_KEY para pesquisar canais ou "
-                    "GEMINI_API_KEY para usar o Google Search como alternativa."
+                    "Configure YOUTUBE_API_KEY para pesquisar canais do YouTube. "
+                    "A YouTube Data API oferece uma cota padrão de pesquisa por dia; "
+                    "o Google Search Grounding do Gemini não é necessário para esse recurso."
                 )
         else:
             result = search_google(search_input)

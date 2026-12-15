@@ -73,7 +73,7 @@ def _summarize_youtube_description(value: str) -> str:
         )
 
     # Keep at most two short sentences and avoid dumping the full channel bio.
-    sentences = re.split(r"(?<=[.!?])\\s+", description)
+    sentences = re.split(r"(?<=[.!?])\s+", description)
     excerpt = ""
     for sentence in sentences:
         sentence = sentence.strip()
@@ -94,7 +94,7 @@ def _youtube_creator_claim(value: str) -> str:
     """Extract only an explicit creator attribution stated in the channel bio."""
     description = " ".join(str(value or "").split())
     match = re.search(
-        r"\\b(?:criad[oa]|fundad[oa])\\s+(?:pelo|pela|por)\\s+"
+        r"\b(?:criad[oa]|fundad[oa])\s+(?:pelo|pela|por)\s+"
         r"([^,.!?;]+)",
         description,
         flags=re.IGNORECASE,

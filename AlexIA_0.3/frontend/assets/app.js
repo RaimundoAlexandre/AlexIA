@@ -1,14 +1,14 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
-let busy = false;
 let conversationNavigationRequest = 0;
 let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
 let selectedProvider = "demo";
-let activityStatusTimer = null;
-let activityStatusLoading = false;
-let activityRevealTimer = null;
+const activeConversationRequests = new Map();
+let nextConversationRequestId = 1;
+let conversationCreationPromise = null;
+let activityTracker = null;
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -380,6 +380,37 @@ function showWelcome(show) {
   $("messages").style.display = show ? "none" : "flex";
 }
 
+function hasActiveRequest(conversationId) {
+  return conversationId !== null &&
+    conversationId !== undefined &&
+    activeConversationRequests.has(Number(conversationId));
+}
+
+function updateConversationControls() {
+  const conversationBusy = hasActiveRequest(activeId);
+  $("send-button").disabled = conversationBusy;
+  $("delete-chat").disabled = conversationBusy || !activeId;
+  $("delete-chat").title = conversationBusy
+    ? "Aguarde a resposta desta conversa terminar antes de excluí-la."
+    : "Excluir esta conversa";
+}
+
+async function ensureConversationForMessage() {
+  if (activeId !== null) return Number(activeId);
+
+  if (!conversationCreationPromise) {
+    conversationCreationPromise = (async () => {
+      const created = await api("/conversations", { method: "POST" });
+      const conversationId = Number(created.conversation.id);
+      await openConversation(conversationId);
+      return conversationId;
+    })().finally(() => {
+      conversationCreationPromise = null;
+    });
+  }
+  return conversationCreationPromise;
+}
+
 async function loadConversations() {
   const items = await api("/conversations");
   const list = $("conversation-list");
@@ -393,18 +424,29 @@ async function loadConversations() {
     button.addEventListener("click", () => openConversation(item.id));
     list.appendChild(button);
   }
-  $("delete-chat").disabled = busy || !activeId;
+  updateConversationControls();
 }
 
 async function openConversation(id) {
-  const requestId = ++conversationNavigationRequest;
+  const navigationId = ++conversationNavigationRequest;
   const data = await api(`/conversations/${id}`);
-  if (requestId !== conversationNavigationRequest) return;
-  activeId = id;
+  if (navigationId !== conversationNavigationRequest) return;
+
+  const conversationId = Number(data.conversation.id);
+  if (
+    activityTracker &&
+    activityTracker.conversationId !== conversationId
+  ) {
+    stopActivityStatusPolling(activityTracker.requestId);
+  }
+
+  activeId = conversationId;
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
+  let pendingStatusElement = null;
+
   data.messages.forEach((m, index) => {
-    addMessage(
+    const row = addMessage(
       m.role,
       m.content,
       m.id,
@@ -415,7 +457,37 @@ async function openConversation(id) {
       m.feedback_comment,
       m.feedback_category
     );
+    if (m.role === "user" && m.generation_status === "pending") {
+      pendingStatusElement = row.querySelector(".message-generation-status");
+    }
   });
+
+  const activeRequest = activeConversationRequests.get(conversationId);
+  if (activeRequest) {
+    if (!pendingStatusElement) {
+      const pending = document.createElement("article");
+      pending.className = "message assistant pending";
+      const activityContent = document.createElement("div");
+      activityContent.className = "message-content";
+      const activity = createActivityIndicator();
+      activityContent.appendChild(activity.indicator);
+      pending.appendChild(activityContent);
+      $("messages").appendChild(pending);
+      pendingStatusElement = activity.label;
+    }
+    startActivityStatusPolling(
+      activeRequest.requestId,
+      conversationId,
+      pendingStatusElement
+    );
+  } else if (
+    activityTracker &&
+    activityTracker.conversationId === conversationId
+  ) {
+    stopActivityStatusPolling(activityTracker.requestId);
+  }
+
+  updateConversationControls();
   await loadConversations();
   $("sidebar").classList.remove("open");
 }
@@ -456,15 +528,17 @@ function createActivityIndicator() {
   return { indicator, label };
 }
 
-function stopActivityStatusPolling() {
-  if (activityStatusTimer !== null) {
-    window.clearInterval(activityStatusTimer);
-    activityStatusTimer = null;
+function stopActivityStatusPolling(requestId = null) {
+  if (!activityTracker) return;
+  if (requestId !== null && activityTracker.requestId !== requestId) return;
+
+  if (activityTracker.timer !== null) {
+    window.clearInterval(activityTracker.timer);
   }
-  if (activityRevealTimer !== null) {
-    window.clearTimeout(activityRevealTimer);
-    activityRevealTimer = null;
+  if (activityTracker.revealTimer !== null) {
+    window.clearTimeout(activityTracker.revealTimer);
   }
+  activityTracker = null;
 }
 
 function activityLabelFor(status) {
@@ -483,37 +557,60 @@ function activityLabelFor(status) {
   return ACTIVITY_LABELS[state] || ACTIVITY_LABELS.analysis;
 }
 
-async function refreshActivityStatus(conversationId, labelElement) {
-  if (activityStatusLoading || !labelElement?.isConnected) return;
-  activityStatusLoading = true;
+async function refreshActivityStatus(tracker) {
+  if (
+    activityTracker !== tracker ||
+    tracker.loading ||
+    !tracker.labelElement?.isConnected
+  ) return;
+
+  tracker.loading = true;
   try {
-    const status = await api(`/conversations/${conversationId}/activity`);
-    if (!labelElement.isConnected) return;
+    const status = await api(
+      `/conversations/${tracker.conversationId}/activity`
+    );
+    if (
+      activityTracker !== tracker ||
+      !tracker.labelElement.isConnected
+    ) return;
+
     const nextLabel = activityLabelFor(status);
-    if (labelElement.textContent !== nextLabel) {
-      labelElement.textContent = nextLabel;
+    if (tracker.labelElement.textContent !== nextLabel) {
+      tracker.labelElement.textContent = nextLabel;
     }
   } catch {
     // A falha temporária do indicador não deve interromper a geração.
   } finally {
-    activityStatusLoading = false;
+    tracker.loading = false;
   }
 }
 
-function startActivityStatusPolling(conversationId, labelElement) {
+function startActivityStatusPolling(requestId, conversationId, labelElement) {
   stopActivityStatusPolling();
+  const tracker = {
+    requestId,
+    conversationId: Number(conversationId),
+    labelElement,
+    loading: false,
+    timer: null,
+    revealTimer: null
+  };
+  activityTracker = tracker;
 
   // Respostas rápidas não exibem um indicador que apareça e desapareça imediatamente.
-  activityRevealTimer = window.setTimeout(() => {
-    if (labelElement?.isConnected) {
-      labelElement.closest(".activity-indicator")?.classList.add("is-visible");
+  tracker.revealTimer = window.setTimeout(() => {
+    if (
+      activityTracker === tracker &&
+      tracker.labelElement?.isConnected
+    ) {
+      tracker.labelElement.closest(".activity-indicator")?.classList.add("is-visible");
     }
-    activityRevealTimer = null;
+    tracker.revealTimer = null;
   }, 400);
 
-  refreshActivityStatus(conversationId, labelElement);
-  activityStatusTimer = window.setInterval(
-    () => refreshActivityStatus(conversationId, labelElement),
+  refreshActivityStatus(tracker);
+  tracker.timer = window.setInterval(
+    () => refreshActivityStatus(tracker),
     750
   );
 }
@@ -522,64 +619,88 @@ async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
   const content = input.value.trim();
-  if (!content || busy) return;
+  if (!content) return;
+
+  const initiallyActiveConversationId =
+    activeId === null ? null : Number(activeId);
+  const initiallyVisibleMaxMessageId = Array.from(
+    $("messages").querySelectorAll('[id^="message-"]')
+  ).reduce((maximum, element) => {
+    const id = Number(element.id.slice("message-".length));
+    return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
+  }, 0);
 
   let requestConversationId = null;
   let previousMaxMessageId = 0;
   let pending = null;
-  busy = true;
-  $("send-button").disabled = true;
-  $("delete-chat").disabled = true;
-  $("delete-chat").title = "Aguarde a resposta terminar antes de excluir uma conversa.";
+  let userRow = null;
+  let requestState = null;
 
   try {
-    if (!activeId) {
-      const created = await api("/conversations", { method: "POST" });
-      requestConversationId = created.conversation.id;
-      await openConversation(requestConversationId);
-    } else {
-      requestConversationId = activeId;
-    }
+    requestConversationId = await ensureConversationForMessage();
     if (requestConversationId === null) {
       throw new Error("Não foi possível selecionar a conversa para esta mensagem.");
     }
 
-    previousMaxMessageId = Array.from(
-      $("messages").querySelectorAll('[id^="message-"]')
-    ).reduce((maximum, element) => {
-      const id = Number(element.id.slice("message-".length));
-      return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
-    }, 0);
+    if (hasActiveRequest(requestConversationId)) {
+      updateConversationControls();
+      return;
+    }
 
-    showWelcome(false);
-    const userRow = addMessage("user", content);
-    input.value = "";
-    input.style.height = "auto";
+    previousMaxMessageId =
+      initiallyActiveConversationId === requestConversationId
+        ? initiallyVisibleMaxMessageId
+        : activeId === requestConversationId
+          ? Array.from(
+              $("messages").querySelectorAll('[id^="message-"]')
+            ).reduce((maximum, element) => {
+              const id = Number(element.id.slice("message-".length));
+              return Number.isInteger(id) ? Math.max(maximum, id) : maximum;
+            }, 0)
+          : 0;
 
-    pending = document.createElement("article");
-    pending.className = "message assistant pending";
-    const activityContent = document.createElement("div");
-    activityContent.className = "message-content";
-    const activity = createActivityIndicator();
-    activityContent.appendChild(activity.indicator);
-    pending.appendChild(activityContent);
-    $("messages").appendChild(pending);
-    startActivityStatusPolling(requestConversationId, activity.label);
+    requestState = {
+      requestId: nextConversationRequestId++,
+      conversationId: requestConversationId,
+      content
+    };
+    activeConversationRequests.set(requestConversationId, requestState);
+    updateConversationControls();
+
+    if (activeId === requestConversationId) {
+      showWelcome(false);
+      userRow = addMessage("user", content);
+      if (input.value.trim() === content) {
+        input.value = "";
+        input.style.height = "auto";
+      }
+
+      pending = document.createElement("article");
+      pending.className = "message assistant pending";
+      const activityContent = document.createElement("div");
+      activityContent.className = "message-content";
+      const activity = createActivityIndicator();
+      activityContent.appendChild(activity.indicator);
+      pending.appendChild(activityContent);
+      $("messages").appendChild(pending);
+      startActivityStatusPolling(
+        requestState.requestId,
+        requestConversationId,
+        activity.label
+      );
+    }
 
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
     });
-    pending.remove();
+    pending?.remove();
 
-    // A resposta fica vinculada à conversa original. Se ela deixou de estar
-    // aberta, não inserimos a mensagem na conversa que estiver visível agora.
+    // A resposta continua vinculada à conversa original, mesmo após navegar.
     if (activeId === requestConversationId) {
-      if (userRow.isConnected) {
+      if (userRow?.isConnected) {
         userRow.id = `message-${result.user_message_id}`;
         addMessage("assistant", result.assistant_message, result.assistant_message_id);
       } else {
-        // A conversa foi aberta novamente durante a geração; recarrega as
-        // mensagens persistidas em vez de tentar reutilizar elementos removidos.
         await openConversation(requestConversationId);
       }
     }
@@ -606,8 +727,10 @@ async function sendMessage(event) {
       }
     }
 
-    if (!savedRequest &&
-        (requestConversationId === null || activeId === requestConversationId)) {
+    if (
+      !savedRequest &&
+      (requestConversationId === null || activeId === requestConversationId)
+    ) {
       addMessage("assistant", "Não foi possível responder: " + error.message);
       if (!input.value.trim()) {
         input.value = content;
@@ -616,25 +739,33 @@ async function sendMessage(event) {
     }
     await loadConversations().catch(() => {});
   } finally {
-    stopActivityStatusPolling();
-    busy = false;
-    $("send-button").disabled = false;
-    $("delete-chat").disabled = !activeId;
-    $("delete-chat").title = "Excluir esta conversa";
-    input.focus();
+    if (
+      requestState &&
+      activeConversationRequests.get(requestConversationId) === requestState
+    ) {
+      activeConversationRequests.delete(requestConversationId);
+      stopActivityStatusPolling(requestState.requestId);
+    }
+    updateConversationControls();
+    if (activeId === requestConversationId) input.focus();
   }
 }
 
 async function retryMessage(messageId) {
-  if (busy || !activeId) return;
+  if (activeId === null) return;
 
-  const conversationId = activeId;
+  const conversationId = Number(activeId);
+  if (hasActiveRequest(conversationId)) return;
+
+  const requestState = {
+    requestId: nextConversationRequestId++,
+    conversationId,
+    retryMessageId: messageId
+  };
+  activeConversationRequests.set(conversationId, requestState);
+  updateConversationControls();
+
   let pending = null;
-  busy = true;
-  $("send-button").disabled = true;
-  $("delete-chat").disabled = true;
-  $("delete-chat").title = "Aguarde a nova tentativa terminar.";
-
   try {
     showWelcome(false);
     pending = document.createElement("article");
@@ -645,7 +776,11 @@ async function retryMessage(messageId) {
     activityContent.appendChild(activity.indicator);
     pending.appendChild(activityContent);
     $("messages").appendChild(pending);
-    startActivityStatusPolling(conversationId, activity.label);
+    startActivityStatusPolling(
+      requestState.requestId,
+      conversationId,
+      activity.label
+    );
 
     await api(
       "/conversations/" + conversationId + "/messages/" + messageId + "/retry",
@@ -660,18 +795,17 @@ async function retryMessage(messageId) {
     pending?.remove();
     if (activeId === conversationId) {
       await openConversation(conversationId).catch(() => {});
+      alert("Não foi possível tentar novamente: " + error.message);
     }
-    alert("Não foi possível tentar novamente: " + error.message);
   } finally {
-    stopActivityStatusPolling();
-    busy = false;
-    $("send-button").disabled = false;
-    $("delete-chat").disabled = !activeId;
-    $("delete-chat").title = "Excluir esta conversa";
-    $("message-input").focus();
+    if (activeConversationRequests.get(conversationId) === requestState) {
+      activeConversationRequests.delete(conversationId);
+      stopActivityStatusPolling(requestState.requestId);
+    }
+    updateConversationControls();
+    if (activeId === conversationId) $("message-input").focus();
   }
 }
-
 async function navigateToMessage(messageId) {
   try {
     const target = await api(`/messages/${messageId}`);
@@ -944,10 +1078,15 @@ $("message-input").addEventListener("keydown", (event) => {
 $("message-input").addEventListener("input", (event) => {
   event.target.style.height = "auto";
   event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
+  updateConversationControls();
 });
 $("delete-chat").addEventListener("click", async () => {
-  if (busy || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
-  const conversationId = activeId;
+  if (
+    activeId === null ||
+    hasActiveRequest(activeId) ||
+    !confirm("Excluir esta conversa permanentemente?")
+  ) return;
+  const conversationId = Number(activeId);
   $("delete-chat").disabled = true;
   try {
     await api(`/conversations/${conversationId}`, { method: "DELETE" });
@@ -960,7 +1099,7 @@ $("delete-chat").addEventListener("click", async () => {
   } catch (error) {
     alert(`Não foi possível excluir: ${error.message}`);
   } finally {
-    $("delete-chat").disabled = busy || !activeId;
+    updateConversationControls();
   }
 });
 $("settings-toggle").addEventListener("click", async () => {

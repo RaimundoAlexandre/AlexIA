@@ -22,7 +22,7 @@ _DEFAULTS = {
     "context_size": 4096,
     "gpu_layers": 20,
     "threads": 0,
-    "max_tokens": 700,
+    "max_tokens": 1000,
     "temperature": 0.7,
     "top_p": 0.8,
     "top_k": 20,

@@ -182,6 +182,23 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
   details.className = "message-feedback-details";
   details.hidden = true;
 
+  const category = document.createElement("select");
+  category.className = "message-feedback-category";
+  category.setAttribute("aria-label", "Categoria do problema");
+  [
+    ["other", "Outro motivo"],
+    ["factual_accuracy", "Informação incorreta"],
+    ["unverified_source", "Fonte ou link não verificado"],
+    ["wrong_youtube_channel", "Canal ou vídeo errado"],
+    ["off_topic", "Resposta fora do assunto"],
+    ["too_long", "Resposta longa demais"]
+  ].forEach(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    category.appendChild(option);
+  });
+
   const explanation = document.createElement("textarea");
   explanation.rows = 2;
   explanation.maxLength = 1000;
@@ -202,19 +219,19 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
     });
   };
 
-  async function saveRating(rating, comment = "") {
+  async function saveRating(rating, comment = "", selectedCategory = "other") {
     buttons.forEach((button) => { button.disabled = true; });
     sendCorrection.disabled = true;
     status.textContent = "Registrando avaliação...";
     try {
       const result = await api("/messages/" + messageId + "/feedback", {
         method: "POST",
-        body: JSON.stringify({ rating, comment })
+        body: JSON.stringify({ rating, comment, category: selectedCategory })
       });
       renderRating(rating);
       if (rating === 1) {
         status.textContent = "Avaliação positiva registrada.";
-      } else if (comment.trim()) {
+      } else if (comment.trim() || selectedCategory !== "other") {
         status.textContent = result.learning?.lesson_count
           ? "Correção registrada para orientar respostas futuras."
           : "Comentário salvo; ainda não foi identificada uma orientação específica.";
@@ -245,18 +262,20 @@ function attachMessageFeedback(wrapper, messageId, currentRating = null) {
   });
   sendCorrection.addEventListener("click", async () => {
     const comment = explanation.value.trim();
-    if (!comment) {
-      status.textContent = "Digite uma explicação ou deixe a avaliação negativa sem comentário.";
-      explanation.focus();
+    const selectedCategory = category.value;
+    if (!comment && selectedCategory === "other") {
+      status.textContent = "Escolha uma categoria ou escreva uma explicação.";
+      category.focus();
       return;
     }
-    if (await saveRating(-1, comment)) {
+    if (await saveRating(-1, comment, selectedCategory)) {
       details.hidden = true;
       explanation.value = "";
+      category.value = "other";
     }
   });
 
-  details.append(explanation, sendCorrection);
+  details.append(category, explanation, sendCorrection);
   actions.append(helpful, notHelpful, status);
   wrapper.append(actions, details);
   renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
@@ -805,13 +824,26 @@ async function refreshLocalStatus() {
   }
 }
 
+async function refreshFeedbackLearningStatus() {
+  const status = await api("/feedback/learning");
+  $("learning-enabled").checked = status.enabled !== false;
+  const feedback = status.feedback || {};
+  const lessonCount = Array.isArray(status.lessons) ? status.lessons.length : 0;
+  const total = Number(feedback.total || 0);
+  $("learning-status").textContent = status.enabled
+    ? `Ativo · ${lessonCount} orientações aprendidas · ${total} avaliações registradas.`
+    : `Desativado · ${total} avaliações preservadas; novas correções não serão aplicadas.`;
+}
+
 async function loadSettings() {
   const config = await api("/config");
   $("mode-select").value = config.mode || "hybrid";
   selectedProvider = config.provider || "demo";
   $("provider-select").value = selectedProvider;
+  $("learning-enabled").checked = config.feedback_learning_enabled !== "false";
   $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
   await refreshLocalStatus();
+  await refreshFeedbackLearningStatus();
 }
 
 async function api(path, options = {}) {
@@ -875,7 +907,12 @@ $("delete-chat").addEventListener("click", async () => {
 });
 $("settings-toggle").addEventListener("click", async () => {
   $("settings-panel").classList.remove("hidden");
-  await refreshLocalStatus();
+  try {
+    await refreshLocalStatus();
+    await refreshFeedbackLearningStatus();
+  } catch (error) {
+    $("learning-status").textContent = error.message;
+  }
 });
 $("close-settings").addEventListener("click", () => $("settings-panel").classList.add("hidden"));
 $("settings-panel").addEventListener("click", (event) => {
@@ -885,7 +922,11 @@ $("save-settings").addEventListener("click", async () => {
   try {
     const config = await api("/config", {
       method: "PUT",
-      body: JSON.stringify({ mode: $("mode-select").value, provider: $("provider-select").value })
+      body: JSON.stringify({
+        mode: $("mode-select").value,
+        provider: $("provider-select").value,
+        feedback_learning_enabled: $("learning-enabled").checked
+      })
     });
     selectedProvider = config.provider || "demo";
     $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
@@ -893,8 +934,26 @@ $("save-settings").addEventListener("click", async () => {
       ? "Preferências salvas. O servidor do modelo será iniciado ao enviar a próxima mensagem."
       : "Preferências salvas. A AlexIA usará o provider de demonstração.";
     await refreshLocalStatus();
+    await refreshFeedbackLearningStatus();
   } catch (error) {
     $("settings-feedback").textContent = error.message;
+  }
+});
+$("reset-learning").addEventListener("click", async () => {
+  const confirmed = window.confirm(
+    "Reiniciar as orientações aprendidas? O histórico de avaliações será preservado."
+  );
+  if (!confirmed) return;
+  const button = $("reset-learning");
+  button.disabled = true;
+  try {
+    await api("/feedback/learning", { method: "DELETE" });
+    await refreshFeedbackLearningStatus();
+    $("settings-feedback").textContent = "Orientações aprendidas reiniciadas. As avaliações originais foram preservadas.";
+  } catch (error) {
+    $("settings-feedback").textContent = "Não foi possível reiniciar o aprendizado: " + error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));

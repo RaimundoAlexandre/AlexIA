@@ -752,6 +752,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("campo de Bagatelle", context)
         self.assertIn("cerca de 60 m", context)
         self.assertIn("220 m em cerca de 21 s", context)
+        self.assertIn("a distância, a data, o horário ou a descrição", context)
+        self.assertIn("associar esse horário explicitamente à mesma data", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
         self.assertIn("junta universal", context)
         self.assertIn("torção das asas", context)

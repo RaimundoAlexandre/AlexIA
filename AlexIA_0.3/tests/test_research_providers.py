@@ -656,6 +656,10 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["topic"], "general")
         self.assertEqual(body["language"], "pt")
         self.assertEqual(body["country"], "brazil")
+        self.assertIn("facebook.com", body["exclude_domains"])
+        self.assertIn("youtube.com", body["exclude_domains"])
+        self.assertIn("auniao.pb.gov.br", body["exclude_domains"])
+        self.assertIn("uol.com.br", body["include_domains"])
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
     def test_tavily_currency_topic_uses_finance_and_brazilian_official_domains(self):
@@ -709,6 +713,67 @@ class ResearchProviderTests(unittest.TestCase):
         )
         self.assertEqual(selected, [2, 3, 4, 5])
 
+    def test_historical_source_filter_removes_social_video_and_known_conflicting_pages(self):
+        query = "Pesquise a história do 14-Bis e do Demoiselle."
+        sources = (
+            {"url": "https://agenciabrasil.ebc.com.br/14-bis"},
+            {"url": "https://www.almg.gov.br/14-bis"},
+            {"url": "https://www.facebook.com/aviation/video"},
+            {"url": "https://www.youtube.com/watch?v=demo"},
+            {"url": "https://auniao.pb.gov.br/noticias/santos-dumont"},
+            {"url": "https://economia.uol.com.br/14-bis"},
+        )
+
+        filtered = providers._filter_historical_sources(sources, query)
+
+        self.assertEqual(
+            [source["url"] for source in filtered],
+            [
+                "https://agenciabrasil.ebc.com.br/14-bis",
+                "https://www.almg.gov.br/14-bis",
+                "https://economia.uol.com.br/14-bis",
+            ],
+        )
+        self.assertEqual(
+            providers._historical_excluded_domains(query),
+            list(providers._HISTORICAL_EXCLUDED_DOMAINS),
+        )
+
+    def test_historical_selector_uses_only_preferred_sources_when_available(self):
+        sources = (
+            {"url": "https://agenciabrasil.ebc.com.br/14-bis"},
+            {"url": "https://www.almg.gov.br/14-bis"},
+            {"url": "https://example.org/aviation"},
+            {"url": "https://www.facebook.com/aviation"},
+            {"url": "https://economia.uol.com.br/14-bis"},
+        )
+        selected = providers._select_context_source_indices(
+            sources,
+            limit=4,
+            preferred_domains=[
+                "agenciabrasil.ebc.com.br",
+                "almg.gov.br",
+                "uol.com.br",
+            ],
+            preferred_only=True,
+        )
+
+        self.assertEqual(selected, [0, 1, 4])
+
+    def test_historical_selector_returns_empty_when_no_preferred_source_exists(self):
+        sources = (
+            {"url": "https://example.org/history"},
+            {"url": "https://www.facebook.com/aviation"},
+        )
+        selected = providers._select_context_source_indices(
+            sources,
+            limit=4,
+            preferred_domains=["fab.mil.br", "gov.br", "sciencemuseumgroup.org.uk"],
+            preferred_only=True,
+        )
+
+        self.assertEqual(selected, [])
+
     def test_historical_selector_does_not_prioritize_every_gov_br_subdomain(self):
         sources = (
             {"url": "https://auniao.pb.gov.br/noticias/santos-dumont"},
@@ -754,14 +819,21 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("irmãos Wright em 17/12/1903", context)
         self.assertIn("campo de Bagatelle", context)
         self.assertIn("cerca de 60 m", context)
-        self.assertIn("220 m em cerca de 21 s", context)
-        self.assertIn("a distância, a data, o horário ou a descrição", context)
-        self.assertIn("associar esse horário explicitamente à mesma data", context)
+        self.assertIn("Taça/Prêmio Archdeacon", context)
+        self.assertIn("3.000 francos", context)
+        self.assertIn("12/11/1906", context)
+        self.assertIn("1.500 francos", context)
+        self.assertIn("NÃO era o Prêmio Archdeacon", context)
+        self.assertIn("a superfície de controle canard ficava na parte dianteira", context)
+        self.assertIn("Não atribua ao 14-Bis a cauda articulada em junta universal", context)
+        self.assertIn("É especificamente no Demoiselle que a cauda em junta universal", context)
+        self.assertIn("não afirme que o Demoiselle foi desenvolvido diretamente", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
-        self.assertIn("junta universal", context)
-        self.assertIn("torção das asas", context)
+        self.assertIn("controle de rolamento era feito por torção das asas", context)
         self.assertIn("transporte pessoal preferido", context)
         self.assertIn("divergência interna de data", context)
+        self.assertIn("Não escreva referências numéricas [1], [2]", context)
+        self.assertNotIn("Use referências curtas [1], [2]", context)
         self.assertEqual(metadata["status"], "ok")
 
     def test_tavily_broad_research_uses_ten_results(self):

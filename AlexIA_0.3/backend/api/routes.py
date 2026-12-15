@@ -9,10 +9,13 @@ from backend.core.feedback import record_feedback
 from backend.core.feedback_learning import (
     build_feedback_context,
     clear_feedback_learning,
+    get_applicable_feedback_lessons,
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
     remove_feedback_learning_evidence,
+    record_feedback_learning_application,
+    record_feedback_learning_outcome,
 )
 from backend.core.activity import conversation_activity
 from backend.memory.conversation_memory import (
@@ -183,6 +186,13 @@ def message_feedback(message_id: int, payload: FeedbackInput):
                 payload.comment,
                 payload.category,
             )
+            applications_updated = record_feedback_learning_outcome(
+                db,
+                result["feedback_id"],
+                message_id,
+                payload.rating,
+                payload.category,
+            )
             learning_enabled = db.execute(
                 "SELECT value FROM settings WHERE key='feedback_learning_enabled'"
             ).fetchone()
@@ -212,6 +222,7 @@ def message_feedback(message_id: int, payload: FeedbackInput):
             "enabled": is_learning_enabled,
             "lessons": learned_lessons,
             "lesson_count": len(learned_lessons),
+            "applications_updated": applications_updated,
         },
     }
 
@@ -395,6 +406,7 @@ def _send_message(
     feedback_learning_enabled: bool = True,
 ):
     content = payload.content.strip()
+    applied_feedback_lesson_keys: list[str] = []
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -500,6 +512,15 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, history, content
             )
+            applicable_feedback_lessons = (
+                get_applicable_feedback_lessons(db, content)
+                if feedback_learning_enabled and provider == "local"
+                    and literal_message_reply is None
+                else []
+            )
+            applied_feedback_lesson_keys = [
+                row["lesson_key"] for row in applicable_feedback_lessons
+            ]
             feedback_context = (
                 build_feedback_context(db, content)
                 if feedback_learning_enabled
@@ -561,6 +582,12 @@ def _send_message(
                 (conversation_id, "assistant", answer),
             )
             assistant_message_id = assistant_cursor.lastrowid
+            if provider == "local" and literal_message_reply is None:
+                record_feedback_learning_application(
+                    db,
+                    assistant_message_id,
+                    applied_feedback_lesson_keys,
+                )
 
             persist_memory_from_history(
                 db,

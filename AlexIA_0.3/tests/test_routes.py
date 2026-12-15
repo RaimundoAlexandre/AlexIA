@@ -929,7 +929,7 @@ class MessagePersistenceTests(unittest.TestCase):
              patch.object(routes, "get_config", return_value={"provider": "local"}), \
              patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
             response = routes.send_message(
-                2, MessageInput(content="Pesquise outro canal no YouTube.")
+                2, MessageInput(content="Me fale sobre outro canal do YouTube.")
             )
 
         self.assertIn("canais homônimos", captured["memory_context"])

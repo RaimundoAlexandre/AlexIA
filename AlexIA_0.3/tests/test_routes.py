@@ -1266,8 +1266,10 @@ class MessagePersistenceTests(unittest.TestCase):
         answer = result["assistant_message"]
         self.assertIn("Encontrei o canal **Curso em Vídeo**", answer)
         self.assertIn("Conteúdo: Cursos gratuitos de programação e tecnologia", answer)
-        self.assertIn("A API confirmou que o canal existe", answer)
-        self.assertIn("autenticidade oficial permanece não confirmada", answer)
+        self.assertIn("Não consegui confirmar se este é o canal oficial.", answer)
+        self.assertNotIn("API", answer)
+        self.assertNotIn("metadados", answer)
+        self.assertNotIn("autenticidade", answer)
         self.assertNotIn("comercial@example.com", answer)
         self.assertNotIn("ID corresponde a um canal existente", answer)
         self.assertLess(len(answer), 650)
@@ -1341,8 +1343,13 @@ class MessagePersistenceTests(unittest.TestCase):
 
         mocked_model.assert_not_called()
         answer = result["assistant_message"]
-        self.assertIn("não consegui confirmar seus metadados atuais", answer)
-        self.assertIn("Não vou apresentá-lo como oficial sem uma fonte independente", answer)
+        self.assertIn(
+            "Encontrei um possível canal chamado **Curso em Vídeo**",
+            answer,
+        )
+        self.assertIn("Não consegui confirmar se este é o canal oficial.", answer)
+        self.assertNotIn("API", answer)
+        self.assertNotIn("metadados", answer)
         self.assertNotIn("ID corresponde a um canal existente", answer)
 
     def test_local_youtube_question_uses_local_model_without_external_research(self):

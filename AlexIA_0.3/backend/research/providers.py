@@ -44,6 +44,8 @@ class ResearchResult:
     search_suggestions_html: str | None = None
 
     validation: dict[str, Any] | None = None
+    usage: dict[str, int] | None = None
+    request_id: str | None = None
 
     def metadata(self) -> dict[str, Any]:
         result = {
@@ -57,6 +59,10 @@ class ResearchResult:
         }
         if self.validation is not None:
             result["validation"] = dict(self.validation)
+        if self.usage is not None:
+            result["usage"] = dict(self.usage)
+        if self.request_id:
+            result["request_id"] = self.request_id[:120]
         return result
 
 
@@ -66,6 +72,7 @@ def _load_dotenv() -> None:
     if not path.is_file():
         return
     allowed = {
+        "TAVILY_API_KEY",
         "GEMINI_API_KEY",
         "GEMINI_SEARCH_MODEL",
         "GEMINI_SEARCH_ENABLED",
@@ -107,10 +114,17 @@ def _youtube_key() -> str:
     return os.getenv("YOUTUBE_API_KEY", "").strip()
 
 
+def _tavily_key() -> str:
+    """Read the optional Tavily key used for general web research."""
+    _load_dotenv()
+    return os.getenv("TAVILY_API_KEY", "").strip()
+
+
 def get_research_status() -> dict[str, Any]:
     """Return configuration status without exposing secrets."""
     _load_dotenv()
     return {
+        "tavily_search_configured": bool(_tavily_key()),
         "google_search_configured": bool(_gemini_key()),
         "google_search_enabled": _gemini_search_enabled(),
         "youtube_api_configured": bool(_youtube_key()),
@@ -296,7 +310,19 @@ def _request_json(
             ) from None
         if status == 429:
             raise ResearchError(
-                "A cota ou o limite de requisições do serviço de pesquisa foi atingido."
+                "O serviço de pesquisa aplicou um limite temporário de requisições."
+            ) from None
+        if status == 432:
+            raise ResearchError(
+                "O limite de uso configurado na conta do serviço de pesquisa foi atingido."
+            ) from None
+        if status == 433:
+            raise ResearchError(
+                "O limite de uso adicional da conta do serviço de pesquisa foi atingido."
+            ) from None
+        if status == 434:
+            raise ResearchError(
+                "A busca por conteúdo ao vivo está temporariamente indisponível no serviço de pesquisa."
             ) from None
         if status >= 500:
             raise ResearchError(
@@ -947,6 +973,122 @@ def _extract_google_result(payload: dict[str, Any], query: str) -> ResearchResul
     )
 
 
+def _extract_tavily_result(
+    payload: dict[str, Any],
+    query: str,
+) -> ResearchResult:
+    """Normalize Tavily's ranked results into the shared, source-only format."""
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    results = payload.get("results", [])
+    if isinstance(results, list):
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            url = _safe_url(item.get("url"))
+            if not url or url in seen_urls:
+                continue
+            title = " ".join(str(item.get("title") or "").split())
+            snippet = " ".join(str(item.get("content") or "").split())
+            if not title or not snippet:
+                continue
+            seen_urls.add(url)
+            source = {
+                "title": title[:240],
+                "url": url,
+                "domain": urllib.parse.urlparse(url).netloc,
+                "snippet": snippet[:1600],
+                "kind": "web",
+            }
+            published = item.get("published_date")
+            if isinstance(published, str) and published.strip():
+                source["published_at"] = " ".join(published.split())[:100]
+            sources.append(source)
+            if len(sources) >= _MAX_SOURCES:
+                break
+
+    usage_data = payload.get("usage")
+    usage: dict[str, int] | None = None
+    if isinstance(usage_data, dict):
+        credits = usage_data.get("credits")
+        if isinstance(credits, int) and not isinstance(credits, bool) and credits >= 0:
+            usage = {"credits": credits}
+
+    request_id = payload.get("request_id")
+    if not isinstance(request_id, str):
+        request_id = None
+
+    return ResearchResult(
+        provider="Tavily Search",
+        query=query,
+        summary="",
+        sources=tuple(sources),
+        search_queries=(query,),
+        usage=usage,
+        request_id=request_id,
+    )
+
+
+def search_tavily(
+    query: str,
+    *,
+    topic: str = "general",
+) -> ResearchResult:
+    """Search the web with Tavily's one-credit Basic mode only.
+
+    Automatic parameter selection, answer generation and raw page extraction
+    are deliberately disabled to keep credit use predictable and limit the
+    amount of external content sent into the local model.
+    """
+    key = _tavily_key()
+    if not key:
+        raise ResearchError(
+            "A chave da pesquisa Tavily não está configurada. "
+            "Adicione TAVILY_API_KEY ao arquivo .env."
+        )
+
+    safe_query, authorized = _prepare_query(query)
+    if not safe_query:
+        raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
+
+    cache_key = _cache_key("tavily", safe_query)
+    cached = _cache_get(cache_key) if not authorized else None
+    if cached:
+        return cached
+
+    tavily_topic = (
+        "finance" if topic == "currency"
+        else "news" if topic == "current_information"
+        else "general"
+    )
+    payload: dict[str, Any] = {
+        "query": safe_query,
+        "search_depth": "basic",
+        "chunks_per_source": 2,
+        "max_results": 6,
+        "topic": tavily_topic,
+        "language": "pt",
+        "include_published_date": True,
+        "include_answer": False,
+        "include_raw_content": False,
+        "include_usage": True,
+        "auto_parameters": False,
+        "safe_search": True,
+    }
+    if tavily_topic == "general":
+        payload["country"] = "brazil"
+
+    response = _request_json(
+        "https://api.tavily.com/search",
+        method="POST",
+        payload=payload,
+        headers={"Authorization": "Bearer " + key},
+    )
+    result = _extract_tavily_result(response, safe_query)
+    _cache_put(cache_key, result, sensitive=authorized)
+    return result
+
+
 def search_google(query: str) -> ResearchResult:
     """Use Gemini Interactions with Google's own Search tool and source metadata."""
     key = _gemini_key()
@@ -1067,7 +1209,23 @@ def execute_research(
                     "o Google Search Grounding do Gemini não é necessário para esse recurso."
                 )
         else:
-            result = search_google(search_input)
+            if _tavily_key():
+                # Tavily is the default general web provider. A quota or service
+                # error is returned to the user; never fall back to a potentially
+                # billable provider automatically.
+                result = search_tavily(search_input, topic=topic)
+            elif _gemini_search_enabled():
+                result = search_google(search_input)
+            elif _gemini_key():
+                raise ResearchError(
+                    "A chave Tavily não está configurada e a pesquisa Google/Gemini "
+                    "permanece desativada por padrão."
+                )
+            else:
+                raise ResearchError(
+                    "A chave da pesquisa Tavily não está configurada. "
+                    "Configure TAVILY_API_KEY para ativar a pesquisa na internet."
+                )
 
         metadata = result.metadata()
         if metadata["status"] == "no_results":
@@ -1130,16 +1288,25 @@ def execute_research(
         )
         return "\n".join(context_lines), metadata
     except ResearchError as exc:
+        error_text = str(exc).casefold()
         status = (
-            "disabled"
-            if "desativada" in str(exc) or "desativado" in str(exc)
+            "quota_exhausted"
+            if "limite de uso configurado" in error_text
+            or "limite de uso adicional" in error_text
+            else "rate_limited"
+            if "limite temporário de requisições" in error_text
+            else "disabled"
+            if "desativada" in error_text or "desativado" in error_text
             else "not_configured"
-            if "não está configurada" in str(exc) or "Configure " in str(exc)
+            if "não está configurada" in error_text or "configure " in error_text
             else "error"
         )
+        provider_name = "YouTube Data API" if topic == "youtube_channel" else "Tavily Search"
+        if topic != "youtube_channel" and _gemini_search_enabled() and not _tavily_key():
+            provider_name = "Google Search (Gemini Grounding)"
         metadata = {
             "status": status,
-            "provider": "Google/YouTube",
+            "provider": provider_name,
             "sources": [],
             "notice": str(exc),
         }

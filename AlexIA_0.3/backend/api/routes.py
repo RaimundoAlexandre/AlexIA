@@ -673,7 +673,7 @@ def _strip_redundant_web_sources(
     heading_pattern = re.compile(
         r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*"
         r"(?:fontes consultadas|fontes utilizadas|refer[eê]ncias|bibliografia)"
-        r"(?:\s*[·—-]\s*(?:internet|google|web))?\s*: ?"
+        r"(?:\s*[·—-]\s*(?:internet|google|web))?\s*:?\s*"
         r"(?:\*\*)?\s*$",
         re.IGNORECASE,
     )

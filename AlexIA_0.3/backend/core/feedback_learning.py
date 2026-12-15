@@ -331,15 +331,11 @@ def _remove_unused_lessons(db: sqlite3.Connection, lesson_keys: set[str]) -> Non
         )
 
 
-def record_feedback_learning(
+def remove_feedback_learning_evidence(
     db: sqlite3.Connection,
     feedback_id: int,
-    assistant_message_id: int,
-    rating: int,
-    comment: str = "",
-    category: str = "other",
-) -> list[str]:
-    """Atualiza as lições derivadas do voto atual, sem contar votos repetidos."""
+) -> None:
+    """Remove lições ligadas a uma avaliação que deixou de sustentá-las."""
     previous_keys = {
         row["lesson_key"]
         for row in db.execute(
@@ -353,6 +349,18 @@ def record_feedback_learning(
         (feedback_id,),
     )
     _remove_unused_lessons(db, previous_keys)
+
+
+def record_feedback_learning(
+    db: sqlite3.Connection,
+    feedback_id: int,
+    assistant_message_id: int,
+    rating: int,
+    comment: str = "",
+    category: str = "other",
+) -> list[str]:
+    """Atualiza as lições derivadas do voto atual, sem contar votos repetidos."""
+    remove_feedback_learning_evidence(db, feedback_id)
 
     explanation = (comment or "").strip()
     if rating != -1:

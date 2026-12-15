@@ -723,9 +723,22 @@ def _normalize_research_citations(
             "Algumas referências geradas não correspondiam aos identificadores "
             "das fontes apresentadas e foram removidas. Consulte os links abaixo."
         )
+    elif not valid_references and allowed_ids:
+        research_metadata["citation_notice"] = (
+            "A resposta não apresentou citações vinculadas às fontes recebidas. "
+            "Os links abaixo são resultados consultados, mas não estão associados "
+            "a afirmações específicas nesta resposta."
+        )
 
+    integrity_status = (
+        "references_removed"
+        if removed_references
+        else "no_references"
+        if not valid_references and allowed_ids
+        else "checked"
+    )
     research_metadata["citation_integrity"] = {
-        "status": "references_removed" if removed_references else "checked",
+        "status": integrity_status,
         "valid_references": valid_references,
         "removed_references": removed_references,
     }

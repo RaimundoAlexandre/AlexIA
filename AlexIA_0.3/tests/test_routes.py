@@ -74,10 +74,10 @@ class MessagePersistenceTests(unittest.TestCase):
             "sources": [{"url": "https://example.org/source"}],
         }
         answer = (
-            "Santos Dumont foi um pioneiro da aviação. [1]\\n\\n"
-            "**Fontes consultadas:**\\n"
-            "- [FONTE 1] [Fonte de teste](https://example.org/source)\\n\\n"
-            "**Fontes consultadas · Internet**\\n"
+            "Santos Dumont foi um pioneiro da aviação. [1]\n\n"
+            "**Fontes consultadas:**\n"
+            "- [FONTE 1] [Fonte de teste](https://example.org/source)\n\n"
+            "**Fontes consultadas · Internet**\n"
             "- [Fonte de teste](https://example.org/source)"
         )
         cleaned = routes._strip_redundant_web_sources(answer, metadata)

@@ -25,9 +25,17 @@ from backend.research.service import (
     enrich_research_results,
     format_sources_markdown,
     infer_search_scope,
+    is_latest_video_request,
+    extract_youtube_channel_name,
     read_web_page,
     search_web,
     should_research,
+)
+from backend.research.youtube_provider import (
+    LatestVideo,
+    YouTubeLookupError,
+    fetch_latest_video,
+    format_latest_video_answer,
 )
 from backend.memory.conversation_memory import (
     build_memory_context,
@@ -609,6 +617,7 @@ def _send_message(
         research_category = classify_research_category(content)
         research_backend = "auto"
         research_context = None
+        youtube_direct_answer = None
 
         if research_requested:
             if provider != "local":
@@ -627,55 +636,107 @@ def _send_message(
                 selected_scope = infer_search_scope(content)
                 research_scope = selected_scope
                 try:
-                    with connect() as db:
-                        research_backend = get_preferred_search_backend(
-                            db, research_category, selected_scope
-                        )
-                    channel_reference = (
-                        extract_youtube_channel_reference(content, history)
-                        if selected_scope == "youtube" else None
-                    )
-                    search_query = build_research_query(content, history)
-                    research_payload = search_web(
-                        search_query,
-                        scope=selected_scope,
-                        limit=10 if selected_scope == "youtube" else 6,
-                        backend=research_backend,
-                    )
-                    research_backend_metrics = research_payload.get("backend_metrics", [])
-                    research_scope = research_payload["scope"]
-                    research_backend = research_payload["backend"]
-                    if research_payload["results"]:
-                        if channel_reference:
-                            research_payload["results"] = filter_youtube_results_for_channel(
-                                research_payload["results"], channel_reference
-                            )
-                            if not research_payload["results"]:
-                                research_error = (
-                                    "A pesquisa encontrou vídeos, mas não conseguiu confirmar "
-                                    "que pertencem ao canal indicado pelo usuário. "
-                                    "Não vou atribuir vídeos a esse canal sem confirmação."
+                    if selected_scope == "youtube" and is_latest_video_request(content):
+                        channel_reference = extract_youtube_channel_reference(content, history)
+                        channel_name = extract_youtube_channel_name(content)
+                        target = channel_reference or channel_name
+                        if target:
+                            youtube_started = time.perf_counter()
+                            try:
+                                latest_video = fetch_latest_video(target)
+                                youtube_direct_answer = format_latest_video_answer(latest_video)
+                                research_latency_ms = int(
+                                    (time.perf_counter() - youtube_started) * 1000
                                 )
-                        if research_payload["results"]:
-                            research_payload["results"] = enrich_research_results(
-                                research_payload["results"], selected_scope, max_pages=2
-                            )
-                            research_context = build_research_context(
-                                research_payload["results"]
+                                research_backend = "youtube_html"
+                                research_payload = {
+                                    "provider": "youtube_html",
+                                    "scope": "youtube",
+                                    "backend": "youtube_html",
+                                    "results": [latest_video.to_dict()],
+                                    "count": 1,
+                                    "backend_metrics": [{
+                                        "backend": "youtube_html",
+                                        "result_count": 1,
+                                        "success": True,
+                                        "latency_ms": research_latency_ms,
+                                    }],
+                                }
+                                research_backend_metrics = research_payload["backend_metrics"]
+                            except YouTubeLookupError as exc:
+                                research_error = str(exc)
+                                research_backend = "youtube_html"
+                                research_latency_ms = int(
+                                    (time.perf_counter() - youtube_started) * 1000
+                                )
+                                research_backend_metrics = [{
+                                    "backend": "youtube_html",
+                                    "result_count": 0,
+                                    "success": False,
+                                    "latency_ms": research_latency_ms,
+                                }]
+                                if exc.reason == "ambiguous_channel" and exc.candidates:
+                                    choices = "\n".join(
+                                        f'- {item["title"]}: {item["url"]}'
+                                        for item in exc.candidates
+                                    )
+                                    research_error += "\nCanais encontrados:\n" + choices
+                        else:
+                            research_error = (
+                                "Não identifiquei o nome do canal nem um link na conversa. "
+                                "Informe o nome do canal ou envie o link uma vez."
                             )
                     else:
-                        research_error = (
-                            "A pesquisa foi executada, mas o mecanismo não retornou resultados."
+                        with connect() as db:
+                            research_backend = get_preferred_search_backend(
+                                db, research_category, selected_scope
+                            )
+                        search_query = build_research_query(content, history)
+                        research_payload = search_web(
+                            search_query,
+                            scope=selected_scope,
+                            limit=10 if selected_scope == "youtube" else 6,
+                            backend=research_backend,
                         )
+                        research_backend_metrics = research_payload.get("backend_metrics", [])
+                        research_scope = research_payload["scope"]
+                        research_backend = research_payload["backend"]
+                        if research_payload["results"]:
+                            if selected_scope == "youtube":
+                                channel_reference = extract_youtube_channel_reference(
+                                    content, history
+                                )
+                                if channel_reference:
+                                    research_payload["results"] = filter_youtube_results_for_channel(
+                                        research_payload["results"], channel_reference
+                                    )
+                                    if not research_payload["results"]:
+                                        research_error = (
+                                            "A pesquisa encontrou vídeos, mas não conseguiu confirmar "
+                                            "que pertencem ao canal indicado pelo usuário. "
+                                            "Não vou atribuir vídeos a esse canal sem confirmação."
+                                        )
+                            if research_payload["results"]:
+                                research_payload["results"] = enrich_research_results(
+                                    research_payload["results"], selected_scope, max_pages=2
+                                )
+                                research_context = build_research_context(
+                                    research_payload["results"]
+                                )
+                        else:
+                            research_error = (
+                                "A pesquisa foi executada, mas o mecanismo não retornou resultados."
+                            )
                 except ResearchError as exc:
                     research_error = str(exc)
                     research_backend_metrics = getattr(exc, "backend_metrics", [])
                     research_scope = getattr(exc, "scope", None) or research_scope
                     research_category = getattr(exc, "category", None) or research_category
                 finally:
-                    research_latency_ms = int(
-                        (time.perf_counter() - started_at) * 1000
-                    )
+                    if not research_latency_ms:
+                        research_latency_ms = int(
+                            (time.perf_counter() - started_at) * 1000
+                        )
 
         if research_requested and research_error:
             answer = (
@@ -683,6 +744,8 @@ def _send_message(
                 + research_error
                 + " Não consultei fontes utilizáveis e não vou inventar resultados."
             )
+        elif youtube_direct_answer:
+            answer = youtube_direct_answer
         elif research_requested and research_payload and not research_payload["results"]:
             answer = (
                 "A pesquisa foi executada, mas não encontrei resultados utilizáveis. "
@@ -705,7 +768,7 @@ def _send_message(
                 if research_context:
                     generation_options["research_context"] = research_context
                 answer = generate_local_reply(model_history, **generation_options)
-            if research_payload and research_payload["results"]:
+            if research_payload and research_payload["results"] and not youtube_direct_answer:
                 answer += format_sources_markdown(research_payload["results"])
         elif research_requested:
             answer = (
@@ -780,7 +843,7 @@ def _send_message(
                             user_message_id,
                             feedback_message_id,
                             research_category,
-                            f"ddgs:{metric['backend']}",
+                            f"{(research_payload or {}).get('provider', 'ddgs')}:{metric['backend']}",
                             metric["result_count"],
                             metric["success"],
                             metric.get("latency_ms", research_latency_ms),
@@ -792,7 +855,7 @@ def _send_message(
                         user_message_id,
                         assistant_message_id,
                         research_category,
-                        f"ddgs:{research_backend}",
+                        f"{(research_payload or {}).get('provider', 'ddgs')}:{research_backend}",
                         0,
                         False,
                         research_latency_ms,

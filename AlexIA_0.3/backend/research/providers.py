@@ -175,8 +175,8 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
         )
         query = re.sub(
             r"^\s*(?:(?:sobre|a\s+respeito\s+de)\s+)?"
-            r"(?:(?:o|a|este|essa|esse)\s+)?"
-            r"canal(?:\s+do\s+youtube)?\s*",
+            r"(?:(?:o|a|este|essa|esse)\s+canal(?:\s+do\s+youtube)?|"
+            r"canal\s+do\s+youtube)\s*",
             "",
             query,
             flags=re.IGNORECASE,

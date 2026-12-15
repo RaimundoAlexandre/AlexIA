@@ -508,6 +508,38 @@ def _fit_messages_to_context(
         )
 
     memory_lines = memory_context.splitlines() if memory_context else []
+
+    # Research evidence is a distinct, protected section. Its header/instructions
+    # must stay with at least one source; individual source records may be pruned
+    # from the end when older memory and conversation history have already gone.
+    research_header: list[str] = []
+    research_records: list[str] = []
+    research_header_start = next(
+        (
+            index for index, line in enumerate(memory_lines)
+            if line.startswith("PESQUISA EXTERNA VERIFICÁVEL")
+        ),
+        None,
+    )
+    research_source_start = next(
+        (
+            index for index, line in enumerate(memory_lines)
+            if line.startswith("- [FONTE ")
+        ),
+        None,
+    )
+    if (
+        research_header_start is not None
+        and research_source_start is not None
+        and research_source_start > research_header_start
+    ):
+        research_header = memory_lines[research_header_start:research_source_start]
+        research_records = [
+            line for line in memory_lines[research_source_start:]
+            if line.startswith("- [FONTE ")
+        ]
+        memory_lines = memory_lines[:research_header_start]
+
     first_record = next(
         (index for index, line in enumerate(memory_lines) if line.startswith("- [")),
         len(memory_lines),
@@ -518,7 +550,9 @@ def _fit_messages_to_context(
 
     def compose() -> list[dict[str, str]]:
         system_content = base_system_prompt
-        selected_memory = memory_header + memory_records
+        selected_memory = (
+            memory_header + memory_records + research_header + research_records
+        )
         if selected_memory:
             system_content = system_content + "\n\n" + "\n".join(selected_memory)
         composed = [{"role": "system", "content": system_content}]
@@ -546,8 +580,18 @@ def _fit_messages_to_context(
             else:
                 del remaining_history[0]
         elif memory_records:
-            # Memory records are ordered by relevance; discard least relevant last.
+            # Conversation memory is lower priority than sources for the current query.
             memory_records.pop()
+        elif len(research_records) > 1:
+            # Keep at least one source so the model never answers as if evidence
+            # were supplied after all citations have silently been removed.
+            research_records.pop()
+        elif research_records:
+            raise PromptBudgetError(
+                "A pesquisa foi concluída, mas nem a primeira fonte cabe no espaço "
+                "disponível do modelo. Nenhuma resposta sem evidências será gerada. "
+                "Reduza o contexto/histórico ou ajuste o contexto do modelo."
+            )
         else:
             raise PromptBudgetError(
                 "A pergunta atual e as instruções essenciais excedem o espaço disponível "

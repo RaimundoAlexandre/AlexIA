@@ -246,6 +246,98 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
     return query[:_MAX_QUERY_CHARS], authorized
 
 
+def _normalized_search_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    without_accents = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+    return " ".join(without_accents.casefold().split())
+
+
+def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
+    """Return short, query-relevant domains to boost without hard filtering."""
+    if topic == "currency":
+        return ["bcb.gov.br", "gov.br"]
+
+    if topic == "programming":
+        return [
+            "docs.python.org",
+            "developer.mozilla.org",
+            "docs.github.com",
+            "nodejs.org",
+        ]
+
+    normalized = _normalized_search_text(query)
+    historical_markers = (
+        "historia",
+        "historico",
+        "biografia",
+        "quem foi",
+        "legado",
+        "14-bis",
+        "14 bis",
+        "santos dumont",
+        "demoiselle",
+        "irmaos wright",
+    )
+    if any(marker in normalized for marker in historical_markers):
+        return [
+            "fab.mil.br",
+            "gov.br",
+            "usp.br",
+            "ipt.br",
+            "museus.gov.br",
+        ]
+
+    return []
+
+
+def _is_broad_research_query(query: str) -> bool:
+    normalized = _normalized_search_text(query)
+    broad_markers = (
+        "compare",
+        "comparar",
+        "comparacao",
+        "diferencas entre",
+        "impactos",
+        "analise detalhada",
+        "analise abrangente",
+        "em profundidade",
+        "pesquisa aprofundada",
+        "relatorio",
+        "vantagens e desvantagens",
+        "varios aspectos",
+        "multiplos aspectos",
+    )
+    return any(marker in normalized for marker in broad_markers)
+
+
+def _select_context_source_indices(
+    sources: tuple[dict[str, Any], ...],
+    *,
+    limit: int = 4,
+) -> list[int]:
+    """Prefer one source per host before spending context on repeated domains."""
+    selected: list[int] = []
+    seen_hosts: set[str] = set()
+
+    for index, source in enumerate(sources):
+        host = urllib.parse.urlparse(str(source.get("url") or "")).hostname or ""
+        host = host.casefold().removeprefix("www.")
+        if host and host not in seen_hosts:
+            selected.append(index)
+            seen_hosts.add(host)
+        if len(selected) >= limit:
+            return selected
+
+    for index in range(len(sources)):
+        if index not in selected:
+            selected.append(index)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
 def _cache_key(provider: str, query: str) -> str:
     digest = hashlib.sha256(query.casefold().encode("utf-8")).hexdigest()
     return f"{provider}:{digest}"
@@ -1000,6 +1092,10 @@ def _extract_tavily_result(
                 "snippet": snippet[:1600],
                 "kind": "web",
             }
+            score = item.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                if 0 <= float(score) <= 1:
+                    source["score"] = round(float(score), 6)
             published = item.get("published_date")
             if isinstance(published, str) and published.strip():
                 source["published_at"] = " ".join(published.split())[:100]
@@ -1056,15 +1152,21 @@ def search_tavily(
     if cached:
         return cached
 
-    # Tavily Search currently accepts only "general" and "news" topics.
-    # Currency/financial questions use general search rather than an unsupported
-    # "finance" topic value.
-    tavily_topic = "news" if topic == "current_information" else "general"
+    # The current Search API supports general, news and finance topics.
+    if topic == "currency":
+        tavily_topic = "finance"
+    elif topic == "current_information":
+        tavily_topic = "news"
+    else:
+        tavily_topic = "general"
+
+    preferred_domains = _preferred_tavily_domains(safe_query, topic)
     payload: dict[str, Any] = {
         "query": safe_query,
         "search_depth": "basic",
         "chunks_per_source": 2,
-        "max_results": 10,
+        # Tavily recommends 5 for focused questions and 10 for broad research.
+        "max_results": 10 if _is_broad_research_query(safe_query) else 5,
         "topic": tavily_topic,
         "language": "pt",
         "include_published_date": True,
@@ -1074,6 +1176,10 @@ def search_tavily(
         "auto_parameters": False,
         "safe_search": True,
     }
+    if preferred_domains:
+        # "prefer" boosts institutional sources without hiding the rest of the web.
+        payload["include_domains"] = preferred_domains
+        payload["include_domains_mode"] = "prefer"
     if tavily_topic == "general":
         payload["country"] = "brazil"
 
@@ -1275,9 +1381,15 @@ def execute_research(
                     "Observação da validação: " + str(validation["notice"])
                 )
         # Each source is a low-priority, independently removable context record.
-        # The local prompt fitter discards the last records first when the context
-        # is full, while keeping the current question and essential instructions.
-        for index, source in enumerate(result.sources[:4], start=1):
+        # Prefer different domains in the model context to avoid repeated articles
+        # from the same site. Reference numbers remain aligned with the full UI list.
+        if topic == "youtube_channel":
+            selected_indices = list(range(min(4, len(result.sources))))
+        else:
+            selected_indices = _select_context_source_indices(result.sources, limit=4)
+        for source_index in selected_indices:
+            source = result.sources[source_index]
+            index = source_index + 1
             title = " ".join(str(source.get("title") or "Fonte").split())[:140]
             url = str(source.get("url") or "").strip()
             snippet = " ".join(str(source.get("snippet") or "").split())[:280]

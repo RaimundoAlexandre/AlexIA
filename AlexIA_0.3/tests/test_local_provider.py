@@ -397,6 +397,31 @@ class LocalProviderTests(unittest.TestCase):
         self.assertNotIn(source_three, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], current_question)
 
+    def test_context_budget_reports_when_even_one_research_source_cannot_fit(self):
+        current_question = "Pesquise quem foi Santos Dumont."
+        research_header = (
+            "PESQUISA EXTERNA VERIFICÁVEL.\n"
+            "Use somente a fonte abaixo e cite [1].\n"
+            "Fontes disponíveis:\n"
+        )
+        source = "- [FONTE 1] Museu de referência | https://example.org/santos-dumont"
+        memory = research_header + source
+        prompt_budget = (
+            len("system") + len(research_header) + len(source)
+            + len(current_question) - 1
+        )
+
+        with self.assertRaisesRegex(LocalModelError, "nem a primeira fonte cabe"):
+            _fit_messages_to_context(
+                base_system_prompt="system",
+                memory_context=memory,
+                history=[{"role": "user", "content": current_question}],
+                context_size=prompt_budget + 40 + 20,
+                max_tokens=40,
+                safety_margin=20,
+                token_counter=lambda items: sum(len(item["content"]) for item in items),
+            )
+
     def test_context_budget_reports_when_current_question_cannot_fit(self):
         with self.assertRaisesRegex(LocalModelError, "pergunta atual"):
             _fit_messages_to_context(

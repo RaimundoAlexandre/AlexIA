@@ -653,6 +653,85 @@ def send_message(conversation_id: int, payload: MessageInput):
                 local_generation_gate.release(generation_lease)
 
 
+def _normalize_research_citations(
+    answer: str,
+    research_metadata: dict | None,
+) -> str:
+    """Resolve model citation tokens only through the source IDs exposed to it.
+
+    The model never chooses display numbers or URLs. Unknown IDs and legacy
+    numeric references are removed rather than silently pointing at another link.
+    """
+    if not isinstance(answer, str) or not isinstance(research_metadata, dict):
+        return answer
+    if research_metadata.get("status") != "ok":
+        return answer
+
+    provider_name = str(research_metadata.get("provider") or "").casefold()
+    if not any(name in provider_name for name in ("tavily", "google")):
+        return answer
+
+    sources = research_metadata.get("sources")
+    model_source_ids = research_metadata.get("model_source_ids")
+    if not isinstance(sources, list) or not sources or not isinstance(model_source_ids, list):
+        return answer
+
+    allowed_ids = {
+        str(source_id).strip()
+        for source_id in model_source_ids
+        if isinstance(source_id, str) and source_id.strip()
+    }
+    source_numbers: dict[str, int] = {}
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        source_id = str(source.get("citation_id") or "").strip()
+        number = source.get("citation_number")
+        if (
+            source_id in allowed_ids
+            and isinstance(number, int)
+            and not isinstance(number, bool)
+            and number > 0
+        ):
+            source_numbers.setdefault(source_id, number)
+
+    valid_references = 0
+    removed_references = 0
+    citation_pattern = re.compile(
+        r"\\[\\[SRC:([A-Za-z0-9_-]{1,32})\\]\\]"
+        r"|\\[(\\d{1,3})\\]"
+    )
+
+    def replace_reference(match: re.Match[str]) -> str:
+        nonlocal valid_references, removed_references
+        source_id = match.group(1)
+        if source_id:
+            number = source_numbers.get(source_id)
+            if number is not None:
+                valid_references += 1
+                return f"[{number}]"
+        # A bare [N] is no longer trusted: the model must return the source token
+        # copied from the evidence record so the server can resolve it safely.
+        removed_references += 1
+        return ""
+
+    normalized = citation_pattern.sub(replace_reference, answer)
+    if removed_references:
+        normalized = re.sub(r"[ \\t]{2,}", " ", normalized)
+        normalized = re.sub(r"\\s+([,.;!?])", r"\\1", normalized)
+        research_metadata["citation_notice"] = (
+            "Algumas referências geradas não correspondiam aos identificadores "
+            "das fontes apresentadas e foram removidas. Consulte os links abaixo."
+        )
+
+    research_metadata["citation_integrity"] = {
+        "status": "references_removed" if removed_references else "checked",
+        "valid_references": valid_references,
+        "removed_references": removed_references,
+    }
+    return normalized
+
+
 def _strip_redundant_web_sources(
     answer: str,
     research_metadata: dict | None,
@@ -1031,6 +1110,7 @@ def _send_message(
             answer = generate_demo_reply(content)
 
         if isinstance(research_metadata, dict):
+            answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
 
         conversation_activity.set_state(conversation_id, "finalizing")

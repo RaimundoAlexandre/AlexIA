@@ -1353,7 +1353,23 @@ def _send_message(
             local_model_used = True
             if generation_lease is None:
                 raise RuntimeError("Solicitação local sem bloqueio exclusivo.")
-            conversation_activity.set_state(conversation_id, "analysis")
+            model_source_ids = (
+                research_metadata.get("model_source_ids")
+                if isinstance(research_metadata, dict)
+                else None
+            )
+            has_multiple_research_sources = (
+                isinstance(model_source_ids, list) and len(model_source_ids) > 1
+            )
+            conversation_activity.set_state(
+                conversation_id,
+                "source_compare" if has_multiple_research_sources else "analysis",
+            )
+            generation_options = (
+                {"research_metadata": research_metadata}
+                if isinstance(research_metadata, dict) and model_source_ids
+                else {}
+            )
             with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(
@@ -1363,11 +1379,13 @@ def _send_message(
                             referenced_message_characters, 1
                         ),
                         referenced_message_context=referenced_message_context,
+                        **generation_options,
                     )
                 else:
                     answer = generate_local_reply(
                         model_history,
                         memory_context=memory_context,
+                        **generation_options,
                     )
         else:
             conversation_activity.set_state(conversation_id, "analysis")

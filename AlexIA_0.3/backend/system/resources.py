@@ -1,6 +1,7 @@
 import copy
 import csv
 import io
+import platform
 import shutil
 import subprocess
 import threading
@@ -103,6 +104,29 @@ def _read_gpu_metrics() -> dict[str, Any] | None:
         return None
 
 
+def _read_cpu_model() -> str | None:
+    """Read the processor marketing name from Windows, with a platform fallback."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+        model = " ".join(str(value).split())
+        if model:
+            return model
+    except (ImportError, OSError, ValueError, TypeError):
+        pass
+
+    try:
+        reported = " ".join(str(platform.processor() or "").split())
+    except (OSError, ValueError):
+        return None
+    return reported or None
+
+
 def _collect_system_resources() -> dict[str, Any]:
     """Collect one best-effort snapshot from the OS and NVIDIA driver."""
     virtual_memory = psutil.virtual_memory()
@@ -113,6 +137,11 @@ def _collect_system_resources() -> dict[str, Any]:
     gpu = _read_gpu_metrics()
 
     return {
+        "system": {
+            "operating_system": platform.platform(),
+            "machine": platform.machine(),
+            "cpu_model": _read_cpu_model(),
+        },
         "cpu": {
             "usage_percent": round(cpu_percent, 1),
             "logical_cores": psutil.cpu_count(logical=True) or 1,

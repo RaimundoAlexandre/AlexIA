@@ -957,6 +957,24 @@ def _safe_url(value: Any) -> str | None:
     return value
 
 
+def _display_source_title(title: Any, url: str) -> str:
+    """Replace provider titles that are only a raw URL with an honest document label."""
+    candidate = " ".join(str(title or "").split()).strip()
+    normalized_url = str(url or "").strip()
+    if candidate and candidate.rstrip("/") != normalized_url.rstrip("/"):
+        return candidate[:240]
+
+    parsed = urllib.parse.urlparse(normalized_url)
+    hostname = (parsed.hostname or "").casefold().removeprefix("www.")
+    # Tavily sometimes emits a redirected MCTIC PDF endpoint as the title itself.
+    # Keep the publisher domain visible without inventing the document's real title.
+    if hostname.endswith(".mctic.gov.br"):
+        hostname = "mctic.gov.br"
+    if parsed.path.casefold().endswith(".pdf"):
+        return f"Documento PDF — {hostname or 'fonte consultada'}"[:240]
+    return hostname[:240] or "Fonte consultada"
+
+
 def _youtube_channel_source(source: dict[str, str]) -> dict[str, str] | None:
     """Accept only canonical-looking YouTube channel URLs, never videos/search pages."""
     url = _safe_url(source.get("url"))
@@ -1050,7 +1068,7 @@ def _extract_google_result(payload: dict[str, Any], query: str) -> ResearchResul
             return
         seen_urls.add(url)
         sources.append({
-            "title": str(title or urllib.parse.urlparse(url).netloc)[:240],
+            "title": _display_source_title(title, url),
             "url": url,
             "domain": urllib.parse.urlparse(url).netloc,
             "snippet": " ".join(str(snippet or "").split())[:1000],
@@ -1192,7 +1210,7 @@ def _extract_tavily_result(
             url = _safe_url(item.get("url"))
             if not url or url in seen_urls:
                 continue
-            title = " ".join(str(item.get("title") or "").split())
+            title = _display_source_title(item.get("title"), url)
             snippet = " ".join(str(item.get("content") or "").split())
             if not title or not snippet:
                 continue

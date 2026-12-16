@@ -352,9 +352,10 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const isTavilyResearch =
     String(metadata.provider || "").toLowerCase().includes("tavily");
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
+  const visibleSourceLimit = isYouTubeResearch ? 4 : 2;
   const visibleSources = sources
     .filter(source => source && source.shown_to_model !== false)
-    .slice(0, 4);
+    .slice(0, visibleSourceLimit);
   const section = document.createElement("section");
   section.className = "message-research";
   const heading = document.createElement("strong");

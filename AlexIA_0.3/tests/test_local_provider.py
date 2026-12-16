@@ -577,6 +577,7 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertIn("HARDWARE DETECTADO", context)
         self.assertIn("Windows (versão/build 10.0.22621)", context)
+        self.assertIn("arquitetura: AMD64", context)
         self.assertIn("AMD Ryzen 5 5500", context)
         self.assertIn("núcleos físicos: 6", context)
         self.assertIn("núcleos lógicos: 12", context)

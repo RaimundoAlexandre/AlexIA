@@ -440,7 +440,7 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
         return None
 
     # Do not reinterpret a handle inside an unsupported or untrusted URL.
-    if re.search(r"(?i)(?:https?://|www\\.)", text):
+    if re.search(r"(?i)(?:https?://|www\.)", text):
         return None
 
     handles = re.findall(

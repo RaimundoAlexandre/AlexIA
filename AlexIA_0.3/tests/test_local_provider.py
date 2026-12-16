@@ -407,7 +407,7 @@ class LocalProviderTests(unittest.TestCase):
         source = "- [[SRC:S01]] Fonte institucional | https://example.org/aviacao | O 14-Bis era um biplano canard."
         memory = "\n".join((heading, long_rules, source))
         minimal_prompt_size = (
-            len("system") + len(heading) + len(source) + len(current_question)
+            len("system") + len(heading) + len(source) + len(current_question) + 2
         )
 
         messages = _fit_messages_to_context(

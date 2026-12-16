@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/global-local-generation-control
+      - feature/single-tab-app-lifecycle
   pull_request:
     branches:
       - master

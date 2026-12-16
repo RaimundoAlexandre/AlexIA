@@ -14,6 +14,7 @@ echo.
 echo Este teste usa o modelo Qwen local e a GPU/CPU deste computador.
 echo Faz 1 aquecimento e 20 geracoes medidas por padrao.
 echo Nao consulta Tavily, Google ou YouTube e nao altera configuracoes.
+echo Feche tarefas pesadas e nao envie mensagens pela interface durante o teste.
 echo.
 ".venv\Scripts\python.exe" "scripts\benchmark_local_hardware.py" --repeats 5
 if errorlevel 1 (

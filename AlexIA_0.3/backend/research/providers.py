@@ -1042,7 +1042,7 @@ def _is_low_quality_listing_source(source: dict[str, Any]) -> bool:
 
     title = _normalized_search_text(str(source.get("title") or ""))
     return bool(re.search(
-        r"\b(?:quiz|questionarios?|testes?|trivia)\b",
+        r"\b(?:quiz|questionarios?|trivia)\b",
         title,
     ))
 
@@ -1052,7 +1052,7 @@ def _query_requests_official_source(query: str) -> bool:
     normalized = _normalized_search_text(query)
     return bool(
         re.search(
-            r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?oficiais?\b",
+            r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?(?:oficial|oficiais)\b",
             normalized,
         )
         or re.search(r"\bofficial\s+(?:source|site|website)\b", normalized)

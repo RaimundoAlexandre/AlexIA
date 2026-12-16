@@ -111,7 +111,7 @@ def _read_cpu_model() -> str | None:
 
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE,
-            r"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
         ) as key:
             value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
         model = " ".join(str(value).split())

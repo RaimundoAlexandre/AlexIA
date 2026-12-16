@@ -241,6 +241,38 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertIn("SINAL DE SATISFAÇÃO", context)
         self.assertNotIn("ORIENTAÇÕES APRENDIDAS", context)
 
+    def test_misclicked_category_with_contradictory_comment_does_not_create_rule(self):
+        _, assistant_id = self.add_turn(
+            1,
+            "Pesquise este canal no YouTube.",
+            "Resposta correta sobre o canal.",
+        )
+        feedback = record_feedback(
+            self.db,
+            assistant_id,
+            -1,
+            "Cliquei por engano; a resposta estava correta.",
+            "wrong_youtube_channel",
+        )
+        lessons = record_feedback_learning(
+            self.db,
+            feedback["feedback_id"],
+            assistant_id,
+            -1,
+            "Cliquei por engano; a resposta estava correta.",
+            "wrong_youtube_channel",
+        )
+
+        self.assertEqual(lessons, [])
+        summary = get_feedback_learning_summary(self.db)
+        self.assertEqual(summary["feedback"]["negative"], 1)
+        self.assertEqual(summary["lessons"], [])
+        context = build_feedback_context(
+            self.db, "Pesquise outro canal no YouTube."
+        )
+        self.assertNotIn("canais homônimos", context)
+        self.assertNotIn("ORIENTAÇÕES APRENDIDAS", context)
+
     def test_single_category_only_vote_waits_for_independent_confirmation(self):
         _, first_assistant_id = self.add_turn(
             1, "Pesquise este canal no YouTube.", "Resposta."

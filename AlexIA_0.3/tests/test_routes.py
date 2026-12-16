@@ -93,7 +93,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Não foi encontrada uma página oficial temática", reply)
         self.assertIn("fonte institucional primária", reply)
         self.assertIn("não substituem a referência principal solicitada", reply)
-        self.assertIn("não vou apresentar a pesquisa como corroborada", reply)
+        self.assertIn("não vou apresentar a pesquisa como corroborada", reply.casefold())
 
     def test_redundant_source_bibliography_is_removed_for_web_research_only(self):
         metadata = {

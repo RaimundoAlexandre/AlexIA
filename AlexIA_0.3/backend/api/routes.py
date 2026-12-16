@@ -155,6 +155,12 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
             "O serviço de pesquisa aplicou um limite temporário de consultas. "
             "A AlexIA não repetiu a chamada nem tentou outro serviço automaticamente."
         )
+    elif status == "insufficient_sources":
+        source_total = len(sources) if isinstance(sources, list) else 0
+        reason = (
+            f"A pesquisa encontrou apenas {source_total} fonte confiável e distinta. "
+            "São necessárias duas fontes para apresentar o resultado como pesquisa corroborada."
+        )
     elif status == "no_results" or (status == "ok" and not has_sources):
         reason = (
             "A consulta foi executada, mas não retornou fontes externas verificáveis."

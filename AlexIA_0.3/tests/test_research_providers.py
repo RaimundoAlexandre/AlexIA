@@ -1527,5 +1527,33 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("Agência Brasil", context)
 
 
+    def test_currency_research_does_not_receive_wikipedia_instructions(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="cotação do dólar",
+            summary="",
+            sources=({
+                "title": "Banco Central do Brasil",
+                "url": "https://www.bcb.gov.br/",
+                "snippet": "Taxas oficiais de câmbio.",
+                "kind": "web",
+            },),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result), \
+             patch.object(
+                 providers, "search_wikipedia",
+                 side_effect=AssertionError("Wikipédia não deve ser chamada para câmbio."),
+             ):
+            context, metadata = providers.execute_research(
+                "Pesquise a cotação do dólar.", topic="currency"
+            )
+
+        self.assertEqual(metadata["status"], "ok")
+        self.assertFalse(metadata["source_selection"]["wikipedia_applicable"])
+        self.assertNotIn("Wikipédia", context)
+        self.assertIn("Compare publicadores independentes", context)
+
+
 if __name__ == "__main__":
     unittest.main()

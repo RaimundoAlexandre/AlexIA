@@ -1011,6 +1011,7 @@ def generate_reply(
             "presence_penalty": presence_penalty,
             "max_tokens": completion_budget,
             "stream": False,
+            "timings_per_token": True,
         }
         request = urllib.request.Request(
             f"http://127.0.0.1:{int(config['port'])}/v1/chat/completions",
@@ -1054,9 +1055,23 @@ def generate_reply(
                 reasoning_tokens = details.get("reasoning_tokens")
             if reasoning_tokens is None:
                 reasoning_tokens = usage.get("reasoning_tokens")
+        timings = result.get("timings", {})
+        if not isinstance(timings, dict):
+            timings = {}
+        timing_fields = (
+            "prompt_ms", "prompt_per_second", "predicted_ms",
+            "predicted_per_second", "cache_n", "prompt_n", "predicted_n",
+        )
+        timing_summary = {
+            key: timings.get(key)
+            for key in timing_fields
+            if isinstance(timings.get(key), (int, float))
+            and not isinstance(timings.get(key), bool)
+        }
         logger.info(
             "Geração local: modo=%s duração=%.2fs prompt_tokens=%s completion_tokens=%s "
-            "reasoning_tokens=%s reasoning_chars=%d answer_chars=%d finish_reason=%s max_tokens=%s",
+            "reasoning_tokens=%s reasoning_chars=%d answer_chars=%d finish_reason=%s max_tokens=%s "
+            "llama_timings=%s",
             active_mode,
             elapsed,
             prompt_tokens if isinstance(prompt_tokens, int) else "indisponível",
@@ -1066,6 +1081,7 @@ def generate_reply(
             len(answer),
             finish_reason,
             completion_budget,
+            timing_summary,
         )
         # reasoning_content é diagnóstico interno, nunca um substituto da resposta.
         return answer.strip(), finish_reason, len(reasoning_content)

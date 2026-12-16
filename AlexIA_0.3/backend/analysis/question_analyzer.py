@@ -112,20 +112,20 @@ def analyze_question(
     )
     learning_terms = bool(
         re.search(
-            r"\\b(?:aprend\\w*|aprendiz\\w*|trein\\w*|evolu\\w*|fine[\\s-]?tun\\w*)\\b",
+            r"\b(?:aprend\w*|aprendiz\w*|trein\w*|evolu\w*|fine[\s-]?tun\w*)\b",
             text,
         )
     )
     learning_self_reference = bool(
         re.search(
-            r"\\b(?:voce|alexia|assistente|sua\\s+ia|sua\\s+inteligencia\\s+artificial|"
-            r"seu\\s+modelo|seu\\s+mecanismo|qwen)\\b",
+            r"\b(?:voce|alexia|assistente|sistema|sua\s+ia|sua\s+inteligencia\s+artificial|"
+            r"seu\s+modelo|seu\s+mecanismo|qwen)\b",
             text,
         )
     )
     changes_model_weights = bool(
         re.search(
-            r"\\b(?:altera|atualiza|muda|modifica)\\b.{0,30}\\bpesos?\\b",
+            r"\b(?:altera|atualiza|muda|modifica)\b.{0,30}\bpesos?\b",
             text,
         )
     )

@@ -586,6 +586,21 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(len(result.sources), 1)
         self.assertEqual(result.sources[0]["url"], "https://example.com/page")
 
+    def test_tavily_pdf_title_that_is_only_a_url_gets_a_neutral_document_label(self):
+        pdf_url = "https://k5wjimuivujmf4qkjnhqx0.mctic.gov.br/upd_blob/0002/2097.pdf"
+        result = providers._extract_tavily_result({
+            "results": [{
+                "title": pdf_url,
+                "url": pdf_url,
+                "content": "Trecho histórico sobre o 14-Bis.",
+            }],
+            "usage": {"credits": 1},
+        }, "14-Bis Santos Dumont")
+
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(result.sources[0]["title"], "Documento PDF — mctic.gov.br")
+        self.assertNotEqual(result.sources[0]["title"], pdf_url)
+
     def test_tavily_search_uses_basic_one_credit_and_normalizes_sources(self):
         payload = {
             "query": "who was Santos Dumont",

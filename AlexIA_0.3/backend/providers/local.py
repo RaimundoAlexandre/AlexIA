@@ -381,7 +381,16 @@ def _build_runtime_context(
 
         system_name = _safe_prompt_value(
             system.get("operating_system") or "não identificado",
-            max_length=180,
+            max_length=100,
+        )
+        system_version = _safe_prompt_value(
+            system.get("operating_system_version") or "",
+            max_length=80,
+        )
+        system_label = (
+            f"{system_name} (versão/build {system_version})"
+            if system_version
+            else system_name
         )
         cpu_name = _safe_prompt_value(
             system.get("cpu_model") or "modelo não identificado",
@@ -392,7 +401,7 @@ def _build_runtime_context(
         context_lines.extend(
             [
                 "HARDWARE DETECTADO — leitura local recente; os valores de uso e memória podem variar:",
-                f"Sistema operacional reportado: {system_name}.",
+                f"Sistema operacional reportado: {system_label}.",
                 f"Processador reportado: {cpu_name}; núcleos físicos: {physical_cores if physical_cores is not None else 'não identificado'}; "
                 f"núcleos lógicos: {logical_cores if logical_cores is not None else 'não identificado'}; "
                 f"uso atual da CPU: {percentage(cpu.get('usage_percent'))}.",

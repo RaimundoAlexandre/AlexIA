@@ -1307,7 +1307,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(metadata["official_source_requested"])
         self.assertFalse(metadata["official_source_found"])
         self.assertIn("nenhum resultado tem domínio correspondente", context)
-        self.assertEqual(metadata["retrieved_domains"], ["www.loc.gov", "www.example-encyclopedia.org"])
+        self.assertEqual(metadata["retrieved_domains"], ["www.example-encyclopedia.org", "www.loc.gov"])
         self.assertEqual(metadata["requested_official_domains"], ["mcdonalds.com"])
         self.assertEqual(metadata["cache_status"], "api")
 

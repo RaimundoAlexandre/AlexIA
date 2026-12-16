@@ -4,7 +4,7 @@ Executa gerações reais no llama.cpp já configurado pela AlexIA, reutilizando 
 Qwen3-8B-GGUF. Não chama Tavily, Google, YouTube ou qualquer API externa.
 Não altera parâmetros de produção, arquivos de configuração ou banco de dados.
 
-Por padrão: 1 aquecimento + 20 gerações medidas (4 cenários x 5 repetições).
+Por padrão: 1 aquecimento + 40 gerações medidas (4 cenários x 10 repetições).
 O aquecimento é informado separadamente, pois pode incluir a inicialização do modelo.
 """
 
@@ -41,22 +41,46 @@ from backend.providers.local import (  # noqa: E402
 TEST_CASES = (
     {
         "name": "greeting",
-        "question": "Bom dia!",
+        "questions": (
+            "Bom dia!",
+            "Olá, bom dia.",
+            "Bom dia! Como vai?",
+            "Oi, bom dia.",
+            "Bom dia. Tudo bem?",
+        ),
         "description": "Saudação curta; referência de baixa complexidade.",
     },
     {
         "name": "short_explanation",
-        "question": "Explique brevemente o que é uma variável em Python.",
+        "questions": (
+            "Explique brevemente o que é uma variável em Python.",
+            "Em poucas palavras, o que é uma variável no Python?",
+            "Defina variável em Python de forma simples.",
+            "Para que serve uma variável em Python? Responda brevemente.",
+            "Explique de modo direto o conceito de variável em Python.",
+        ),
         "description": "Explicação curta e direta.",
     },
     {
         "name": "factual_local_only",
-        "question": "Quando o McDonald's foi fundado? Responda em uma frase.",
+        "questions": (
+            "Quando o McDonald's foi fundado? Responda em uma frase.",
+            "Em que ano o McDonald's foi fundado? Seja breve.",
+            "Quem fundou o McDonald's e em que ano? Resuma.",
+            "Informe o ano de fundação do McDonald's em uma frase.",
+            "Quando surgiu o McDonald's? Responda objetivamente.",
+        ),
         "description": "Geração factual local sem pesquisa externa; não avalia veracidade.",
     },
     {
         "name": "comparison_local_only",
-        "question": "Compare brevemente o 14-Bis e o Demoiselle, destacando as diferenças principais.",
+        "questions": (
+            "Compare brevemente o 14-Bis e o Demoiselle, destacando as diferenças principais.",
+            "Quais são as principais diferenças entre o 14-Bis e o Demoiselle? Resuma.",
+            "Explique de forma breve como o 14-Bis e o Demoiselle se diferenciavam.",
+            "Compare a configuração do 14-Bis com a do Demoiselle em poucas frases.",
+            "O que diferencia o 14-Bis do Demoiselle? Seja objetivo.",
+        ),
         "description": "Comparação com prompt maior; sem pesquisa externa e sem avaliar veracidade.",
     },
 )
@@ -190,7 +214,8 @@ def run_benchmark(repeats: int) -> dict[str, Any]:
         samples: list[dict[str, Any]] = []
         for case in TEST_CASES:
             for repeat in range(1, repeats + 1):
-                elapsed, answer_chars = _run_generation(case["question"])
+                question = case["questions"][(repeat - 1) % len(case["questions"])]
+                elapsed, answer_chars = _run_generation(question)
                 samples.append({
                     "case": case["name"],
                     "repeat": repeat,
@@ -221,6 +246,7 @@ def run_benchmark(repeats: int) -> dict[str, Any]:
             "Mede a inferência local com Qwen3 e o prompt atual da AlexIA.",
             "Não mede a latência da pesquisa Tavily nem o pipeline HTTP completo.",
             "Os testes factuais/comparativos são apenas cargas de desempenho, não avaliação de precisão.",
+            "As perguntas variam ligeiramente para evitar repetir exatamente o mesmo prompt em todos os ciclos.",
             "A primeira inicialização é separada das medições repetidas.",
             "A API de pesquisa externa não é chamada e nenhuma pergunta é enviada à internet.",
         ]
@@ -237,8 +263,8 @@ def main() -> int:
     parser.add_argument(
         "--repeats",
         type=int,
-        default=5,
-        help="Repetições por cenário (padrão: 5; máximo: 20).",
+        default=10,
+        help="Repetições por cenário (padrão: 10; máximo: 20).",
     )
     args = parser.parse_args()
     if not 1 <= args.repeats <= 20:

@@ -1065,7 +1065,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(all(source["shown_to_model"] for source in metadata["sources"]))
         self.assertEqual(
             [source["citation_number"] for source in metadata["sources"]],
-            [1, 2, 3],
+            [1, 2, 3, 4, 5],
         )
         self.assertIn("Use somente o conteúdo das fontes", context)
         self.assertIn("marcador exato [[SRC:Snn]]", context)

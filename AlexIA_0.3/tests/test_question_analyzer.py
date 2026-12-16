@@ -234,6 +234,28 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_web_search)
 
+    def test_local_hardware_question_uses_verified_runtime_context_without_web_search(self):
+        result = analyze_question(
+            "Qual processador e placa de vídeo meu computador possui atualmente?"
+        )
+
+        self.assertEqual(result.intent, "runtime_information_request")
+        self.assertEqual(result.topic, "runtime_environment")
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("hardware detectado", guidance)
+        self.assertIn("não invente modelo ou capacidade", guidance)
+
+    def test_generic_hardware_question_is_technical_not_about_current_machine(self):
+        result = analyze_question("Qual GPU é boa para treinar modelos de IA?")
+
+        self.assertEqual(result.topic, "technical_advice")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.preference_scope == "runtime_environment")
+
     def test_model_file_location_question_uses_local_runtime_context(self):
         question = (
             "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "

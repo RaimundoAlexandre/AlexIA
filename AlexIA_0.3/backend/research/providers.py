@@ -1442,7 +1442,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     ):
         return False
 
-    asks_flights = bool(re.search(r"\\b(?:voo|voos|flight|flights)\\b", normalized_query))
+    asks_flights = bool(re.search(r"\b(?:voo|voos|flight|flights)\b", normalized_query))
     if asks_flights and not any(
         marker in page_text
         for marker in ("voo", "flight", "tentativa", "percorreu", "flew", "flying")

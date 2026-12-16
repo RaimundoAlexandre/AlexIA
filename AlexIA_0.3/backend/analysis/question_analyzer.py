@@ -170,7 +170,29 @@ def analyze_question(
             "windows",
         )
     )
-    is_identity = is_alexia_model_question or any(
+    is_alexia_architecture_question = (
+        "alexia" in text
+        and any(
+            marker in text
+            for marker in (
+                "alibaba cloud",
+                "hospedada",
+                "hospedagem",
+                "executada localmente",
+                "execucao local",
+                "inferencia",
+                "pesquisa pela internet",
+                "pesquisa na internet",
+                "como funciona a pesquisa",
+                "modo hibrido",
+                "modo local",
+                "servidor local",
+                "onde funciona a aplicacao",
+                "onde ocorre a inferencia",
+            )
+        )
+    )
+    is_identity = is_alexia_model_question or is_alexia_architecture_question or any(
         phrase in text
         for phrase in (
             "quem e voce",
@@ -383,6 +405,17 @@ def analyze_question(
             "e esclareça que isso não significa que a mesma empresa criou a AlexIA. Não detalhe arquitetura, arquivos ou configuração "
             "sem solicitação."
         )
+        if is_alexia_architecture_question:
+            guidance.append(
+                "Ao explicar a arquitetura da AlexIA, separe três componentes: a aplicação executa localmente no computador "
+                "onde está instalada; o provedor local usa llama.cpp e o arquivo GGUF configurado, portanto a inferência ocorre "
+                "nesse mesmo computador, não na Alibaba Cloud; a pesquisa pela internet é uma etapa externa e separada. "
+                "O modo Local não realiza pesquisas externas. No modo Híbrido, com o provedor local, a pesquisa só é executada "
+                "quando a análise identifica um pedido explícito de pesquisa, informação atual, consulta sobre canal do YouTube "
+                "ou pergunta factual objetiva. Pesquisas gerais usam Tavily e consultas de canais usam a YouTube Data API. "
+                "Mesmo quando há pesquisa externa, a geração da resposta continua sendo feita pelo modelo local. "
+                "Explicar essa arquitetura não é, por si só, um pedido para pesquisar na internet."
+            )
     elif topic == "user_preferences":
         guidance.append(
             "Reconheça apenas a preferência explicitamente declarada. Não a transforme em uma regra mais ampla do que o usuário escreveu."

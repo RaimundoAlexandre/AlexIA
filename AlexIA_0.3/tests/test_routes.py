@@ -362,17 +362,17 @@ class MessagePersistenceTests(unittest.TestCase):
                 "Isso não significa que a Alibaba tenha criado a aplicação AlexIA."
             )
 
-        with patch.object(routes, "connect", self.connect_test_db), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(
                  routes,
                  "get_config",
                  return_value={"provider": "local", "mode": "hybrid"},
-             ), \\
+             ), \
              patch.object(
                  routes,
                  "generate_local_reply",
                  side_effect=fake_local_reply,
-             ), \\
+             ), \
              patch.object(routes, "execute_research") as research_mock:
             result = routes.send_message(1, MessageInput(content=question))
 

@@ -12,6 +12,7 @@ import copy
 import json
 import math
 import statistics
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,11 @@ from backend.analysis.question_analyzer import (  # noqa: E402
 from backend.api.routes import (  # noqa: E402
     _normalize_research_citations,
     _strip_redundant_web_sources,
+)
+from backend.memory.conversation_memory import (  # noqa: E402
+    build_memory_context,
+    ensure_memory_schema,
+    persist_memory_from_history,
 )
 from backend.providers.local import (  # noqa: E402
     _estimate_prompt_tokens,
@@ -143,8 +149,61 @@ def measure(name: str, iterations: int, operation: Callable[[int], None]) -> dic
     }
 
 
+def create_memory_fixture() -> tuple[sqlite3.Connection, list[dict[str, str]], int]:
+    """Create a deterministic long conversation to measure real memory replay."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    db.executescript(
+        """
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL
+        );
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        INSERT INTO conversations(id, title) VALUES(1, 'Benchmark de memória');
+        """
+    )
+    ensure_memory_schema(db)
+
+    history: list[dict[str, str]] = []
+    for index in range(120):
+        user_content = (
+            f"O back-end da aplicação será desenvolvido em Python e usará SQLite. "
+            f"Registro histórico de referência {index + 1}."
+        )
+        assistant_content = (
+            f"Entendido. A decisão registrada para este exemplo é manter o registro "
+            f"histórico {index + 1} separado dos demais."
+        )
+        for role, content in (("user", user_content), ("assistant", assistant_content)):
+            cursor = db.execute(
+                "INSERT INTO messages(conversation_id, role, content) VALUES(1, ?, ?)",
+                (role, content),
+            )
+            history.append({
+                "id": cursor.lastrowid,
+                "role": role,
+                "content": content,
+            })
+
+    current_cursor = db.execute(
+        "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+        ("O back-end da aplicação será desenvolvido em Python e usará SQLite.",),
+    )
+    db.commit()
+    return db, history, int(current_cursor.lastrowid)
+
+
 def run_benchmark(iterations: int) -> dict[str, object]:
     analysis = analyze_question("E quais foram as diferenças entre as aeronaves?", history=HISTORY)
+    memory_db, memory_history, current_memory_message_id = create_memory_fixture()
     if not analysis.topic:
         raise RuntimeError("O analisador não retornou um assunto.")
 
@@ -189,9 +248,35 @@ def run_benchmark(iterations: int) -> dict[str, object]:
         if "[1]" not in answer or "[2]" not in answer:
             raise AssertionError("Vínculo de citação não foi preservado.")
 
+    def benchmark_memory_context_replay(_: int) -> None:
+        context = build_memory_context(
+            memory_db,
+            1,
+            memory_history,
+            "O back-end da aplicação será desenvolvido em Python e usará SQLite.",
+        )
+        if "Python" not in context or "SQLite" not in context:
+            raise AssertionError("A memória não recuperou os registros esperados.")
+
+    def benchmark_memory_persistence_replay(_: int) -> None:
+        persist_memory_from_history(
+            memory_db,
+            1,
+            memory_history,
+            current_memory_message_id,
+            "O back-end da aplicação será desenvolvido em Python e usará SQLite.",
+        )
+        stored = memory_db.execute(
+            "SELECT COUNT(*) FROM conversation_memory WHERE conversation_id=1"
+        ).fetchone()[0]
+        if stored < 2:
+            raise AssertionError("A memória não persistiu os fatos de teste.")
+
     operations: tuple[tuple[str, Callable[[int], None]], ...] = (
         ("question_analysis", benchmark_question_analysis),
         ("history_selection", benchmark_history_selection),
+        ("memory_context_replay_240_messages", benchmark_memory_context_replay),
+        ("memory_persistence_replay_240_messages", benchmark_memory_persistence_replay),
         ("source_selection", benchmark_source_selection),
         ("prompt_fitting_estimated_tokens", benchmark_prompt_fitting),
         ("citation_normalization", benchmark_citation_processing),
@@ -203,12 +288,14 @@ def run_benchmark(iterations: int) -> dict[str, object]:
             operation(index)
 
     results = [measure(name, iterations, operation) for name, operation in operations]
+    memory_db.close()
     return {
         "benchmark": "AlexIA deterministic pipeline microbenchmark",
         "iterations_per_stage": iterations,
         "total_measured_operations": iterations * len(operations),
         "network_calls": 0,
         "llm_generations": 0,
+        "memory_fixture_messages": len(memory_history),
         "stages": results,
         "note": (
             "Mede apenas funções locais determinísticas. Não mede Tavily, "

@@ -313,16 +313,181 @@ def _build_runtime_context(config: dict[str, Any]) -> str:
     )
 
 
-def _health_ok(port: int) -> bool:
+def _request_server_json(
+    port: int,
+    endpoint: str,
+    *,
+    timeout: int = 2,
+) -> tuple[int | None, dict[str, Any] | None, str | None]:
+    """Consulta um endpoint JSON do llama-server sem esconder códigos HTTP."""
     request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/health",
+        f"http://127.0.0.1:{port}{endpoint}",
         headers={"User-Agent": "AlexIA-local-client"},
     )
+
+    def decode_payload(raw: bytes) -> dict[str, Any] | None:
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
     try:
-        with urllib.request.urlopen(request, timeout=2) as response:
-            return response.status == 200
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return False
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return int(response.status), decode_payload(response.read()), None
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = decode_payload(exc.read())
+        except OSError:
+            payload = None
+        return int(exc.code), payload, None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return None, None, str(exc)
+
+
+def _normalize_model_path(value: object) -> str | None:
+    """Normaliza somente caminhos absolutos; caminhos relativos são ambíguos."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = Path(value.strip())
+    if not candidate.is_absolute():
+        return None
+    try:
+        normalized = os.path.normcase(
+            os.path.normpath(str(candidate.resolve(strict=False)))
+        )
+        return normalized.casefold()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _inspect_model_file(model: Path) -> dict[str, Any]:
+    """Distingue arquivo ausente de arquivo presente abaixo do tamanho esperado."""
+    try:
+        exists = model.is_file()
+        size_bytes = model.stat().st_size if exists else 0
+    except OSError:
+        exists = False
+        size_bytes = 0
+    return {
+        "exists": exists,
+        "size_bytes": size_bytes,
+        "looks_complete": exists and size_bytes >= 4_500_000_000,
+    }
+
+
+def _inspect_local_server(
+    port: int,
+    expected_model_path: Path,
+) -> dict[str, Any]:
+    """Verifica resposta HTTP, prontidão e identidade do modelo carregado."""
+    status_code, health_payload, health_error = _request_server_json(
+        port, "/health"
+    )
+    result: dict[str, Any] = {
+        "server_running": status_code is not None,
+        "server_responding": status_code is not None,
+        "server_http_status": status_code,
+        "server_ready": False,
+        "model_loaded": False,
+        "model_matches_config": None,
+        "server_state": "unreachable",
+        "loaded_model_path": None,
+        "loaded_model_alias": None,
+        "server_build_info": None,
+        "server_error": health_error,
+    }
+
+    if status_code is None:
+        return result
+
+    if status_code == 503:
+        result["server_state"] = "loading"
+        if isinstance(health_payload, dict):
+            error_data = health_payload.get("error")
+            if isinstance(error_data, dict):
+                result["server_error"] = str(
+                    error_data.get("message") or "O modelo ainda está carregando."
+                )
+        else:
+            result["server_error"] = "O servidor respondeu HTTP 503."
+        return result
+
+    if status_code != 200:
+        result["server_state"] = "incompatible" if status_code == 404 else "error"
+        result["server_error"] = (
+            f"O endpoint /health respondeu HTTP {status_code}."
+        )
+        return result
+
+    if not isinstance(health_payload, dict) or health_payload.get("status") != "ok":
+        result["server_state"] = "incompatible"
+        result["server_error"] = (
+            "O endpoint /health respondeu, mas não retornou o formato esperado do llama.cpp."
+        )
+        return result
+
+    result["server_ready"] = True
+    props_status, props_payload, props_error = _request_server_json(
+        port, "/props"
+    )
+    if (
+        props_status != 200
+        or not isinstance(props_payload, dict)
+        or not props_payload.get("model_path")
+    ):
+        result["server_state"] = "identity_unverified"
+        result["server_error"] = props_error or (
+            "O servidor está pronto, mas não foi possível confirmar o caminho do modelo em /props."
+        )
+        return result
+
+    loaded_model_path = str(props_payload["model_path"])
+    result["loaded_model_path"] = loaded_model_path
+    result["loaded_model_alias"] = (
+        str(props_payload["model_alias"])
+        if props_payload.get("model_alias") is not None
+        else None
+    )
+    result["server_build_info"] = (
+        str(props_payload["build_info"])
+        if props_payload.get("build_info") is not None
+        else None
+    )
+
+    is_sleeping = props_payload.get("is_sleeping") is True
+    result["model_loaded"] = not is_sleeping
+
+    configured_normalized = _normalize_model_path(str(expected_model_path))
+    loaded_normalized = _normalize_model_path(loaded_model_path)
+    if configured_normalized is None or loaded_normalized is None:
+        result["server_state"] = "identity_unverified"
+        result["server_error"] = (
+            "O caminho informado pelo servidor ou pela configuração não é absoluto; "
+            "a identidade do modelo não pode ser confirmada com segurança."
+        )
+        return result
+
+    matches = loaded_normalized == configured_normalized
+    result["model_matches_config"] = matches
+    if not matches:
+        result["server_state"] = "model_mismatch"
+        result["server_error"] = (
+            "O servidor está usando um arquivo de modelo diferente do configurado na AlexIA."
+        )
+    elif is_sleeping:
+        result["server_state"] = "sleeping"
+        result["server_error"] = None
+    else:
+        result["server_state"] = "ready"
+        result["server_error"] = None
+
+    return result
+
+
+def _health_ok(port: int) -> bool:
+    status_code, payload, _ = _request_server_json(port, "/health")
+    return status_code == 200 and isinstance(payload, dict) and payload.get("status") == "ok"
 
 
 def get_local_status() -> dict[str, Any]:
@@ -330,25 +495,55 @@ def get_local_status() -> dict[str, Any]:
         config = load_local_config()
         executable = _runtime_executable(config)
         model = _model_path(config)
-        model_ready = model.is_file() and model.stat().st_size >= 4_500_000_000
+        model_file = _inspect_model_file(model)
+        server = _inspect_local_server(int(config["port"]), model)
+        provider_ready = bool(
+            executable is not None
+            and model_file["looks_complete"]
+            and server["server_state"] == "ready"
+            and server["model_matches_config"] is True
+        )
         return {
             "runtime_installed": executable is not None,
-            "model_installed": model_ready,
-            "server_running": _health_ok(int(config["port"])),
+            "model_installed": model_file["looks_complete"],
+            "model_file_exists": model_file["exists"],
+            "model_file_size_bytes": model_file["size_bytes"],
+            "server_running": server["server_running"],
+            "server_responding": server["server_responding"],
+            "server_http_status": server["server_http_status"],
+            "server_ready": server["server_ready"],
+            "model_loaded": server["model_loaded"],
+            "model_matches_config": server["model_matches_config"],
+            "server_state": server["server_state"],
+            "loaded_model_path": server["loaded_model_path"],
+            "loaded_model_alias": server["loaded_model_alias"],
+            "server_build_info": server["server_build_info"],
+            "server_error": server["server_error"],
             "runtime_path": str(executable) if executable else None,
             "model_path": str(model),
             "port": int(config["port"]),
-            "provider_ready": executable is not None and model_ready,
+            "provider_ready": provider_ready,
         }
     except (LocalModelError, OSError, ValueError, KeyError) as exc:
         return {
             "runtime_installed": False,
             "model_installed": False,
+            "model_file_exists": False,
+            "model_file_size_bytes": 0,
             "server_running": False,
+            "server_responding": False,
+            "server_http_status": None,
+            "server_ready": False,
+            "model_loaded": False,
+            "model_matches_config": None,
+            "server_state": "configuration_error",
+            "loaded_model_path": None,
+            "loaded_model_alias": None,
+            "server_build_info": None,
+            "server_error": str(exc),
             "provider_ready": False,
             "error": str(exc),
         }
-
 
 def _effective_threads(config: dict[str, Any]) -> int:
     configured = int(config.get("threads", 0))
@@ -806,26 +1001,119 @@ def _build_server_command(
     ]
 
 
+def _server_can_be_reused(probe: dict[str, Any]) -> bool:
+    return (
+        probe.get("server_state") in {"ready", "sleeping"}
+        and probe.get("model_matches_config") is True
+    )
+
+
+def _server_probe_error(probe: dict[str, Any], port: int) -> str:
+    state = probe.get("server_state")
+    loaded_path = str(probe.get("loaded_model_path") or "").strip()
+    loaded_name = Path(loaded_path).name if loaded_path else "não identificado"
+
+    if state == "model_mismatch":
+        return (
+            f"Já existe um servidor respondendo na porta {port}, mas ele está usando "
+            f"outro modelo ({loaded_name}) em vez do arquivo configurado na AlexIA. "
+            "A AlexIA não usará nem encerrará esse processo. Feche esse servidor externo "
+            "ou libere a porta antes de tentar novamente."
+        )
+    if state == "identity_unverified":
+        return (
+            f"O servidor na porta {port} está respondendo, mas a AlexIA não conseguiu "
+            "confirmar qual arquivo de modelo está carregado. Por segurança, ela não "
+            "enviará a solicitação para esse servidor."
+        )
+    if state == "incompatible":
+        return (
+            f"Há um serviço respondendo na porta {port}, mas ele não apresentou a "
+            "resposta esperada de um servidor llama.cpp. A AlexIA não tentará iniciar "
+            "outro servidor nessa mesma porta."
+        )
+    if state == "error":
+        detail = str(probe.get("server_error") or "erro HTTP não especificado")
+        return f"O servidor na porta {port} respondeu com erro: {detail}"
+    return f"Não foi possível confirmar a disponibilidade do servidor na porta {port}."
+
+
+def _wait_for_existing_server(
+    port: int,
+    model: Path,
+    timeout_seconds: int,
+    require_gpu_monitoring: bool,
+) -> None:
+    """Espera um servidor já identificado como carregando, sem iniciar outro."""
+    start_time = time.monotonic()
+    while time.monotonic() - start_time < timeout_seconds:
+        probe = _inspect_local_server(port, model)
+        if _server_can_be_reused(probe):
+            _check_resource_reserve(
+                check_cpu_load=False,
+                require_gpu_monitoring=require_gpu_monitoring,
+                force_refresh=True,
+            )
+            return
+        if probe.get("server_state") == "loading":
+            time.sleep(1)
+            continue
+        if probe.get("server_state") == "unreachable":
+            raise LocalModelError(
+                "O servidor que estava carregando deixou de responder antes de "
+                "confirmar que o modelo estava pronto."
+            )
+        raise LocalModelError(_server_probe_error(probe, port))
+
+    raise LocalModelError(
+        f"O servidor na porta {port} continuou carregando por mais de "
+        f"{timeout_seconds} segundos. Consulte Logs/llama-server.log."
+    )
+
+
 def ensure_local_server() -> None:
     global _process, _log_handle
     config = load_local_config()
     port = int(config["port"])
+    model = _model_path(config)
     require_gpu_monitoring = int(config.get("gpu_layers", 0)) > 0
 
-    if _health_ok(port):
+    initial_probe = _inspect_local_server(port, model)
+    if _server_can_be_reused(initial_probe):
         _check_resource_reserve(
             check_cpu_load=False,
             require_gpu_monitoring=require_gpu_monitoring,
         )
         return
+    if initial_probe.get("server_state") == "loading":
+        _wait_for_existing_server(
+            port,
+            model,
+            int(config["startup_timeout_seconds"]),
+            require_gpu_monitoring,
+        )
+        return
+    if initial_probe.get("server_state") != "unreachable":
+        raise LocalModelError(_server_probe_error(initial_probe, port))
 
     with _process_lock:
-        if _health_ok(port):
+        current_probe = _inspect_local_server(port, model)
+        if _server_can_be_reused(current_probe):
             _check_resource_reserve(
                 check_cpu_load=False,
                 require_gpu_monitoring=require_gpu_monitoring,
             )
             return
+        if current_probe.get("server_state") == "loading":
+            _wait_for_existing_server(
+                port,
+                model,
+                int(config["startup_timeout_seconds"]),
+                require_gpu_monitoring,
+            )
+            return
+        if current_probe.get("server_state") != "unreachable":
+            raise LocalModelError(_server_probe_error(current_probe, port))
 
         # Resource limits are advisory. Attempt startup even below the target;
         # Windows remains responsible for paging and system memory management.
@@ -836,15 +1124,18 @@ def ensure_local_server() -> None:
         )
 
         executable = _runtime_executable(config)
-        model = _model_path(config)
         if executable is None:
             raise LocalModelError(
                 "O llama.cpp não foi instalado. Execute Instalar_Modelo_AlexIA.bat."
             )
-        if not model.is_file() or model.stat().st_size < 4_500_000_000:
+        model_file = _inspect_model_file(model)
+        if not model_file["looks_complete"]:
+            if not model_file["exists"]:
+                detail = "O arquivo GGUF não foi encontrado."
+            else:
+                detail = "O arquivo GGUF parece incompleto ou menor que o esperado."
             raise LocalModelError(
-                "O modelo GGUF não foi encontrado ou está incompleto. "
-                "Execute Instalar_Modelo_AlexIA.bat."
+                f"{detail} Execute Instalar_Modelo_AlexIA.bat."
             )
 
         if _process is not None:
@@ -880,7 +1171,8 @@ def ensure_local_server() -> None:
         timeout_seconds = int(config["startup_timeout_seconds"])
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout_seconds:
-            if _health_ok(port):
+            probe = _inspect_local_server(port, model)
+            if _server_can_be_reused(probe):
                 # Recheck after allocation, but never stop a responsive model only
                 # because the soft reserve target has been crossed.
                 _check_resource_reserve(
@@ -889,6 +1181,10 @@ def ensure_local_server() -> None:
                     force_refresh=True,
                 )
                 return
+            if probe.get("server_state") not in {"unreachable", "loading"}:
+                error = _server_probe_error(probe, port)
+                stop_local_server()
+                raise LocalModelError(error)
             if _process.poll() is not None:
                 exit_code = _process.returncode
                 _process = None

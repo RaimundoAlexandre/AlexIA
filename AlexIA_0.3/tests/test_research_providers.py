@@ -639,6 +639,9 @@ class ResearchProviderTests(unittest.TestCase):
                 "Pesquise quem foi Santos Dumont."
             )
 
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["country"], "brazil")
+        self.assertEqual(body["language"], "pt")
         self.assertEqual(result.provider, "Tavily Search")
         self.assertEqual(result.query, "quem foi Santos Dumont")
         self.assertEqual(len(result.sources), 1)
@@ -1134,6 +1137,9 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["search_depth"], "basic")
         self.assertEqual(body["max_results"], 8)
         self.assertIn("site oficial", body["query"])
+        self.assertIn("official company history official website", body["query"])
+        self.assertNotIn("country", body)
+        self.assertNotIn("language", body)
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
 
     def test_source_selection_prioritizes_matching_official_domain_and_rejects_feeds_and_quizzes(self):

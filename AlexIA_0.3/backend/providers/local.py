@@ -723,12 +723,34 @@ def _sync_research_source_visibility(
     research_metadata["model_source_ids"] = ordered_ids
     selection = research_metadata.get("source_selection")
     if isinstance(selection, dict):
-        selection["model_source_total"] = len(ordered_ids)
+        visible_sources = [
+            source for source in sources
+            if isinstance(source, dict)
+            and str(source.get("citation_id") or "") in ordered_ids
+        ]
+        wikipedia_visible = any(
+            source.get("source_role") == "wikipedia_reference"
+            for source in visible_sources
+        )
+        external_visible_count = sum(
+            1 for source in visible_sources
+            if source.get("source_role") != "wikipedia_reference"
+        )
+        publisher_count = external_visible_count + (1 if wikipedia_visible else 0)
+        selection["model_source_total"] = publisher_count
+        selection["model_source_page_total"] = len(ordered_ids)
+        selection["selected_total"] = publisher_count
+        selection["wikipedia_included"] = wikipedia_visible
+        selection["wikipedia_page_total"] = sum(
+            1 for source in visible_sources
+            if source.get("source_role") == "wikipedia_reference"
+        )
+        selection["external_publisher_count"] = external_visible_count
         selection["context_pruned_total"] = max(0, original_count - len(ordered_ids))
-        selection["comparison_possible"] = len(ordered_ids) >= 2
+        selection["comparison_possible"] = publisher_count >= 2
         target = selection.get("target_total")
         if isinstance(target, int) and not isinstance(target, bool) and target >= 0:
-            selection["shortfall_total"] = max(0, target - len(ordered_ids))
+            selection["shortfall_total"] = max(0, target - publisher_count)
         if len(ordered_ids) < original_count:
             note = (
                 f"O contexto disponível comportou {len(ordered_ids)} das "

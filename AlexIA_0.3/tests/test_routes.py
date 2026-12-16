@@ -92,6 +92,7 @@ class MessagePersistenceTests(unittest.TestCase):
 
         empty = routes._build_research_failure_reply({
             "status": "no_results",
+            "search_candidate_total": 0,
             "sources": [],
             "notice": "O serviço de pesquisa não retornou resultados de páginas para esta consulta.",
         })

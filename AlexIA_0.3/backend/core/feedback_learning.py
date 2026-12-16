@@ -541,9 +541,11 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             )
         db.execute(
             """
-            INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
+            INSERT INTO assistant_feedback_learning_signal_lessons(
                 source_key, lesson_key, explanation_support
             ) VALUES (?, ?, ?)
+            ON CONFLICT(source_key, lesson_key) DO UPDATE SET
+                explanation_support=excluded.explanation_support
             """,
             (signal_key, evidence["lesson_key"], int(explanation_support)),
         )
@@ -653,9 +655,11 @@ def _store_evidence(
 
     db.execute(
         """
-        INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
+        INSERT INTO assistant_feedback_learning_signal_lessons(
             source_key, lesson_key, explanation_support
         ) VALUES (?, ?, ?)
+        ON CONFLICT(source_key, lesson_key) DO UPDATE SET
+            explanation_support=excluded.explanation_support
         """,
         (source_key, lesson_key, int(explanation_support)),
     )
@@ -1075,7 +1079,7 @@ def build_feedback_context(
             "subjetiva, mas não comprova correção factual nem revela, por si só, "
             "qual característica específica agradou."
         )
-    if negative >= 2 and (negative >= positive or positive + negative >= 3):
+    if negative >= 2 and negative >= positive:
         sections.append(
             "SINAL DE QUALIDADE DESTE ASSUNTO: avaliações anteriores incluem "
             f"{negative} resposta(s) marcada(s) como não útil e {positive} como útil. "

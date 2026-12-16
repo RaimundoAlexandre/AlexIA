@@ -1603,5 +1603,45 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(selected, [0, 1, 3, 4])
 
 
+    def test_wikipedia_search_returns_separate_articles_for_both_aircraft(self):
+        self.wikipedia_search_patcher.stop()
+        payload = {
+            "pages": [
+                {
+                    "key": "14-bis",
+                    "title": "14-bis",
+                    "excerpt": "Aeronave construída por Alberto Santos-Dumont.",
+                    "description": "O 14-bis foi um avião pioneiro.",
+                },
+                {
+                    "key": "Demoiselle",
+                    "title": "Demoiselle",
+                    "excerpt": "Aeronave projetada por Alberto Santos-Dumont.",
+                    "description": "O Demoiselle era um monoplano.",
+                },
+            ]
+        }
+        try:
+            with patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(payload),
+            ):
+                result = providers.search_wikipedia("14-Bis e Demoiselle")
+
+            self.assertIsNotNone(result)
+            self.assertEqual(len(result.sources), 2)
+            self.assertIn("14-bis", result.sources[0]["url"].casefold())
+            self.assertIn("demoiselle", result.sources[1]["url"].casefold())
+            self.assertTrue(
+                all(source["source_role"] == "wikipedia_reference" for source in result.sources)
+            )
+        finally:
+            self.wikipedia_search_patcher = patch.object(
+                providers, "search_wikipedia", return_value=None
+            )
+            self.wikipedia_search_patcher.start()
+
+
 if __name__ == "__main__":
     unittest.main()

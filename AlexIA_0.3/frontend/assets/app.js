@@ -393,14 +393,21 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       : Number.isInteger(selection.selected_total)
         ? selection.selected_total
         : sources.filter(source => source && source.shown_to_model).length;
+    const modelPageCount = Number.isInteger(selection.model_source_page_total)
+      ? selection.model_source_page_total
+      : sources.filter(source => source && source.shown_to_model).length;
     const externalCount = sources.filter(source =>
       source && source.shown_to_model === true &&
       source.source_role !== "wikipedia_reference"
     ).length;
+    const wikipediaPageCount = sources.filter(source =>
+      source && source.shown_to_model === true &&
+      source.source_role === "wikipedia_reference"
+    ).length;
     selectionSummary.textContent = selection.wikipedia_applicable === false
-      ? `Fontes no contexto: ${modelCount} de ${target} resultados selecionados.`
+      ? `Fontes no contexto: ${modelCount} de ${target} publicadores (${modelPageCount} páginas).`
       : selection.wikipedia_included
-        ? `Fontes no contexto: Wikipédia como referência inicial e ${externalCount} sites externos (${modelCount} de ${target} fontes).`
+        ? `Fontes no contexto: Wikipédia (${wikipediaPageCount} artigos) e ${externalCount} sites externos; ${modelCount} de ${target} publicadores.`
         : `Fontes no contexto: ${modelCount} de ${target} sites externos; a Wikipédia não foi localizada.`;
     if (selection.comparison_possible === false) {
       selectionSummary.textContent += " Não foi possível cruzar pelo menos duas fontes.";

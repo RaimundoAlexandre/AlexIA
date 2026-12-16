@@ -1689,11 +1689,11 @@ def execute_research(
                 "validação independente."
             )
         evidence_sources = tuple(result.sources)
-        retrieved_domains = sorted({
+        retrieved_domains = list(dict.fromkeys(
             (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
             for source in evidence_sources
             if isinstance(source, dict) and source.get("url")
-        })[:8]
+        ))[:8]
         requested_official_domains = list(_suggest_official_domains(query))
         selected_sources, candidate_total = _select_research_sources(
             evidence_sources,

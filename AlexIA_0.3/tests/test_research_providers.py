@@ -666,9 +666,10 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(request.full_url, "https://api.tavily.com/search")
         self.assertEqual(request.get_header("Authorization"), "Bearer tavily-secret")
         body = json.loads(request.data.decode("utf-8"))
-        self.assertEqual(body["query"], "quem foi Santos Dumont")
+        self.assertIn("quem foi Santos Dumont", body["query"])
+        self.assertIn("official source primary source", body["query"])
         self.assertEqual(body["search_depth"], "basic")
-        self.assertEqual(body["max_results"], 4)
+        self.assertEqual(body["max_results"], 8)
         self.assertNotIn("chunks_per_source", body)
         self.assertFalse(body["auto_parameters"])
         self.assertFalse(body["include_answer"])
@@ -679,8 +680,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["language"], "pt")
         self.assertEqual(body["country"], "brazil")
         self.assertNotIn("exclude_domains", body)
-        self.assertNotIn("include_domains", body)
-        self.assertNotIn("include_domains_mode", body)
+        self.assertEqual(body["include_domains"], ["wikipedia.org"])
+        self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
     def test_tavily_currency_topic_uses_finance_without_domain_overrides(self):
@@ -703,7 +704,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["topic"], "finance")
-        self.assertEqual(body["max_results"], 4)
+        self.assertEqual(body["max_results"], 8)
         self.assertNotIn("include_domains", body)
         self.assertNotIn("include_domains_mode", body)
         self.assertNotIn("country", body)
@@ -762,13 +763,22 @@ class ResearchProviderTests(unittest.TestCase):
             provider="Tavily Search",
             query="quem foi Santos Dumont",
             summary="",
-            sources=({
-                "title": "Agência Brasil",
-                "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
-                "domain": "agenciabrasil.ebc.com.br",
-                "snippet": "Santos Dumont foi um pioneiro da aviação brasileira.",
-                "kind": "web",
-            },),
+            sources=(
+                {
+                    "title": "Agência Brasil",
+                    "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
+                    "domain": "agenciabrasil.ebc.com.br",
+                    "snippet": "Santos Dumont foi um pioneiro da aviação brasileira.",
+                    "kind": "web",
+                },
+                {
+                    "title": "Santos Dumont — Wikipédia",
+                    "url": "https://pt.wikipedia.org/wiki/Santos_Dumont",
+                    "domain": "pt.wikipedia.org",
+                    "snippet": "Alberto Santos Dumont foi um pioneiro da aviação.",
+                    "kind": "web",
+                },
+            ),
             search_queries=("quem foi Santos Dumont",),
             usage={"credits": 1},
             request_id="req-tavily-123",
@@ -1172,7 +1182,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["max_results"], 8)
         self.assertIn("site oficial", body["query"])
         self.assertIn("official company history official website", body["query"])
-        self.assertEqual(body["include_domains"], ["mcdonalds.com"])
+        self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
         self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertNotIn("country", body)
         self.assertNotIn("language", body)
@@ -1209,6 +1219,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         selected, _ = providers._select_research_sources(sources, query, max_sources=4)
 
+        self.assertEqual(len(selected), 2)
         official = next(source for source in selected if source["url"].startswith("https://www.lego.com/"))
         self.assertEqual(
             official["url"],
@@ -1224,8 +1235,8 @@ class ResearchProviderTests(unittest.TestCase):
             any(source["url"] == "https://www.lego.com/en-us" for source in selected)
         )
 
-        self.assertTrue(any("wikipedia.org" in source["url"] for source in selected))
-        self.assertTrue(any("mit.edu" in source["url"] for source in selected))
+        self.assertIn("wikipedia.org", selected[1]["url"])
+        self.assertFalse(any("mit.edu" in source["url"] for source in selected))
 
     def test_source_selection_prioritizes_matching_official_domain_and_rejects_feeds_and_quizzes(self):
         sources = (
@@ -1289,8 +1300,8 @@ class ResearchProviderTests(unittest.TestCase):
                     "snippet": "Richard and Maurice McDonald opened their first restaurant in 1940.",
                 },
                 {
-                    "title": "Encyclopedia",
-                    "url": "https://www.example-encyclopedia.org/mcdonalds",
+                    "title": "The McDonald's",
+                    "url": "https://en.wikipedia.org/wiki/McDonald's",
                     "snippet": "The McDonald brothers opened a restaurant in 1940.",
                 },
             ),
@@ -1306,8 +1317,10 @@ class ResearchProviderTests(unittest.TestCase):
 
         self.assertTrue(metadata["official_source_requested"])
         self.assertFalse(metadata["official_source_found"])
-        self.assertIn("nenhum resultado tem domínio correspondente", context)
-        self.assertEqual(metadata["retrieved_domains"], ["www.example-encyclopedia.org", "www.loc.gov"])
+        self.assertTrue(metadata["institutional_source_found"])
+        self.assertTrue(metadata["primary_source_found"])
+        self.assertIn("fonte institucional primária", context)
+        self.assertEqual(metadata["retrieved_domains"], ["www.loc.gov", "en.wikipedia.org"])
         self.assertEqual(metadata["requested_official_domains"], ["mcdonalds.com"])
         self.assertEqual(metadata["cache_status"], "api")
 
@@ -1331,7 +1344,7 @@ class ResearchProviderTests(unittest.TestCase):
             },
             {
                 "title": "Museu de Aviação",
-                "url": "https://museu.example/14-bis",
+                "url": "https://www.gov.br/museudeaviacao/14-bis",
                 "domain": "museu.example",
                 "snippet": "Conteúdo completo da página sobre o 14-Bis.",
                 "content_type": "page",
@@ -1339,7 +1352,7 @@ class ResearchProviderTests(unittest.TestCase):
             },
             {
                 "title": "Outra fonte",
-                "url": "https://outra.example/14-bis",
+                "url": "https://mit.edu/aviation/14-bis",
                 "domain": "outra.example",
                 "snippet": "Outro conteúdo independente sobre o 14-Bis.",
                 "content_type": "page",
@@ -1367,8 +1380,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(metadata["search_candidate_total"], 4)
         self.assertEqual(len(metadata["sources"]), 2)
         self.assertEqual(metadata["model_source_ids"], ["S01", "S02"])
-        self.assertEqual(metadata["sources"][0]["url"], "https://museu.example/14-bis")
-        self.assertEqual(metadata["sources"][1]["url"], "https://outra.example/14-bis")
+        self.assertEqual(metadata["sources"][0]["url"], "https://www.gov.br/museudeaviacao/14-bis")
+        self.assertEqual(metadata["sources"][1]["url"], "https://mit.edu/aviation/14-bis")
         records = [line for line in context.splitlines() if line.startswith("- [[SRC:")]
         self.assertEqual(len(records), 2)
         self.assertIn("Conteúdo completo da página", records[0])
@@ -1386,14 +1399,14 @@ class ResearchProviderTests(unittest.TestCase):
             summary="",
             sources=(
                 {
-                    "title": "Fonte principal",
-                    "url": "https://a.example/14bis",
+                    "title": "Fonte institucional",
+                    "url": "https://www.gov.br/aviacao/14bis",
                     "snippet": "Em 23 de outubro de 1906, o voo percorreu 60 metros.",
                     "content_type": "page",
                 },
                 {
-                    "title": "Outro resultado",
-                    "url": "https://b.example/14bis",
+                    "title": "Wikipédia",
+                    "url": "https://pt.wikipedia.org/wiki/14-bis",
                     "snippet": "Uma tentativa de 13 de setembro de 1906 percorreu 7 metros.",
                     "content_type": "page",
                 },
@@ -1455,7 +1468,7 @@ class ResearchProviderTests(unittest.TestCase):
             },
             {
                 "title": "Outra instituição",
-                "url": "https://museu.example/14bis",
+                "url": "https://mit.edu/14bis",
                 "snippet": "Uma fonte independente sobre o 14-Bis.",
                 "score": 0.70,
             },
@@ -1467,7 +1480,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(len(selected), 2)
         self.assertEqual(
             {providers._publisher_key(item["url"]) for item in selected},
-            {"fab.mil.br", "museu.example"},
+            {"fab.mil.br", "mit.edu"},
         )
 
 

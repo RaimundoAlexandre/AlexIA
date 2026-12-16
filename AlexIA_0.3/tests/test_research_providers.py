@@ -1170,7 +1170,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("uma ou duas frases curtas", context)
         self.assertIn("Não acrescente biografia", context)
         self.assertIn("Fonte: [[SRC:S01]]", context)
-        self.assertIn("não complete lacunas com conhecimento prévio", context)
+        self.assertIn("Não complete lacunas com conhecimento prévio", context)
 
     def test_execute_research_uses_one_source_without_combining_other_results(self):
         result = providers.ResearchResult(

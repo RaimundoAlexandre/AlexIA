@@ -1851,5 +1851,75 @@ class MessagePersistenceTests(unittest.TestCase):
         )
 
 
+    def test_historical_guardrail_corrects_demoiselle_creator_with_source_citation(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "model_source_ids": ["S02"],
+            "sources": [{
+                "citation_id": "S02",
+                "citation_number": 2,
+                "title": "Demoiselle — Santos-Dumont",
+                "url": "https://example.org/demoiselle",
+                "snippet": "O Demoiselle foi projetado por Alberto Santos-Dumont em 1907.",
+                "shown_to_model": True,
+            }],
+        }
+        answer = (
+            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
+            "O monoplano tinha características próprias."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+        corrected = routes._normalize_research_citations(corrected, metadata)
+
+        self.assertIn("Demoiselle (Santos-Dumont [2])", corrected)
+        self.assertNotIn("Saint-Exupéry", corrected)
+        self.assertIn("Santos-Dumont", corrected)
+
+    def test_historical_guardrail_removes_wrong_demoiselle_creator_without_evidence(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "model_source_ids": [],
+            "sources": [],
+        }
+        answer = "### **Demoiselle (Antoine de Saint-Exupéry):**\nUm monoplano."
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertIn("Demoiselle", corrected)
+        self.assertNotIn("Saint-Exupéry", corrected)
+        self.assertIn("autoria foi omitida", metadata["citation_notice"])
+
+    def test_historical_guardrail_keeps_demoiselle_controls_out_of_14bis_section(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "sources": [],
+        }
+        answer = (
+            "### 14-Bis\n"
+            "- O 14-Bis usava aileron octogonal.\n"
+            "- Cauda em junta universal controlava profundor e leme.\n"
+            "- A torção das asas controlava o rolamento.\n"
+            "### Demoiselle\n"
+            "- A junta universal na cauda controlava profundor e leme.\n"
+            "- A torção das asas controlava o rolamento."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        bis_section, demo_section = corrected.split("### Demoiselle", 1)
+        self.assertIn("aileron octogonal", bis_section)
+        self.assertNotIn("junta universal", bis_section)
+        self.assertNotIn("torção das asas", bis_section)
+        self.assertIn("junta universal", demo_section)
+        self.assertIn("torção das asas", demo_section)
+        self.assertIn("misturar as duas aeronaves", metadata["citation_notice"])
+
+
 if __name__ == "__main__":
     unittest.main()

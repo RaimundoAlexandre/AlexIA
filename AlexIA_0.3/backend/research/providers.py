@@ -1663,6 +1663,7 @@ def execute_research(
             "A Wikipédia é uma referência inicial importante, não uma autoridade infalível nem substituta de outras fontes.",
             "Compare os dados da Wikipédia com os sites externos. Não conte subdomínios, cópias ou republicações do mesmo publicador como confirmação independente.",
             "Identifique concordâncias e divergências por afirmação; não decida por maioria simples. Explique conflitos e lacunas sem completar dados por inferência.",
+            "Quando houver menos de duas fontes distintas no contexto, não apresente uma comparação nem alegue confirmação cruzada; informe a limitação.",
             "Fontes:",
         ]
         normalized_research_query = _normalized_search_text(result.query)
@@ -1722,6 +1723,20 @@ def execute_research(
                 preferred_only=False,
             )
 
+        if not selected_indices:
+            metadata["status"] = "no_results"
+            metadata["sources"] = []
+            metadata["model_source_ids"] = []
+            metadata["notice"] = (
+                "A pesquisa não encontrou fontes adequadas após a filtragem. "
+                "Não há evidências suficientes para elaborar uma resposta verificável."
+            )
+            return (
+                "A pesquisa não encontrou fontes adequadas para responder. "
+                "Informe que faltam evidências e não tente reconstruir os fatos por inferência.",
+                metadata,
+            )
+
         selected_set = set(selected_indices)
         selected_wikipedia = any(
             _is_wikipedia_source(evidence_sources[index]) for index in selected_indices
@@ -1749,6 +1764,7 @@ def execute_research(
                 "wikipedia_included": selected_wikipedia,
                 "external_publisher_count": external_count,
                 "shortfall_total": max(0, 5 - len(selected_indices)),
+                "comparison_possible": len(selected_indices) >= 2,
                 "notice": " ".join(selection_notice_parts) or None,
             }
             if wikipedia_lookup_notice and selected_wikipedia:

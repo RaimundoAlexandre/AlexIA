@@ -5,6 +5,7 @@ from backend.core.feedback import ensure_feedback_schema, record_feedback
 from backend.core.feedback_learning import (
     LESSON_CATALOG,
     build_feedback_context,
+    detect_feedback_topic,
     ensure_feedback_learning_schema,
     get_feedback_learning_summary,
     record_explicit_correction,
@@ -56,6 +57,28 @@ class FeedbackLearningTests(unittest.TestCase):
             (conversation_id, "assistant", answer),
         ).lastrowid
         return user_id, assistant_id
+
+    def test_support_and_tv_channels_are_not_classified_as_youtube(self):
+        self.assertEqual(
+            detect_feedback_topic("Você conhece o canal de suporte da empresa?"),
+            "general",
+        )
+        self.assertEqual(
+            detect_feedback_topic("Como funciona o canal de atendimento?"),
+            "general",
+        )
+        self.assertEqual(
+            detect_feedback_topic("Você conhece o canal de TV por assinatura?"),
+            "general",
+        )
+        self.assertEqual(
+            detect_feedback_topic("Você conhece o canal Curso em Vídeo?"),
+            "youtube",
+        )
+        self.assertEqual(
+            detect_feedback_topic("Este vídeo é do YouTube?"),
+            "youtube",
+        )
 
     def test_negative_feedback_comment_creates_topic_lesson_for_other_chats(self):
         _, assistant_id = self.add_turn(

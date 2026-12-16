@@ -1207,7 +1207,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertTrue(metadata["source_selection"]["comparison_possible"])
         self.assertEqual(metadata["source_selection"]["context_pruned_total"], 1)
         self.assertEqual(metadata["source_selection"]["shortfall_total"], 3)
-        self.assertIn("comportou 2 das 3 fontes", metadata["source_selection"]["notice"])
+        self.assertIn("comportou 2 dos 3 registros de fonte", metadata["source_selection"]["notice"])
 
 
     def test_context_budget_compacts_source_snippets_before_dropping_publishers(self):

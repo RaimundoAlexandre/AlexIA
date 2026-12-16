@@ -2050,5 +2050,47 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("nenhum museu", metadata["citation_notice"])
 
 
+    def test_historical_guardrail_replaces_aircraft_section_without_source_coverage(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "model_source_ids": ["S01"],
+            "sources": [{
+                "citation_id": "S01",
+                "citation_number": 1,
+                "title": "14-Bis — ANAC",
+                "url": "https://www.gov.br/anac/14-bis",
+                "snippet": "O 14-Bis era um biplano canard.",
+                "shown_to_model": True,
+            }],
+            "source_selection": {
+                "subject_coverage": {
+                    "14-Bis": True,
+                    "Demoiselle": False,
+                }
+            },
+        }
+        answer = (
+            "### **14-Bis (Santos-Dumont):**\n"
+            "O 14-Bis era um biplano canard.\n"
+            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
+            "O Demoiselle era um monoplano com junta universal na cauda e torção das asas.\n"
+            "### **Conclusão:**\n"
+            "O 14-Bis e o Demoiselle diferem nos mecanismos de controle."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertIn("O 14-Bis era um biplano canard", corrected)
+        self.assertIn("### Demoiselle", corrected)
+        self.assertIn("As fontes selecionadas não contêm evidências suficientes", corrected)
+        self.assertNotIn("Antoine de Saint-Exupéry", corrected)
+        self.assertNotIn("junta universal", corrected)
+        self.assertNotIn("torção das asas", corrected)
+        self.assertNotIn("diferem nos mecanismos de controle", corrected)
+        self.assertIn("Afirmações sobre Demoiselle foram omitidas", metadata["citation_notice"])
+
+
 if __name__ == "__main__":
     unittest.main()

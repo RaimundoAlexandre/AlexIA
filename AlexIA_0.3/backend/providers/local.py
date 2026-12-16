@@ -1366,7 +1366,7 @@ def generate_reply(
     )
     system_prompt = selected_system_prompt
     if _needs_runtime_context(trimmed_history):
-        system_prompt += "\\n\\n" + _build_runtime_context(
+        system_prompt += "\n\n" + _build_runtime_context(
             config,
             include_hardware=_needs_hardware_context(trimmed_history),
         )

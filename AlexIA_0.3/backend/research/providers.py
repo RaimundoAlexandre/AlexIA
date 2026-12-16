@@ -425,12 +425,16 @@ def _duplicate_source_content(left: dict[str, Any], right: dict[str, Any]) -> bo
     left_tokens = text_tokens(left)
     right_tokens = text_tokens(right)
     smaller_size = min(len(left_tokens), len(right_tokens))
-    if smaller_size < 12:
+    if smaller_size == 0:
         return False
     overlap_ratio = len(left_tokens & right_tokens) / smaller_size
     left_title = _normalized_search_text(str(left.get("title") or ""))
     right_title = _normalized_search_text(str(right.get("title") or ""))
     same_title = bool(left_title and left_title == right_title)
+    if smaller_size < 12:
+        # Short identical excerpts are still strong evidence of an exact copy.
+        # Use a stricter threshold to avoid rejecting unrelated generic snippets.
+        return overlap_ratio >= 0.95
     return overlap_ratio >= (0.65 if same_title else 0.88)
 
 

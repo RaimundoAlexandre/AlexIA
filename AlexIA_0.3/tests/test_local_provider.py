@@ -376,7 +376,7 @@ class LocalProviderTests(unittest.TestCase):
         memory = memory_header + "\n".join(
             (source_one, source_two, source_three)
         )
-        # The budget fits the header, question and first two sources, but not all three.
+        # The source-aware fitter compacts redundant header lines before dropping evidence.
         composed_memory_with_two_sources = "\\n".join(
             memory_header.splitlines() + [source_one, source_two]
         )
@@ -397,7 +397,7 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertIn(source_one, messages[0]["content"])
         self.assertIn(source_two, messages[0]["content"])
-        self.assertNotIn(source_three, messages[0]["content"])
+        self.assertIn(source_three, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], current_question)
 
 

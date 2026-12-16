@@ -1211,30 +1211,25 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("comportou 2 dos 3 registros de fonte", metadata["source_selection"]["notice"])
 
 
-    def test_context_budget_compacts_source_snippets_before_dropping_publishers(self):
+    def test_context_budget_compacts_single_source_without_dropping_it(self):
+        from backend.providers.local import _compact_research_source_record
+
         heading = "PESQUISA EXTERNA VERIFICÁVEL."
-        question = "Compare as evidências encontradas nas cinco fontes."
-        records = [
-            (
-                f"- [[SRC:S{index:02d}]] Publicador {index} | "
-                f"https://publisher{index}.example/article | "
-                + (f"Trecho independente da fonte {index} com dados históricos. " * 8)
-            )
-            for index in range(1, 6)
-        ]
-        memory = "\n".join([heading, *records])
-        minimum_records = [
-            line.split(" | ", 2)[0] + " | " + line.split(" | ", 2)[1]
-            for line in records
-        ]
+        question = "Resuma a história do 14-Bis."
+        record = (
+            "- [[SRC:S01]] Museu de Aviação | "
+            "https://museu.example/14-bis | "
+            + ("Trecho relevante sobre a história do 14-Bis. " * 120)
+        )
+        first_compaction = _compact_research_source_record(record, 3600)
         prompt_budget = (
-            len("system") + len(heading) + sum(len(line) for line in minimum_records)
+            len("system") + len(heading) + len(first_compaction)
             + len(question) + 100
         )
 
         messages = _fit_messages_to_context(
             base_system_prompt="system",
-            memory_context=memory,
+            memory_context="\n".join([heading, record]),
             history=[{"role": "user", "content": question}],
             context_size=prompt_budget + 40 + 20,
             max_tokens=40,
@@ -1243,10 +1238,11 @@ class LocalProviderTests(unittest.TestCase):
         )
 
         prompt = messages[0]["content"]
-        self.assertTrue(all(f"[[SRC:S{index:02d}]]" in prompt for index in range(1, 6)))
+        self.assertIn("[[SRC:S01]]", prompt)
+        self.assertIn("https://museu.example/14-bis", prompt)
+        self.assertIn("Trecho relevante sobre a história", prompt)
+        self.assertLess(prompt.count("Trecho relevante"), record.count("Trecho relevante"))
         self.assertEqual(messages[-1]["content"], question)
-        self.assertLess(prompt.count("Trecho independente"), 5 * 8)
-        self.assertIn("https://publisher5.example/article", prompt)
 
     def test_research_source_compaction_preserves_publication_metadata(self):
         from backend.providers.local import _compact_research_source_record

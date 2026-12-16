@@ -172,13 +172,13 @@ def analyze_question(
     # o verbo "pesquise". O escopo geral evita buscas em dúvidas técnicas,
     # programação, identidade da AlexIA e problemas de lógica.
     objective_fact_patterns = (
-        r"\\bquando\\b.{0,100}\\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\\b",
-        r"\\bem\\s+que\\s+ano\\b",
-        r"\\bqual\\s+(?:(?:foi|e)\\s+)?(?:a\\s+)?(?:data|ano)\\b",
-        r"\\bdata\\s+de\\s+(?:fundacao|criacao|lancamento)\\b",
-        r"\\bquem\\s+(?:foi|criou|inventou|desenvolveu)\\b",
-        r"\\b(?:historia|origem|primeiro\\s+voo|recorde)\\b",
-        r"\\b(?:compare|comparar|comparacao|diferencas?\\s+entre|versus|vs\\.?)\\b",
+        r"\bquando\b.{0,100}\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\b",
+        r"\bem\s+que\s+ano\b",
+        r"\bqual\s+(?:(?:foi|e)\s+)?(?:a\s+)?(?:data|ano)\b",
+        r"\bdata\s+de\s+(?:fundacao|criacao|lancamento)\b",
+        r"\bquem\s+(?:foi|criou|inventou|desenvolveu)\b",
+        r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
+        r"\b(?:compare|comparar|comparacao|diferencas?\s+entre|versus|vs\.?)\b",
     )
     is_objective_fact_lookup = (
         topic == "general"

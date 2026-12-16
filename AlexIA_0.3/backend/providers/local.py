@@ -122,7 +122,9 @@ Citações:
 - Use somente marcadores [[SRC:Snn]] que existam nas fontes recebidas. Não invente, renumere ou reutilize identificadores para outras páginas.
 - Termine com uma linha curta "Fonte:" ou "Fontes:" contendo os marcadores das fontes efetivamente utilizadas.
 - Não escreva URLs manualmente; a interface associa cada marcador à página consultada.
-""""""
+"""
+
+
 
 # A tarefa de recuperação por ID usa instruções menores para reservar contexto
 # às mensagens originais solicitadas, sem reduzir a segurança ou a fidelidade.

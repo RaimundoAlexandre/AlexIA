@@ -1463,6 +1463,22 @@ def execute_research(
             "Cada fonte tem identificador próprio. Mantenha separados fatos, entidades, acontecimentos e datas; não atribua informação de uma página a outra.",
             "Fontes:",
         ]
+        if result.validation:
+            validation = result.validation
+            context_lines.append(
+                "Validação adicional do YouTube: "
+                + str(validation.get("status", "indisponível"))
+                + ". IDs confirmados via channels.list: "
+                + str(validation.get("validated_count", 0))
+                + " de "
+                + str(validation.get("candidate_count", 0))
+                + "."
+            )
+            context_lines.append(
+                "A existência de um ID de canal não comprova que ele pertence oficialmente "
+                "à pessoa, marca ou instituição mencionada. Não afirme oficialidade sem "
+                "validação independente."
+            )
         evidence_sources = tuple(result.sources)
         selected_sources, candidate_total = _select_research_sources(
             evidence_sources,

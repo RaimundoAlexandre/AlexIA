@@ -348,6 +348,41 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("apresente o link oficial", captured_context["memory_context"])
 
 
+    def test_alexia_architecture_question_does_not_start_web_research(self):
+        question = (
+            "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "
+            "Explique separadamente onde funciona a aplicação, onde ocorre a inferência da IA "
+            "e como funciona a pesquisa pela internet."
+        )
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["memory_context"] = memory_context or ""
+            return (
+                "A aplicação e a inferência da AlexIA funcionam localmente. "
+                "A pesquisa externa é separada e depende do modo Híbrido."
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={"provider": "local", "mode": "hybrid"},
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=fake_local_reply,
+             ), \\
+             patch.object(routes, "execute_research") as research_mock:
+            result = routes.send_message(1, MessageInput(content=question))
+
+        research_mock.assert_not_called()
+        self.assertIsNone(result["research_metadata"])
+        self.assertIn("Tavily", captured["memory_context"])
+        self.assertIn("YouTube Data API", captured["memory_context"])
+        self.assertIn("Alibaba Cloud", captured["memory_context"])
+
     def test_alexia_model_question_skips_external_research_and_uses_local_model(self):
         question = (
             "Qual modelo de IA a AlexIA utiliza atualmente? Quem desenvolveu esse modelo? "

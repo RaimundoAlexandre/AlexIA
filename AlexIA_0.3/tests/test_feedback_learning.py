@@ -335,6 +335,9 @@ class FeedbackLearningTests(unittest.TestCase):
             self.db, applied_answer_id, ["youtube.channel_identity"]
         )
         positive = record_feedback(self.db, applied_answer_id, 1)
+        record_feedback_learning(
+            self.db, positive["feedback_id"], applied_answer_id, 1, ""
+        )
         record_feedback_learning_outcome(
             self.db, positive["feedback_id"], applied_answer_id, 1
         )

@@ -292,12 +292,15 @@ def search_wikipedia(query: str) -> ResearchResult | None:
     Wikipedia is not treated as an authority or as a substitute for independent
     publishers. The result is compared with external sites by the research flow.
     """
-    search_query = _wikipedia_search_terms(query)
+    search_query, authorized = _prepare_query(query)
+    if not search_query:
+        return None
+    search_query = _wikipedia_search_terms(search_query)
     if not search_query:
         return None
 
     cache_key = _cache_key("wikipedia", search_query)
-    cached = _cache_get(cache_key)
+    cached = _cache_get(cache_key) if not authorized else None
     if cached:
         return cached
 
@@ -354,7 +357,7 @@ def search_wikipedia(query: str) -> ResearchResult | None:
             summary="",
             sources=(source,),
         )
-        _cache_put(cache_key, result)
+        _cache_put(cache_key, result, sensitive=authorized)
         return result
     return None
 

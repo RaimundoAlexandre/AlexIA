@@ -169,7 +169,7 @@ def run_benchmark(repeats: int) -> dict[str, Any]:
         "configured_gpu_layers": config.get("gpu_layers"),
         "configured_threads": config.get("threads"),
         "configured_max_tokens": config.get("max_tokens"),
-        "network_calls": 0,
+        "external_network_calls": 0,\n        "local_llama_http_calls": "prompt tokenization and generation use localhost only",
         "external_search_calls": 0,
         "production_config_changed": False,
         "hardware_before": _hardware_snapshot(),

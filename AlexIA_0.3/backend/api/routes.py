@@ -1241,9 +1241,20 @@ def _send_message(
             and research_metadata.get("official_source_requested")
             else "não_solicitada"
         )
+        requested_official_domains = (
+            ",".join(research_metadata.get("requested_official_domains", [])[:4])
+            if isinstance(research_metadata, dict)
+            else "não_utilizada"
+        )
+        retrieved_research_domains = (
+            ",".join(research_metadata.get("retrieved_domains", [])[:8])
+            if isinstance(research_metadata, dict)
+            else "não_utilizada"
+        )
         logger.info(
             "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s "
-            "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d fonte_oficial=%s",
+            "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d "
+            "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s",
             (time.perf_counter() - pipeline_started) * 1000,
             phase_durations,
             provider,
@@ -1252,6 +1263,8 @@ def _send_message(
             research_status,
             research_cache_status,
             research_source_count,
+            requested_official_domains,
+            retrieved_research_domains,
             official_source_status,
         )
 

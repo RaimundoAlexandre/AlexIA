@@ -772,12 +772,22 @@ def _apply_historical_answer_guardrails(
     sources = research_metadata.get("sources")
     if not isinstance(sources, list):
         sources = []
+    model_source_ids = research_metadata.get("model_source_ids")
+    has_model_source_ids = isinstance(model_source_ids, list)
+    allowed_source_ids = (
+        {str(item) for item in model_source_ids if isinstance(item, str)}
+        if has_model_source_ids
+        else set()
+    )
 
     source_text_parts: list[str] = []
     has_anac_source = False
     has_museum_source = False
     for source in sources:
         if not isinstance(source, dict):
+            continue
+        citation_id = str(source.get("citation_id") or "")
+        if has_model_source_ids and citation_id not in allowed_source_ids:
             continue
         title = str(source.get("title") or "")
         url = str(source.get("url") or "").casefold()
@@ -796,18 +806,12 @@ def _apply_historical_answer_guardrails(
     notices: list[str] = []
     normalized_answer = answer
 
-    model_source_ids = research_metadata.get("model_source_ids")
-    allowed_source_ids = (
-        {str(item) for item in model_source_ids if isinstance(item, str)}
-        if isinstance(model_source_ids, list)
-        else set()
-    )
     demoiselle_creator_source_id = None
     for source in sources:
         if not isinstance(source, dict):
             continue
         citation_id = str(source.get("citation_id") or "")
-        if allowed_source_ids and citation_id not in allowed_source_ids:
+        if has_model_source_ids and citation_id not in allowed_source_ids:
             continue
         source_details = re.sub(
             r"[-_]",

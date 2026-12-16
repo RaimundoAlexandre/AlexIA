@@ -643,7 +643,13 @@ def _sync_research_source_visibility(
     if "PESQUISA EXTERNA VERIFICÁVEL" not in prompt_text:
         return
 
-    included_ids = set(re.findall(r"\[\[SRC:(S\d{2})\]\]", prompt_text))
+    included_ids = {
+        match.group(1)
+        for line in prompt_text.splitlines()
+        if line.startswith("- [[SRC:")
+        for match in [re.match(r"- \[\[SRC:(S\d{2})\]\]", line)]
+        if match is not None
+    }
     ordered_ids = [
         str(source_id) for source_id in original_ids
         if isinstance(source_id, str) and source_id in included_ids

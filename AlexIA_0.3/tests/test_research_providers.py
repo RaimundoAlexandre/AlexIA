@@ -676,7 +676,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("include_domains_mode", body)
         self.assertNotIn("tavily-secret", json.dumps(result.metadata()))
 
-    def test_tavily_currency_topic_uses_finance_and_brazilian_official_domains(self):
+    def test_tavily_currency_topic_uses_finance_without_domain_overrides(self):
         payload = {
             "results": [{
                 "title": "Banco Central do Brasil",
@@ -738,7 +738,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["topic"], "news")
-        self.assertEqual(body["max_results"], 10)
+        self.assertEqual(body["max_results"], 4)
 
     def test_tavily_missing_key_fails_before_network_request(self):
         with patch.object(providers, "_tavily_key", return_value=""), \

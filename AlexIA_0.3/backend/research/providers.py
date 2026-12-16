@@ -1614,6 +1614,7 @@ def execute_research(
 
         historical_query = _is_historical_research_query(result.query)
         research_sources = _filter_historical_sources(result.sources, result.query)
+        filtered_tavily_source_count = max(0, len(result.sources) - len(research_sources))
 
         wikipedia_lookup_notice = None
         if topic not in {"currency", "current_information", "youtube_channel"}:
@@ -1640,9 +1641,8 @@ def execute_research(
                     "A Wikipédia não retornou uma página adequada para esta consulta."
                 )
         if historical_query:
-            excluded_count = len(result.sources) - len(research_sources)
-            if excluded_count:
-                metadata["filtered_source_count"] = excluded_count
+            if filtered_tavily_source_count:
+                metadata["filtered_source_count"] = filtered_tavily_source_count
             if not research_sources:
                 metadata["status"] = "no_results"
                 metadata["sources"] = []

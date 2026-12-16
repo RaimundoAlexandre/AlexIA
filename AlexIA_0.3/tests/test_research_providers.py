@@ -845,7 +845,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("O Demoiselle é monoplano", context)
         self.assertIn("junta universal na cauda controla profundor e leme", context)
         self.assertIn("torção das asas controla rolamento", context)
-        self.assertIn("em 23/10/1906 o 14-Bis percorreu cerca de 60 m", context)
+        self.assertIn("Em 23/10/1906, o 14-Bis percorreu cerca de 60 m", context)
         self.assertIn("Taça Archdeacon (3.000 francos)", context)
         self.assertIn("voo final de 220 m em 21 s", context)
         self.assertIn("prêmio distinto do Aeroclube da França (1.500 francos)", context)

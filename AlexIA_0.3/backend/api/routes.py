@@ -1211,12 +1211,48 @@ def _send_message(
             )
 
         phase_durations["finalization_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        research_provider = (
+            str(research_metadata.get("provider") or "indisponível")
+            if isinstance(research_metadata, dict)
+            else "não_utilizada"
+        )
+        research_status = (
+            str(research_metadata.get("status") or "indisponível")
+            if isinstance(research_metadata, dict)
+            else "não_utilizada"
+        )
+        research_cache_status = (
+            str(research_metadata.get("cache_status") or "não_registrado")
+            if isinstance(research_metadata, dict)
+            else "não_utilizada"
+        )
+        research_source_count = (
+            len(research_metadata.get("sources", []))
+            if isinstance(research_metadata, dict)
+            and isinstance(research_metadata.get("sources"), list)
+            else 0
+        )
+        official_source_status = (
+            "encontrada"
+            if isinstance(research_metadata, dict)
+            and research_metadata.get("official_source_found")
+            else "não_encontrada"
+            if isinstance(research_metadata, dict)
+            and research_metadata.get("official_source_requested")
+            else "não_solicitada"
+        )
         logger.info(
-            "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s",
+            "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s "
+            "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d fonte_oficial=%s",
             (time.perf_counter() - pipeline_started) * 1000,
             phase_durations,
             provider,
             operation_mode,
+            research_provider,
+            research_status,
+            research_cache_status,
+            research_source_count,
+            official_source_status,
         )
 
     except LocalModelError as exc:

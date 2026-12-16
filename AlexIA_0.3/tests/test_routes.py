@@ -201,6 +201,47 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("nenhuma fonte da agência", metadata["citation_notice"])
         self.assertIn("começou antes de 1906", metadata["citation_notice"])
 
+    def test_historical_answer_guardrails_remove_museum_claim_when_no_museum_source_is_present(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Pesquise o Demoiselle de Santos Dumont.",
+            "sources": [{
+                "title": "Santos Dumont e a Invenção do Avião",
+                "url": "https://www.gov.br/cbpf/pt-br/divulgacao-cientifica/livros/santosdumont.pdf",
+                "snippet": "O Demoiselle foi um monoplano desenvolvido por Santos Dumont.",
+            }],
+        }
+        answer = (
+            "O Demoiselle era um monoplano. Além disso, era o meio de transporte pessoal "
+            "preferido de Santos Dumont, conforme mencionado por fontes museológicas."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertIn("O Demoiselle era um monoplano.", corrected)
+        self.assertNotIn("transporte pessoal", corrected)
+        self.assertNotIn("fontes museológicas", corrected)
+        self.assertIn("nenhum museu ou página do MUSAL", metadata["citation_notice"])
+
+    def test_historical_answer_guardrails_keep_museum_claim_when_museum_source_is_present(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Pesquise o Demoiselle de Santos Dumont.",
+            "sources": [{
+                "title": "Museu Aeroespacial — Demoiselle",
+                "url": "https://www2.fab.mil.br/musal/demoiselle",
+                "snippet": "O Demoiselle era o meio de transporte pessoal preferido de Santos Dumont.",
+            }],
+        }
+        answer = "O Demoiselle era o meio de transporte pessoal preferido de Santos Dumont, segundo o MUSAL."
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertEqual(corrected, answer)
+        self.assertNotIn("citation_notice", metadata)
+
     def test_historical_answer_guardrails_keep_anac_attribution_when_anac_source_is_present(self):
         metadata = {
             "status": "ok",

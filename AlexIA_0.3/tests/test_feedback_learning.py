@@ -175,7 +175,8 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertEqual(lessons, [])
         context = build_feedback_context(self.db, "Pesquise outro canal do YouTube.")
         self.assertNotIn("canais homônimos", context)
-        self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
+        self.assertIn("SINAL DE SATISFAÇÃO", context)
+        self.assertNotIn("ORIENTAÇÕES APRENDIDAS", context)
 
     def test_repeated_negative_votes_create_topic_caution_without_guessing_a_rule(self):
         for index in range(2):
@@ -225,31 +226,41 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertNotIn("canais homônimos", context)
         self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
 
-    def test_explicit_category_creates_lesson_without_free_text_comment(self):
-        _, assistant_id = self.add_turn(
+    def test_single_category_only_vote_waits_for_independent_confirmation(self):
+        _, first_assistant_id = self.add_turn(
             1, "Pesquise este canal no YouTube.", "Resposta."
         )
-        feedback = record_feedback(
-            self.db,
-            assistant_id,
-            -1,
-            "",
-            "wrong_youtube_channel",
+        first_feedback = record_feedback(
+            self.db, first_assistant_id, -1, "", "wrong_youtube_channel"
         )
-        lessons = record_feedback_learning(
-            self.db,
-            feedback["feedback_id"],
-            assistant_id,
-            -1,
-            "",
-            "wrong_youtube_channel",
+        first_lessons = record_feedback_learning(
+            self.db, first_feedback["feedback_id"], first_assistant_id,
+            -1, "", "wrong_youtube_channel",
         )
 
-        self.assertEqual(lessons, ["youtube.channel_identity"])
-        self.assertIn(
+        self.assertEqual(first_lessons, [])
+        self.assertNotIn(
             "canais homônimos",
             build_feedback_context(self.db, "Pesquise outro canal no YouTube."),
         )
+
+        _, second_assistant_id = self.add_turn(
+            2, "Pesquise outro canal no YouTube.", "Outra resposta."
+        )
+        second_feedback = record_feedback(
+            self.db, second_assistant_id, -1, "", "wrong_youtube_channel"
+        )
+        second_lessons = record_feedback_learning(
+            self.db, second_feedback["feedback_id"], second_assistant_id,
+            -1, "", "wrong_youtube_channel",
+        )
+
+        self.assertEqual(second_lessons, ["youtube.channel_identity"])
+        self.assertIn(
+            "canais homônimos",
+            build_feedback_context(self.db, "Pesquise mais um canal no YouTube."),
+        )
+
 
     def test_reset_removes_learned_rules_but_preserves_original_ratings(self):
         _, assistant_id = self.add_turn(
@@ -385,6 +396,123 @@ class FeedbackLearningTests(unittest.TestCase):
         serialized = str(summary)
         self.assertNotIn("123456", serialized)
         self.assertTrue(summary["lessons"])
+
+
+    def test_positive_feedback_is_persisted_as_satisfaction_not_as_a_fact(self):
+        _, assistant_id = self.add_turn(
+            1, "Como funciona uma função em Python?", "Explicação clara."
+        )
+        feedback = record_feedback(self.db, assistant_id, 1)
+        lessons = record_feedback_learning(
+            self.db, feedback["feedback_id"], assistant_id, 1, ""
+        )
+
+        self.assertEqual(lessons, [])
+        summary = get_feedback_learning_summary(self.db)
+        self.assertEqual(summary["feedback"]["total"], 1)
+        self.assertEqual(summary["feedback"]["positive"], 1)
+        self.assertEqual(summary["lessons"], [])
+        context = build_feedback_context(
+            self.db, "Como criar uma classe em Python?"
+        )
+        self.assertIn("SINAL DE SATISFAÇÃO", context)
+        self.assertIn("não comprova correção factual", context)
+
+    def test_learning_memory_and_aggregates_survive_source_chat_deletion(self):
+        _, source_answer_id = self.add_turn(
+            1,
+            "Pesquise este canal no YouTube.",
+            "Resposta associando vídeos de outro canal.",
+        )
+        source_feedback = record_feedback(
+            self.db,
+            source_answer_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade do canal.",
+            "wrong_youtube_channel",
+        )
+        record_feedback_learning(
+            self.db,
+            source_feedback["feedback_id"],
+            source_answer_id,
+            -1,
+            "Os vídeos são de outro canal; confira a identidade do canal.",
+            "wrong_youtube_channel",
+        )
+
+        _, applied_answer_id = self.add_turn(
+            2,
+            "Pesquise outro canal no YouTube.",
+            "Resposta corrigida.",
+        )
+        record_feedback_learning_application(
+            self.db, applied_answer_id, ["youtube.channel_identity"]
+        )
+        applied_feedback = record_feedback(self.db, applied_answer_id, 1)
+        record_feedback_learning(
+            self.db, applied_feedback["feedback_id"], applied_answer_id, 1, ""
+        )
+        record_feedback_learning_outcome(
+            self.db,
+            applied_feedback["feedback_id"],
+            applied_answer_id,
+            1,
+        )
+
+        self.db.execute("DELETE FROM assistant_feedback WHERE conversation_id=1")
+        self.db.execute("DELETE FROM conversations WHERE id=1")
+        self.db.execute("DELETE FROM assistant_feedback WHERE conversation_id=2")
+        self.db.execute("DELETE FROM conversations WHERE id=2")
+
+        summary = get_feedback_learning_summary(self.db)
+        lesson = next(
+            item for item in summary["lessons"]
+            if item["lesson_key"] == "youtube.channel_identity"
+        )
+        self.assertEqual(summary["feedback"]["total"], 2)
+        self.assertEqual(summary["feedback"]["positive"], 1)
+        self.assertEqual(summary["feedback"]["negative"], 1)
+        self.assertEqual(lesson["evidence_count"], 1)
+        self.assertEqual(lesson["application_count"], 1)
+        self.assertEqual(lesson["positive_outcomes"], 1)
+        self.assertIn(
+            "canais homônimos",
+            build_feedback_context(self.db, "Pesquise mais um canal no YouTube."),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT COUNT(*) FROM assistant_feedback_learning_evidence"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT COUNT(*) FROM assistant_feedback_learning_applications"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0],
+            0,
+        )
+
+    def test_learning_schema_migration_is_idempotent_and_preserves_positive_votes(self):
+        _, assistant_id = self.add_turn(
+            1, "Pergunta simples.", "Resposta."
+        )
+        feedback = record_feedback(self.db, assistant_id, 1)
+        record_feedback_learning(
+            self.db, feedback["feedback_id"], assistant_id, 1, ""
+        )
+
+        ensure_feedback_learning_schema(self.db)
+        ensure_feedback_learning_schema(self.db)
+
+        summary = get_feedback_learning_summary(self.db)
+        self.assertEqual(summary["feedback"]["total"], 1)
+        self.assertEqual(summary["feedback"]["positive"], 1)
+        self.assertEqual(summary["feedback"]["negative"], 0)
+
 
 
 if __name__ == "__main__":

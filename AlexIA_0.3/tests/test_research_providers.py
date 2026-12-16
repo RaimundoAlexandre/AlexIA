@@ -646,7 +646,9 @@ class ResearchProviderTests(unittest.TestCase):
             result.sources[0]["url"],
             "https://museudoamanha.org.br/santos-dumont",
         )
-        self.assertIn("O conteúdo completo da página foi extraído.", result.sources[0]["snippet"])
+        self.assertIn("Trecho resumido da busca.", result.sources[0]["snippet"])
+        self.assertIn("Santos Dumont foi um pioneiro da aviação brasileira.", result.sources[0]["snippet"])
+        self.assertNotIn("O conteúdo completo da página foi extraído.", result.sources[0]["snippet"])
         self.assertNotIn("\n", result.sources[0]["snippet"])
         self.assertEqual(result.sources[0]["content_type"], "page")
         self.assertEqual(result.sources[0]["published_at"], "2024-05-01")

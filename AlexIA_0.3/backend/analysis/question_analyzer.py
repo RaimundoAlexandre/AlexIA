@@ -168,26 +168,6 @@ def analyze_question(
         )
     )
 
-    # Pesquisas factuais objetivas são acionadas no modo Híbrido mesmo sem
-    # o verbo "pesquise". O escopo geral evita buscas em dúvidas técnicas,
-    # programação, identidade da AlexIA e problemas de lógica.
-    objective_fact_patterns = (
-        r"\bquando\b.{0,100}\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\b",
-        r"\bem\s+que\s+ano\b",
-        r"\bqual\s+(?:(?:foi|e)\s+)?(?:a\s+)?(?:data|ano)\b",
-        r"\bdata\s+de\s+(?:fundacao|criacao|lancamento)\b",
-        r"\bquem\s+(?:foi|criou|inventou|desenvolveu)\b",
-        r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
-        r"\b(?:compare|comparar|comparacao|diferencas?\s+entre|versus|vs\.?)\b",
-    )
-    is_objective_fact_lookup = (
-        topic == "general"
-        and not is_identity
-        and not is_preference_setting
-        and not is_logic
-        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
-    )
-
     continuity_markers = (
         "considerando",
         "com base no que",
@@ -249,6 +229,26 @@ def analyze_question(
     else:
         intent = "general_question"
         topic = "general"
+
+    # Pesquisas factuais objetivas são acionadas no modo Híbrido mesmo sem
+    # o verbo "pesquise". O escopo geral evita buscas em dúvidas técnicas,
+    # programação, identidade da AlexIA e problemas de lógica.
+    objective_fact_patterns = (
+        r"\bquando\b.{0,100}\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\b",
+        r"\bem\s+que\s+ano\b",
+        r"\bqual\s+(?:(?:foi|e)\s+)?(?:a\s+)?(?:data|ano)\b",
+        r"\bdata\s+de\s+(?:fundacao|criacao|lancamento)\b",
+        r"\bquem\s+(?:foi|criou|inventou|desenvolveu)\b",
+        r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
+        r"\b(?:compare|comparar|comparacao|diferencas?\s+entre|versus|vs\.?)\b",
+    )
+    is_objective_fact_lookup = (
+        topic == "general"
+        and not is_identity
+        and not is_preference_setting
+        and not is_logic
+        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
+    )
 
     reasoning_markers = (
         "passo a passo",

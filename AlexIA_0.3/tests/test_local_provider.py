@@ -136,14 +136,15 @@ class LocalProviderTests(unittest.TestCase):
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
 
-    def test_research_prompt_requires_short_answers_and_a_single_source_footer(self):
+    def test_research_prompt_requires_short_answers_and_multi_source_citations(self):
         prompt = _RESEARCH_SYSTEM_PROMPT.lower()
         self.assertIn("uma ou duas frases curtas", prompt)
         self.assertIn("não acrescente introdução, biografia, trajetória", prompt)
         self.assertIn("cubra todos os itens", prompt)
         self.assertIn("exclusivamente os fatos que aparecem", prompt)
         self.assertIn("não complete lacunas com conhecimento prévio", prompt)
-        self.assertIn("fonte: [[src:s01]]", prompt)
+        self.assertIn("[[src:snn]]", prompt)
+        self.assertIn('"fonte:" ou "fontes:"', prompt)
         self.assertIn("só desenvolva uma explicação longa quando o usuário pedir", prompt)
 
     def test_system_prompt_requires_memory_evidence_verification(self):

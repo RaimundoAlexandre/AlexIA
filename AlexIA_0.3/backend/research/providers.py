@@ -1392,6 +1392,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     if not page_text:
         return False
 
+    normalized_query = _normalized_search_text(query)
     subject_terms = [
         term for term in _research_query_terms(query)
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
@@ -1420,7 +1421,6 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         if matched == 0 or (not is_comparison and coverage < 0.6):
             return False
 
-    normalized_query = _normalized_search_text(query)
     asks_foundation = bool(re.search(
         r"\b(?:fundacao|fundador|fundada|fundado|founder|founders|founding|founded)\b",
         normalized_query,

@@ -295,18 +295,40 @@ class FeedbackLearningTests(unittest.TestCase):
             "",
             "wrong_youtube_channel",
         )
+        _, applied_answer_id = self.add_turn(
+            2, "Pesquise outro canal do YouTube.", "Resposta corrigida."
+        )
+        record_feedback_learning_application(
+            self.db, applied_answer_id, ["youtube.channel_identity"]
+        )
+        positive = record_feedback(self.db, applied_answer_id, 1)
+        record_feedback_learning_outcome(
+            self.db, positive["feedback_id"], applied_answer_id, 1
+        )
 
         from backend.core.feedback_learning import clear_feedback_learning
         clear_feedback_learning(self.db)
 
         summary = get_feedback_learning_summary(self.db)
-        self.assertEqual(summary["feedback"]["total"], 1)
+        self.assertEqual(summary["feedback"]["total"], 2)
         self.assertEqual(summary["feedback"]["negative"], 1)
+        self.assertEqual(summary["feedback"]["positive"], 1)
         self.assertEqual(summary["lessons"], [])
+        self.assertEqual(summary["applications"]["total"], 0)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT COUNT(*) FROM assistant_feedback_learning_applications"
+            ).fetchone()[0],
+            0,
+        )
         self.assertEqual(
             build_feedback_context(self.db, "Pesquise outro canal no YouTube."),
-            "",
+            "APRENDIZADO LOCAL DA ALEXIA (compartilhado entre conversas):\n"
+            "SINAL DE SATISFAÇÃO: o usuário marcou 1 resposta(s) deste assunto como útil. "
+            "Isso indica satisfação subjetiva, mas não comprova correção factual nem revela, "
+            "por si só, qual característica específica agradou.",
         )
+
 
     def test_applied_lessons_are_linked_to_later_positive_and_negative_ratings(self):
         _, first_answer_id = self.add_turn(
@@ -526,6 +548,177 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertEqual(summary["feedback"]["total"], 1)
         self.assertEqual(summary["feedback"]["positive"], 1)
         self.assertEqual(summary["feedback"]["negative"], 0)
+
+
+
+    def test_migration_from_legacy_schema_preserves_lessons_and_aggregates_after_delete(self):
+        legacy = sqlite3.connect(":memory:")
+        legacy.row_factory = sqlite3.Row
+        legacy.execute("PRAGMA foreign_keys = ON")
+        try:
+            legacy.executescript(
+                """
+                CREATE TABLE conversations (
+                    id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT 'now'
+                );
+                CREATE TABLE messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT 'now',
+                    FOREIGN KEY(conversation_id)
+                        REFERENCES conversations(id) ON DELETE CASCADE
+                );
+                INSERT INTO conversations(id,title) VALUES (1,'Conversa antiga');
+                """
+            )
+            ensure_feedback_schema(legacy)
+            user_id = legacy.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pesquise este canal no YouTube.')"
+            ).lastrowid
+            source_answer_id = legacy.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta com vídeos de outro canal.')"
+            ).lastrowid
+            feedback = record_feedback(
+                legacy,
+                source_answer_id,
+                -1,
+                "Os vídeos são de outro canal; confira a identidade do canal.",
+                "wrong_youtube_channel",
+            )
+            target_user_id = legacy.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'user','Pesquise mais um canal no YouTube.')"
+            ).lastrowid
+            applied_answer_id = legacy.execute(
+                "INSERT INTO messages(conversation_id,role,content) "
+                "VALUES(1,'assistant','Resposta revisada.')"
+            ).lastrowid
+
+            legacy.executescript(
+                """
+                CREATE TABLE assistant_feedback_lessons (
+                    lesson_key TEXT PRIMARY KEY,
+                    scope TEXT NOT NULL,
+                    instruction TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+                );
+                CREATE TABLE assistant_feedback_learning_evidence (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lesson_key TEXT NOT NULL,
+                    feedback_id INTEGER,
+                    correction_message_id INTEGER,
+                    conversation_id INTEGER NOT NULL,
+                    signal TEXT NOT NULL CHECK(
+                        signal IN ('negative_feedback','explicit_correction')
+                    ),
+                    evidence_excerpt TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                    FOREIGN KEY(lesson_key)
+                        REFERENCES assistant_feedback_lessons(lesson_key) ON DELETE CASCADE,
+                    FOREIGN KEY(feedback_id)
+                        REFERENCES assistant_feedback(id) ON DELETE CASCADE,
+                    FOREIGN KEY(correction_message_id)
+                        REFERENCES messages(id) ON DELETE CASCADE,
+                    FOREIGN KEY(conversation_id)
+                        REFERENCES conversations(id) ON DELETE CASCADE,
+                    CHECK(feedback_id IS NOT NULL OR correction_message_id IS NOT NULL)
+                );
+                CREATE TABLE assistant_feedback_learning_applications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    assistant_message_id INTEGER NOT NULL,
+                    lesson_key TEXT NOT NULL,
+                    applied_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                    outcome_feedback_id INTEGER,
+                    outcome_rating INTEGER CHECK(outcome_rating IN (-1,1)),
+                    outcome_category TEXT NOT NULL DEFAULT 'other',
+                    outcome_at TEXT,
+                    UNIQUE(assistant_message_id,lesson_key),
+                    FOREIGN KEY(assistant_message_id)
+                        REFERENCES messages(id) ON DELETE CASCADE,
+                    FOREIGN KEY(outcome_feedback_id)
+                        REFERENCES assistant_feedback(id) ON DELETE SET NULL
+                );
+                """
+            )
+            lesson = LESSON_CATALOG["youtube.channel_identity"]
+            legacy.execute(
+                """
+                INSERT INTO assistant_feedback_lessons(lesson_key,scope,instruction)
+                VALUES(?,?,?)
+                """,
+                (
+                    "youtube.channel_identity",
+                    lesson["scope"],
+                    lesson["instruction"],
+                ),
+            )
+            legacy.execute(
+                """
+                INSERT INTO assistant_feedback_learning_evidence(
+                    lesson_key,feedback_id,conversation_id,signal,evidence_excerpt
+                ) VALUES('youtube.channel_identity',?,1,'negative_feedback',?)
+                """,
+                (
+                    feedback["feedback_id"],
+                    "Comentário privado que não deve sobreviver à exclusão.",
+                ),
+            )
+            legacy.execute(
+                """
+                INSERT INTO assistant_feedback_learning_applications(
+                    assistant_message_id,lesson_key,outcome_rating
+                ) VALUES(?,'youtube.channel_identity',1)
+                """,
+                (applied_answer_id,),
+            )
+            legacy.commit()
+
+            ensure_feedback_learning_schema(legacy)
+            ensure_feedback_learning_schema(legacy)
+            summary_before_delete = get_feedback_learning_summary(legacy)
+            lesson_before_delete = summary_before_delete["lessons"][0]
+            self.assertEqual(summary_before_delete["feedback"]["negative"], 1)
+            self.assertEqual(lesson_before_delete["evidence_count"], 1)
+            self.assertEqual(lesson_before_delete["conversation_count"], 1)
+            self.assertEqual(lesson_before_delete["application_count"], 1)
+            self.assertEqual(lesson_before_delete["positive_outcomes"], 1)
+
+            legacy.execute(
+                "DELETE FROM assistant_feedback WHERE conversation_id=1"
+            )
+            legacy.execute("DELETE FROM conversations WHERE id=1")
+            migrated_summary = get_feedback_learning_summary(legacy)
+            migrated_lesson = migrated_summary["lessons"][0]
+            self.assertEqual(migrated_summary["feedback"]["negative"], 1)
+            self.assertEqual(migrated_lesson["evidence_count"], 1)
+            self.assertEqual(migrated_lesson["conversation_count"], 1)
+            self.assertEqual(migrated_lesson["application_count"], 1)
+            self.assertEqual(migrated_lesson["positive_outcomes"], 1)
+            self.assertIn(
+                "canais homônimos",
+                build_feedback_context(legacy, "Pesquise outro canal no YouTube."),
+            )
+            self.assertEqual(
+                legacy.execute(
+                    "SELECT COUNT(*) FROM assistant_feedback_learning_evidence"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                legacy.execute(
+                    "SELECT COUNT(*) FROM assistant_feedback_learning_applications"
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            legacy.close()
 
 
 

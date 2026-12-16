@@ -1753,7 +1753,11 @@ def execute_research(
                     wikipedia_lookup_notice
                     or "A Wikipédia não foi localizada nesta pesquisa."
                 )
-            if len(selected_indices) < 5:
+            if len(selected_indices) == 1:
+                selection_notice_parts.append(
+                    "Foi selecionada apenas 1 fonte distinta de 5 pretendidas."
+                )
+            elif len(selected_indices) < 5:
                 selection_notice_parts.append(
                     f"Foram selecionadas {len(selected_indices)} fontes distintas de 5 pretendidas."
                 )

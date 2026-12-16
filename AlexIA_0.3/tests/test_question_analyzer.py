@@ -189,6 +189,28 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("poucos tópicos ou tabela curta", guidance)
         self.assertIn("sem ampliar o assunto", guidance)
 
+    def test_ordinary_factual_questions_trigger_research_in_hybrid_mode(self):
+        questions = (
+            "Quando o McDonald's foi fundado?",
+            "Compare o 14-Bis com o Demoiselle.",
+            "Em que ano o Demoiselle foi criado?",
+            "Quem foi Alberto Santos-Dumont?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                self.assertTrue(analyze_question(question).requires_web_search)
+
+    def test_identity_and_technical_questions_do_not_become_general_web_searches(self):
+        questions = (
+            "Quem criou a AlexIA?",
+            "Quando devo reiniciar o Windows?",
+            "Compare USB-C e USB-A.",
+            "Como funciona uma função em Python?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_web_search)
+
     def test_youtube_questions_require_external_research(self):
         result = analyze_question("Você conhece o canal Curso em Vídeo?")
         self.assertTrue(result.requires_web_search)

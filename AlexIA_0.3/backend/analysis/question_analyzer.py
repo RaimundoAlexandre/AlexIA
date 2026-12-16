@@ -162,7 +162,30 @@ def analyze_question(
             "qual e o seu objetivo",
             "qual modelo de inteligencia artificial",
             "quem desenvolveu a alexia",
+            "quem criou a alexia",
+            "criador da alexia",
+            "quem te criou",
         )
+    )
+
+    # Pesquisas factuais objetivas são acionadas no modo Híbrido mesmo sem
+    # o verbo "pesquise". O escopo geral evita buscas em dúvidas técnicas,
+    # programação, identidade da AlexIA e problemas de lógica.
+    objective_fact_patterns = (
+        r"\\bquando\\b.{0,100}\\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\\b",
+        r"\\bem\\s+que\\s+ano\\b",
+        r"\\bqual\\s+(?:(?:foi|e)\\s+)?(?:a\\s+)?(?:data|ano)\\b",
+        r"\\bdata\\s+de\\s+(?:fundacao|criacao|lancamento)\\b",
+        r"\\bquem\\s+(?:foi|criou|inventou|desenvolveu)\\b",
+        r"\\b(?:historia|origem|primeiro\\s+voo|recorde)\\b",
+        r"\\b(?:compare|comparar|comparacao|diferencas?\\s+entre|versus|vs\\.?)\\b",
+    )
+    is_objective_fact_lookup = (
+        topic == "general"
+        and not is_identity
+        and not is_preference_setting
+        and not is_logic
+        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
     )
 
     continuity_markers = (
@@ -294,7 +317,9 @@ def analyze_question(
         or any(marker in text for marker in reasoning_markers)
         else "fast"
     )
-    requires_web_search = is_youtube or is_current or is_explicit_search
+    requires_web_search = (
+        is_youtube or is_current or is_explicit_search or is_objective_fact_lookup
+    )
 
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."

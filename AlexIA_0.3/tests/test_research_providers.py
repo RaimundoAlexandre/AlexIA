@@ -1106,7 +1106,7 @@ class ResearchProviderTests(unittest.TestCase):
                 providers.search_youtube_channels("Curso em Vídeo")
 
 
-    def test_execute_research_selects_one_readable_page_and_skips_social_results(self):
+    def test_execute_research_selects_multiple_readable_publishers_and_skips_social_results(self):
         sources = (
             {
                 "title": "Publicação no Facebook",
@@ -1136,7 +1136,7 @@ class ResearchProviderTests(unittest.TestCase):
                 "title": "Outra fonte",
                 "url": "https://outra.example/14-bis",
                 "domain": "outra.example",
-                "snippet": "Outro conteúdo sobre o 14-Bis.",
+                "snippet": "Outro conteúdo independente sobre o 14-Bis.",
                 "content_type": "page",
                 "kind": "web",
             },
@@ -1148,8 +1148,10 @@ class ResearchProviderTests(unittest.TestCase):
             sources=sources,
             usage={"credits": 1},
         )
-        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
-             patch.object(providers, "search_tavily", return_value=result) as search:
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result) as search,
+        ):
             context, metadata = providers.execute_research(
                 "Pesquise a história do 14-Bis.", topic="general"
             )
@@ -1158,21 +1160,21 @@ class ResearchProviderTests(unittest.TestCase):
             "Pesquise a história do 14-Bis.", topic="general"
         )
         self.assertEqual(metadata["search_candidate_total"], 4)
-        self.assertEqual(len(metadata["sources"]), 1)
-        self.assertEqual(metadata["model_source_ids"], ["S01"])
+        self.assertEqual(len(metadata["sources"]), 2)
+        self.assertEqual(metadata["model_source_ids"], ["S01", "S02"])
         self.assertEqual(metadata["sources"][0]["url"], "https://museu.example/14-bis")
-        self.assertEqual(context.count("- [[SRC:"), 1)
-        self.assertIn("Conteúdo completo da página", context)
+        self.assertEqual(metadata["sources"][1]["url"], "https://outra.example/14-bis")
+        records = [line for line in context.splitlines() if line.startswith("- [[SRC:")]
+        self.assertEqual(len(records), 2)
+        self.assertIn("Conteúdo completo da página", records[0])
+        self.assertIn("Outro conteúdo independente", records[1])
         self.assertNotIn("facebook.com", context)
         self.assertNotIn("youtube.com", context)
-        self.assertNotIn("outra.example", context)
-        self.assertIn("a página abaixo é conteúdo de referência", context)
-        self.assertIn("uma ou duas frases curtas", context)
-        self.assertIn("Não acrescente biografia", context)
-        self.assertIn("Fonte: [[SRC:S01]]", context)
-        self.assertIn("Não complete lacunas com conhecimento prévio", context)
+        self.assertEqual(metadata["source_selection"]["external_publisher_count"], 2)
+        self.assertTrue(metadata["source_selection"]["comparison_possible"])
+        self.assertEqual(metadata["usage"], {"credits": 1})
 
-    def test_execute_research_uses_one_source_without_combining_other_results(self):
+    def test_execute_research_keeps_events_in_separate_source_records(self):
         result = providers.ResearchResult(
             provider="Tavily Search",
             query="voos do 14-Bis",
@@ -1192,17 +1194,77 @@ class ResearchProviderTests(unittest.TestCase):
                 },
             ),
         )
-        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
-             patch.object(providers, "search_tavily", return_value=result):
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
             context, metadata = providers.execute_research(
                 "Pesquise os voos do 14-Bis.", topic="general"
             )
 
-        self.assertEqual(len(metadata["sources"]), 1)
-        self.assertEqual(metadata["sources"][0]["title"], "Fonte principal")
-        self.assertIn("23 de outubro de 1906", context)
-        self.assertNotIn("13 de setembro de 1906", context)
-        self.assertEqual(context.count("- [[SRC:"), 1)
+        self.assertEqual(len(metadata["sources"]), 2)
+        records = [line for line in context.splitlines() if line.startswith("- [[SRC:")]
+        self.assertEqual(len(records), 2)
+        self.assertIn("23 de outubro de 1906", records[0])
+        self.assertIn("13 de setembro de 1906", records[1])
+        self.assertNotEqual(metadata["sources"][0]["citation_id"], metadata["sources"][1]["citation_id"])
+
+    def test_tavily_query_excerpt_is_preserved_before_long_page_intro(self):
+        raw = (
+            "Introdução genérica sem relação com a pergunta. " * 30
+            + "\n\n"
+            + "O Demoiselle nº 19 de Alberto Santos-Dumont realizou seu primeiro voo em 1907. "
+            + "A aeronave era um monoplano leve."
+        )
+        result = providers._extract_tavily_result(
+            {
+                "results": [{
+                    "title": "Museu Aeroespacial",
+                    "url": "https://museu.example/demoiselle",
+                    "content": "O Demoiselle nº 19 realizou seu primeiro voo em 1907.",
+                    "raw_content": raw,
+                }],
+                "usage": {"credits": 1},
+            },
+            "Demoiselle Alberto Santos-Dumont primeiro voo 1907",
+        )
+        self.assertEqual(len(result.sources), 1)
+        snippet = result.sources[0]["snippet"]
+        self.assertTrue(snippet.startswith("O Demoiselle nº 19"))
+        self.assertIn("primeiro voo em 1907", snippet)
+        self.assertIn("A aeronave era um monoplano leve", snippet)
+
+    def test_research_selection_deduplicates_subdomains_of_same_publisher(self):
+        sources = (
+            {
+                "title": "Museu",
+                "url": "https://musal.fab.mil.br/14bis",
+                "snippet": "Informações sobre o 14-Bis.",
+                "score": 0.90,
+            },
+            {
+                "title": "Força Aérea",
+                "url": "https://www.fab.mil.br/historia",
+                "snippet": "Outra página da mesma instituição.",
+                "score": 0.95,
+            },
+            {
+                "title": "Outra instituição",
+                "url": "https://museu.example/14bis",
+                "snippet": "Uma fonte independente sobre o 14-Bis.",
+                "score": 0.70,
+            },
+        )
+        selected, candidate_total = providers._select_research_sources(
+            sources, "14-Bis história", max_sources=4
+        )
+        self.assertEqual(candidate_total, 3)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(
+            {providers._publisher_key(item["url"]) for item in selected},
+            {"fab.mil.br", "museu.example"},
+        )
+
 
 
 if __name__ == "__main__":

@@ -1225,6 +1225,58 @@ class MessagePersistenceTests(unittest.TestCase):
             "ok",
         )
 
+    def test_hybrid_factual_question_without_search_verb_uses_web_research(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [{
+                "title": "História oficial",
+                "url": "https://example.org/history",
+                "snippet": "McDonald's foi fundado em 1940 por Richard e Maurice McDonald em San Bernardino.",
+                "citation_id": "S01",
+                "citation_number": 1,
+                "shown_to_model": True,
+                "source_role": "external_publisher",
+            }],
+            "model_source_ids": ["S01"],
+        }
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["memory_context"] = memory_context
+            captured["research_metadata"] = kwargs.get("research_metadata")
+            return "O McDonald's foi fundado em 1940 por Richard e Maurice McDonald, em San Bernardino. [[SRC:S01]]"
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(
+                routes,
+                "execute_research",
+                return_value=(
+                    "PESQUISA EXTERNA VERIFICÁVEL\n"
+                    "- [[SRC:S01]] História oficial | https://example.org/history | "
+                    "McDonald's foi fundado em 1940 por Richard e Maurice McDonald em San Bernardino.",
+                    metadata,
+                ),
+            ) as mocked_research,
+            patch.object(routes, "generate_local_reply", side_effect=fake_local_reply),
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(content="Quando o McDonald's foi fundado?"),
+            )
+
+        mocked_research.assert_called_once()
+        self.assertEqual(mocked_research.call_args.kwargs["topic"], "general")
+        self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", captured["memory_context"])
+        self.assertIs(captured["research_metadata"], result["research_metadata"])
+        self.assertIn("1940", result["assistant_message"])
+
     def test_hybrid_general_research_failure_never_generates_or_invents_sources(self):
         failure_cases = (
             ("not_configured", "serviço de pesquisa externa não está configurado"),

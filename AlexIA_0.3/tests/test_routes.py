@@ -1891,7 +1891,7 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertIn("Demoiselle", corrected)
         self.assertNotIn("Saint-Exupéry", corrected)
-        self.assertIn("autoria foi omitida", metadata["citation_notice"])
+        self.assertIn("atribuição foi omitida", metadata["citation_notice"])
 
     def test_historical_guardrail_keeps_demoiselle_controls_out_of_14bis_section(self):
         metadata = {
@@ -1947,7 +1947,7 @@ class MessagePersistenceTests(unittest.TestCase):
         corrected = routes._apply_historical_answer_guardrails(answer, metadata)
         corrected = routes._normalize_research_citations(corrected, metadata)
 
-        self.assertIn("voos diferentes", corrected)
+        self.assertIn("ensaios diferentes", corrected)
         self.assertIn("último voo", corrected)
         self.assertIn("[2]", corrected)
         self.assertNotIn("discrepâncias", corrected)

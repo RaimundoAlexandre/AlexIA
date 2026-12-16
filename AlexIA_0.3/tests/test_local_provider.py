@@ -196,6 +196,18 @@ class LocalProviderTests(unittest.TestCase):
                 {
                     "role": "user",
                     "content": (
+                        "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "
+                        "Informe o caminho completo do arquivo ou explique caso não consiga identificar "
+                        "sua localização atual."
+                    ),
+                }
+            ])
+        )
+        self.assertTrue(
+            _needs_runtime_context([
+                {
+                    "role": "user",
+                    "content": (
                         "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "
                         "Explique separadamente onde funciona a aplicação, onde ocorre a inferência da IA "
                         "e como funciona a pesquisa pela internet."

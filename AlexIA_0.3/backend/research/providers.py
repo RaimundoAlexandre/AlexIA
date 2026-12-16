@@ -47,6 +47,8 @@ class ResearchResult:
     usage: dict[str, int] | None = None
     request_id: str | None = None
     cache_status: str = "api"
+    raw_candidate_total: int | None = None
+    unreadable_candidate_total: int | None = None
 
     def metadata(self) -> dict[str, Any]:
         result = {
@@ -65,6 +67,10 @@ class ResearchResult:
             result["usage"] = dict(self.usage)
         if self.request_id:
             result["request_id"] = self.request_id[:120]
+        if self.raw_candidate_total is not None:
+            result["raw_candidate_total"] = max(0, int(self.raw_candidate_total))
+        if self.unreadable_candidate_total is not None:
+            result["unreadable_candidate_total"] = max(0, int(self.unreadable_candidate_total))
         return result
 
 
@@ -239,7 +245,8 @@ def _prepare_query(raw: str, *, youtube: bool = False) -> tuple[str, bool]:
             r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize|"
             r"(?:faca|faça|realize|execute)\s+(?:uma\s+)?pesquisa)\s+"
             r"(?:no\s+google|na\s+internet|na\s+web)?\s*"
-            r"(?:sobre|a respeito de)?\s*",
+            r"(?:sobre|a respeito de)?\s*"
+            r"(?:(?:o|a|os|as)\s+)?",
             "",
             query,
             flags=re.IGNORECASE,
@@ -1125,12 +1132,16 @@ def _extract_tavily_result(
     sources: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     results = payload.get("results", [])
+    raw_candidate_total = len(results) if isinstance(results, list) else 0
+    unreadable_candidate_total = 0
     if isinstance(results, list):
         for item in results:
             if not isinstance(item, dict):
+                unreadable_candidate_total += 1
                 continue
             url = _safe_url(item.get("url"))
             if not url or url in seen_urls:
+                unreadable_candidate_total += 1
                 continue
             title = _display_source_title(item.get("title"), url)
             search_content = item.get("content")
@@ -1158,6 +1169,7 @@ def _extract_tavily_result(
             else:
                 content = search_excerpt or page_excerpt
             if not title or not content.strip():
+                unreadable_candidate_total += 1
                 continue
 
             excerpt = " ".join(content.split())[:4800]
@@ -1200,6 +1212,8 @@ def _extract_tavily_result(
         search_queries=(query,),
         usage=usage,
         request_id=request_id,
+        raw_candidate_total=raw_candidate_total,
+        unreadable_candidate_total=unreadable_candidate_total,
     )
 
 
@@ -1432,6 +1446,8 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
             "started", "opened", "first restaurant", "our history",
             "company history", "group history", "historia da empresa",
             "historia do grupo", "history of the company", "history of the group",
+            "history of lego", "historia da lego", "the beginning of the lego group",
+            "inicio da lego", "origem da lego",
         )
         if not any(marker in page_text for marker in foundation_markers):
             return False
@@ -1884,9 +1900,20 @@ def execute_research(
 
         metadata = result.metadata()
         if metadata["status"] == "no_results":
+            metadata["official_source_requested"] = _query_requests_official_source(query)
+            metadata["requested_official_domains"] = list(_suggest_official_domains(query))
+            metadata["search_candidate_total"] = int(metadata.get("raw_candidate_total") or 0)
+            metadata["notice"] = (
+                "O serviço de pesquisa não retornou resultados de páginas para esta consulta."
+                if not metadata["search_candidate_total"]
+                else (
+                    f"O serviço retornou {metadata['search_candidate_total']} resultado(s), "
+                    f"mas {int(metadata.get('unreadable_candidate_total') or 0)} não continham "
+                    "endereço HTTPS, título ou conteúdo aproveitável."
+                )
+            )
             return (
-                "A pesquisa externa foi executada, mas não encontrou resultados "
-                "suficientes. Não invente canais, fatos ou links.",
+                metadata["notice"] + " Não invente fatos ou links.",
                 metadata,
             )
 
@@ -1970,10 +1997,14 @@ def execute_research(
             if _is_low_quality_listing_source(source)
         )
         if not selected_sources:
-            metadata["status"] = "no_results"
+            metadata["status"] = "no_relevant_sources" if evidence_sources else "no_results"
             metadata["sources"] = []
             metadata["model_source_ids"] = []
-            metadata["search_candidate_total"] = candidate_total
+            metadata["search_candidate_total"] = int(
+                metadata.get("raw_candidate_total") or candidate_total
+            )
+            metadata["extracted_candidate_total"] = len(evidence_sources)
+            metadata["irrelevant_source_total"] = irrelevant_source_total
             metadata["official_source_requested"] = official_source_requested
             metadata["requested_official_domains"] = requested_official_domains
             metadata["retrieved_domains"] = retrieved_domains
@@ -1985,9 +2016,15 @@ def execute_research(
             metadata["minimum_source_total"] = 2
             metadata["excluded_low_quality_total"] = excluded_low_quality_total
             metadata["notice"] = (
-                "A pesquisa não encontrou páginas adequadas para sustentar a resposta."
-                if not official_source_requested
-                else "A pesquisa não encontrou uma fonte oficial correspondente nem páginas adequadas."
+                f"O serviço retornou {len(evidence_sources)} página(s), mas nenhuma passou "
+                "pela validação de relevância e qualidade. Nenhuma delas será apresentada "
+                "como fonte confiável."
+                if evidence_sources
+                else (
+                    "O serviço de pesquisa não retornou páginas com conteúdo aproveitável."
+                    if not official_source_requested
+                    else "O serviço de pesquisa não retornou uma página oficial correspondente nem páginas independentes adequadas."
+                )
             )
             return (
                 metadata["notice"] + " Informe essa limitação e não invente fatos ou referências.",

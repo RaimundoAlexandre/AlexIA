@@ -231,3 +231,12 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Verificação de sintaxe JavaScript com Node.js: **OK**.
 - CI de push #376 e CI da PR #377 concluídos com sucesso no commit `5d4500a5a8aaddb3cfcaff1ce7f4de4a4d6a7fc3`.
 - A validação confirma o pós-processamento e as instruções por testes automatizados. Ainda falta repetir o teste manual no Windows com Qwen3-8B e Tavily real; a CI não comprova sozinha a qualidade semântica de toda geração do modelo.
+
+
+## Correção de estouro de contexto em pesquisas históricas — 15/12/2026
+
+- O erro ocorria porque uma regra histórica extensa era anexada integralmente ao contexto e permanecia protegida junto às fontes, mesmo depois da remoção de mensagens antigas e fontes adicionais.
+- O contexto de pesquisa foi reduzido a instruções essenciais de evidência/citação e um bloco histórico compacto. Sínteses e consultas anexadas também passaram a ter limites de tamanho.
+- Quando o orçamento apertar, o provedor local remove fontes adicionais e depois encurta instruções redundantes do cabeçalho de pesquisa; mantém a pergunta atual e pelo menos uma fonte identificada.
+- O prompt de sistema de pesquisa continua responsável pelas regras essenciais de segurança, citação e uso de evidências. Não houve aumento da janela de contexto, do orçamento de saída, das camadas de GPU ou da reserva de memória.
+- Testes verificam que instruções longas podem ser reduzidas sem remover a primeira fonte e que a geração ainda falha corretamente quando nem a pergunta, o cabeçalho mínimo e a evidência cabem.

@@ -1698,7 +1698,9 @@ def execute_research(
         wikipedia_lookup_notice = None
         if topic not in {"currency", "current_information", "youtube_channel"}:
             try:
-                wikipedia_result = search_wikipedia(result.query or query)
+                # Preserve the explicit authorization marker for the secondary
+                # Wikimedia lookup so personal queries are never cached as public.
+                wikipedia_result = search_wikipedia(search_input)
             except ResearchError:
                 wikipedia_result = None
                 wikipedia_lookup_notice = (

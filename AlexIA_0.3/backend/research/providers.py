@@ -1368,6 +1368,7 @@ _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
     "confiável", "reliable", "official", "oficial", "oficiais", "primary",
     "fonte", "fontes", "site", "sites", "pagina", "página", "paginas",
     "institucional", "institutional", "second", "segunda", "duas",
+    "documentacao", "documentation", "docs", "tutorial", "manual", "reference",
     "year", "years", "ano", "anos", "today", "hoje", "latest", "recent",
     "current", "atual", "atualmente", "noticia", "noticias", "news",
 }
@@ -1399,7 +1400,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         coverage = matched / len(subject_terms)
         # Require at least half of the meaningful subject terms. A single
         # generic brand mention cannot make an unrelated article relevant.
-        if matched == 0 or coverage < 0.5:
+        if matched == 0 or coverage < 0.6:
             return False
 
     normalized_query = _normalized_search_text(query)

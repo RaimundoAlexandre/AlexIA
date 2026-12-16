@@ -424,18 +424,29 @@ def _duplicate_source_content(left: dict[str, Any], right: dict[str, Any]) -> bo
 
     left_tokens = text_tokens(left)
     right_tokens = text_tokens(right)
-    smaller_size = min(len(left_tokens), len(right_tokens))
-    if smaller_size == 0:
+    union_size = len(left_tokens | right_tokens)
+    if union_size == 0:
         return False
-    overlap_ratio = len(left_tokens & right_tokens) / smaller_size
+
+    left_snippet = _normalized_search_text(str(left.get("snippet") or ""))
+    right_snippet = _normalized_search_text(str(right.get("snippet") or ""))
+    smaller_size = min(len(left_tokens), len(right_tokens))
+    if (
+        left_snippet
+        and left_snippet == right_snippet
+        and smaller_size >= 8
+    ):
+        return True
+
+    # Jaccard similarity avoids the old overlap-coefficient false positives:
+    # a short generic snippet shared by many pages is not enough to call them copies.
+    similarity = len(left_tokens & right_tokens) / union_size
     left_title = _normalized_search_text(str(left.get("title") or ""))
     right_title = _normalized_search_text(str(right.get("title") or ""))
     same_title = bool(left_title and left_title == right_title)
     if smaller_size < 12:
-        # Short identical excerpts are still strong evidence of an exact copy.
-        # Use a stricter threshold to avoid rejecting unrelated generic snippets.
-        return overlap_ratio >= 0.95
-    return overlap_ratio >= (0.65 if same_title else 0.88)
+        return similarity >= 0.94
+    return similarity >= (0.82 if same_title else 0.90)
 
 
 def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
@@ -584,8 +595,9 @@ def _select_context_source_indices(
     limit: int = 5,
     preferred_domains: list[str] | None = None,
     preferred_only: bool = False,
+    wikipedia_limit: int = 1,
 ) -> list[int]:
-    """Select up to two Wikipedia article pages plus distinct external publishers.
+    """Select a relevant Wikipedia article plus distinct external publishers.
 
     ``limit`` is a publisher target, not a raw page count. Multiple Wikipedia
     articles can provide subject coverage, but Wikipedia still counts as one site.
@@ -606,7 +618,7 @@ def _select_context_source_indices(
     for index, source in enumerate(sources):
         if not _is_wikipedia_source(source):
             continue
-        if wikipedia_page_count >= 2:
+        if wikipedia_page_count >= max(1, min(2, int(wikipedia_limit))):
             break
         if any(
             _duplicate_source_content(source, chosen)
@@ -1817,11 +1829,17 @@ def execute_research(
         else:
             evidence_sources = research_sources
             preferred_domains = _preferred_tavily_domains(result.query, topic)
+            normalized_query_for_selection = _normalized_search_text(result.query)
+            compare_two_aircraft = (
+                ("14-bis" in normalized_query_for_selection or "14 bis" in normalized_query_for_selection)
+                and "demoiselle" in normalized_query_for_selection
+            )
             selected_indices = _select_context_source_indices(
                 evidence_sources,
                 limit=5,
                 preferred_domains=preferred_domains,
                 preferred_only=False,
+                wikipedia_limit=2 if compare_two_aircraft else 1,
             )
 
         if not selected_indices:

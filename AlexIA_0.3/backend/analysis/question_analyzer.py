@@ -353,7 +353,10 @@ def analyze_question(
         )
     if requires_web_search:
         guidance.append(
-            "Quando a aplicação fornecer fontes externas, diferencie fatos confirmados de inferências. "
+            "Em pesquisas, responda primeiro e diretamente ao que foi perguntado. Para um fato simples, use uma ou duas frases; "
+            "não acrescente biografia, trajetória, curiosidades ou contexto não solicitado. Se o pedido exigir comparação ou "
+            "vários dados, cubra cada requisito em poucos tópicos ou tabela curta, sem ampliar o assunto. "
+            "Use somente as informações sustentadas pela fonte e declare o que ela não informa. "
             "Nunca afirme que pesquisou se a pesquisa não foi executada."
         )
 

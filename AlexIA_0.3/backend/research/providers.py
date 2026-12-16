@@ -1833,6 +1833,41 @@ def execute_research(
             )
 
         selected_set = set(selected_indices)
+        normalized_research_query = _normalized_search_text(result.query)
+        requested_aircraft = []
+        if "14-bis" in normalized_research_query or "14 bis" in normalized_research_query:
+            requested_aircraft.append("14-Bis")
+        if "demoiselle" in normalized_research_query:
+            requested_aircraft.append("Demoiselle")
+        selected_evidence_text = " ".join(
+            _normalized_search_text(
+                " ".join(
+                    str(evidence_sources[index].get(field) or "")
+                    for field in ("title", "snippet")
+                )
+            )
+            for index in selected_indices
+        )
+        subject_coverage = {
+            aircraft: (
+                ("14-bis" in selected_evidence_text or "14 bis" in selected_evidence_text)
+                if aircraft == "14-Bis"
+                else "demoiselle" in selected_evidence_text
+            )
+            for aircraft in requested_aircraft
+        }
+        missing_subjects = [
+            aircraft for aircraft, covered in subject_coverage.items() if not covered
+        ]
+        if missing_subjects:
+            context_lines.append(
+                "COBERTURA INSUFICIENTE: as fontes enviadas ao modelo não trazem "
+                "conteúdo identificável sobre "
+                + " e ".join(missing_subjects)
+                + ". Não invente configuração, controles, autoria ou datas desse assunto; "
+                "informe que não foi possível confirmá-lo nesta pesquisa."
+            )
+
         selected_wikipedia = any(
             _is_wikipedia_source(evidence_sources[index]) for index in selected_indices
         )
@@ -1861,6 +1896,12 @@ def execute_research(
                 selection_notice_parts.append(
                     f"Foram selecionados {selected_publisher_count} publicadores distintos de 5 pretendidos."
                 )
+            if missing_subjects:
+                selection_notice_parts.append(
+                    "As fontes no contexto não cobrem suficientemente: "
+                    + ", ".join(missing_subjects)
+                    + "."
+                )
             metadata["source_selection"] = {
                 "target_total": 5,
                 "selected_total": selected_publisher_count,
@@ -1871,6 +1912,7 @@ def execute_research(
                 "external_publisher_count": external_count,
                 "shortfall_total": max(0, 5 - selected_publisher_count),
                 "comparison_possible": selected_publisher_count >= 2,
+                "subject_coverage": subject_coverage,
                 "notice": " ".join(selection_notice_parts) or None,
             }
             if wikipedia_lookup_notice and selected_wikipedia:

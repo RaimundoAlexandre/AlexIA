@@ -314,6 +314,7 @@ def search_wikipedia(query: str) -> ResearchResult | None:
         headers={
             "User-Agent": "AlexIA/0.3 (https://github.com/RaimundoAlexandre/AlexIA)",
         },
+        timeout=8,
     )
     pages = payload.get("pages", [])
     if not isinstance(pages, list):
@@ -658,6 +659,7 @@ def _request_json(
     method: str = "GET",
     payload: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
+    timeout: int = _REQUEST_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     data = (
         json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -674,7 +676,7 @@ def _request_json(
         request_headers.update(headers)
     request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             parsed = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         status = exc.code

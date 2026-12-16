@@ -1555,5 +1555,48 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("Compare publicadores independentes", context)
 
 
+    def test_selector_skips_obvious_syndicated_copy_across_different_domains(self):
+        repeated = (
+            "Santos Dumont realizou experiências com balões e dirigíveis antes "
+            "do desenvolvimento de suas aeronaves. O pesquisador brasileiro "
+            "apresentou o 14-Bis em demonstração pública no Campo de Bagatelle, "
+            "em Paris, durante outubro de 1906. O projeto possuía configuração "
+            "canard e utilizava um conjunto de superfícies de controle."
+        )
+        sources = (
+            {"url": "https://pt.wikipedia.org/wiki/Santos_Dumont"},
+            {
+                "title": "Santos Dumont e os primeiros aviões",
+                "url": "https://agencia.example.org/santos-dumont",
+                "snippet": repeated,
+            },
+            {
+                "title": "Santos Dumont e os primeiros aviões",
+                "url": "https://portal.example.net/santos-dumont",
+                "snippet": repeated + " A reportagem republica o mesmo texto.",
+            },
+            {
+                "title": "Acervo aeronáutico",
+                "url": "https://museum.example.com/acervo",
+                "snippet": (
+                    "O acervo preserva documentos técnicos e fotografias históricas "
+                    "sobre a evolução de aeronaves experimentais no início do século vinte."
+                ),
+            },
+            {
+                "title": "Estudo universitário",
+                "url": "https://university.example.edu/paper",
+                "snippet": (
+                    "A análise acadêmica descreve diferentes soluções de estabilidade "
+                    "e controle empregadas em projetos pioneiros da aviação."
+                ),
+            },
+        )
+
+        selected = providers._select_context_source_indices(sources, limit=5)
+
+        self.assertEqual(selected, [0, 1, 3, 4])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,10 @@ jobs:
         working-directory: AlexIA_0.3
         run: python -m unittest discover -s tests -v
 
+      - name: Benchmark deterministic pipeline (1,000 iterations per stage)
+        working-directory: AlexIA_0.3
+        run: python scripts/benchmark_pipeline.py --iterations 1000
+
       - name: Check frontend JavaScript syntax
         working-directory: AlexIA_0.3
         run: node --check frontend/assets/app.js

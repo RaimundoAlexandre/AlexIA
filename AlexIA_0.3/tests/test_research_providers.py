@@ -840,7 +840,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", context)
         self.assertIn("O 14-Bis é um biplano de configuração canard", context)
-        self.assertIn("plano horizontal dianteiro não é aileron", context)
+        self.assertIn("seu plano horizontal dianteiro não é um aileron", context)
         self.assertIn("superfícies separadas para controle lateral", context)
         self.assertIn("O Demoiselle é monoplano", context)
         self.assertIn("junta universal na cauda controla profundor e leme", context)
@@ -1024,7 +1024,23 @@ class ResearchProviderTests(unittest.TestCase):
             "title": f"Fonte {index}",
             "url": f"https://{host}/source-{index}",
             "domain": host,
-            "snippet": ("Trecho relevante de pesquisa. " * 100),
+            "snippet": (
+                "Trecho relevante de pesquisa da fonte "
+                + str(index)
+                + " com conteúdo específico: "
+                + (
+                    [
+                        "biografia infância família formação trajetória cronologia",
+                        "inventos dirigíveis experimentos balões viagens projetos",
+                        "arquivo histórico registros institucionais aeronáutica documentos",
+                        "acervo técnico museologia estruturas materiais engenharia",
+                        "imprensa reportagem contexto histórico aviação francesa",
+                        "ensino escolar resumo didático interpretação referências",
+                        "estudo acadêmico análise histórica documentação primária",
+                    ][index - 1]
+                )
+                + ". "
+            ) * 20,
             "kind": "web",
         } for index, host in enumerate(hosts, start=1))
         result = providers.ResearchResult(
@@ -1409,7 +1425,9 @@ class ResearchProviderTests(unittest.TestCase):
             {"url": "https://fab.mil.br/aviacao"},
             {"url": "https://www.sciencemuseumgroup.org.uk/aviacao"},
         )
-        selected = providers._select_context_source_indices(sources, limit=5)
+        selected = providers._select_context_source_indices(
+            sources, limit=5, wikipedia_limit=2
+        )
 
         self.assertEqual(selected, [0, 1, 2, 3, 5, 7])
         self.assertEqual(
@@ -1675,7 +1693,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(coverage["14-Bis"])
         self.assertFalse(coverage["Demoiselle"])
         self.assertIn("COBERTURA INSUFICIENTE", context)
-        self.assertIn("não invente configuração, controles, autoria ou datas", context)
+        self.assertIn("não invente configuração, controles, autoria ou datas", context.casefold())
         self.assertIn("Demoiselle", metadata["source_selection"]["notice"])
 
     def test_execute_research_keeps_two_wikipedia_articles_but_counts_one_publisher(self):

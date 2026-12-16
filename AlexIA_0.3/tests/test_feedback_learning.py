@@ -3,6 +3,7 @@ import unittest
 
 from backend.core.feedback import ensure_feedback_schema, record_feedback
 from backend.core.feedback_learning import (
+    LESSON_CATALOG,
     build_feedback_context,
     ensure_feedback_learning_schema,
     get_feedback_learning_summary,

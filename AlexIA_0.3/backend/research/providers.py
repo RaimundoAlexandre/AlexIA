@@ -1225,6 +1225,12 @@ _OFFICIAL_DOMAIN_GENERIC_TERMS = {
     "fonte", "fontes", "site", "sites", "pagina", "paginas",
     "informacao", "informacoes", "comparando", "comparar", "pesquise",
     "pesquisa", "quando", "quem", "onde", "qual", "quais",
+    "ano", "anos", "fundador", "fundadores", "founder", "founders",
+    "independente", "independentes", "independent", "independents",
+    "institucional", "institucionais", "institutional", "institutions",
+    "pagina", "paginas", "page", "pages", "historia", "historias",
+    "history", "company", "empresa", "empresas", "grupo", "group",
+    "the", "official", "oficial", "oficiais", "source", "sources",
 }
 
 
@@ -1395,6 +1401,47 @@ def _select_research_sources(
     return selected, len(readable)
 
 
+def _suggest_official_domains(query: str, *, limit: int = 4) -> tuple[str, ...]:
+    """Suggest likely brand domains for Tavily's non-restrictive preference mode.
+
+    These are search hints, not proof that a domain is official. The API remains
+    free to return independent publishers because include_domains_mode is
+    explicitly set to "prefer", never "restrict".
+    """
+    if not _query_requests_official_source(query):
+        return ()
+
+    normalized = _normalized_search_text(query)
+    candidates: list[str] = []
+
+    # Preserve possessive brand spellings such as McDonald's -> mcdonalds.
+    for match in re.finditer(r"\\b([a-z0-9]{3,})['’]s\\b", normalized):
+        candidates.append(match.group(1) + "s")
+
+    entity_terms = [
+        term.replace("-", "")
+        for term in _research_query_terms(query)
+        if len(term.replace("-", "")) >= 3
+        and term not in _OFFICIAL_DOMAIN_GENERIC_TERMS
+    ]
+    # Multiword names are useful for brands such as Banco do Brasil; individual
+    # terms remain as fallbacks, but the list is deliberately kept short.
+    if 1 < len(entity_terms) <= 3:
+        candidates.append("".join(entity_terms))
+    candidates.extend(entity_terms)
+
+    domains: list[str] = []
+    for token in candidates:
+        if not re.fullmatch(r"[a-z0-9]{3,40}", token):
+            continue
+        domain = token + ".com"
+        if domain not in domains:
+            domains.append(domain)
+        if len(domains) >= max(1, min(limit, 4)):
+            break
+    return tuple(domains)
+
+
 def search_tavily(
     query: str,
     *,
@@ -1449,7 +1496,12 @@ def search_tavily(
         "auto_parameters": False,
         "safe_search": True,
     }
-    if not official_source_requested:
+    if official_source_requested:
+        preferred_domains = _suggest_official_domains(safe_query)
+        if preferred_domains:
+            payload["include_domains"] = list(preferred_domains)
+            payload["include_domains_mode"] = "prefer"
+    else:
         payload["language"] = "pt"
         if tavily_topic == "general":
             payload["country"] = "brazil"
@@ -1634,6 +1686,12 @@ def execute_research(
                 "validação independente."
             )
         evidence_sources = tuple(result.sources)
+        retrieved_domains = sorted({
+            (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
+            for source in evidence_sources
+            if isinstance(source, dict) and source.get("url")
+        })[:8]
+        requested_official_domains = list(_suggest_official_domains(query))
         selected_sources, candidate_total = _select_research_sources(
             evidence_sources,
             result.query or query,
@@ -1656,6 +1714,8 @@ def execute_research(
             metadata["model_source_ids"] = []
             metadata["search_candidate_total"] = candidate_total
             metadata["official_source_requested"] = official_source_requested
+            metadata["requested_official_domains"] = requested_official_domains
+            metadata["retrieved_domains"] = retrieved_domains
             metadata["official_domain_match_found"] = official_domain_match_found
             metadata["official_source_found"] = False
             metadata["excluded_low_quality_total"] = excluded_low_quality_total
@@ -1726,6 +1786,8 @@ def execute_research(
         metadata["sources"] = display_sources
         metadata["search_candidate_total"] = candidate_total
         metadata["official_source_requested"] = official_source_requested
+        metadata["requested_official_domains"] = requested_official_domains
+        metadata["retrieved_domains"] = retrieved_domains
         metadata["official_domain_match_found"] = official_domain_match_found
         metadata["official_source_found"] = official_source_found
         metadata["excluded_low_quality_total"] = excluded_low_quality_total
@@ -1773,6 +1835,8 @@ def execute_research(
             "sources": [],
             "cache_status": "error",
             "official_source_requested": _query_requests_official_source(query),
+            "requested_official_domains": list(_suggest_official_domains(query)),
+            "retrieved_domains": [],
             "official_domain_match_found": False,
             "official_source_found": False,
             "notice": str(exc),

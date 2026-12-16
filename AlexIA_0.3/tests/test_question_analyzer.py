@@ -211,6 +211,24 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_web_search)
 
+    def test_model_file_location_question_uses_local_runtime_context(self):
+        question = (
+            "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "
+            "Informe o caminho completo do arquivo ou explique caso não consiga identificar "
+            "sua localização atual."
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "runtime_information_request")
+        self.assertEqual(result.topic, "runtime_environment")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("contexto verificado de execução", guidance)
+        self.assertIn("caminho do arquivo de modelo configurado", guidance)
+        self.assertIn("arquivo gguf armazenado no disco", guidance)
+        self.assertIn("nunca afirme que o modelo não existe como arquivo físico", guidance)
+
     def test_alexia_architecture_question_explains_local_inference_and_hybrid_research(self):
         question = (
             "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "

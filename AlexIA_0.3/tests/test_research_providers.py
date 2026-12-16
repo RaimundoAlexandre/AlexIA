@@ -768,8 +768,11 @@ class ResearchProviderTests(unittest.TestCase):
             {"url": "https://www.facebook.com/aviation"},
             {"url": "https://economia.uol.com.br/14-bis"},
         )
+        eligible_sources = providers._filter_historical_sources(
+            sources, "Pesquise a história do 14-Bis."
+        )
         selected = providers._select_context_source_indices(
-            sources,
+            eligible_sources,
             limit=4,
             preferred_domains=[
                 "agenciabrasil.ebc.com.br",
@@ -779,7 +782,7 @@ class ResearchProviderTests(unittest.TestCase):
             preferred_only=True,
         )
 
-        self.assertEqual(selected, [0, 1, 4, 2])
+        self.assertEqual(selected, [0, 1, 3, 2])
 
     def test_historical_selector_returns_empty_when_no_preferred_source_exists(self):
         sources = (

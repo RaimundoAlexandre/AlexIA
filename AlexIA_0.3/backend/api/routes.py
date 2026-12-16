@@ -863,8 +863,8 @@ def _apply_historical_answer_guardrails(
     )
     comparative_matches = list(comparative_sentence.finditer(normalized_answer))
     unsupported_comparison = any(
-        not any(
-            phrase in source_text
+        any(
+            phrase not in source_text
             for phrase in re.findall(
                 r"\bmais\s+(?:complex[oa]|evolu[ií]d[oa]|avançad[oa]|"
                 r"sofisticad[oa]|eficiente|complet[oa]|simples)\b",

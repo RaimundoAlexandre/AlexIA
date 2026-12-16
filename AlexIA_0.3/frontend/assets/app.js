@@ -205,16 +205,32 @@ function attachMessageFeedback(
     category.appendChild(option);
   });
 
+  const validCategories = new Set([
+    "other",
+    "factual_accuracy",
+    "unverified_source",
+    "wrong_youtube_channel",
+    "off_topic",
+    "too_long"
+  ]);
+
   const explanation = document.createElement("textarea");
   explanation.rows = 2;
   explanation.maxLength = 1000;
   explanation.placeholder = "O que ficou incorreto ou precisa melhorar? (opcional)";
   explanation.setAttribute("aria-label", "Explique o motivo da avaliação negativa");
+  explanation.value = String(currentComment || "");
+
+  category.value = validCategories.has(currentCategory) ? currentCategory : "other";
+
+  let hasSubmittedCorrection =
+    currentRating === -1 &&
+    (explanation.value.trim().length > 0 || category.value !== "other");
 
   const sendCorrection = document.createElement("button");
   sendCorrection.type = "button";
   sendCorrection.className = "message-feedback-submit";
-  sendCorrection.textContent = "Enviar correção";
+  sendCorrection.textContent = hasSubmittedCorrection ? "Atualizar correção" : "Enviar correção";
 
   const buttons = new Map([[1, helpful], [-1, notHelpful]]);
   const renderRating = (rating) => {
@@ -226,7 +242,7 @@ function attachMessageFeedback(
     status.textContent = rating === 1
       ? "Avaliação positiva registrada."
       : rating === -1
-        ? "Avaliação negativa registrada."
+        ? (hasSubmittedCorrection ? "Correção enviada." : "Avaliação negativa registrada.")
         : "";
   };
 
@@ -241,12 +257,18 @@ function attachMessageFeedback(
       });
       renderRating(rating);
       if (rating === 1) {
+        hasSubmittedCorrection = false;
+        sendCorrection.textContent = "Enviar correção";
         status.textContent = "Avaliação positiva registrada.";
       } else if (comment.trim() || selectedCategory !== "other") {
+        hasSubmittedCorrection = true;
+        sendCorrection.textContent = "Atualizar correção";
         status.textContent = result.learning?.lesson_count
           ? "Correção registrada para orientar respostas futuras."
           : "Comentário salvo; ainda não foi identificada uma orientação específica.";
       } else {
+        hasSubmittedCorrection = false;
+        sendCorrection.textContent = "Enviar correção";
         status.textContent = "Avaliação negativa registrada. Explique o motivo (opcional).";
       }
       return true;
@@ -262,6 +284,10 @@ function attachMessageFeedback(
   helpful.addEventListener("click", async () => {
     if (await saveRating(1)) {
       currentRating = 1;
+      currentComment = "";
+      currentCategory = "other";
+      explanation.value = "";
+      category.value = "other";
       details.hidden = true;
     }
   });
@@ -269,6 +295,9 @@ function attachMessageFeedback(
     if (currentRating !== -1 && !(await saveRating(-1))) return;
     currentRating = -1;
     details.hidden = false;
+    status.textContent = hasSubmittedCorrection
+      ? "Correção já enviada. Revise os detalhes e clique em “Atualizar correção” para alterá-la."
+      : "Avaliação negativa registrada. Explique o motivo (opcional).";
     explanation.focus();
   });
   sendCorrection.addEventListener("click", async () => {
@@ -280,28 +309,21 @@ function attachMessageFeedback(
       return;
     }
     if (await saveRating(-1, comment, selectedCategory)) {
+      currentRating = -1;
+      currentComment = comment;
+      currentCategory = selectedCategory;
       details.hidden = true;
-      explanation.value = "";
-      category.value = "other";
     }
   });
 
-  const validCategories = new Set([
-    "other",
-    "factual_accuracy",
-    "unverified_source",
-    "wrong_youtube_channel",
-    "off_topic",
-    "too_long"
-  ]);
-  category.value = validCategories.has(currentCategory) ? currentCategory : "other";
-  explanation.value = String(currentComment || "");
   details.append(category, explanation, sendCorrection);
   actions.append(helpful, notHelpful, status);
   wrapper.append(actions, details);
   renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
-  details.hidden = currentRating !== -1;
-}
+  if (hasSubmittedCorrection) {
+    status.textContent = "Correção enviada. Clique em “Não útil” para editar.";
+  }
+  details.hidden = currentRating !== -1 || hasSubmittedCorrection;
 
 function parseResearchMetadata(value) {
   if (!value) return null;

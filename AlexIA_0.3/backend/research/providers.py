@@ -1048,16 +1048,17 @@ def _is_low_quality_listing_source(source: dict[str, Any]) -> bool:
 
 
 def _query_requests_official_source(query: str) -> bool:
-    """Detect an explicit request for an official source/site."""
+    """Detect requests for official, institutional or first-party history pages."""
     normalized = _normalized_search_text(query)
-    return bool(
-        re.search(
-            r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?(?:oficial|oficiais)\b",
-            normalized,
-        )
-        or re.search(r"\bofficial\s+(?:source|site|website)\b", normalized)
+    patterns = (
+        r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?(?:oficial|oficiais)\b",
+        r"\b(?:historias?|historicos?|historicas?)\s+oficial(?:is)?\b",
+        r"\b(?:sites?|paginas?|portais?)\s+institucion(?:al|ais)\b",
+        r"\binstitucional\s+(?:da|do|de)\b",
+        r"\bofficial\s+(?:source|site|website|history|company history)\b",
+        r"\binstitutional\s+(?:page|website|history)\b",
     )
-
+    return any(re.search(pattern, normalized) for pattern in patterns)
 
 def _research_query_terms(query: str) -> tuple[str, ...]:
     """Return meaningful query terms without request verbs and generic stopwords."""
@@ -1383,7 +1384,7 @@ def search_tavily(
     official_source_requested = _query_requests_official_source(safe_query)
     search_query = (
         safe_query
-        + " site oficial história institucional official company history official website"
+        + " site oficial história institucional official company history official website institutional history institutional page"
         if official_source_requested
         else safe_query
     )

@@ -380,7 +380,7 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
     """
     text = " ".join(str(raw or "").split())
     url_match = re.search(
-        r"(?i)(?:https?://)?(?:www\\.|m\\.)?youtube\\.com/[^\\s<>\\\"']+",
+        r"(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/[^\s<>\x22']+",
         text,
     )
     if url_match:
@@ -873,7 +873,7 @@ def search_youtube_channels(query: str) -> ResearchResult:
         sources=tuple(validated_sources),
         search_queries=(safe_query,),
         validation={
-            "method": "search.list + channels.list",
+            "method": "channels.list direct" if direct_lookup else "search.list + channels.list",
             "status": validation_status,
             "candidate_count": len(candidates),
             "validated_count": len(seen_ids),
@@ -883,7 +883,7 @@ def search_youtube_channels(query: str) -> ResearchResult:
                 for source in validated_sources
             ),
             "verification_badge_exposed_by_api": False,
-            "verification_badge_checked_on_public_page": bool(exact_matches),
+            "verification_badge_checked_on_public_page": bool(exact_matches) and not direct_lookup,
             "notice": (
                 "O selo foi considerado confirmado somente quando identificado "
                 "no cabeçalho da página pública correspondente ao mesmo ID do canal. "

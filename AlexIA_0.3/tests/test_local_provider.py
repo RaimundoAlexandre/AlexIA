@@ -545,7 +545,8 @@ class LocalProviderTests(unittest.TestCase):
     def test_hardware_context_reports_cached_local_machine_snapshot(self):
         snapshot = {
             "system": {
-                "operating_system": "Windows-11-test",
+                "operating_system": "Windows",
+                "operating_system_version": "10.0.22621",
                 "machine": "AMD64",
                 "cpu_model": "AMD Ryzen 5 5500",
             },
@@ -575,7 +576,7 @@ class LocalProviderTests(unittest.TestCase):
             context = _build_runtime_context(dict(_DEFAULTS), include_hardware=True)
 
         self.assertIn("HARDWARE DETECTADO", context)
-        self.assertIn("Windows-11-test", context)
+        self.assertIn("Windows (versão/build 10.0.22621)", context)
         self.assertIn("AMD Ryzen 5 5500", context)
         self.assertIn("núcleos físicos: 6", context)
         self.assertIn("núcleos lógicos: 12", context)
@@ -589,7 +590,8 @@ class LocalProviderTests(unittest.TestCase):
     def test_hardware_context_does_not_invent_gpu_when_monitoring_is_unavailable(self):
         snapshot = {
             "system": {
-                "operating_system": "Windows-test",
+                "operating_system": "Windows",
+                "operating_system_version": "10.0.19045",
                 "machine": "AMD64",
                 "cpu_model": "CPU de teste",
             },

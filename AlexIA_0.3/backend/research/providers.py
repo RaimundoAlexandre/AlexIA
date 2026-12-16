@@ -1415,7 +1415,7 @@ def _suggest_official_domains(query: str, *, limit: int = 4) -> tuple[str, ...]:
     candidates: list[str] = []
 
     # Preserve possessive brand spellings such as McDonald's -> mcdonalds.
-    for match in re.finditer(r"\\b([a-z0-9]{3,})['’]s\\b", normalized):
+    for match in re.finditer(r"\b([a-z0-9]{3,})['’]s\b", normalized):
         candidates.append(match.group(1) + "s")
 
     entity_terms = [

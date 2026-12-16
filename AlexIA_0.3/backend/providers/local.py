@@ -903,8 +903,13 @@ def generate_reply(
     referenced_message_context: str | None = None,
     research_metadata: dict[str, Any] | None = None,
 ) -> str:
+    server_setup_started = time.perf_counter()
     config = load_local_config()
     ensure_local_server()
+    logger.info(
+        "Servidor llama.cpp disponível: preparação=%.2fms",
+        (time.perf_counter() - server_setup_started) * 1000,
+    )
 
     trimmed_history = _trim_history(history, int(config["max_history_chars"]))
     context_size = int(config["context_size"])

@@ -83,7 +83,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertFalse(result.requires_current_information)
                 self.assertFalse(result.explicit_search_requested)
                 self.assertTrue(
-                    any("não altera" in item for item in result.guidance)
+                    any("altera pesos" in item for item in result.guidance)
                 )
 
     def test_recognizes_programming_topic_for_scoped_preferences(self):

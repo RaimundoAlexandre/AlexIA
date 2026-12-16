@@ -22,7 +22,6 @@ from backend.core.feedback_learning import (
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
-    remove_feedback_learning_evidence,
     record_feedback_learning_application,
     record_feedback_learning_outcome,
 )
@@ -580,18 +579,15 @@ def message_feedback(message_id: int, payload: FeedbackInput):
             is_learning_enabled = (
                 learning_enabled is None or learning_enabled["value"].lower() == "true"
             )
-            if is_learning_enabled:
-                learned_lessons = record_feedback_learning(
-                    db,
-                    result["feedback_id"],
-                    message_id,
-                    payload.rating,
-                    payload.comment,
-                    payload.category,
-                )
-            else:
-                remove_feedback_learning_evidence(db, result["feedback_id"])
-                learned_lessons = []
+            learned_lessons = record_feedback_learning(
+                db,
+                result["feedback_id"],
+                message_id,
+                payload.rating,
+                payload.comment,
+                payload.category,
+                learning_enabled=is_learning_enabled,
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -726,11 +722,23 @@ def get_conversation(conversation_id: int):
 def delete_conversation(conversation_id: int):
     with _conversation_operation(conversation_id, "deletion"):
         with connect() as db:
-            cursor = db.execute(
-                "DELETE FROM conversations WHERE id=?", (conversation_id,)
-            )
-            if cursor.rowcount == 0:
+            conversation = db.execute(
+                "SELECT id FROM conversations WHERE id=?", (conversation_id,)
+            ).fetchone()
+            if conversation is None:
                 raise HTTPException(status_code=404, detail="Conversa não encontrada")
+
+            # Os sinais normalizados de aprendizado já estão em tabelas independentes.
+            # Remova os votos/comentários brutos e seus eventos para não deixar dados
+            # privados órfãos; as memórias e métricas agregadas permanecem.
+            db.execute(
+                "DELETE FROM assistant_feedback WHERE conversation_id=?",
+                (conversation_id,),
+            )
+            db.execute(
+                "DELETE FROM conversations WHERE id=?",
+                (conversation_id,),
+            )
     return {"deleted": True}
 
 

@@ -1921,5 +1921,91 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("misturar as duas aeronaves", metadata["citation_notice"])
 
 
+    def test_historical_guardrail_explains_60_and_220_m_as_separate_november_trials(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "model_source_ids": ["S02"],
+            "sources": [{
+                "citation_id": "S02",
+                "citation_number": 2,
+                "title": "INCAER — cronologia dos voos",
+                "url": "https://www2.fab.mil.br/incaer/ideias-22.pdf",
+                "snippet": (
+                    "Em 12 de novembro houve vários ensaios. Um voo percorreu 60 metros; "
+                    "no último ensaio o 14-Bis percorreu 220 metros em 21 segundos."
+                ),
+                "shown_to_model": True,
+            }],
+        }
+        answer = (
+            "Há discrepâncias nas distâncias do voo de novembro: uma fonte diz 60 metros, "
+            "enquanto outra afirma 220 metros."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+        corrected = routes._normalize_research_citations(corrected, metadata)
+
+        self.assertIn("voos diferentes", corrected)
+        self.assertIn("último voo", corrected)
+        self.assertIn("[2]", corrected)
+        self.assertNotIn("discrepâncias", corrected)
+
+    def test_historical_guardrail_removes_unverified_november_distance_conflict(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "História do 14-Bis em 12 de novembro.",
+            "model_source_ids": ["S01", "S02"],
+            "sources": [
+                {
+                    "citation_id": "S01",
+                    "citation_number": 1,
+                    "title": "Fonte A",
+                    "url": "https://example.org/a",
+                    "snippet": "O voo percorreu 60 metros.",
+                },
+                {
+                    "citation_id": "S02",
+                    "citation_number": 2,
+                    "title": "Fonte B",
+                    "url": "https://example.net/b",
+                    "snippet": "O voo final percorreu 220 metros.",
+                },
+            ],
+        }
+        answer = (
+            "As fontes apresentam divergência sobre o voo de novembro: "
+            "uma registra 60 metros e outra 220 metros."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("divergência", corrected)
+        self.assertIn("sequência dos ensaios", metadata["citation_notice"])
+
+    def test_historical_guardrail_removes_unsupported_absolute_first_flight_claim(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "História do 14-Bis.",
+            "sources": [{
+                "title": "História aeronáutica",
+                "url": "https://example.org/aviacao",
+                "snippet": "O 14-Bis voou em 23 de outubro de 1906.",
+            }],
+        }
+        answer = (
+            "O voo de 23 de outubro não é considerado o primeiro voo absoluto, "
+            "porque a fonte menciona voos distintos."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("primeiro voo absoluto", corrected)
+        self.assertIn("primeiro voo absoluto foi removida", metadata["citation_notice"])
+
+
 if __name__ == "__main__":
     unittest.main()

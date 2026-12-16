@@ -1779,20 +1779,16 @@ def execute_research(
         )
         if has_santos_dumont_aircraft:
             context_lines.append(
-                "REGRAS HISTÓRICAS: 14-Bis e Demoiselle foram projetados por Santos-Dumont; "
-                "nunca atribua o Demoiselle a Antoine de Saint-Exupéry. O 14-Bis é um biplano "
-                "de configuração canard; seu plano horizontal dianteiro não é um aileron; "
-                "o 14-Bis usou aileron octogonal separado para controle lateral. "
-                "O Demoiselle é monoplano; junta universal na cauda controla profundor e leme; "
-                "torção das asas controla rolamento. Não transfira controles entre aeronaves. "
-                "Em 23/10/1906, o 14-Bis percorreu cerca de 60 m e venceu a Taça Archdeacon "
-                "(3.000 francos), se confirmado na fonte. Em 12/11/1906 houve vários ensaios: "
-                "60 m e 220 m referem-se a voos diferentes; o voo final de 220 m em 21 s "
-                "recebeu prêmio distinto do Aeroclube da França (1.500 francos), se confirmado. "
-                "Separe medidas por ensaio; não atribua fatos à ANAC ou ao MUSAL sem fonte da "
-                "instituição, não chame 23/10 de primeiro voo absoluto e não infira melhoria, "
-                "superioridade ou causalidade pela distância. O trabalho anterior de "
-                "Santos-Dumont com balões e dirigíveis precede o 14-Bis."
+                "REGRAS HISTÓRICAS: trate 14-Bis e Demoiselle como aeronaves distintas. "
+                "Não atribua a autoria do Demoiselle a Antoine de Saint-Exupéry; informe o "
+                "criador somente se uma fonte enviada ao modelo o confirmar. Não misture "
+                "configurações ou controles entre as aeronaves. Descreva autoria, configuração, "
+                "controles, datas, distâncias e prêmios somente quando as fontes selecionadas "
+                "sustentarem cada afirmação. Diferencie ensaios distintos realizados na mesma "
+                "data; não trate medidas de tentativas diferentes como divergência sem conferir "
+                "a cronologia. Não atribua fatos à ANAC ou ao MUSAL sem fonte da instituição. "
+                "Não declare um primeiro voo absoluto sem qualificação e fonte adequada; não "
+                "infira melhoria, superioridade ou causalidade apenas pela distância."
             )
         if result.validation:
             validation = result.validation

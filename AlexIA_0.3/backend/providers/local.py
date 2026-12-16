@@ -504,6 +504,45 @@ def _estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
     return (characters + 1) // 2 + (24 * len(messages))
 
 
+def _compact_research_source_record(record: str, max_snippet_chars: int) -> str:
+    """Shorten an evidence excerpt without removing its citation ID, title or URL."""
+    if not record.startswith("- [[SRC:"):
+        return record
+    parts = record.split(" | ", 2)
+    if len(parts) < 3:
+        return record
+
+    prefix = parts[0] + " | " + parts[1]
+    details = parts[2]
+    metadata_markers = (
+        " | publicado em:",
+        " | identificador público:",
+        " | validação:",
+        " | autenticidade:",
+    )
+    suffix_positions = [
+        details.find(marker)
+        for marker in metadata_markers
+        if details.find(marker) >= 0
+    ]
+    suffix_start = min(suffix_positions) if suffix_positions else len(details)
+    snippet = details[:suffix_start].strip()
+    suffix = details[suffix_start:]
+
+    if len(snippet) > max_snippet_chars:
+        if max_snippet_chars <= 0:
+            snippet = ""
+        elif max_snippet_chars <= 1:
+            snippet = "…"
+        else:
+            shortened = snippet[:max_snippet_chars - 1]
+            if " " in shortened:
+                shortened = shortened.rsplit(" ", 1)[0]
+            snippet = shortened.rstrip(" ,;:.") + "…"
+
+    return prefix + ((" | " + snippet) if snippet else "") + suffix
+
+
 def _fit_messages_to_context(
     base_system_prompt: str,
     memory_context: str,
@@ -562,6 +601,8 @@ def _fit_messages_to_context(
     memory_header = memory_lines[:first_record]
     memory_records = memory_lines[first_record:]
     remaining_history = [dict(item) for item in history]
+    research_snippet_limits = (320, 220, 150, 100, 60, 0)
+    research_compaction_level = 0
 
     def compose() -> list[dict[str, str]]:
         system_content = base_system_prompt
@@ -597,15 +638,31 @@ def _fit_messages_to_context(
         elif memory_records:
             # Conversation memory is lower priority than sources for the current query.
             memory_records.pop()
-        elif len(research_records) > 1:
-            # Keep at least one source so the model never answers as if evidence
-            # were supplied after all citations have silently been removed.
-            research_records.pop()
+        elif (
+            research_records
+            and research_compaction_level < len(research_snippet_limits)
+        ):
+            # Keep independent publishers in the context for as long as possible.
+            # Shorten excerpts before removing a source; its citation ID, title and
+            # URL remain intact so the model can still attribute supported claims.
+            max_chars = research_snippet_limits[research_compaction_level]
+            compacted_records = [
+                _compact_research_source_record(record, max_chars)
+                for record in research_records
+            ]
+            research_compaction_level += 1
+            if compacted_records == research_records:
+                research_compaction_level = len(research_snippet_limits)
+            else:
+                research_records = compacted_records
         elif len(research_header) > 1:
             # Research instructions are duplicated by _RESEARCH_SYSTEM_PROMPT.
-            # When needed, discard verbose provider-side details before dropping
-            # the final source or the user's current question.
+            # Remove redundant provider-side details before sacrificing evidence.
             research_header.pop()
+        elif len(research_records) > 1:
+            # Only prune a publisher after its excerpt and redundant instructions
+            # have already been compacted and the prompt still cannot fit.
+            research_records.pop()
         elif research_records:
             raise PromptBudgetError(
                 "A pesquisa foi concluída, mas o conjunto mínimo de instruções, pergunta "

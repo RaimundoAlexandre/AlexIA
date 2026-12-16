@@ -213,3 +213,12 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Marcadores numéricos isolados como `[1]` são removidos do texto da resposta e identificados no aviso das fontes, evitando referências soltas sem associação a uma afirmação.
 - Quando a Tavily retorna o próprio endereço de um PDF como título, a AlexIA agora apresenta um rótulo neutro (por exemplo, “Documento PDF — mctic.gov.br”), sem inventar o título real do documento.
 - Foram adicionados testes de regressão para a forma plural “registros da ANAC”, atribuições diretas, comparações sem suporte, conclusões de eficácia, citações órfãs e títulos de PDF que são apenas URLs.
+
+
+### Correção da configuração canard e das inferências sobre o voo — 16/12/2026
+
+- O contexto diferencia explicitamente o plano horizontal dianteiro da configuração canard e os ailerons: não são o mesmo componente nem exercem a mesma função.
+- A orientação histórica informa que o aileron octogonal do 14-Bis foi introduzido após o voo de 23/10/1906 e instalado nas células externas das asas, não na parte dianteira.
+- A resposta não deve concluir que o voo de 12/11/1906 indicou melhorias no projeto apenas por ter percorrido uma distância maior. Alterações entre os voos e resultados posteriores devem ser descritos separadamente, sem causalidade não declarada pela fonte.
+- O pós-processamento corrige a confusão explícita entre canard e ailerons e remove a inferência causal não sustentada.
+- Testes de regressão cobrem a frase observada no teste manual e a preservação dos dados objetivos de distância e duração.

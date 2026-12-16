@@ -1900,6 +1900,14 @@ def execute_research(
 
         metadata = result.metadata()
         if metadata["status"] == "no_results":
+            # Preserve the dedicated YouTube response flow and its existing wording.
+            if topic == "youtube_channel":
+                return (
+                    "A pesquisa externa foi executada, mas não encontrou resultados "
+                    "suficientes. Não invente canais, fatos ou links.",
+                    metadata,
+                )
+
             metadata["official_source_requested"] = _query_requests_official_source(query)
             metadata["requested_official_domains"] = list(_suggest_official_domains(query))
             metadata["search_candidate_total"] = int(metadata.get("raw_candidate_total") or 0)

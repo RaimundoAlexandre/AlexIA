@@ -386,6 +386,35 @@ def _publisher_key(source: dict[str, Any]) -> str:
     return ".".join(labels[-2:]) if len(labels) > 1 else host
 
 
+def _duplicate_source_content(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Detect obvious syndicated/copy-pasted result excerpts across different hosts."""
+    left_url = _safe_url(str(left.get("url") or ""))
+    right_url = _safe_url(str(right.get("url") or ""))
+    if left_url and right_url and left_url.rstrip("/") == right_url.rstrip("/"):
+        return True
+
+    def text_tokens(source: dict[str, Any]) -> set[str]:
+        value = " ".join(
+            str(source.get("title") or "") + " " + str(source.get("snippet") or "")
+        )
+        normalized = _normalized_search_text(value)
+        return {
+            token for token in re.findall(r"[a-z0-9]+", normalized)
+            if len(token) >= 4
+        }
+
+    left_tokens = text_tokens(left)
+    right_tokens = text_tokens(right)
+    smaller_size = min(len(left_tokens), len(right_tokens))
+    if smaller_size < 12:
+        return False
+    overlap_ratio = len(left_tokens & right_tokens) / smaller_size
+    left_title = _normalized_search_text(str(left.get("title") or ""))
+    right_title = _normalized_search_text(str(right.get("title") or ""))
+    same_title = bool(left_title and left_title == right_title)
+    return overlap_ratio >= (0.65 if same_title else 0.88)
+
+
 def _preferred_tavily_domains(query: str, topic: str) -> list[str]:
     """Return short, query-relevant domains to boost without hard filtering."""
     if topic == "currency":
@@ -549,6 +578,7 @@ def _select_context_source_indices(
     ]
     selected: list[int] = []
     seen_publishers: set[str] = set()
+    selected_content: list[dict[str, Any]] = []
 
     # Wikipedia has a reserved reference slot whenever a relevant page exists.
     for index, source in enumerate(sources):
@@ -557,6 +587,7 @@ def _select_context_source_indices(
             if publisher:
                 selected.append(index)
                 seen_publishers.add(publisher)
+                selected_content.append(source)
             break
 
     preferred_indices: list[int] = []
@@ -580,8 +611,14 @@ def _select_context_source_indices(
         publisher = _publisher_key(sources[index])
         if not publisher or publisher in seen_publishers:
             continue
+        if any(
+            _duplicate_source_content(sources[index], chosen)
+            for chosen in selected_content
+        ):
+            continue
         selected.append(index)
         seen_publishers.add(publisher)
+        selected_content.append(sources[index])
         if len(selected) >= limit:
             break
     return selected

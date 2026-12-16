@@ -138,7 +138,8 @@ def _collect_system_resources() -> dict[str, Any]:
 
     return {
         "system": {
-            "operating_system": platform.platform(),
+            "operating_system": platform.system(),
+            "operating_system_version": platform.version(),
             "machine": platform.machine(),
             "cpu_model": _read_cpu_model(),
         },

@@ -67,6 +67,25 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.intent, "preference_setting")
         self.assertEqual(result.topic, "user_preferences")
 
+    def test_recognizes_learning_capability_questions_without_web_search(self):
+        questions = (
+            "Você aprende com as conversas e avaliações?",
+            "A AlexIA aprende com minhas correções?",
+            "O Qwen é treinado novamente quando envio correções à AlexIA?",
+            "Pesquise se você atualiza os pesos do modelo com feedback.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.intent, "capability_question")
+                self.assertEqual(result.topic, "learning_capabilities")
+                self.assertFalse(result.requires_web_search)
+                self.assertFalse(result.requires_current_information)
+                self.assertFalse(result.explicit_search_requested)
+                self.assertTrue(
+                    any("não altera" in item for item in result.guidance)
+                )
+
     def test_recognizes_programming_topic_for_scoped_preferences(self):
         result = analyze_question("Como posso escrever uma função em Python?")
 

@@ -1469,5 +1469,63 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("faltam fontes", context.lower())
 
 
+    def test_authorized_wikipedia_query_is_not_cached(self):
+        self.wikipedia_search_patcher.stop()
+        payload = {
+            "pages": [{
+                "key": "Santos_Dumont",
+                "title": "Santos Dumont",
+                "excerpt": "Aeronauta e inventor.",
+                "description": "Biografia.",
+            }]
+        }
+        try:
+            with patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(payload),
+            ):
+                result = providers.search_wikipedia(
+                    "AUTORIZO PESQUISA EXTERNA: Santos Dumont"
+                )
+            self.assertIsNotNone(result)
+            self.assertEqual(providers._CACHE, {})
+        finally:
+            self.wikipedia_search_patcher = patch.object(
+                providers, "search_wikipedia", return_value=None
+            )
+            self.wikipedia_search_patcher.start()
+
+    def test_wikipedia_failure_does_not_abort_other_research_sources(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=({
+                "title": "Agência Brasil",
+                "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
+                "snippet": "Santos Dumont foi um pioneiro da aviação.",
+                "kind": "web",
+            },),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result), \
+             patch.object(
+                 providers, "search_wikipedia",
+                 side_effect=providers.ResearchError("Wikimedia indisponível"),
+             ):
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.", topic="general"
+            )
+
+        self.assertEqual(metadata["status"], "ok")
+        self.assertEqual(metadata["sources"][0]["url"], result.sources[0]["url"])
+        self.assertIn(
+            "A consulta à Wikipédia não foi concluída",
+            metadata["source_selection"]["notice"],
+        )
+        self.assertIn("Agência Brasil", context)
+
+
 if __name__ == "__main__":
     unittest.main()

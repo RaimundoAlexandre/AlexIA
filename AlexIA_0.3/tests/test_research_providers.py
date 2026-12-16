@@ -1411,10 +1411,14 @@ class ResearchProviderTests(unittest.TestCase):
         )
         selected = providers._select_context_source_indices(sources, limit=5)
 
-        self.assertEqual(selected, [0, 2, 3, 5, 7])
+        self.assertEqual(selected, [0, 1, 2, 3, 5, 7])
         self.assertEqual(
             len({providers._publisher_key(sources[index]) for index in selected}),
             5,
+        )
+        self.assertEqual(
+            sum(1 for index in selected if providers._is_wikipedia_source(sources[index])),
+            2,
         )
 
     def test_research_reports_shortfall_when_fewer_than_five_publishers_exist(self):

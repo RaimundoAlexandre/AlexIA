@@ -15,7 +15,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,7 @@ class ResearchResult:
     validation: dict[str, Any] | None = None
     usage: dict[str, int] | None = None
     request_id: str | None = None
+    cache_status: str = "api"
 
     def metadata(self) -> dict[str, Any]:
         result = {
@@ -56,6 +57,7 @@ class ResearchResult:
             "sources": [dict(item) for item in self.sources[:_MAX_SOURCES]],
             "search_queries": list(self.search_queries[:8]),
             "search_suggestions_html": self.search_suggestions_html,
+            "cache_status": self.cache_status,
         }
         if self.validation is not None:
             result["validation"] = dict(self.validation)
@@ -502,7 +504,7 @@ def search_youtube_channels(query: str) -> ResearchResult:
     cache_key = _cache_key("youtube", safe_query)
     cached = _cache_get(cache_key) if not authorized else None
     if cached:
-        return cached
+        return replace(cached, cache_status="cache")
 
     search_params = urllib.parse.urlencode({
         "part": "snippet",
@@ -1018,6 +1020,45 @@ def _is_low_priority_research_source(source: dict[str, Any]) -> bool:
     )
 
 
+def _is_low_quality_listing_source(source: dict[str, Any]) -> bool:
+    """Reject clear listing/feed and quiz pages as factual evidence."""
+    try:
+        parsed = urllib.parse.urlparse(str(source.get("url") or ""))
+    except ValueError:
+        return True
+
+    path_parts = {
+        part.casefold()
+        for part in parsed.path.split("/")
+        if part
+    }
+    if path_parts.intersection({
+        "tag", "tags", "category", "categories", "feed", "feeds",
+        "author", "authors", "search",
+    }):
+        return True
+    if parsed.path.casefold().endswith((".rss", ".atom", ".xml")):
+        return True
+
+    title = _normalized_search_text(str(source.get("title") or ""))
+    return bool(re.search(
+        r"\b(?:quiz|questionarios?|testes?|trivia)\b",
+        title,
+    ))
+
+
+def _query_requests_official_source(query: str) -> bool:
+    """Detect an explicit request for an official source/site."""
+    normalized = _normalized_search_text(query)
+    return bool(
+        re.search(
+            r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?oficiais?\b",
+            normalized,
+        )
+        or re.search(r"\bofficial\s+(?:source|site|website)\b", normalized)
+    )
+
+
 def _research_query_terms(query: str) -> tuple[str, ...]:
     """Return meaningful query terms without request verbs and generic stopwords."""
     stopwords = {
@@ -1177,6 +1218,41 @@ def _publisher_key(url: str) -> str:
     return ".".join(labels[-2:]) if len(labels) >= 2 else host
 
 
+_OFFICIAL_DOMAIN_GENERIC_TERMS = {
+    "ano", "anos", "fundado", "fundada", "fundacao", "fundador", "fundadores",
+    "historia", "empresa", "companhia", "marca", "oficial", "oficiais",
+    "fonte", "fontes", "site", "sites", "pagina", "paginas",
+    "informacao", "informacoes", "comparando", "comparar", "pesquise",
+    "pesquisa", "quando", "quem", "onde", "qual", "quais",
+}
+
+
+def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
+    """Mark a likely official domain only when its registrable name matches the entity."""
+    url = str(source.get("url") or "").strip()
+    try:
+        registered_domain = _publisher_key(url).split(".")[0]
+    except ValueError:
+        return False
+    domain_token = re.sub(r"[^a-z0-9]", "", registered_domain.casefold())
+    if not domain_token:
+        return False
+
+    entity_terms = [
+        term for term in _research_query_terms(query)
+        if len(term) >= 4 and term not in _OFFICIAL_DOMAIN_GENERIC_TERMS
+    ]
+    candidates = set(entity_terms)
+    for index in range(len(entity_terms) - 1):
+        candidates.add(entity_terms[index] + entity_terms[index + 1])
+
+    return any(
+        domain_token in {candidate, candidate + "s", candidate + "es"}
+        or (candidate.endswith("s") and domain_token == candidate[:-1])
+        for candidate in candidates
+    )
+
+
 def _research_source_relevance(
     source: dict[str, Any],
     query: str,
@@ -1213,7 +1289,7 @@ def _select_research_sources(
     *,
     max_sources: int = 4,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Select relevant, readable pages from distinct publishers without a domain blacklist."""
+    """Select relevant independent sources, prioritizing a matching official domain."""
     readable = [
         dict(source)
         for source in sources
@@ -1221,27 +1297,45 @@ def _select_research_sources(
         and str(source.get("url") or "").strip()
         and str(source.get("snippet") or "").strip()
     ]
-    preferred = [
+    eligible = [
         source for source in readable
+        if not _is_low_quality_listing_source(source)
+    ]
+    preferred = [
+        source for source in eligible
         if not _is_low_priority_research_source(source)
     ]
-    candidates = preferred or readable
+    candidates = preferred or eligible
+    official_requested = _query_requests_official_source(query)
+
     ranked = []
     for index, source in enumerate(candidates):
+        official_match = (
+            official_requested
+            and _official_entity_domain_match(source, query)
+        )
+        source["official_domain_match"] = bool(official_match)
         source["relevance_score"] = _research_source_relevance(source, query, index)
-        ranked.append((source["relevance_score"], index, source))
-    ranked.sort(key=lambda item: (-item[0], item[1]))
+        ranked.append((
+            1 if official_match else 0,
+            source["relevance_score"],
+            index,
+            source,
+        ))
+    ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
 
     selected: list[dict[str, Any]] = []
     publishers: set[str] = set()
-    for _, _, source in ranked:
+    for _, _, _, source in ranked:
         publisher = _publisher_key(str(source.get("url") or ""))
         if not publisher or publisher in publishers:
             continue
         publishers.add(publisher)
         host = (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
         source["source_role"] = (
-            "wikipedia_reference"
+            "official_entity_domain"
+            if source.get("official_domain_match")
+            else "wikipedia_reference"
             if host == "wikipedia.org" or host.endswith(".wikipedia.org")
             else "external_publisher"
         )
@@ -1276,7 +1370,7 @@ def search_tavily(
     cache_key = _cache_key("tavily", safe_query)
     cached = _cache_get(cache_key) if not authorized else None
     if cached:
-        return cached
+        return replace(cached, cache_status="cache")
 
     # The current Search API supports general, news and finance topics.
     if topic == "currency":
@@ -1286,10 +1380,16 @@ def search_tavily(
     else:
         tavily_topic = "general"
 
+    official_source_requested = _query_requests_official_source(safe_query)
+    search_query = (
+        safe_query + " site ufficiale storia istituzionale"
+        if official_source_requested
+        else safe_query
+    )
     payload: dict[str, Any] = {
-        "query": safe_query,
+        "query": search_query,
         "search_depth": "basic",
-        "max_results": 4,
+        "max_results": 8 if official_source_requested else 4,
         "topic": tavily_topic,
         "language": "pt",
         "include_published_date": True,
@@ -1308,7 +1408,7 @@ def search_tavily(
         payload=payload,
         headers={"Authorization": "Bearer " + key},
     )
-    result = _extract_tavily_result(response, safe_query)
+    result = _extract_tavily_result(response, search_query)
     _cache_put(cache_key, result, sensitive=authorized)
     return result
 
@@ -1331,7 +1431,7 @@ def search_google(query: str) -> ResearchResult:
     cache_key = _cache_key("google", safe_query)
     cached = _cache_get(cache_key) if not authorized else None
     if cached:
-        return cached
+        return replace(cached, cache_status="cache")
 
     model = (
         os.getenv("GEMINI_SEARCH_MODEL", "gemini-3.8-flash").strip()
@@ -1379,6 +1479,7 @@ def execute_research(
             "status": "privacy_blocked",
             "provider": None,
             "sources": [],
+            "cache_status": "not_used",
             "notice": (
                 "A pesquisa externa foi bloqueada porque a pergunta parece conter "
                 "dados pessoais. Remova esses dados ou inicie a pergunta com "
@@ -1486,17 +1587,45 @@ def execute_research(
             result.query or query,
             max_sources=4,
         )
+        official_source_requested = _query_requests_official_source(result.query or query)
+        official_source_found = any(
+            source.get("official_domain_match") for source in selected_sources
+        )
+        excluded_low_quality_total = sum(
+            1 for source in evidence_sources
+            if _is_low_quality_listing_source(source)
+        )
         if not selected_sources:
             metadata["status"] = "no_results"
             metadata["sources"] = []
             metadata["model_source_ids"] = []
             metadata["search_candidate_total"] = candidate_total
-            metadata["notice"] = "A pesquisa não retornou páginas legíveis."
+            metadata["official_source_requested"] = official_source_requested
+            metadata["official_source_found"] = False
+            metadata["excluded_low_quality_total"] = excluded_low_quality_total
+            metadata["notice"] = (
+                "A pesquisa não encontrou páginas adequadas para sustentar a resposta."
+                if not official_source_requested
+                else "A pesquisa não encontrou uma fonte oficial correspondente nem páginas adequadas."
+            )
             return (
-                "A pesquisa não retornou páginas legíveis. "
-                "Informe essa limitação e não invente fatos ou referências.",
+                metadata["notice"] + " Informe essa limitação e não invente fatos ou referências.",
                 metadata,
             )
+
+        if official_source_requested:
+            if official_source_found:
+                context_lines.append(
+                    "A pesquisa encontrou uma página cujo domínio registrável corresponde "
+                    "ao nome da entidade consultada; priorize-a como candidata a fonte oficial "
+                    "e compare-a com as fontes independentes. Não atribua oficialidade às demais."
+                )
+            else:
+                context_lines.append(
+                    "A consulta pediu uma fonte oficial, mas nenhum resultado tem domínio "
+                    "correspondente ao nome da entidade. Não afirme que consultou fonte oficial; "
+                    "informe essa limitação e identifique as demais apenas como fontes independentes."
+                )
 
         display_sources: list[dict[str, Any]] = []
         for index, selected in enumerate(selected_sources, start=1):
@@ -1511,6 +1640,8 @@ def execute_research(
             url = str(source.get("url") or "").strip()
             snippet = " ".join(str(source.get("snippet") or "").split())[:2000]
             source_details = f"- [[SRC:{citation_id}]] {title} | {url}"
+            if source.get("official_domain_match"):
+                source_details += " | domínio correspondente à entidade (candidato a fonte oficial)"
             if snippet:
                 source_details += " | " + snippet
             if source.get("published_at"):
@@ -1527,7 +1658,14 @@ def execute_research(
         )
         metadata["sources"] = display_sources
         metadata["search_candidate_total"] = candidate_total
-        metadata["selection_strategy"] = "relevance_ranked_independent_publishers"
+        metadata["official_source_requested"] = official_source_requested
+        metadata["official_source_found"] = official_source_found
+        metadata["excluded_low_quality_total"] = excluded_low_quality_total
+        metadata["selection_strategy"] = (
+            "official_domain_then_relevance_independent_publishers"
+            if official_source_requested
+            else "relevance_ranked_independent_publishers"
+        )
         metadata["model_source_ids"] = [
             str(source["citation_id"]) for source in display_sources
         ]
@@ -1565,6 +1703,9 @@ def execute_research(
             "status": status,
             "provider": provider_name,
             "sources": [],
+            "cache_status": "error",
+            "official_source_requested": _query_requests_official_source(query),
+            "official_source_found": False,
             "notice": str(exc),
         }
         return (

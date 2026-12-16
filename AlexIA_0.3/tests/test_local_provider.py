@@ -18,6 +18,7 @@ from backend.providers.local import (
     _count_prompt_tokens,
     _estimate_prompt_tokens,
     _fit_messages_to_context,
+    _sync_research_source_visibility,
     LocalModelError,
     _check_resource_reserve,
     ensure_local_server,
@@ -1166,6 +1167,44 @@ class LocalProviderTests(unittest.TestCase):
                 )
 
         self.assertEqual(mocked_open.call_count, 2)
+
+
+    def test_research_citation_metadata_tracks_sources_pruned_from_prompt(self):
+        metadata = {
+            "model_source_ids": ["S01", "S02", "S03"],
+            "sources": [
+                {"citation_id": "S01", "shown_to_model": True},
+                {"citation_id": "S02", "shown_to_model": True},
+                {"citation_id": "S03", "shown_to_model": True},
+                {"citation_id": "S04", "shown_to_model": False},
+            ],
+            "source_selection": {
+                "target_total": 5,
+                "selected_total": 3,
+                "shortfall_total": 2,
+                "notice": None,
+            },
+        }
+        messages = [{
+            "role": "system",
+            "content": (
+                "PESQUISA EXTERNA VERIFICÁVEL\n"
+                "- [[SRC:S01]] Wikipédia | https://pt.wikipedia.org/wiki/Teste\n"
+                "- [[SRC:S03]] Fonte | https://example.org/"
+            ),
+        }]
+
+        _sync_research_source_visibility(metadata, messages)
+
+        self.assertEqual(metadata["model_source_ids"], ["S01", "S03"])
+        self.assertTrue(metadata["sources"][0]["shown_to_model"])
+        self.assertFalse(metadata["sources"][1]["shown_to_model"])
+        self.assertTrue(metadata["sources"][2]["shown_to_model"])
+        self.assertFalse(metadata["sources"][3]["shown_to_model"])
+        self.assertEqual(metadata["source_selection"]["model_source_total"], 2)
+        self.assertEqual(metadata["source_selection"]["context_pruned_total"], 1)
+        self.assertEqual(metadata["source_selection"]["shortfall_total"], 3)
+        self.assertIn("comportou 2 das 3 fontes", metadata["source_selection"]["notice"])
 
 
 if __name__ == "__main__":

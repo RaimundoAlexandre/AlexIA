@@ -286,11 +286,20 @@ def analyze_question(
         or is_code_task
         or any(term in text for term in ("em seguida", "ao final", "por fim", "e depois"))
     )
+    research_comparison_markers = (
+        "compare", "comparar", "comparacao", "diferencas entre",
+        "diferenca entre", "confronte", "compare as fontes",
+        "divergencias entre",
+    )
+    is_researched_comparison = is_explicit_search and any(
+        marker in text for marker in research_comparison_markers
+    )
     reasoning_mode = (
         "thinking"
         if is_logic
         or is_complex_programming
         or is_explicit_multi_step
+        or is_researched_comparison
         or any(marker in text for marker in reasoning_markers)
         else "fast"
     )

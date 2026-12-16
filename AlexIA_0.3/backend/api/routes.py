@@ -775,6 +775,7 @@ def _apply_historical_answer_guardrails(
 
     source_text_parts: list[str] = []
     has_anac_source = False
+    has_museum_source = False
     for source in sources:
         if not isinstance(source, dict):
             continue
@@ -788,6 +789,8 @@ def _apply_historical_answer_guardrails(
             or title.strip().casefold() == "anac"
         ):
             has_anac_source = True
+        if any(marker in url for marker in ("musal", "museu", "museum")):
+            has_museum_source = True
 
     source_text = " ".join(source_text_parts).casefold()
     notices: list[str] = []
@@ -842,6 +845,23 @@ def _apply_historical_answer_guardrails(
             "A cronologia foi ajustada: o trabalho aeronáutico de Santos Dumont "
             "começou antes de 1906."
         )
+
+    # Do not let the model refer vaguely to museum evidence that was not retrieved.
+    if not has_museum_source and re.search(
+        r"\\b(?:fontes?\\s+museol[oó]gicas?|MUSAL)\\b",
+        normalized_answer,
+        flags=re.IGNORECASE,
+    ):
+        museum_sentence = re.compile(
+            r"[^.!?\\n]*\\b(?:fontes?\\s+museol[oó]gicas?|MUSAL)\\b[^.!?\\n]*[.!?]?",
+            re.IGNORECASE,
+        )
+        normalized_answer, museum_removed = museum_sentence.subn("", normalized_answer)
+        if museum_removed:
+            notices.append(
+                "Uma atribuição a fontes museológicas foi omitida porque nenhum museu "
+                "ou página do MUSAL apareceu nos resultados desta pesquisa."
+            )
 
     if notices:
         normalized_answer = re.sub(r"[ \t]{2,}", " ", normalized_answer)

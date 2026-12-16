@@ -67,6 +67,18 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_research_failure_explains_when_two_trusted_sources_were_not_found(self):
+        reply = routes._build_research_failure_reply({
+            "status": "insufficient_sources",
+            "sources": [
+                {"title": "Wikipédia", "url": "https://pt.wikipedia.org/wiki/Teste"}
+            ],
+        })
+
+        self.assertIn("apenas 1 fonte confiável", reply)
+        self.assertIn("duas fontes", reply)
+        self.assertIn("não vou apresentar referências como se tivessem sido consultadas", reply)
+
     def test_redundant_source_bibliography_is_removed_for_web_research_only(self):
         metadata = {
             "status": "ok",

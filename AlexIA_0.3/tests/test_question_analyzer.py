@@ -225,6 +225,9 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertTrue(
             any("Diferencie a aplicação AlexIA" in item for item in result.guidance)
         )
+        self.assertTrue(
+            any("responda de forma resumida" in item for item in result.guidance)
+        )
 
     def test_current_model_questions_about_other_subjects_still_trigger_research(self):
         result = analyze_question("Qual modelo de IA foi lançado mais recentemente?")

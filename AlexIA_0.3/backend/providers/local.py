@@ -1084,10 +1084,10 @@ def _build_server_command(
         "--threads", str(_effective_threads(config)),
         "--parallel", "1",
         "--jinja",
-        "--fit", "on",
+        "--fit", "on" if gpu_layers == -1 else "off",
     ]
-    # An explicit GPU-layer count prevents --fit from recalculating offloading.
-    # In automatic mode, omit the option and keep llama.cpp's default behavior.
+    # Automatic mode lets llama.cpp choose the layer count from free device memory.
+    # Manual GPU-layer and CPU-only modes keep the user's explicit allocation.
     if gpu_layers >= 0:
         command.extend(["--n-gpu-layers", str(gpu_layers)])
     return command

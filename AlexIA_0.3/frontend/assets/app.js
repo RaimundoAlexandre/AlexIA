@@ -352,20 +352,26 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const isTavilyResearch =
     String(metadata.provider || "").toLowerCase().includes("tavily");
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
+  const visibleSources = sources
+    .filter(source => source && source.shown_to_model !== false)
+    .slice(0, 4);
   const section = document.createElement("section");
   section.className = "message-research";
   const heading = document.createElement("strong");
   heading.className = "message-research-heading";
-  // Mostra o nome do serviço em linguagem natural, sem expor detalhes da integração.
-  heading.textContent = isYouTubeResearch
-    ? "Fontes consultadas · YouTube"
-    : isGoogleResearch
-      ? "Fontes consultadas · Google"
-      : isTavilyResearch
-        ? "Fontes consultadas · Internet"
-        : metadata.provider
-        ? "Fontes consultadas · " + metadata.provider
-        : "Fontes consultadas";
+  // Uma página principal aparece como "Fonte"; pesquisas com várias páginas
+  // mantêm o título plural e a origem do serviço.
+  heading.textContent = !isYouTubeResearch && visibleSources.length === 1
+    ? "Fonte"
+    : isYouTubeResearch
+      ? "Fontes consultadas · YouTube"
+      : isGoogleResearch
+        ? "Fontes consultadas · Google"
+        : isTavilyResearch
+          ? "Fontes consultadas · Internet"
+          : metadata.provider
+            ? "Fontes consultadas · " + metadata.provider
+            : "Fontes consultadas";
   section.appendChild(heading);
 
   // A resposta principal já contém a síntese. O painel fica reservado aos links.
@@ -385,9 +391,6 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const list = document.createElement("ul");
   list.className = "message-research-sources";
-  const visibleSources = sources
-    .filter(source => source && source.shown_to_model !== false)
-    .slice(0, 4);
   for (const [index, source] of visibleSources.entries()) {
     if (!source || typeof source !== "object") continue;
     let url;
@@ -403,8 +406,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent =
-      "[" + displayNumber + "] " + String(source.title || source.domain || url.hostname);
+    link.textContent = visibleSources.length === 1
+      ? String(source.title || source.domain || url.hostname)
+      : "[" + displayNumber + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
 
     if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {

@@ -240,3 +240,13 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Quando o orçamento apertar, o provedor local remove fontes adicionais e depois encurta instruções redundantes do cabeçalho de pesquisa; mantém a pergunta atual e pelo menos uma fonte identificada.
 - O prompt de sistema de pesquisa continua responsável pelas regras essenciais de segurança, citação e uso de evidências. Não houve aumento da janela de contexto, do orçamento de saída, das camadas de GPU ou da reserva de memória.
 - Testes verificam que instruções longas podem ser reduzidas sem remover a primeira fonte e que a geração ainda falha corretamente quando nem a pergunta, o cabeçalho mínimo e a evidência cabem.
+
+
+### Validação CI da correção de contexto — 15/12/2026
+
+- **259/259 testes automatizados Python aprovados**.
+- Compilação dos módulos Python: **OK**.
+- Verificação de sintaxe JavaScript com Node.js: **OK**.
+- CI de push #392 e CI da PR #393 concluídos com sucesso no commit `6465dc74f3da0a97b453a49fd18ecf7b2b08b4c9`.
+- Os testes confirmam que instruções redundantes do cabeçalho podem ser removidas antes da primeira fonte e que o erro continua sendo emitido quando nem o cabeçalho mínimo, a pergunta e a fonte cabem na janela.
+- A validação manual com Qwen3-8B e Tavily no Windows ainda está pendente; os testes automatizados não substituem a execução real do modelo.

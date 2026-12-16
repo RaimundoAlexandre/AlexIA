@@ -405,7 +405,7 @@ class LocalProviderTests(unittest.TestCase):
         heading = "PESQUISA EXTERNA VERIFICÁVEL — evidências abaixo."
         long_rules = "REGRA HISTÓRICA " + ("instrução redundante " * 500)
         source = "- [[SRC:S01]] Fonte institucional | https://example.org/aviacao | O 14-Bis era um biplano canard."
-        memory = "\\n".join((heading, long_rules, source))
+        memory = "\n".join((heading, long_rules, source))
         minimal_prompt_size = (
             len("system") + len(heading) + len(source) + len(current_question)
         )

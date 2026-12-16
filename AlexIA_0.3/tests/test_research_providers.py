@@ -1166,7 +1166,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("facebook.com", context)
         self.assertNotIn("youtube.com", context)
         self.assertNotIn("outra.example", context)
-        self.assertIn("página selecionada como fonte principal", context)
+        self.assertIn("a página abaixo é conteúdo de referência", context)
         self.assertIn("uma ou duas frases curtas", context)
         self.assertIn("não acrescente biografia", context)
         self.assertIn("Fonte: [[SRC:S01]]", context)

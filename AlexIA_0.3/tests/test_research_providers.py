@@ -1113,6 +1113,24 @@ class ResearchProviderTests(unittest.TestCase):
                 providers.search_youtube_channels("Curso em Vídeo")
 
 
+    def test_official_source_detector_recognizes_institutional_history_requests(self):
+        queries = (
+            "Pesquise a história oficial do McDonald's.",
+            "Inclua a página institucional do McDonald's.",
+            "Consulte o site institucional da empresa.",
+            "Compare com a página oficial da empresa.",
+            "Use the official company history and institutional page.",
+        )
+        for query in queries:
+            with self.subTest(query=query):
+                self.assertTrue(providers._query_requests_official_source(query))
+
+        self.assertFalse(
+            providers._query_requests_official_source(
+                "Compare a informação com uma fonte independente."
+            )
+        )
+
     def test_official_source_search_uses_more_basic_results_without_more_credits(self):
         payload = {
             "results": [{

@@ -324,6 +324,7 @@ function attachMessageFeedback(
     status.textContent = "Correção enviada. Clique em “Não útil” para editar.";
   }
   details.hidden = currentRating !== -1 || hasSubmittedCorrection;
+}
 
 function parseResearchMetadata(value) {
   if (!value) return null;

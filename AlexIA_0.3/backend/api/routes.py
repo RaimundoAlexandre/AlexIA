@@ -817,12 +817,20 @@ def _apply_historical_answer_guardrails(
     if not has_anac_source and re.search(r"\bANAC\b", normalized_answer, re.IGNORECASE):
         attribution_pattern = re.compile(
             r"\s*,?\s*(?:conforme|segundo|de acordo com)\s+"
-            r"(?:(?:registrad[oa]|afirmad[oa]|descrit[oa]|indicad[oa]|informad[oa])\s+)?"
-            r"(?:(?:pela|pelo|por|a)\s+)?ANAC\b",
+            r"(?:(?:os|as)\s+)?"
+            r"(?:(?:registros?|documentos?|dados?|informa[cç][oõ]es?)\s+)?"
+            r"(?:(?:da|do|de|pela|pelo|a)\s+)?ANAC\b",
             re.IGNORECASE,
         )
         normalized_answer, removed = attribution_pattern.subn("", normalized_answer)
-        if removed:
+        ungrounded_anac_sentence = re.compile(
+            r"[^.!?\n]*\bANAC\b[^.!?\n]*[.!?]?",
+            re.IGNORECASE,
+        )
+        normalized_answer, removed_sentences = ungrounded_anac_sentence.subn(
+            "", normalized_answer
+        )
+        if removed or removed_sentences:
             notices.append(
                 "A atribuição à ANAC foi retirada porque nenhuma fonte da agência "
                 "foi incluída nesta pesquisa."
@@ -844,6 +852,58 @@ def _apply_historical_answer_guardrails(
         notices.append(
             "A cronologia foi ajustada: o trabalho aeronáutico de Santos Dumont "
             "começou antes de 1906."
+        )
+
+    # Reject unsupported rankings/comparisons about the Demoiselle.
+    comparative_sentence = re.compile(
+        r"[^.!?\n]*\bDemoiselle\b[^.!?\n]*"
+        r"\bmais\s+(?:complex[oa]|evolu[ií]d[oa]|avançad[oa]|sofisticad[oa]|"
+        r"eficiente|complet[oa]|simples)\b[^.!?\n]*[.!?]?",
+        re.IGNORECASE,
+    )
+    comparative_matches = list(comparative_sentence.finditer(normalized_answer))
+    unsupported_comparison = any(
+        not any(
+            phrase in source_text
+            for phrase in re.findall(
+                r"\bmais\s+(?:complex[oa]|evolu[ií]d[oa]|avançad[oa]|"
+                r"sofisticad[oa]|eficiente|complet[oa]|simples)\b",
+                match.group(0),
+                flags=re.IGNORECASE,
+            )
+        )
+        for match in comparative_matches
+    )
+    if unsupported_comparison:
+        normalized_answer, removed_comparisons = comparative_sentence.subn(
+            "", normalized_answer
+        )
+        if removed_comparisons:
+            notices.append(
+                "Uma comparação de complexidade/evolução sem respaldo explícito nas fontes foi omitida."
+            )
+
+    # A longer flight does not by itself prove overall design efficiency or causation.
+    efficacy_clause = re.compile(
+        r",?\s*que\s+(?:evidenciou|demonstrou|comprovou|confirmou)\s+"
+        r"(?:a\s+)?efic[aá]cia(?:\s+do\s+projeto)?[^.!?\n]*",
+        re.IGNORECASE,
+    )
+    normalized_answer, removed_efficacy = efficacy_clause.subn("", normalized_answer)
+    if removed_efficacy:
+        notices.append(
+            "Uma conclusão sobre eficácia do projeto não sustentada pelas fontes foi omitida."
+        )
+
+    # A stand-alone [N] line is an orphan citation marker, not a usable reference.
+    normalized_answer, removed_orphan_citations = re.subn(
+        r"(?m)^[ \t]*\[\d{1,3}\][ \t]*$",
+        "",
+        normalized_answer,
+    )
+    if removed_orphan_citations:
+        notices.append(
+            "Um marcador numérico isolado foi removido porque não estava associado a uma afirmação."
         )
 
     # Do not let the model refer vaguely to museum evidence that was not retrieved.

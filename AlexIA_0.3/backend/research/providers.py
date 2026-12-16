@@ -1337,34 +1337,104 @@ def _source_quality_tier(source: dict[str, Any]) -> int:
 
 
 def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
-    """Mark a likely official domain only when its registrable name matches the entity."""
+    """Accept only explicitly configured first-party domains for known entities.
+
+    A word in the domain that resembles a query term is not proof of ownership.
+    Unknown domains remain unverified instead of being labelled official.
+    """
     url = str(source.get("url") or "").strip()
     try:
-        registered_domain = _publisher_key(url).split(".")[0]
+        publisher = _publisher_key(url)
     except ValueError:
         return False
-    domain_token = re.sub(r"[^a-z0-9]", "", registered_domain.casefold())
-    if not domain_token:
+    normalized_query = _normalized_search_text(query)
+    for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
+        if publisher != official_domain:
+            continue
+        if any(
+            re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", normalized_query)
+            for alias in aliases
+        ):
+            return True
+    return False
+
+
+_RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
+    "the", "what", "who", "when", "where", "which", "how", "was", "were",
+    "are", "is", "does", "did", "tell", "show", "explain", "please",
+    "pesquise", "pesquisar", "pesquisa", "procure", "busque", "encontre",
+    "compare", "comparar", "comparando", "comparacao", "comparação",
+    "independent", "independente", "independentes", "trusted", "confiavel",
+    "confiável", "reliable", "official", "oficial", "oficiais", "primary",
+    "fonte", "fontes", "site", "sites", "pagina", "página", "paginas",
+    "institucional", "institutional", "second", "segunda", "duas",
+    "year", "years", "ano", "anos", "today", "hoje", "latest", "recent",
+    "current", "atual", "atualmente", "noticia", "noticias", "news",
+}
+
+
+def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
+    """Require topical evidence in the page, not merely a trusted publisher domain."""
+    try:
+        parsed = urllib.parse.urlparse(str(source.get("url") or ""))
+    except ValueError:
+        return False
+    page_path = _normalized_search_text(
+        parsed.path.replace("/", " ").replace("-", " ").replace("_", " ")
+    )
+    page_text = " ".join((
+        page_path,
+        _normalized_search_text(str(source.get("title") or "")),
+        _normalized_search_text(str(source.get("snippet") or "")),
+    )).strip()
+    if not page_text:
         return False
 
-    entity_terms = [
+    subject_terms = [
         term for term in _research_query_terms(query)
-        if len(term) >= 4 and term not in _OFFICIAL_DOMAIN_GENERIC_TERMS
+        if term not in _RESEARCH_SOURCE_QUERY_NOISE
     ]
-    candidates = set(entity_terms)
-    for index in range(len(entity_terms) - 1):
-        candidates.add(entity_terms[index] + entity_terms[index + 1])
+    if subject_terms:
+        matched = sum(1 for term in subject_terms if term in page_text)
+        coverage = matched / len(subject_terms)
+        # Require at least half of the meaningful subject terms. A single
+        # generic brand mention cannot make an unrelated article relevant.
+        if matched == 0 or coverage < 0.5:
+            return False
 
-    return any(
-        domain_token in {candidate, candidate + "s", candidate + "es"}
-        or (candidate.endswith("s") and domain_token == candidate[:-1])
-        for candidate in candidates
-    )
+    normalized_query = _normalized_search_text(query)
+    asks_foundation = bool(re.search(
+        r"\b(?:fundacao|fundador|fundada|fundado|founder|founders|founding|founded)\b",
+        normalized_query,
+    ))
+    if asks_foundation:
+        foundation_markers = (
+            "founded", "founder", "founding", "foundation", "fundacao",
+            "fundador", "fundada", "fundado", "our history", "company history",
+            "group history", "historia da empresa", "historia do grupo",
+            "history of the company", "history of the group",
+        )
+        if not any(marker in page_text for marker in foundation_markers):
+            return False
+
+    asks_documentation = bool(re.search(
+        r"\b(?:documentacao|documentation|docs|tutorial|manual|reference)\b",
+        normalized_query,
+    ))
+    if asks_documentation and not any(
+        marker in page_text
+        for marker in ("documentation", "documentacao", "docs", "tutorial", "manual", "reference")
+    ):
+        return False
+
+    return True
 
 
 def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
-    """Require an entity-owned page that actually matches the requested topic."""
+    """Require a configured first-party domain and page-level topical evidence."""
     if not _official_entity_domain_match(source, query):
+        return False
+    if not _research_source_matches_query(source, query):
         return False
 
     try:
@@ -1376,8 +1446,6 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         parsed.path.replace("/", " ").replace("-", " ").replace("_", " ")
     )
     title = _normalized_search_text(str(source.get("title") or ""))
-    snippet = _normalized_search_text(str(source.get("snippet") or ""))
-    page_text = " ".join((path, title, snippet))
 
     # Locale-only URLs such as /en-us and the store homepage are not topical pages.
     path_parts = [part for part in parsed.path.split("/") if part]
@@ -1387,46 +1455,6 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
     ):
         return False
 
-    try:
-        domain_token = re.sub(
-            r"[^a-z0-9]",
-            "",
-            _publisher_key(str(source.get("url") or "")).split(".")[0].casefold(),
-        )
-    except ValueError:
-        return False
-
-    query_terms = _research_query_terms(query)
-    generic_terms = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
-        "company", "group", "history", "historias", "historico", "historica",
-        "official", "institutional", "institucional", "pagina", "site",
-        "empresa", "grupo", "the", "our", "documentacao", "documentation",
-        "institucional", "informacao", "informacoes", "topic", "about",
-    }
-    entity_terms = {
-        term for term in query_terms
-        if domain_token in {term, term + "s", term + "es"}
-        or (term.endswith("s") and domain_token == term[:-1])
-    }
-    topic_terms = [
-        term for term in query_terms
-        if len(term) >= 3 and term not in generic_terms and term not in entity_terms
-    ]
-
-    # If the user's request contains a specific subject, the page must mention
-    # at least one of those terms in its URL, title or extracted passage.
-    def term_matches(term: str) -> bool:
-        variants = {term, term.rstrip("s")}
-        return any(
-            variant and variant in page_text
-            for variant in variants
-        )
-
-    if topic_terms:
-        return any(term_matches(term) for term in topic_terms)
-
-    # Generic requests such as "official company history" still require a
-    # recognizably topical path/title and the matched entity name on the page.
     topical_markers = (
         "history", "histor", "historia", "about", "company", "our story",
         "who we are", "timeline", "heritage", "founder", "founding",
@@ -1436,11 +1464,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         "study", "report", "statistics", "dataset", "biography", "profile",
         "support", "safety", "security", "press", "news", "event",
     )
-    marker_match = any(
-        marker in path or marker in title
-        for marker in topical_markers
-    )
-    return bool(marker_match and any(term in page_text for term in entity_terms))
+    return any(marker in path or marker in title for marker in topical_markers)
 
 
 
@@ -1496,6 +1520,7 @@ def _select_research_sources(
 
     ranked: list[dict[str, Any]] = []
     for index, source in enumerate(eligible):
+        source["query_relevant"] = _research_source_matches_query(source, query)
         source["official_domain_match"] = _official_entity_domain_match(source, query)
         source["official_page_match"] = _official_topical_page_match(source, query)
         source["institutional_source"] = _is_institutional_source(source)
@@ -1503,7 +1528,8 @@ def _select_research_sources(
         source["trusted_independent"] = _is_trusted_independent_source(source)
         source["relevance_score"] = _research_source_relevance(source, query, index)
         source["quality_tier"] = _source_quality_tier(source)
-        if source["quality_tier"] > 0:
+        # Publisher authority is only considered after page-level relevance.
+        if source["query_relevant"] and source["quality_tier"] > 0:
             ranked.append(source)
 
     def sort_key(source: dict[str, Any]) -> tuple[float, float]:
@@ -1887,10 +1913,9 @@ def execute_research(
             result.query or query,
             max_sources=2,
         )
-        # Every web research query attempts to identify a first-party or
-        # institutional primary source, even when the user did not request it
-        # explicitly. This is the default research policy for AlexIA.
-        official_source_requested = bool((result.query or query).strip())
+        # Track explicit first-party/institutional requests separately from
+        # the default preference for authoritative sources.
+        official_source_requested = _query_requests_official_source(query)
         # Diagnostics inspect all extracted candidates, not only the two
         # selected records. This distinguishes "not returned by search" from
         # "returned but rejected as a generic homepage".
@@ -1899,8 +1924,8 @@ def execute_research(
             for source in evidence_sources
         )
         official_source_found = any(
-            _official_topical_page_match(source, result.query or query)
-            for source in evidence_sources
+            source.get("official_page_match")
+            for source in selected_sources
         )
         institutional_source_found = any(
             source.get("institutional_source")
@@ -1908,6 +1933,12 @@ def execute_research(
             for source in selected_sources
         )
         primary_source_found = official_source_found or institutional_source_found
+        irrelevant_source_total = sum(
+            1 for source in evidence_sources
+            if isinstance(source, dict)
+            and str(source.get("snippet") or "").strip()
+            and not _research_source_matches_query(source, result.query or query)
+        )
         excluded_low_quality_total = sum(
             1 for source in evidence_sources
             if _is_low_quality_listing_source(source)
@@ -2010,6 +2041,8 @@ def execute_research(
         metadata["primary_source_found"] = primary_source_found
         metadata["minimum_source_total"] = 2
         metadata["excluded_low_quality_total"] = excluded_low_quality_total
+        metadata["irrelevant_source_total"] = irrelevant_source_total
+        metadata["primary_source_required"] = official_source_requested
         metadata["selection_strategy"] = (
             "official_then_wikipedia_then_trusted_independent"
             if official_source_found
@@ -2032,7 +2065,20 @@ def execute_research(
             "external_publisher_count": external_publisher_count,
             "comparison_possible": len(display_sources) >= 2,
         }
-        if len(display_sources) < 2:
+        if official_source_requested and not primary_source_found:
+            metadata["status"] = "primary_source_missing"
+            metadata["notice"] = (
+                "O pedido exigia uma página oficial temática ou uma fonte institucional primária, "
+                "mas nenhuma foi encontrada e validada para este assunto. "
+                "As fontes independentes abaixo não substituem essa referência principal."
+            )
+            if len(display_sources) < 2:
+                metadata["notice"] += (
+                    f" Além disso, somente {len(display_sources)} fonte confiável e distinta "
+                    "foi encontrada; são necessárias duas para comparação."
+                )
+            context_lines.append(metadata["notice"])
+        elif len(display_sources) < 2:
             metadata["status"] = "insufficient_sources"
             metadata["notice"] = (
                 f"A pesquisa encontrou apenas {len(display_sources)} fonte confiável e distinta. "
@@ -2063,7 +2109,7 @@ def execute_research(
             "provider": provider_name,
             "sources": [],
             "cache_status": "error",
-            "official_source_requested": bool(query.strip()),
+            "official_source_requested": _query_requests_official_source(query),
             "requested_official_domains": list(_suggest_official_domains(query)),
             "retrieved_domains": [],
             "official_domain_match_found": False,

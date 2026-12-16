@@ -402,6 +402,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       : selection.wikipedia_included
         ? `Fontes no contexto: Wikipédia como referência inicial e ${externalCount} sites externos (${modelCount} de ${target} fontes).`
         : `Fontes no contexto: ${modelCount} de ${target} sites externos; a Wikipédia não foi localizada.`;
+    if (selection.comparison_possible === false) {
+      selectionSummary.textContent += " Não foi possível cruzar pelo menos duas fontes.";
+    }
     section.appendChild(selectionSummary);
 
     if (selection.notice) {

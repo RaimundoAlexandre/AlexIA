@@ -185,7 +185,7 @@ class LocalProviderTests(unittest.TestCase):
                 self.payload = payload
 
             def __enter__(self):
-                self.payload = payload
+                return self
 
             def __exit__(self, exc_type, exc_value, traceback):
                 return False

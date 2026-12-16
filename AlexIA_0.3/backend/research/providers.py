@@ -1779,20 +1779,20 @@ def execute_research(
         )
         if has_santos_dumont_aircraft:
             context_lines.append(
-                "REGRAS HISTÓRICAS: o 14-Bis e o Demoiselle foram projetados por "
-                "Santos-Dumont; nunca atribua o Demoiselle a Antoine de Saint-Exupéry. "
-                "14-Bis: biplano canard; seu plano horizontal dianteiro não é um aileron; "
+                "REGRAS HISTÓRICAS: 14-Bis e Demoiselle foram projetados por Santos-Dumont; "
+                "nunca atribua o Demoiselle a Antoine de Saint-Exupéry. O 14-Bis é um biplano "
+                "de configuração canard; seu plano horizontal dianteiro não é um aileron; "
                 "o 14-Bis usou aileron octogonal separado para controle lateral. "
-                "Demoiselle: monoplano; junta universal na cauda controla profundor e leme; "
+                "O Demoiselle é monoplano; junta universal na cauda controla profundor e leme; "
                 "torção das asas controla rolamento. Não transfira controles entre aeronaves. "
                 "Em 23/10/1906, o 14-Bis percorreu cerca de 60 m e venceu a Taça Archdeacon "
                 "(3.000 francos), se confirmado na fonte. Em 12/11/1906 houve vários ensaios: "
-                "60 m e 220 m referem-se a voos diferentes; o voo final percorreu 220 m em "
-                "21 s e recebeu prêmio distinto do Aeroclube da França (1.500 francos), "
-                "se confirmado. Separe medidas por ensaio; não atribua fatos à ANAC ou ao "
-                "MUSAL sem fonte da instituição, não chame 23/10 de primeiro voo absoluto, "
-                "e não infira melhoria, superioridade ou causalidade pela distância. "
-                "O trabalho de Santos-Dumont com balões e dirigíveis antecede o 14-Bis."
+                "60 m e 220 m referem-se a voos diferentes; o voo final de 220 m em 21 s "
+                "recebeu prêmio distinto do Aeroclube da França (1.500 francos), se confirmado. "
+                "Separe medidas por ensaio; não atribua fatos à ANAC ou ao MUSAL sem fonte da "
+                "instituição, não chame 23/10 de primeiro voo absoluto e não infira melhoria, "
+                "superioridade ou causalidade pela distância. O trabalho anterior de "
+                "Santos-Dumont com balões e dirigíveis precede o 14-Bis."
             )
         if result.validation:
             validation = result.validation

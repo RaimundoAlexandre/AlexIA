@@ -2007,5 +2007,48 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("primeiro voo absoluto foi removida", metadata["citation_notice"])
 
 
+    def test_historical_guardrails_ignore_sources_not_sent_to_the_model(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle.",
+            "model_source_ids": ["S01"],
+            "sources": [
+                {
+                    "citation_id": "S01",
+                    "citation_number": 1,
+                    "title": "14-Bis",
+                    "url": "https://example.org/14-bis",
+                    "snippet": "O 14-Bis era um biplano canard.",
+                    "shown_to_model": True,
+                },
+                {
+                    "citation_id": "S02",
+                    "citation_number": 2,
+                    "title": "Demoiselle — Santos-Dumont — MUSAL",
+                    "url": "https://musal.example.org/demoiselle",
+                    "snippet": (
+                        "O Demoiselle foi projetado por Alberto Santos-Dumont. "
+                        "Era seu meio de transporte pessoal preferido."
+                    ),
+                    "shown_to_model": False,
+                },
+            ],
+        }
+        answer = (
+            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
+            "O Demoiselle era o transporte pessoal preferido de Santos-Dumont, "
+            "segundo o MUSAL."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("Saint-Exupéry", corrected)
+        self.assertNotIn("MUSAL", corrected)
+        self.assertNotIn("Santos-Dumont", corrected)
+        self.assertIn("atribuição foi omitida", metadata["citation_notice"])
+        self.assertIn("nenhum museu", metadata["citation_notice"])
+
+
 if __name__ == "__main__":
     unittest.main()

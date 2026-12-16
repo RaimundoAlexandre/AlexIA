@@ -22,6 +22,8 @@ from backend.providers.local import (
     LocalModelError,
     _check_resource_reserve,
     ensure_local_server,
+    _inspect_local_server,
+    get_local_status,
     _TokenizationUnavailable,
     load_local_config,
     generate_reply,
@@ -85,9 +87,320 @@ class LocalProviderTests(unittest.TestCase):
         self.assertTrue(assessment["allowed"])
         get_resources.assert_called_once_with(force_refresh=True)
 
+    def test_local_server_health_distinguishes_loading_from_unreachable(self):
+        body = json.dumps({
+            "error": {
+                "code": 503,
+                "message": "Loading model",
+                "type": "unavailable_error",
+            }
+        }).encode("utf-8")
+        loading_error = HTTPError(
+            "http://127.0.0.1:8081/health",
+            503,
+            "Service Unavailable",
+            None,
+            BytesIO(body),
+        )
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=loading_error,
+        ):
+            probe = _inspect_local_server(
+                8081,
+                Path.cwd() / "Qwen3-8B-Q4_K_M.gguf",
+            )
+
+        self.assertTrue(probe["server_running"])
+        self.assertTrue(probe["server_responding"])
+        self.assertFalse(probe["server_ready"])
+        self.assertEqual(probe["server_state"], "loading")
+        self.assertEqual(probe["server_http_status"], 503)
+
+    def test_local_server_health_marks_connection_failure_as_unreachable(self):
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=OSError("connection refused"),
+        ):
+            probe = _inspect_local_server(
+                8081,
+                Path.cwd() / "Qwen3-8B-Q4_K_M.gguf",
+            )
+
+        self.assertFalse(probe["server_running"])
+        self.assertFalse(probe["server_responding"])
+        self.assertFalse(probe["server_ready"])
+        self.assertEqual(probe["server_state"], "unreachable")
+
+    def test_local_server_status_confirms_the_configured_model_path(self):
+        class FakeResponse:
+            status = 200
+
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        expected_model = (Path.cwd() / "Modelos" / "Qwen3-8B-Q4_K_M.gguf").resolve()
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/health"):
+                return FakeResponse({"status": "ok"})
+            if request.full_url.endswith("/props"):
+                return FakeResponse({
+                    "model_path": str(expected_model),
+                    "model_alias": "Qwen3-8B-GGUF",
+                    "build_info": "b13171",
+                    "is_sleeping": False,
+                })
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=fake_urlopen,
+        ):
+            probe = _inspect_local_server(8081, expected_model)
+
+        self.assertTrue(probe["server_running"])
+        self.assertTrue(probe["server_ready"])
+        self.assertTrue(probe["model_loaded"])
+        self.assertTrue(probe["model_matches_config"])
+        self.assertEqual(probe["server_state"], "ready")
+        self.assertEqual(probe["loaded_model_alias"], "Qwen3-8B-GGUF")
+        self.assertEqual(probe["server_build_info"], "b13171")
+
+    def test_local_server_status_detects_a_different_loaded_model(self):
+        class FakeResponse:
+            status = 200
+
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                self.payload = payload
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        expected_model = (Path.cwd() / "Qwen3-8B-Q4_K_M.gguf").resolve()
+        other_model = (Path.cwd() / "outro-modelo.gguf").resolve()
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/health"):
+                return FakeResponse({"status": "ok"})
+            if request.full_url.endswith("/props"):
+                return FakeResponse({
+                    "model_path": str(other_model),
+                    "model_alias": "outro-modelo",
+                    "is_sleeping": False,
+                })
+            raise AssertionError(f"Endpoint inesperado: {request.full_url}")
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=fake_urlopen,
+        ):
+            probe = _inspect_local_server(8081, expected_model)
+
+        self.assertTrue(probe["server_running"])
+        self.assertTrue(probe["server_ready"])
+        self.assertTrue(probe["model_loaded"])
+        self.assertFalse(probe["model_matches_config"])
+        self.assertEqual(probe["server_state"], "model_mismatch")
+
+    def test_local_server_status_does_not_guess_identity_from_relative_model_path(self):
+        class FakeResponse:
+            status = 200
+
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        expected_model = (Path.cwd() / "Qwen3-8B-Q4_K_M.gguf").resolve()
+
+        def fake_urlopen(request, timeout):
+            if request.full_url.endswith("/health"):
+                return FakeResponse({"status": "ok"})
+            return FakeResponse({
+                "model_path": "Modelos/Qwen3-8B-Q4_K_M.gguf",
+                "is_sleeping": False,
+            })
+
+        with patch(
+            "backend.providers.local.urllib.request.urlopen",
+            side_effect=fake_urlopen,
+        ):
+            probe = _inspect_local_server(8081, expected_model)
+
+        self.assertEqual(probe["server_state"], "identity_unverified")
+        self.assertIsNone(probe["model_matches_config"])
+        self.assertTrue(probe["server_ready"])
+        self.assertTrue(probe["model_loaded"])
+
+    def test_provider_ready_requires_the_configured_model_to_be_loaded(self):
+        config = dict(_DEFAULTS)
+        expected_model = Path.cwd() / "Qwen3-8B-Q4_K_M.gguf"
+        probe = {
+            "server_running": False,
+            "server_responding": False,
+            "server_http_status": None,
+            "server_ready": False,
+            "model_loaded": False,
+            "model_matches_config": None,
+            "server_state": "unreachable",
+            "loaded_model_path": None,
+            "loaded_model_alias": None,
+            "server_build_info": None,
+            "server_error": "connection refused",
+        }
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=config),
+            patch("backend.providers.local._runtime_executable", return_value=Path("llama-server.exe")),
+            patch("backend.providers.local._model_path", return_value=expected_model),
+            patch(
+                "backend.providers.local._inspect_model_file",
+                return_value={
+                    "exists": True,
+                    "size_bytes": 5_000_000_000,
+                    "looks_complete": True,
+                },
+            ),
+            patch("backend.providers.local._inspect_local_server", return_value=probe),
+        ):
+            status = get_local_status()
+
+        self.assertTrue(status["runtime_installed"])
+        self.assertTrue(status["model_installed"])
+        self.assertFalse(status["server_running"])
+        self.assertFalse(status["server_ready"])
+        self.assertFalse(status["provider_ready"])
+
+    def test_provider_ready_is_true_only_when_the_configured_model_is_ready(self):
+        config = dict(_DEFAULTS)
+        expected_model = Path.cwd() / "Qwen3-8B-Q4_K_M.gguf"
+        probe = {
+            "server_running": True,
+            "server_responding": True,
+            "server_http_status": 200,
+            "server_ready": True,
+            "model_loaded": True,
+            "model_matches_config": True,
+            "server_state": "ready",
+            "loaded_model_path": str(expected_model),
+            "loaded_model_alias": "Qwen3-8B-GGUF",
+            "server_build_info": "b13171",
+            "server_error": None,
+        }
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=config),
+            patch("backend.providers.local._runtime_executable", return_value=Path("llama-server.exe")),
+            patch("backend.providers.local._model_path", return_value=expected_model),
+            patch(
+                "backend.providers.local._inspect_model_file",
+                return_value={
+                    "exists": True,
+                    "size_bytes": 5_000_000_000,
+                    "looks_complete": True,
+                },
+            ),
+            patch("backend.providers.local._inspect_local_server", return_value=probe),
+        ):
+            status = get_local_status()
+
+        self.assertTrue(status["server_running"])
+        self.assertTrue(status["server_ready"])
+        self.assertTrue(status["model_loaded"])
+        self.assertTrue(status["model_matches_config"])
+        self.assertTrue(status["provider_ready"])
+
+    def test_existing_server_with_another_model_is_not_reused_or_terminated(self):
+        config = dict(_DEFAULTS)
+        expected_model = Path.cwd() / "Qwen3-8B-Q4_K_M.gguf"
+        probe = {
+            "server_state": "model_mismatch",
+            "model_matches_config": False,
+            "loaded_model_path": str(Path.cwd() / "outro-modelo.gguf"),
+            "server_error": "outro modelo",
+        }
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=config),
+            patch("backend.providers.local._model_path", return_value=expected_model),
+            patch("backend.providers.local._inspect_local_server", return_value=probe),
+            patch("backend.providers.local.subprocess.Popen") as popen,
+            patch("backend.providers.local.stop_local_server") as stop_server,
+        ):
+            with self.assertRaisesRegex(LocalModelError, "outro modelo"):
+                ensure_local_server()
+
+        popen.assert_not_called()
+        stop_server.assert_not_called()
+
+    def test_existing_loading_server_is_waited_for_instead_of_starting_a_duplicate(self):
+        config = dict(_DEFAULTS)
+        config["startup_timeout_seconds"] = 10
+        expected_model = Path.cwd() / "Qwen3-8B-Q4_K_M.gguf"
+        loading_probe = {
+            "server_state": "loading",
+            "server_running": True,
+            "server_ready": False,
+            "model_matches_config": None,
+        }
+        ready_probe = {
+            "server_state": "ready",
+            "server_running": True,
+            "server_ready": True,
+            "model_matches_config": True,
+        }
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=config),
+            patch("backend.providers.local._model_path", return_value=expected_model),
+            patch(
+                "backend.providers.local._inspect_local_server",
+                side_effect=[loading_probe, ready_probe],
+            ),
+            patch("backend.providers.local._check_resource_reserve") as check_reserve,
+            patch("backend.providers.local.subprocess.Popen") as popen,
+            patch("backend.providers.local.time.sleep"),
+        ):
+            ensure_local_server()
+
+        popen.assert_not_called()
+        check_reserve.assert_called_once()
+
     def test_running_model_is_not_stopped_when_soft_reserve_target_is_not_met(self):
+        expected_model = Path.cwd() / "Qwen3-8B-Q4_K_M.gguf"
+        ready_probe = {
+            "server_state": "ready",
+            "server_running": True,
+            "server_ready": True,
+            "model_matches_config": True,
+        }
         with patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)), \
-             patch("backend.providers.local._health_ok", return_value=True), \
+             patch("backend.providers.local._model_path", return_value=expected_model), \
+             patch("backend.providers.local._inspect_local_server", return_value=ready_probe), \
              patch("backend.providers.local._check_resource_reserve") as check_reserve, \
              patch("backend.providers.local.stop_local_server") as stop_server:
             ensure_local_server()

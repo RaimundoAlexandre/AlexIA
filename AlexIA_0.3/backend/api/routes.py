@@ -227,55 +227,62 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
 
 
 def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
-    """Describe the implemented feedback mechanism without overstating model learning."""
+    """Descreve o aprendizado persistente implementado sem alegar treinamento do modelo."""
     lines = [
         "A AlexIA não faz fine-tuning nem treinamento contínuo do Qwen3-8B. Os pesos "
         "do modelo e o arquivo GGUF não são modificados pelas conversas ou avaliações.",
-        "O histórico normal das mensagens continua salvo no SQLite. Separadamente, "
-        "o mecanismo de feedback registra:",
-        "- Cada avaliação vinculada à resposta e à conversa: voto útil/não útil, "
-        "categoria selecionada, comentário opcional e data. Quando uma avaliação é "
-        "alterada, o histórico de eventos registra o voto anterior, o novo voto e os "
-        "dados dessa alteração.",
-        "- Uma correção explícita só é considerada quando é reconhecida pelo sistema "
-        "e vem logo após uma resposta da AlexIA. A mensagem de correção permanece no "
-        "histórico e pode originar uma evidência com a conversa, a mensagem de origem, "
-        "o tipo de sinal e um trecho limitado a 1.000 caracteres.",
-        "- Quando uma categoria ou explicação permite reconhecer um padrão, o sistema "
-        "registra uma orientação padronizada com chave, escopo e instrução. Cada "
-        "orientação mantém no máximo 100 evidências. Categorias conhecidas incluem "
-        "precisão factual, fonte não verificada, canal/vídeo errado, resposta fora "
-        "do assunto e resposta longa demais.",
-        "- O sistema registra quais orientações foram incluídas em cada resposta local "
-        "e, quando ela recebe uma avaliação posterior, associa o resultado à orientação "
-        "que foi aplicada.",
-        "- Um voto negativo isolado sem categoria reconhecida nem explicação "
-        "classificável não cria automaticamente uma orientação. Votos negativos "
-        "repetidos no mesmo assunto podem gerar um alerta de qualidade.",
-        "Em uma pergunta futura do mesmo assunto, o provedor local pode receber até "
-        "oito orientações pertinentes. O bloco de aprendizado envia as instruções "
-        "padronizadas e contagens agregadas, não o comentário ou trecho bruto como "
-        "uma regra. Isso orienta o comportamento da resposta, mas não ensina fatos "
-        "novos nem habilidades ao modelo.",
-        "Preferências declaradas explicitamente são armazenadas separadamente, quando "
-        "o sistema reconhece o assunto ou escopo.",
+        "Enquanto uma conversa existe, suas mensagens ficam no SQLite. As avaliações "
+        "brutas também registram o voto, a categoria, o comentário opcional e a data; "
+        "alterações de voto geram eventos com o valor anterior e o novo.",
+        "Separadamente, a AlexIA mantém memória comportamental independente das conversas: "
+        "sinais compactos de avaliação (útil/não útil, assunto e categoria), orientações "
+        "padronizadas, escopo e contadores agregados. Esses registros não guardam o texto "
+        "do comentário nem a resposta original.",
+        "Uma avaliação positiva é preservada como sinal de satisfação do usuário no assunto "
+        "correspondente. Pode ser considerada no contexto de respostas futuras, mas não "
+        "comprova correção factual nem revela, sozinha, qual característica da resposta agradou. "
+        "Um voto positivo isolado não cria uma orientação específica.",
+        "Uma avaliação negativa com comentário só apoia uma orientação quando o motivo "
+        "reconhecido é compatível com ela. Uma categoria negativa sem comentário é provisória: "
+        "uma única marcação não cria a regra; são necessárias marcações independentes em "
+        "respostas distintas. Comentários contraditórios, como uma indicação de clique acidental, "
+        "não são usados para consolidar a categoria selecionada.",
+        "Uma correção explícita reconhecida logo após uma resposta pode gerar uma orientação "
+        "comportamental para reavaliar e verificar afirmações contestadas. A afirmação factual "
+        "do usuário não é aceita automaticamente como verdade nem gravada como conhecimento "
+        "verificado.",
+        "As evidências detalhadas e temporárias podem incluir a conversa, a mensagem de origem "
+        "e um trecho de até 1.000 caracteres; cada orientação mantém até 100 evidências. "
+        "O sistema também registra quais orientações foram aplicadas em respostas locais e "
+        "os resultados das avaliações posteriores.",
+        "Quando uma conversa é excluída, suas mensagens, comentários, eventos de avaliação, "
+        "evidências brutas e detalhes por resposta são removidos. Permanecem os sinais "
+        "normalizados, as orientações consolidadas e os contadores agregados. Assim, apagar "
+        "o histórico não apaga o comportamento que a AlexIA já consolidou, e o conteúdo privado "
+        "da conversa não precisa ser mantido.",
+        "Em uma pergunta futura do mesmo assunto, o provedor local pode receber até oito "
+        "orientações pertinentes. Elas são instruções de comportamento e sinais de satisfação, "
+        "não fatos novos nem habilidades ensinadas aos pesos do modelo.",
+        "Preferências declaradas explicitamente são armazenadas separadamente, quando o sistema "
+        "reconhece o assunto ou escopo.",
     ]
     if not enabled:
         lines.append(
-            "No momento, o mecanismo de avaliações e correções está desativado. "
-            "As avaliações continuam no histórico, mas as orientações não são geradas "
-            "nem aplicadas enquanto essa opção estiver desligada."
+            "No momento, a opção de aprendizado está desativada: novos votos continuam sendo "
+            "registrados como sinais compactos de avaliação, mas novas orientações não são "
+            "consolidadas nem aplicadas. Correções explícitas também não geram orientações "
+            "enquanto a opção estiver desligada."
         )
     elif provider == "local":
         lines.append(
-            "Na configuração atual, o mecanismo está ativado e o provedor local está "
-            "configurado; orientações pertinentes podem ser usadas nas próximas respostas locais."
+            "Na configuração atual, o aprendizado está ativado e o provedor Local está "
+            "selecionado; orientações pertinentes podem ser incluídas nas próximas respostas locais."
         )
     else:
         lines.append(
-            "Na configuração atual, o mecanismo está ativado, mas o provedor Demonstração "
-            "não aplica essas orientações. Elas são usadas na geração somente quando o "
-            "provedor local está selecionado."
+            "Na configuração atual, o aprendizado está ativado, mas o provedor Demonstração "
+            "não aplica orientações na geração. Elas são usadas somente quando o provedor "
+            "Local está selecionado."
         )
     return "\n".join(lines)
 

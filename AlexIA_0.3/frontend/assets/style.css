@@ -535,3 +535,9 @@ body {
   border:1px solid var(--line);border-radius:8px;background:#fff;
 }
 .research-status{margin-top:10px}
+
+
+/* Metadados concisos da seleção de fontes externas. */
+.message-research-selection{font-size:11px;color:#c6c6c6;margin:9px 0 5px;line-height:1.5}
+.message-research-source-role{display:block;color:#8f9baa;font-size:10px;line-height:1.4;margin-top:2px}
+.message-research-notice{overflow-wrap:anywhere}

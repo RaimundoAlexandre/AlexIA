@@ -1039,9 +1039,8 @@ def _extract_tavily_result(
             content = raw_content if has_page_content else item.get("content")
             if not title or not isinstance(content, str) or not content.strip():
                 continue
-            # Keep paragraphs and Markdown structure; trim only the total size.
-            excerpt = content.replace("\r\n", "\n").replace("\r", "\n").strip()
-            excerpt = re.sub(r"\n{3,}", "\n\n", excerpt)[:4800]
+            # Source records stay on one line so prompt fitting preserves the full excerpt.
+            excerpt = " ".join(content.split())[:4800]
             seen_urls.add(url)
             source = {
                 "title": title[:240],

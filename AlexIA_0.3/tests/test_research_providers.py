@@ -1428,7 +1428,9 @@ class ResearchProviderTests(unittest.TestCase):
         selected = providers._select_context_source_indices(
             sources, limit=5, wikipedia_limit=2
         )
+        default_selected = providers._select_context_source_indices(sources, limit=5)
 
+        self.assertEqual(default_selected, [0, 2, 3, 5, 7])
         self.assertEqual(selected, [0, 1, 2, 3, 5, 7])
         self.assertEqual(
             len({providers._publisher_key(sources[index]) for index in selected}),
@@ -1759,6 +1761,37 @@ class ResearchProviderTests(unittest.TestCase):
                 if source["source_role"] == "wikipedia_reference"
             ),
             2,
+        )
+
+
+    def test_execute_research_preserves_privacy_authorization_for_wikipedia_lookup(self):
+        tavily_result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="pesquisa autorizada sobre CPF",
+            summary="",
+            sources=({
+                "title": "Fonte pública",
+                "url": "https://example.org/reference",
+                "snippet": "Informação geral.",
+                "kind": "web",
+            },),
+        )
+        captured = {}
+
+        def fake_wikipedia(query):
+            captured["query"] = query
+            return None
+
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=tavily_result), \
+             patch.object(providers, "search_wikipedia", side_effect=fake_wikipedia):
+            providers.execute_research(
+                "AUTORIZO PESQUISA EXTERNA: pesquise meu CPF 123.456.789-09",
+                topic="general",
+            )
+
+        self.assertTrue(
+            captured["query"].startswith("AUTORIZO PESQUISA EXTERNA:")
         )
 
 

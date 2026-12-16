@@ -1225,13 +1225,115 @@ _OFFICIAL_DOMAIN_GENERIC_TERMS = {
     "fonte", "fontes", "site", "sites", "pagina", "paginas",
     "informacao", "informacoes", "comparando", "comparar", "pesquise",
     "pesquisa", "quando", "quem", "onde", "qual", "quais",
-    "ano", "anos", "fundador", "fundadores", "founder", "founders",
-    "independente", "independentes", "independent", "independents",
+    "founder", "founders", "independente", "independentes", "independent",
     "institucional", "institucionais", "institutional", "institutions",
-    "pagina", "paginas", "page", "pages", "historia", "historias",
-    "history", "company", "empresa", "empresas", "grupo", "group",
-    "the", "official", "oficial", "oficiais", "source", "sources",
+    "page", "pages", "history", "company", "empresas", "grupo", "group",
+    "the", "our", "official", "source", "sources", "primary",
 }
+
+# Domínios conhecidos evitam adivinhar endereços de marcas pouco conhecidas.
+# A preferência da Tavily é suave: os demais resultados continuam disponíveis.
+_OFFICIAL_DOMAIN_ALIASES = (
+    (("lego",), "lego.com"),
+    (("mcdonald", "mcdonalds"), "mcdonalds.com"),
+    (("python",), "python.org"),
+    (("nasa",), "nasa.gov"),
+    (("apple",), "apple.com"),
+    (("microsoft",), "microsoft.com"),
+    (("google",), "google.com"),
+    (("ibm",), "ibm.com"),
+    (("sony",), "sony.com"),
+    (("nintendo",), "nintendo.com"),
+    (("samsung",), "samsung.com"),
+    (("openai",), "openai.com"),
+    (("nike",), "nike.com"),
+    (("adidas",), "adidas.com"),
+    (("toyota",), "toyota.com"),
+)
+
+_TRUSTED_INDEPENDENT_PUBLISHERS = (
+    "wikipedia.org",
+    "britannica.com",
+    "reuters.com",
+    "apnews.com",
+    "bbc.com",
+    "bbc.co.uk",
+    "theguardian.com",
+    "nytimes.com",
+    "washingtonpost.com",
+    "economist.com",
+    "nature.com",
+    "science.org",
+    "scientificamerican.com",
+    "nationalgeographic.com",
+    "smithsonianmag.com",
+    "si.edu",
+    "loc.gov",
+    "archives.gov",
+    "history.com",
+    "encyclopedia.com",
+    "theconversation.com",
+    "folha.uol.com.br",
+    "g1.globo.com",
+    "agenciabrasil.ebc.com.br",
+    "estadao.com.br",
+    "oglobo.globo.com",
+    "cnnbrasil.com.br",
+    "cnn.com",
+    "aljazeera.com",
+    "unesco.org",
+    "who.int",
+    "un.org",
+)
+
+
+def _source_host(source: dict[str, Any]) -> str:
+    try:
+        return (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
+    except ValueError:
+        return ""
+
+
+def _is_wikipedia_source(source: dict[str, Any]) -> bool:
+    host = _source_host(source)
+    return host == "wikipedia.org" or host.endswith(".wikipedia.org")
+
+
+def _is_institutional_source(source: dict[str, Any]) -> bool:
+    """Recognize public, academic and military institutions as primary references."""
+    host = _source_host(source)
+    return any(
+        host == suffix.lstrip(".") or host.endswith(suffix)
+        for suffix in (
+            ".gov", ".gov.br", ".edu", ".edu.br", ".mil", ".mil.br",
+            ".int",
+        )
+    )
+
+
+def _is_trusted_independent_source(source: dict[str, Any]) -> bool:
+    """Accept Wikipedia, recognized publishers and institutional domains only."""
+    if _is_wikipedia_source(source) or _is_institutional_source(source):
+        return True
+    host = _source_host(source)
+    return any(
+        host == domain or host.endswith("." + domain)
+        for domain in _TRUSTED_INDEPENDENT_PUBLISHERS
+    )
+
+
+def _source_quality_tier(source: dict[str, Any]) -> int:
+    if source.get("official_page_match"):
+        return 4
+    if source.get("institutional_source"):
+        return 3
+    if source.get("wikipedia_reference"):
+        return 2
+    if source.get("trusted_independent"):
+        return 1
+    return 0
+
+
 
 
 def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
@@ -1338,9 +1440,9 @@ def _select_research_sources(
     sources: tuple[dict[str, Any], ...],
     query: str,
     *,
-    max_sources: int = 4,
+    max_sources: int = 2,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Select relevant independent sources, prioritizing a matching official domain."""
+    """Select two distinct sources: official/institutional first, Wikipedia second."""
     readable = [
         dict(source)
         for source in sources
@@ -1351,98 +1453,117 @@ def _select_research_sources(
     eligible = [
         source for source in readable
         if not _is_low_quality_listing_source(source)
+        and not _is_low_priority_research_source(source)
     ]
-    preferred = [
-        source for source in eligible
-        if not _is_low_priority_research_source(source)
-    ]
-    candidates = preferred or eligible
-    official_requested = _query_requests_official_source(query)
 
-    ranked = []
-    for index, source in enumerate(candidates):
-        official_domain_match = (
-            official_requested
-            and _official_entity_domain_match(source, query)
-        )
-        official_page_match = (
-            official_requested
-            and _official_history_page_match(source, query)
-        )
-        source["official_domain_match"] = bool(official_domain_match)
-        source["official_page_match"] = bool(official_page_match)
+    ranked: list[dict[str, Any]] = []
+    for index, source in enumerate(eligible):
+        source["official_domain_match"] = _official_entity_domain_match(source, query)
+        source["official_page_match"] = _official_history_page_match(source, query)
+        source["institutional_source"] = _is_institutional_source(source)
+        source["wikipedia_reference"] = _is_wikipedia_source(source)
+        source["trusted_independent"] = _is_trusted_independent_source(source)
         source["relevance_score"] = _research_source_relevance(source, query, index)
-        ranked.append((
-            1 if official_page_match else 0,
-            source["relevance_score"],
-            index,
-            source,
-        ))
-    ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        source["quality_tier"] = _source_quality_tier(source)
+        if source["quality_tier"] > 0:
+            ranked.append(source)
 
+    def sort_key(source: dict[str, Any]) -> tuple[float, float]:
+        return (
+            -float(source.get("quality_tier") or 0),
+            -float(source.get("relevance_score") or 0),
+        )
+
+    official = sorted(
+        (source for source in ranked if source.get("official_page_match")),
+        key=sort_key,
+    )
+    institutional = sorted(
+        (
+            source for source in ranked
+            if source.get("institutional_source")
+            and not source.get("official_page_match")
+        ),
+        key=sort_key,
+    )
+    wikipedia = sorted(
+        (source for source in ranked if source.get("wikipedia_reference")),
+        key=sort_key,
+    )
+    independent = sorted(
+        (
+            source for source in ranked
+            if source.get("trusted_independent")
+            and not source.get("wikipedia_reference")
+            and not source.get("official_page_match")
+        ),
+        key=sort_key,
+    )
+
+    # The first link is the entity's own topical page when available; otherwise
+    # use a government, university or other institutional primary source. When
+    # neither exists, Wikipedia is the preferred first reference.
+    primary_pool = official or institutional or wikipedia or independent
     selected: list[dict[str, Any]] = []
     publishers: set[str] = set()
-    for _, _, _, source in ranked:
+
+    def add_candidate(source: dict[str, Any] | None) -> None:
+        if source is None or len(selected) >= max(1, min(max_sources, 2)):
+            return
         publisher = _publisher_key(str(source.get("url") or ""))
         if not publisher or publisher in publishers:
-            continue
+            return
         publishers.add(publisher)
-        host = (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
-        source["source_role"] = (
-            "official_entity_domain"
-            if source.get("official_page_match")
-            else "wikipedia_reference"
-            if host == "wikipedia.org" or host.endswith(".wikipedia.org")
-            else "external_publisher"
-        )
+        if source.get("official_page_match"):
+            source["source_role"] = "official_entity_domain"
+        elif source.get("institutional_source"):
+            source["source_role"] = "institutional_primary"
+        elif source.get("wikipedia_reference"):
+            source["source_role"] = "wikipedia_reference"
+        else:
+            source["source_role"] = "trusted_independent"
         selected.append(source)
-        if len(selected) >= max(1, min(max_sources, 4)):
-            break
-    return selected, len(readable)
+
+    if primary_pool:
+        add_candidate(primary_pool[0])
+
+    # The usual second link is Wikipedia. If it is absent or duplicates the
+    # first publisher, use the strongest other trusted independent source.
+    if selected and selected[0].get("source_role") != "wikipedia_reference":
+        for source in wikipedia:
+            add_candidate(source)
+            if len(selected) >= 2:
+                break
+
+    if len(selected) < 2:
+        fallback_pool = sorted(
+            ranked,
+            key=sort_key,
+        )
+        for source in fallback_pool:
+            add_candidate(source)
+            if len(selected) >= 2:
+                break
+
+    return selected[:2], len(readable)
+
+
 
 
 def _suggest_official_domains(query: str, *, limit: int = 4) -> tuple[str, ...]:
-    """Suggest likely brand domains for Tavily's non-restrictive preference mode.
-
-    These are search hints, not proof that a domain is official. The API remains
-    free to return independent publishers because include_domains_mode is
-    explicitly set to "prefer", never "restrict".
-    """
-    if not _query_requests_official_source(query):
-        return ()
-
+    """Return only known first-party domains; never infer an arbitrary .com URL."""
     normalized = _normalized_search_text(query)
-    candidates: list[str] = []
-    possessive_stems: set[str] = set()
-
-    # Preserve possessive brand spellings such as McDonald's -> mcdonalds.
-    for match in re.finditer(r"\b([a-z0-9]{3,})['’]s\b", normalized):
-        possessive_stems.add(match.group(1))
-        candidates.append(match.group(1) + "s")
-
-    entity_terms = [
-        term.replace("-", "")
-        for term in _research_query_terms(query)
-        if len(term.replace("-", "")) >= 3
-        and term not in _OFFICIAL_DOMAIN_GENERIC_TERMS
-        and term not in possessive_stems
-    ]
-    # Multiword names are useful for brands such as Banco do Brasil; individual
-    # terms remain as fallbacks, but the list is deliberately kept short.
-    if 1 < len(entity_terms) <= 3:
-        candidates.append("".join(entity_terms))
-    candidates.extend(entity_terms)
-
+    words = re.sub(r"[^a-z0-9]+", " ", normalized)
     domains: list[str] = []
-    for token in candidates:
-        if not re.fullmatch(r"[a-z0-9]{3,40}", token):
-            continue
-        domain = token + ".com"
-        if domain not in domains:
-            domains.append(domain)
+    for aliases, domain in _OFFICIAL_DOMAIN_ALIASES:
+        if any(re.search(r"\b" + re.escape(alias) + r"\b", words) for alias in aliases):
+            if domain not in domains:
+                domains.append(domain)
         if len(domains) >= max(1, min(limit, 4)):
             break
     return tuple(domains)
+
+
 
 
 def search_tavily(
@@ -1450,11 +1571,11 @@ def search_tavily(
     *,
     topic: str = "general",
 ) -> ResearchResult:
-    """Search the web with Tavily's one-credit Basic mode only.
+    """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
-    Automatic parameter selection, answer generation and raw page extraction
-    are deliberately disabled to keep credit use predictable and limit the
-    amount of external content sent into the local model.
+    The domain preference is deliberately non-restrictive. One query returns
+    candidates from the official domain, Wikipedia and the wider web; the
+    backend then chooses only the two best independent publishers.
     """
     key = _tavily_key()
     if not key:
@@ -1472,7 +1593,6 @@ def search_tavily(
     if cached:
         return replace(cached, cache_status="cache")
 
-    # The current Search API supports general, news and finance topics.
     if topic == "currency":
         tavily_topic = "finance"
     elif topic == "current_information":
@@ -1480,17 +1600,23 @@ def search_tavily(
     else:
         tavily_topic = "general"
 
-    official_source_requested = _query_requests_official_source(safe_query)
-    search_query = (
-        safe_query
-        + " site oficial história institucional official company history official website institutional history institutional page"
-        if official_source_requested
-        else safe_query
+    official_domains = list(_suggest_official_domains(safe_query))
+    preferred_domains = list(official_domains)
+    if "wikipedia.org" not in preferred_domains:
+        preferred_domains.append("wikipedia.org")
+
+    search_terms = " official source primary source"
+    if _query_requests_official_source(safe_query):
+        search_terms += " official company history institutional page"
+    site_hint = " ".join("site:" + domain for domain in official_domains[:2])
+    search_query = " ".join(
+        part for part in (safe_query, site_hint, search_terms.strip()) if part
     )
+
     payload: dict[str, Any] = {
         "query": search_query,
         "search_depth": "basic",
-        "max_results": 8 if official_source_requested else 4,
+        "max_results": 8,
         "topic": tavily_topic,
         "include_published_date": True,
         "include_answer": False,
@@ -1498,16 +1624,12 @@ def search_tavily(
         "include_usage": True,
         "auto_parameters": False,
         "safe_search": True,
+        "include_domains": preferred_domains[:4],
+        "include_domains_mode": "prefer",
     }
-    if official_source_requested:
-        preferred_domains = _suggest_official_domains(safe_query)
-        if preferred_domains:
-            payload["include_domains"] = list(preferred_domains)
-            payload["include_domains_mode"] = "prefer"
-    else:
+    if tavily_topic == "general":
         payload["language"] = "pt"
-        if tavily_topic == "general":
-            payload["country"] = "brazil"
+        payload["country"] = "brazil"
 
     response = _request_json(
         "https://api.tavily.com/search",
@@ -1515,9 +1637,12 @@ def search_tavily(
         payload=payload,
         headers={"Authorization": "Bearer " + key},
     )
-    result = _extract_tavily_result(response, search_query)
+    extracted = _extract_tavily_result(response, safe_query)
+    result = replace(extracted, search_queries=(search_query,))
     _cache_put(cache_key, result, sensitive=authorized)
     return result
+
+
 
 
 def search_google(query: str) -> ResearchResult:
@@ -1698,15 +1823,22 @@ def execute_research(
         selected_sources, candidate_total = _select_research_sources(
             evidence_sources,
             result.query or query,
-            max_sources=4,
+            max_sources=2,
         )
-        official_source_requested = _query_requests_official_source(result.query or query)
+        # Every web research query attempts to identify a first-party or
+        # institutional primary source, even when the user did not request it
+        # explicitly. This is the default research policy for AlexIA.
+        official_source_requested = bool((result.query or query).strip())
         official_domain_match_found = any(
             source.get("official_domain_match") for source in selected_sources
         )
         official_source_found = any(
             source.get("official_page_match") for source in selected_sources
         )
+        institutional_source_found = any(
+            source.get("institutional_source") for source in selected_sources
+        )
+        primary_source_found = official_source_found or institutional_source_found
         excluded_low_quality_total = sum(
             1 for source in evidence_sources
             if _is_low_quality_listing_source(source)
@@ -1721,6 +1853,10 @@ def execute_research(
             metadata["retrieved_domains"] = retrieved_domains
             metadata["official_domain_match_found"] = official_domain_match_found
             metadata["official_source_found"] = False
+            metadata["institutional_source_found"] = False
+            metadata["primary_source_found"] = False
+            metadata["official_entity_page_found"] = False
+            metadata["minimum_source_total"] = 2
             metadata["excluded_low_quality_total"] = excluded_low_quality_total
             metadata["notice"] = (
                 "A pesquisa não encontrou páginas adequadas para sustentar a resposta."
@@ -1732,28 +1868,31 @@ def execute_research(
                 metadata,
             )
 
-        if official_source_requested:
-            if official_source_found:
-                context_lines.append(
-                    "A pesquisa encontrou uma página em domínio correspondente à entidade "
-                    "e com sinais de relevância institucional/histórica no endereço ou título. "
-                    "Use-a como candidata a fonte primária, confirme que o trecho sustenta a "
-                    "afirmação e compare-a com fontes independentes."
-                )
-            elif official_domain_match_found:
-                context_lines.append(
-                    "Foi encontrado um domínio correspondente à entidade, mas as páginas "
-                    "recuperadas não demonstram relevância institucional/histórica suficiente "
-                    "(por exemplo, podem ser apenas loja ou página inicial). Não as apresente "
-                    "como fonte histórica oficial nem diga que a informação foi confirmada "
-                    "pela página institucional. Use fontes independentes e informe a limitação."
-                )
-            else:
-                context_lines.append(
-                    "A consulta pediu uma fonte oficial, mas nenhum resultado tem domínio "
-                    "correspondente ao nome da entidade. Não afirme que consultou fonte oficial; "
-                    "informe essa limitação e identifique as demais apenas como fontes independentes."
-                )
+        if official_source_found:
+            context_lines.append(
+                "A primeira fonte é uma página temática do domínio correspondente à entidade. "
+                "Trate-a como fonte oficial principal e use a segunda fonte independente para "
+                "comparação, sem atribuir a uma página fatos que só aparecem na outra."
+            )
+        elif institutional_source_found:
+            context_lines.append(
+                "Não foi selecionada uma página temática do domínio próprio da entidade. "
+                "A primeira referência, porém, é uma fonte institucional primária (órgão público, "
+                "universidade ou instituição reconhecida); a segunda é uma fonte independente "
+                "para comparação. Não chame a fonte institucional de site oficial da entidade."
+            )
+        elif official_domain_match_found:
+            context_lines.append(
+                "Foi encontrado um domínio com nome correspondente à entidade, mas somente "
+                "páginas genéricas, como loja ou homepage. Não as apresente como página oficial "
+                "sobre o assunto; use as duas fontes independentes selecionadas."
+            )
+        else:
+            context_lines.append(
+                "Nenhuma página temática do domínio próprio da entidade foi encontrada. "
+                "Use as duas fontes independentes selecionadas e não afirme que consultou "
+                "uma página oficial da entidade."
+            )
 
         display_sources: list[dict[str, Any]] = []
         for index, selected in enumerate(selected_sources, start=1):
@@ -1768,10 +1907,14 @@ def execute_research(
             url = str(source.get("url") or "").strip()
             snippet = " ".join(str(source.get("snippet") or "").split())[:2000]
             source_details = f"- [[SRC:{citation_id}]] {title} | {url}"
-            if source.get("official_page_match"):
-                source_details += " | página institucional/histórica candidata no domínio da entidade"
-            elif source.get("official_domain_match"):
-                source_details += " | domínio correspondente à entidade; página sem relevância institucional confirmada"
+            if source.get("source_role") == "official_entity_domain":
+                source_details += " | fonte oficial temática da entidade"
+            elif source.get("source_role") == "institutional_primary":
+                source_details += " | fonte institucional primária"
+            elif source.get("source_role") == "wikipedia_reference":
+                source_details += " | enciclopédia de referência independente"
+            elif source.get("source_role") == "trusted_independent":
+                source_details += " | publicação independente reconhecida"
             if snippet:
                 source_details += " | " + snippet
             if source.get("published_at"):
@@ -1793,27 +1936,41 @@ def execute_research(
         metadata["retrieved_domains"] = retrieved_domains
         metadata["official_domain_match_found"] = official_domain_match_found
         metadata["official_source_found"] = official_source_found
+        metadata["official_entity_page_found"] = official_source_found
+        metadata["institutional_source_found"] = institutional_source_found
+        metadata["primary_source_found"] = primary_source_found
+        metadata["minimum_source_total"] = 2
         metadata["excluded_low_quality_total"] = excluded_low_quality_total
         metadata["selection_strategy"] = (
-            "official_domain_then_relevance_independent_publishers"
-            if official_source_requested
-            else "relevance_ranked_independent_publishers"
+            "official_then_wikipedia_then_trusted_independent"
+            if official_source_found
+            else "institutional_then_wikipedia_then_trusted_independent"
+            if institutional_source_found
+            else "wikipedia_then_trusted_independent"
         )
         metadata["model_source_ids"] = [
             str(source["citation_id"]) for source in display_sources
         ]
         metadata["source_selection"] = {
-            "target_total": 4,
+            "target_total": 2,
             "candidate_total": candidate_total,
             "selected_total": len(display_sources),
             "model_source_total": external_publisher_count + (1 if wikipedia_sources else 0),
             "model_source_page_total": len(display_sources),
-            "shortfall_total": max(0, 4 - len(display_sources)),
+            "shortfall_total": max(0, 2 - len(display_sources)),
             "wikipedia_included": bool(wikipedia_sources),
             "wikipedia_page_total": len(wikipedia_sources),
             "external_publisher_count": external_publisher_count,
             "comparison_possible": len(display_sources) >= 2,
         }
+        if len(display_sources) < 2:
+            metadata["status"] = "insufficient_sources"
+            metadata["notice"] = (
+                f"A pesquisa encontrou apenas {len(display_sources)} fonte confiável e distinta. "
+                "São necessárias duas fontes para apresentar a resposta como pesquisa corroborada. "
+                "Não complete a resposta com conhecimento prévio ou fontes fracas."
+            )
+            context_lines.append(metadata["notice"])
         return "\n".join(context_lines), metadata
     except ResearchError as exc:
         error_text = str(exc).casefold()
@@ -1837,7 +1994,7 @@ def execute_research(
             "provider": provider_name,
             "sources": [],
             "cache_status": "error",
-            "official_source_requested": _query_requests_official_source(query),
+            "official_source_requested": bool(query.strip()),
             "requested_official_domains": list(_suggest_official_domains(query)),
             "retrieved_domains": [],
             "official_domain_match_found": False,

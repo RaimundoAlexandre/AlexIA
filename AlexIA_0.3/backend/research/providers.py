@@ -1446,8 +1446,8 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
             "started", "opened", "first restaurant", "our history",
             "company history", "group history", "historia da empresa",
             "historia do grupo", "history of the company", "history of the group",
-            "history of lego", "historia da lego", "the beginning of the lego group",
-            "inicio da lego", "origem da lego",
+            "history of lego", "historia da lego", "history", "historia",
+            "the beginning of the lego group", "inicio da lego", "origem da lego",
         )
         if not any(marker in page_text for marker in foundation_markers):
             return False

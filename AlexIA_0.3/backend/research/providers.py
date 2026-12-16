@@ -1431,7 +1431,7 @@ def search_tavily(
         "chunks_per_source": 2,
         # General research needs a larger candidate pool to compare four distinct
         # external publishers plus the Wikipedia reference in one Basic request.
-        "max_results": 10 if topic not in {"currency", "current_information"} else 5,
+        "max_results": 5 if topic == "currency" else 10,
         "topic": tavily_topic,
         "language": "pt",
         "include_published_date": True,

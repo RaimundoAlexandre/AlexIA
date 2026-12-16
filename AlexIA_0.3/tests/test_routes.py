@@ -1312,7 +1312,19 @@ class MessagePersistenceTests(unittest.TestCase):
                 "domain": "docs.python.org",
                 "snippet": "Documentação oficial.",
                 "kind": "web",
+                "citation_id": "S01",
+                "citation_number": 1,
+                "shown_to_model": True,
             }],
+            "model_source_ids": ["S01"],
+            "source_selection": {
+                "target_total": 5,
+                "selected_total": 1,
+                "model_source_total": 1,
+                "shortfall_total": 4,
+                "wikipedia_included": False,
+                "external_publisher_count": 1,
+            },
             "search_queries": ["Python 3.14 official"],
             "search_suggestions_html": None,
         }
@@ -1321,6 +1333,7 @@ class MessagePersistenceTests(unittest.TestCase):
         def fake_local_reply(history, memory_context=None, **kwargs):
             captured["history"] = history
             captured["memory_context"] = memory_context
+            captured["research_metadata"] = kwargs.get("research_metadata")
             return "Resposta baseada na pesquisa."
 
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -1343,6 +1356,8 @@ class MessagePersistenceTests(unittest.TestCase):
         mocked_research.assert_called_once()
         self.assertEqual(mocked_research.call_args.kwargs["topic"], "programming")
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", captured["memory_context"])
+        self.assertIs(captured["research_metadata"], result["research_metadata"])
+        self.assertEqual(captured["research_metadata"]["model_source_ids"], ["S01"])
         self.assertEqual(result["research_metadata"]["status"], "ok")
 
         with self.connect_test_db() as db:

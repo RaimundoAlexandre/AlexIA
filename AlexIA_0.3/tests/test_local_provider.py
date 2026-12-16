@@ -143,6 +143,8 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("cubra todos os itens", prompt)
         self.assertIn("exclusivamente os fatos que aparecem", prompt)
         self.assertIn("não complete lacunas com conhecimento prévio", prompt)
+        self.assertIn("no máximo duas fontes distintas", prompt)
+        self.assertIn("wikipédia", prompt)
         self.assertIn("[[src:snn]]", prompt)
         self.assertIn('"fonte:" ou "fontes:"', prompt)
         self.assertIn("só desenvolva uma explicação longa quando o usuário pedir", prompt)
@@ -389,12 +391,12 @@ class LocalProviderTests(unittest.TestCase):
         )
         # Compacting redundant header lines leaves enough room for all three
         # legacy source records, so no evidence needs to be discarded.
-        composed_memory_with_two_sources = "\\n".join(
-            memory_header.splitlines() + [source_one, source_two]
+        composed_memory_with_three_sources = "\n".join(
+            memory_header.splitlines() + [source_one, source_two, source_three]
         )
         prompt_budget = (
-            len("system")
-            + len(composed_memory_with_two_sources)
+            len("system\n\n")
+            + len(composed_memory_with_three_sources)
             + len(current_question)
         )
         messages = _fit_messages_to_context(
@@ -459,6 +461,35 @@ class LocalProviderTests(unittest.TestCase):
                 base_system_prompt="system",
                 memory_context=memory,
                 history=[{"role": "user", "content": current_question}],
+                context_size=prompt_budget + 40 + 20,
+                max_tokens=40,
+                safety_margin=20,
+                token_counter=lambda items: sum(len(item["content"]) for item in items),
+            )
+
+    def test_context_budget_preserves_both_required_research_sources(self):
+        from backend.providers.local import _compact_research_source_record
+
+        heading = "PESQUISA EXTERNA VERIFICÁVEL."
+        question = "Pesquise a história da LEGO."
+        source_one = (
+            "- [[SRC:S01]] Página oficial | https://www.lego.com/history | "
+            + ("Trecho histórico relevante. " * 220)
+        )
+        source_two = (
+            "- [[SRC:S02]] Wikipédia | https://pt.wikipedia.org/wiki/The_Lego_Group | "
+            + ("Trecho independente de referência. " * 220)
+        )
+        minimum_one = _compact_research_source_record(source_one, 0)
+        minimum_two = _compact_research_source_record(source_two, 0)
+        one_source_only = "system\n\n" + heading + "\n" + minimum_one
+        prompt_budget = len(one_source_only) + len(question)
+
+        with self.assertRaisesRegex(LocalModelError, "segunda fonte confiável obrigatória"):
+            _fit_messages_to_context(
+                base_system_prompt="system",
+                memory_context="\n".join((heading, source_one, source_two)),
+                history=[{"role": "user", "content": question}],
                 context_size=prompt_budget + 40 + 20,
                 max_tokens=40,
                 safety_margin=20,

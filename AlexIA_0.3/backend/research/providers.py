@@ -1107,11 +1107,12 @@ def _extract_tavily_result(
             if search_excerpt and page_excerpt:
                 normalized_search = _normalized_search_text(search_excerpt)
                 normalized_page = _normalized_search_text(page_excerpt)
-                content = (
-                    search_excerpt
-                    if normalized_search in normalized_page
-                    else search_excerpt + " " + page_excerpt
-                )
+                if normalized_search in normalized_page:
+                    content = page_excerpt
+                elif normalized_page in normalized_search:
+                    content = search_excerpt
+                else:
+                    content = search_excerpt + " " + page_excerpt
             else:
                 content = search_excerpt or page_excerpt
             if not title or not content.strip():

@@ -212,7 +212,7 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
             else ""
         )
         reason = notice or (
-            "O serviço de pesquisa não retornou páginas com conteúdo aproveitável."
+            "A consulta foi executada, mas não retornou fontes externas verificáveis."
         )
     else:
         reason = (

@@ -839,7 +839,7 @@ class ResearchProviderTests(unittest.TestCase):
             )
 
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", context)
-        self.assertIn("14-Bis = biplano canard", context)
+        self.assertIn("O 14-Bis é um biplano de configuração canard", context)
         self.assertIn("plano horizontal dianteiro não é aileron", context)
         self.assertIn("superfícies separadas para controle lateral", context)
         self.assertIn("Demoiselle = monoplano", context)
@@ -1445,7 +1445,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(metadata["source_selection"]["shortfall_total"], 4)
         self.assertFalse(metadata["source_selection"]["comparison_possible"])
         self.assertIn("Wikipédia não retornou", metadata["source_selection"]["notice"])
-        self.assertIn("1 fonte distinta", metadata["source_selection"]["notice"])
+        self.assertIn("1 publicador distinto", metadata["source_selection"]["notice"])
         self.assertIn("Agência Brasil", context)
 
 

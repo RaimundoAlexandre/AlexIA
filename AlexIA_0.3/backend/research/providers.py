@@ -1382,7 +1382,7 @@ def search_tavily(
 
     official_source_requested = _query_requests_official_source(safe_query)
     search_query = (
-        safe_query + " site ufficiale storia istituzionale"
+        safe_query + " site oficial história institucional"
         if official_source_requested
         else safe_query
     )

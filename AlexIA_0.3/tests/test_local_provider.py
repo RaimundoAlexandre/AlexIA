@@ -191,6 +191,18 @@ class LocalProviderTests(unittest.TestCase):
                 {"role": "user", "content": "A AlexIA está em um SSD externo?"}
             ])
         )
+        self.assertTrue(
+            _needs_runtime_context([
+                {
+                    "role": "user",
+                    "content": (
+                        "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "
+                        "Explique separadamente onde funciona a aplicação, onde ocorre a inferência da IA "
+                        "e como funciona a pesquisa pela internet."
+                    ),
+                }
+            ])
+        )
         self.assertFalse(
             _needs_runtime_context([
                 {"role": "user", "content": "Onde a AlexIA está instalada?"},

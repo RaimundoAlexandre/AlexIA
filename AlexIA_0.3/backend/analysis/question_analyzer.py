@@ -110,6 +110,34 @@ def analyze_question(
             )
         )
     )
+    hardware_environment_reference = any(
+        marker in text
+        for marker in (
+            "meu computador",
+            "meu pc",
+            "meu hardware",
+            "minha maquina",
+            "este computador",
+            "este pc",
+            "computador atual",
+            "hardware atual",
+            "ambiente local",
+            "hardware da alexia",
+            "hardware utilizado pela alexia",
+            "computador onde a alexia",
+            "maquina onde a alexia",
+        )
+    )
+    hardware_detail = bool(
+        re.search(
+            r"\\b(?:hardware|processador|cpu|ram|gpu|vram|placa\\s+de\\s+video|"
+            r"sistema\\s+operacional|nucleos|especificacoes|memoria\\s+ram)\\b",
+            text,
+        )
+    )
+    is_hardware_environment_question = (
+        hardware_environment_reference and hardware_detail
+    )
     learning_terms = bool(
         re.search(
             r"\b(?:aprend\w*|aprendiz\w*|trein\w*|evolu\w*|fine[\s-]?tun\w*)\b",
@@ -133,19 +161,21 @@ def analyze_question(
         (learning_terms or changes_model_weights) and learning_self_reference
     )
 
-    is_current = is_currency or any(
-        term in text
-        for term in (
-            "neste momento",
-            "em tempo real",
-            "agora",
-            "hoje",
-            "atualmente",
-            "mais recente",
-            "ultima cotacao",
-            "preco atual",
+    is_current = not is_hardware_environment_question and (
+        is_currency or any(
+            term in text
+            for term in (
+                "neste momento",
+                "em tempo real",
+                "agora",
+                "hoje",
+                "atualmente",
+                "mais recente",
+                "ultima cotacao",
+                "preco atual",
+            )
+            if term != "atualmente" or not is_alexia_model_question
         )
-        if term != "atualmente" or not is_alexia_model_question
     )
     search_command = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
@@ -284,7 +314,7 @@ def analyze_question(
     elif is_youtube:
         intent = "knowledge_question"
         topic = "youtube_channel"
-    elif is_model_file_location_question:
+    elif is_model_file_location_question or is_hardware_environment_question:
         intent = "runtime_information_request"
         topic = "runtime_environment"
     elif is_currency:
@@ -435,18 +465,28 @@ def analyze_question(
             "Use somente o link oficial retornado pela pesquisa. Não invente endereços, criadores ou estatísticas."
         )
     elif topic == "runtime_environment":
-        guidance.append(
-            "Para perguntas sobre a localização do arquivo do modelo desta instalação, use o "
-            "CONTEXTO VERIFICADO DE EXECUÇÃO. Informe o caminho do arquivo de modelo configurado "
-            "exatamente como aparece nesse contexto e diga se o arquivo foi encontrado no caminho. "
-            "Apresente o caminho absoluto sozinho em um bloco de código Markdown (```text), sem "
-            "negrito ou itálico. Preserve literalmente todos os caracteres do caminho, especialmente "
-            "sublinhados (_); não os substitua por asteriscos nem altere a grafia. "
-            "Diferencie o arquivo GGUF armazenado no disco do modelo carregado na memória durante "
-            "a execução. Nunca afirme que o modelo não existe como arquivo físico, não invente "
-            "outro caminho e não confunda o caminho configurado com uma confirmação de que o arquivo "
-            "foi encontrado."
-        )
+        if is_hardware_environment_question:
+            guidance.append(
+                "Para perguntas sobre o hardware do computador onde a AlexIA está executando, use "
+                "somente o bloco HARDWARE DETECTADO do CONTEXTO VERIFICADO DE EXECUÇÃO. Diferencie "
+                "modelo identificado de dado indisponível; RAM total de RAM disponível; VRAM total, "
+                "usada e livre. Esses valores são uma leitura recente e podem variar. Se o monitoramento "
+                "NVIDIA não estiver disponível, não conclua que não existe GPU nem invente modelo ou capacidade. "
+                "Não substitua dados detectados por suposições, requisitos do modelo ou informações antigas."
+            )
+        else:
+            guidance.append(
+                "Para perguntas sobre a localização do arquivo do modelo desta instalação, use o "
+                "CONTEXTO VERIFICADO DE EXECUÇÃO. Informe o caminho do arquivo de modelo configurado "
+                "exatamente como aparece nesse contexto e diga se o arquivo foi encontrado no caminho. "
+                "Apresente o caminho absoluto sozinho em um bloco de código Markdown (```text), sem "
+                "negrito ou itálico. Preserve literalmente todos os caracteres do caminho, especialmente "
+                "sublinhados (_); não os substitua por asteriscos nem altere a grafia. "
+                "Diferencie o arquivo GGUF armazenado no disco do modelo carregado na memória durante "
+                "a execução. Nunca afirme que o modelo não existe como arquivo físico, não invente "
+                "outro caminho e não confunda o caminho configurado com uma confirmação de que o arquivo "
+                "foi encontrado."
+            )
     elif topic == "portability":
         guidance.append(
             "Para portabilidade entre unidades e computadores, derive os caminhos da raiz real da aplicação "

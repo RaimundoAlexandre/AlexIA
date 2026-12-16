@@ -370,6 +370,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signal_lessons (
             source_key TEXT NOT NULL,
             lesson_key TEXT NOT NULL,
+            explanation_support INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(source_key, lesson_key),
             FOREIGN KEY(source_key)
                 REFERENCES assistant_feedback_learning_signals(source_key) ON DELETE CASCADE,
@@ -384,6 +385,10 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
     # Compatibilidade com bancos que possam ter sido abertos entre migrações.
     _ensure_learning_column(
         db, "assistant_feedback_learning_signals", "has_explanation",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    _ensure_learning_column(
+        db, "assistant_feedback_learning_signal_lessons", "explanation_support",
         "INTEGER NOT NULL DEFAULT 0",
     )
 
@@ -520,13 +525,27 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             )
         else:
             continue
+        explanation_support = evidence["correction_message_id"] is not None
+        if evidence["feedback_id"] is not None:
+            question_row = db.execute(
+                """
+                SELECT content FROM messages
+                WHERE conversation_id=? AND role='user' AND id<?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (evidence["conversation_id"], feedback["assistant_message_id"]),
+            ).fetchone()
+            explanation_support = evidence["lesson_key"] in _classify_lessons(
+                str(question_row["content"] if question_row else ""),
+                str(feedback["comment"] or ""),
+            )
         db.execute(
             """
             INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
-                source_key, lesson_key
-            ) VALUES (?, ?)
+                source_key, lesson_key, explanation_support
+            ) VALUES (?, ?, ?)
             """,
-            (signal_key, evidence["lesson_key"]),
+            (signal_key, evidence["lesson_key"], int(explanation_support)),
         )
 
 
@@ -557,8 +576,8 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         db.execute(
             """
             INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
-                source_key,lesson_key
-            ) VALUES (?,?)
+                source_key,lesson_key,explanation_support
+            ) VALUES (?,?,1)
             """,
             (signal_key, lesson["lesson_key"]),
         )
@@ -583,6 +602,7 @@ def _store_evidence(
     source_key: str,
     feedback_id: int | None = None,
     correction_message_id: int | None = None,
+    explanation_support: bool = False,
 ) -> None:
     """Mantém prova temporária no chat e a orientação normalizada fora dele."""
     lesson = LESSON_CATALOG[lesson_key]
@@ -634,10 +654,10 @@ def _store_evidence(
     db.execute(
         """
         INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
-            source_key, lesson_key
-        ) VALUES (?, ?)
+            source_key, lesson_key, explanation_support
+        ) VALUES (?, ?, ?)
         """,
-        (source_key, lesson_key),
+        (source_key, lesson_key, int(explanation_support)),
     )
     db.execute(
         """
@@ -708,7 +728,7 @@ def _lesson_is_active(db: sqlite3.Connection, lesson_key: str) -> bool:
     result = db.execute(
         """
         SELECT COUNT(*) AS support_count,
-               MAX(signal.has_explanation) AS has_explanation,
+               MAX(link.explanation_support) AS explanation_support,
                MAX(CASE WHEN signal.signal_type IN (
                    'explicit_correction'
                ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
@@ -723,7 +743,7 @@ def _lesson_is_active(db: sqlite3.Connection, lesson_key: str) -> bool:
         result
         and (
             result["trusted_behavior_signal"]
-            or result["has_explanation"]
+            or result["explanation_support"]
             or (result["support_count"] or 0) >= 2
         )
     )
@@ -790,11 +810,16 @@ def record_feedback_learning(
     if not explanation and not selected_lessons:
         return []
 
+    explained_lesson_keys = set(_classify_lessons(question, explanation))
     lesson_keys = list(dict.fromkeys(
-        selected_lessons + _classify_lessons(question, explanation)
+        selected_lessons + list(explained_lesson_keys)
     ))
     source_key = f"feedback:{feedback_id}"
     for lesson_key in lesson_keys:
+        # Se o usuário escreveu um motivo, ele precisa corresponder à orientação.
+        # Texto contraditório ("cliquei por engano") não deve reforçar a categoria.
+        if explanation and lesson_key not in explained_lesson_keys:
+            continue
         _store_evidence(
             db,
             lesson_key,
@@ -803,6 +828,7 @@ def record_feedback_learning(
             explanation,
             source_key=source_key,
             feedback_id=feedback_id,
+            explanation_support=lesson_key in explained_lesson_keys,
         )
 
     # Categoria isolada pode ser um clique equivocado: só é aplicada após
@@ -852,6 +878,7 @@ def record_explicit_correction(
             correction_text,
             source_key=source_key,
             correction_message_id=correction_message_id,
+            explanation_support=True,
         )
     return lesson_keys
 
@@ -871,7 +898,7 @@ def get_applicable_feedback_lessons(
                lesson.positive_outcomes AS positive_outcomes,
                lesson.negative_outcomes AS negative_outcomes,
                MAX(signal.created_at) AS last_evidence_at,
-               MAX(signal.has_explanation) AS has_explanation,
+               MAX(link.explanation_support) AS explanation_support,
                MAX(CASE WHEN signal.signal_type IN (
                    'explicit_correction'
                ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
@@ -884,7 +911,7 @@ def get_applicable_feedback_lessons(
         GROUP BY lesson.lesson_key, lesson.instruction, lesson.scope,
                  lesson.conversation_count, lesson.application_count,
                  lesson.positive_outcomes, lesson.negative_outcomes
-        HAVING MAX(signal.has_explanation)=1
+        HAVING MAX(link.explanation_support)=1
             OR MAX(CASE WHEN signal.signal_type IN (
                 'explicit_correction'
             ) THEN 1 ELSE 0 END)=1
@@ -1106,7 +1133,7 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
         GROUP BY lesson.lesson_key, lesson.scope, lesson.instruction,
                  lesson.conversation_count, lesson.application_count,
                  lesson.positive_outcomes, lesson.negative_outcomes
-        HAVING MAX(signal.has_explanation)=1
+        HAVING MAX(link.explanation_support)=1
             OR MAX(CASE WHEN signal.signal_type IN (
                 'explicit_correction'
             ) THEN 1 ELSE 0 END)=1

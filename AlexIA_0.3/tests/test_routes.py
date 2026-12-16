@@ -242,6 +242,55 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(corrected, answer)
         self.assertNotIn("citation_notice", metadata)
 
+    def test_historical_answer_guardrails_handle_anac_records_plural_and_unlinked_attributions(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "História do 14-Bis",
+            "sources": [{
+                "title": "Santos Dumont e a Aviação",
+                "url": "https://www.gov.br/cbpf/arquivo.pdf",
+                "snippet": "História do 14-Bis.",
+            }],
+        }
+        answer = (
+            "O primeiro voo público bem-sucedido ocorreu em outubro, segundo registros da ANAC. "
+            "A ANAC descreve o 14-Bis como uma aeronave canard."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("ANAC", corrected)
+        self.assertIn("nenhuma fonte da agência", metadata["citation_notice"])
+
+    def test_historical_answer_guardrails_remove_unsupported_project_ranking_and_orphan_citation(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Compare o 14-Bis e o Demoiselle de Santos Dumont",
+            "sources": [{
+                "title": "História da aviação",
+                "url": "https://www.gov.br/cbpf/arquivo.pdf",
+                "snippet": "O Demoiselle era um monoplano. O 14-Bis voou 220 metros em novembro.",
+            }],
+        }
+        answer = (
+            "O Demoiselle foi um projeto mais complexo e evoluído, com características distintas. "
+            "O voo mais longo evidenciou a eficácia do projeto após ajustes e melhorias.\n\n"
+            "[1]\n\nO Demoiselle era um monoplano."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("mais complexo", corrected)
+        self.assertNotIn("mais evoluído", corrected)
+        self.assertNotIn("evidenciou a eficácia", corrected)
+        self.assertNotRegex(corrected, r"(?m)^\s*\[1\]\s*$")
+        self.assertIn("O Demoiselle era um monoplano.", corrected)
+        self.assertIn("comparação de complexidade/evolução", metadata["citation_notice"])
+        self.assertIn("eficácia do projeto", metadata["citation_notice"])
+        self.assertIn("marcador numérico isolado", metadata["citation_notice"])
+
     def test_historical_answer_guardrails_keep_anac_attribution_when_anac_source_is_present(self):
         metadata = {
             "status": "ok",

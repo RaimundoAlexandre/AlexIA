@@ -252,3 +252,16 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - CI de push #392 e CI da PR #393 concluídos com sucesso no commit `6465dc74f3da0a97b453a49fd18ecf7b2b08b4c9`.
 - Os testes confirmam que instruções redundantes do cabeçalho podem ser removidas antes da primeira fonte e que o erro continua sendo emitido quando nem o cabeçalho mínimo, a pergunta e a fonte cabem na janela.
 - A validação manual com Qwen3-8B e Tavily no Windows ainda está pendente; os testes automatizados não substituem a execução real do modelo.
+
+
+## Ciclo de vida das abas e encerramento da AlexIA
+
+- A primeira aba conectada recebe autorização para usar a aplicação. As demais permanecem em espera e não podem enviar mensagens nem alterar dados até receberem autorização do backend.
+- Cada aba recebe um identificador próprio. Ele é mantido em `sessionStorage`, permitindo que um reload recupere a mesma sessão sem transferir indevidamente o controle para uma aba em espera. Uma aba duplicada que herde o identificador recebe outro identificador no servidor.
+- Minimizar o navegador, alternar de janela ou mudar para outra aba não encerra uma sessão: a coordenação depende da conexão WebSocket, não do evento de visibilidade da página.
+- Quando uma conexão cai, o backend mantém a sessão reservada por 12 segundos para permitir uma reconexão. Depois que todas as sessões expiram, aguarda mais 3 segundos antes de iniciar o encerramento automático. Os intervalos reduzem encerramentos por reload ou interrupções breves, mas não são garantia contra qualquer suspensão do sistema ou falha prolongada de rede.
+- O encerramento automático e o botão **Encerrar AlexIA** respeitam a reserva global de geração. Se houver uma solicitação local em andamento, o desligamento aguarda sua conclusão. O botão informa conflito em vez de interromper a resposta.
+- Antes de parar o modelo, o backend confere o executável, o diretório de trabalho, o caminho do modelo GGUF e a porta configurada. Se a identidade do processo for ambígua ou não puder ser confirmada, preserva o processo e registra a falha; não encerra um PID por aproximação.
+- O launcher executa `python -m backend.runner`, que registra o PID real do Uvicorn. O script de encerramento confere também o processo que realmente possui a porta 8765, sem confiar cegamente em um PID antigo.
+
+A validação automatizada cobre registro de abas, bloqueio de abas adicionais, duplicação de identificadores, reconexão após reload, promoção da aba em espera, atraso de encerramento, bloqueio durante geração e falhas no endpoint. A validação final de uso real ainda precisa ocorrer no Windows: abrir duas abas, confirmar que só uma responde, fechar/recarregar a ativa, conferir a promoção e testar o botão durante e fora de uma geração.

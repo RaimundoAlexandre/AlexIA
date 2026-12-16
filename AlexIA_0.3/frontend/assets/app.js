@@ -9,6 +9,164 @@ let selectedProvider = "demo";
 let activityStatusTimer = null;
 let activityStatusLoading = false;
 let activityRevealTimer = null;
+let activeSessionToken = null;
+let sessionSocket = null;
+let sessionReconnectTimer = null;
+let sessionReconnectAttempts = 0;
+let sessionIsActive = false;
+let sessionInitialized = false;
+let sessionShutdownRequested = false;
+let browserTabId = null;
+try {
+  browserTabId = window.sessionStorage.getItem("alexia.tab-session-id");
+} catch {
+  browserTabId = null;
+}
+
+function updateSessionOverlay(title, message, detail = "") {
+  $("session-title").textContent = title;
+  $("session-message").textContent = message;
+  $("session-detail").textContent = detail;
+  $("session-overlay").classList.remove("hidden");
+}
+
+function persistBrowserTabId(tabId) {
+  if (typeof tabId !== "string" || !tabId) return;
+  browserTabId = tabId;
+  try {
+    window.sessionStorage.setItem("alexia.tab-session-id", tabId);
+  } catch {
+    // O identificador continua válido enquanto esta página permanecer aberta.
+  }
+}
+
+function scheduleSessionReconnect() {
+  if (sessionShutdownRequested || sessionReconnectTimer !== null) return;
+  const delay = Math.min(10000, 1000 * (2 ** Math.min(sessionReconnectAttempts, 4)));
+  sessionReconnectAttempts += 1;
+  sessionReconnectTimer = window.setTimeout(() => {
+    sessionReconnectTimer = null;
+    connectApplicationSession();
+  }, delay);
+}
+
+async function activateApplicationSession(token) {
+  activeSessionToken = token;
+  sessionIsActive = true;
+  sessionReconnectAttempts = 0;
+  $("session-overlay").classList.add("hidden");
+
+  if (!sessionInitialized) {
+    sessionInitialized = true;
+    await initializeApplication();
+    return;
+  }
+
+  try {
+    await loadConversations();
+    if (activeId !== null) {
+      await openConversation(activeId);
+    } else {
+      showWelcome(true);
+    }
+    await loadSettings();
+    startResourceMonitoring();
+  } catch (error) {
+    $("server-status").textContent = "Reconectando";
+    updateSessionOverlay(
+      "Reconectando à AlexIA",
+      "A conexão foi recuperada, mas não foi possível atualizar os dados da interface.",
+      error.message
+    );
+    sessionIsActive = false;
+    activeSessionToken = null;
+    if (sessionSocket && sessionSocket.readyState === WebSocket.OPEN) {
+      sessionSocket.close(1011, "Falha ao restaurar a interface");
+    } else {
+      scheduleSessionReconnect();
+    }
+  }
+}
+
+function connectApplicationSession() {
+  if (sessionShutdownRequested) return;
+  if (sessionSocket && (
+    sessionSocket.readyState === WebSocket.CONNECTING ||
+    sessionSocket.readyState === WebSocket.OPEN
+  )) return;
+
+  updateSessionOverlay(
+    "Conectando à AlexIA",
+    "Verificando se esta aba pode utilizar a aplicação."
+  );
+
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(protocol + "//" + window.location.host + "/api/session");
+  sessionSocket = socket;
+
+  socket.addEventListener("open", () => {
+    try {
+      socket.send(JSON.stringify({
+        type: "register",
+        tab_id: browserTabId
+      }));
+    } catch {
+      socket.close();
+    }
+  });
+
+  socket.addEventListener("message", async (event) => {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+
+    if (message.tab_id) persistBrowserTabId(message.tab_id);
+
+    if (message.type === "active" && message.session_token) {
+      await activateApplicationSession(message.session_token);
+    } else if (message.type === "standby") {
+      activeSessionToken = null;
+      sessionIsActive = false;
+      stopResourceMonitoring();
+      updateSessionOverlay(
+        "AlexIA já está aberta em outra aba",
+        "Esta aba ficará aguardando. Quando a aba ativa for fechada, esta assumirá o controle automaticamente.",
+        message.position ? "Posição na espera: " + message.position : ""
+      );
+    } else if (message.type === "closing") {
+      sessionShutdownRequested = true;
+      activeSessionToken = null;
+      sessionIsActive = false;
+      stopResourceMonitoring();
+      updateSessionOverlay(
+        "Encerrando a AlexIA",
+        message.message || "O servidor local e a aplicação estão sendo encerrados."
+      );
+    }
+  });
+
+  socket.addEventListener("close", () => {
+    if (sessionSocket !== socket) return;
+    sessionSocket = null;
+    if (sessionShutdownRequested) return;
+
+    activeSessionToken = null;
+    sessionIsActive = false;
+    stopResourceMonitoring();
+    updateSessionOverlay(
+      "Conexão interrompida",
+      "A AlexIA está tentando restabelecer a conexão com o servidor local."
+    );
+    scheduleSessionReconnect();
+  });
+
+  socket.addEventListener("error", () => {
+    try { socket.close(); } catch {}
+  });
+}
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
 function appendInline(parent, source) {
@@ -1136,9 +1294,15 @@ async function loadSettings() {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(`/api${path}`, {
-    headers: { "Content-Type": "application/json" }, ...options
-  });
+  if (!sessionIsActive || !activeSessionToken) {
+    throw new Error("Esta aba não está autorizada a utilizar a AlexIA no momento.");
+  }
+
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  headers.set("X-Alexia-Session", activeSessionToken);
+
+  const response = await fetch(`/api${path}`, { ...options, headers });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || `Erro HTTP ${response.status}`);
   return data;
@@ -1204,6 +1368,35 @@ $("settings-toggle").addEventListener("click", async () => {
     $("learning-status").textContent = error.message;
   }
 });
+$("shutdown-app").addEventListener("click", async () => {
+  const button = $("shutdown-app");
+  const feedback = $("shutdown-feedback");
+
+  if (!sessionIsActive || !activeSessionToken) {
+    feedback.textContent = "Esta aba não está controlando a AlexIA.";
+    return;
+  }
+  if (!confirm("Encerrar a AlexIA e parar o servidor local? Todas as abas abertas da AlexIA serão fechadas.")) {
+    return;
+  }
+
+  button.disabled = true;
+  feedback.textContent = "Verificando se há uma resposta em andamento...";
+  try {
+    await api("/shutdown", { method: "POST" });
+    sessionShutdownRequested = true;
+    sessionIsActive = false;
+    activeSessionToken = null;
+    stopResourceMonitoring();
+    updateSessionOverlay(
+      "Encerrando a AlexIA",
+      "O modelo local e o servidor da aplicação estão sendo encerrados. Você já pode fechar esta aba."
+    );
+  } catch (error) {
+    feedback.textContent = error.message;
+    button.disabled = false;
+  }
+});
 $("close-settings").addEventListener("click", () => $("settings-panel").classList.add("hidden"));
 $("settings-panel").addEventListener("click", (event) => {
   if (event.target === $("settings-panel")) $("settings-panel").classList.add("hidden");
@@ -1248,7 +1441,7 @@ $("reset-learning").addEventListener("click", async () => {
 });
 $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
 
-(async function initialize() {
+async function initializeApplication() {
   try {
     const health = await api("/health");
     $("server-status").textContent = health.status === "ok" ? "Online" : "Indisponível";
@@ -1257,17 +1450,48 @@ $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("
     showWelcome(true);
     const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
     if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
+    startResourceMonitoring();
   } catch (error) {
+    sessionInitialized = false;
+    sessionIsActive = false;
+    activeSessionToken = null;
     $("server-status").textContent = "Offline";
-    $("welcome").querySelector("p").textContent =
-      "Não foi possível conectar ao servidor local. Feche e inicie a AlexIA novamente.";
+    updateSessionOverlay(
+      "Não foi possível carregar a AlexIA",
+      "A sessão está conectada, mas a interface não conseguiu carregar os dados.",
+      error.message
+    );
+    if (sessionSocket && sessionSocket.readyState === WebSocket.OPEN) {
+      sessionSocket.close(1011, "Falha ao iniciar a interface");
+    } else {
+      scheduleSessionReconnect();
+    }
   }
-})();
+}
 
-// O monitoramento da barra superior inicia sem esperar pelo histórico ou pelas configurações.
-startResourceMonitoring();
+// A sessão é estabelecida antes de carregar qualquer conversa ou permitir uso da API.
+connectApplicationSession();
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refreshSystemResources();
+  if (sessionIsActive && document.visibilityState === "visible") refreshSystemResources();
 });
-window.addEventListener("pagehide", stopResourceMonitoring, { once: true });
+window.addEventListener("pagehide", () => {
+  stopResourceMonitoring();
+  if (sessionSocket && sessionSocket.readyState === WebSocket.OPEN) {
+    try {
+      sessionSocket.send(JSON.stringify({ type: "pagehide" }));
+    } catch {}
+    try {
+      sessionSocket.close(1000, "pagehide");
+    } catch {}
+  }
+}, { once: true });
+
+window.addEventListener("pageshow", () => {
+  if (
+    !sessionShutdownRequested &&
+    (!sessionSocket || sessionSocket.readyState === WebSocket.CLOSED)
+  ) {
+    connectApplicationSession();
+  }
+});

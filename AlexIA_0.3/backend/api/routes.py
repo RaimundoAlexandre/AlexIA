@@ -492,7 +492,12 @@ class ConfigInput(BaseModel):
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "app": "AlexIA", "version": "0.4.0"}
+    return {
+        "status": "ok",
+        "app": "AlexIA",
+        "version": "0.4.0",
+        "lifecycle_protocol": "tabs-v1",
+    }
 
 
 @router.get("/config")

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#171717"><title>AlexIA</title>
-<link rel="stylesheet" href="/assets/style.css?v=20261215-research1">
+<link rel="stylesheet" href="/assets/style.css?v=20261216-app-lifecycle2">
 </head>
 <body>
 <div class="app">
@@ -14,6 +14,8 @@
     <div class="sidebar-bottom">
       <div class="status"><span class="dot"></span><span>Servidor local</span><b id="server-status">Verificando...</b></div>
       <button id="settings-toggle" class="settings-button" type="button">⚙ Configurações</button>
+      <button id="shutdown-app" class="shutdown-button" type="button">⏻ Encerrar AlexIA</button>
+      <small id="shutdown-feedback" class="shutdown-feedback" aria-live="polite"></small>
       <small>AlexIA 0.4 · Dados locais</small>
     </div>
   </aside>
@@ -120,5 +122,13 @@
     </div>
   </div>
 </div>
-<script src="/assets/app.js?v=20261216-local-model-status1"></script>
+<div id="session-overlay" class="session-overlay" role="status" aria-live="polite">
+  <div class="session-card">
+    <div class="session-indicator" aria-hidden="true"></div>
+    <h1 id="session-title">Conectando à AlexIA</h1>
+    <p id="session-message">Verificando se esta aba pode utilizar a aplicação.</p>
+    <small id="session-detail"></small>
+  </div>
+</div>
+<script src="/assets/app.js?v=20261216-app-lifecycle2"></script>
 </body></html>

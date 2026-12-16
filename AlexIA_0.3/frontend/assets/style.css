@@ -541,3 +541,77 @@ body {
 .message-research-selection{font-size:11px;color:#c6c6c6;margin:9px 0 5px;line-height:1.5}
 .message-research-source-role{display:block;color:#8f9baa;font-size:10px;line-height:1.4;margin-top:2px}
 .message-research-notice{overflow-wrap:anywhere}
+
+
+/* Sessão de aba única e encerramento explícito da aplicação. */
+.shutdown-button{
+  width:100%;
+  padding:10px 11px;
+  text-align:left;
+  color:#efb0b0;
+  background:rgba(173,65,65,.08);
+  border:1px solid rgba(201,103,103,.22);
+  border-radius:9px;
+  font-size:12px;
+  cursor:pointer;
+  transition:background .16s,border-color .16s,color .16s;
+}
+.shutdown-button:hover{
+  color:#ffe0e0;
+  background:rgba(173,65,65,.17);
+  border-color:rgba(220,120,120,.46);
+}
+.shutdown-button:disabled{opacity:.55;cursor:wait}
+.shutdown-feedback{
+  color:#d7a4a4;
+  font-size:10px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+.session-overlay{
+  position:fixed;
+  inset:0;
+  z-index:10000;
+  display:grid;
+  place-items:center;
+  padding:24px;
+  background:rgba(7,11,17,.94);
+  backdrop-filter:blur(14px);
+}
+.session-overlay.hidden{display:none}
+.session-card{
+  width:min(460px,100%);
+  padding:30px 28px;
+  text-align:center;
+  border:1px solid #34465b;
+  border-radius:18px;
+  background:linear-gradient(150deg,#1b2532,#121a25);
+  box-shadow:0 24px 80px rgba(0,0,0,.48);
+}
+.session-indicator{
+  width:10px;
+  height:10px;
+  margin:0 auto 18px;
+  border-radius:50%;
+  background:#8fc5ff;
+  box-shadow:0 0 18px rgba(143,197,255,.45);
+}
+.session-card h1{
+  margin:0 0 12px;
+  color:#edf5fd;
+  font-size:20px;
+  font-weight:650;
+  letter-spacing:-.4px;
+}
+.session-card p{
+  margin:0;
+  color:#adbdcf;
+  font-size:13px;
+  line-height:1.7;
+}
+.session-card small{
+  display:block;
+  margin-top:12px;
+  color:#8193a8;
+  font-size:11px;
+}

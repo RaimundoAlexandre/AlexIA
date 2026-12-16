@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import psutil
 import re
 import subprocess
 import threading
@@ -1665,20 +1666,213 @@ def generate_reply(
         raise LocalModelError(f"Falha ao consultar o modelo local: {exc}") from exc
 
 
-def stop_local_server() -> None:
-    global _process, _log_handle
+def _normalized_process_path(value: str | Path) -> str:
+    """Normalize a Windows executable/model path for process identity checks."""
+    return os.path.normcase(
+        os.path.normpath(os.path.expandvars(str(value).strip().strip('"')))
+    )
+
+
+def _process_option(command_line: list[str], option: str) -> str | None:
+    """Read a process argument whether passed as --name value or --name=value."""
+    normalized_option = option.casefold()
+    for index, argument in enumerate(command_line):
+        normalized_argument = str(argument).casefold()
+        if normalized_argument == normalized_option:
+            if index + 1 < len(command_line):
+                return str(command_line[index + 1])
+            return None
+        if normalized_argument.startswith(normalized_option + "="):
+            return str(argument).split("=", 1)[1]
+    return None
+
+
+def _find_listening_process(port: int) -> psutil.Process | None:
+    """Find the process that owns a TCP listening socket on the configured port.
+
+    Ambiguous or inaccessible listener information is treated as an error. The
+    caller must never guess which process should be terminated.
+    """
+    try:
+        listeners = [
+            connection
+            for connection in psutil.net_connections(kind="inet")
+            if connection.status == psutil.CONN_LISTEN
+            and getattr(connection.laddr, "port", None) == int(port)
+        ]
+    except (psutil.AccessDenied, psutil.Error, OSError) as exc:
+        raise LocalModelError(
+            f"Não foi possível identificar com segurança o processo que escuta "
+            f"a porta {port}: {exc}"
+        ) from exc
+
+    if not listeners:
+        return None
+
+    if any(connection.pid is None for connection in listeners):
+        raise LocalModelError(
+            f"Existe um serviço escutando a porta {port}, mas o Windows não "
+            "informou o PID. Nenhum processo será encerrado por segurança."
+        )
+
+    process_ids = {int(connection.pid) for connection in listeners}
+    if len(process_ids) != 1:
+        raise LocalModelError(
+            f"Mais de um PID foi associado à porta {port}. "
+            "A AlexIA não encerrará processos em uma situação ambígua."
+        )
+
+    process_id = next(iter(process_ids))
+    try:
+        return psutil.Process(process_id)
+    except psutil.NoSuchProcess:
+        # The listener may have exited between the socket snapshot and lookup.
+        return None
+    except (psutil.AccessDenied, psutil.Error) as exc:
+        raise LocalModelError(
+            f"Não foi possível inspecionar o PID {process_id} da porta {port}: {exc}"
+        ) from exc
+
+
+def _process_matches_server_configuration(
+    process: psutil.Process,
+    executable: Path | None,
+    model: Path,
+    port: int,
+) -> bool:
+    """Confirm bundled executable, configured GGUF path and configured port."""
+    if executable is None:
+        return False
+    try:
+        actual_executable = process.exe()
+        command_line = process.cmdline()
+        actual_working_directory = process.cwd()
+    except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.Error, OSError):
+        return False
+
+    expected_model = _normalized_process_path(model)
+    actual_model = _process_option(command_line, "--model")
+    actual_port = _process_option(command_line, "--port")
+
+    return (
+        _normalized_process_path(actual_executable)
+        == _normalized_process_path(executable)
+        and _normalized_process_path(actual_working_directory)
+        == _normalized_process_path(executable.parent)
+        and actual_model is not None
+        and _normalized_process_path(actual_model) == expected_model
+        and actual_port == str(int(port))
+    )
+
+
+def _close_local_log_handle() -> None:
+    global _log_handle
+    if _log_handle is not None:
+        try:
+            _log_handle.close()
+        except OSError:
+            pass
+        _log_handle = None
+
+
+def stop_local_server() -> dict[str, Any]:
+    """Stop only the configured AlexIA llama-server and verify that it exited.
+
+    The process may have been started by an earlier backend instance. When the
+    current Popen reference is absent, the listener PID is discovered through
+    psutil and must match the exact bundled executable, GGUF path and port.
+    Unknown or ambiguous processes are never terminated.
+    """
+    global _process
     with _process_lock:
-        if _process is not None and _process.poll() is None:
-            _process.terminate()
+        config = load_local_config()
+        port = int(config["port"])
+        executable = _runtime_executable(config)
+        model = _model_path(config)
+        popen_process = _process
+        target: psutil.Process | None = None
+
+        if popen_process is not None and popen_process.poll() is None:
             try:
-                _process.wait(timeout=8)
+                target = psutil.Process(popen_process.pid)
+            except psutil.NoSuchProcess:
+                target = None
+            except (psutil.AccessDenied, psutil.Error) as exc:
+                raise LocalModelError(
+                    f"Não foi possível inspecionar o processo llama.cpp "
+                    f"(PID {popen_process.pid}): {exc}"
+                ) from exc
+
+        if target is None:
+            _process = None
+            target = _find_listening_process(port)
+
+        if target is None:
+            _process = None
+            _close_local_log_handle()
+            logger.info("Servidor llama.cpp já estava encerrado; porta=%s", port)
+            return {"stopped": True, "already_stopped": True, "port": port}
+
+        if not _process_matches_server_configuration(
+            target,
+            executable,
+            model,
+            port,
+        ):
+            raise LocalModelError(
+                f"Há um processo na porta {port}, mas não foi possível comprovar "
+                "que ele pertence a esta instalação da AlexIA e ao modelo configurado. "
+                "O processo foi preservado."
+            )
+
+        process_id = target.pid
+        try:
+            target.terminate()
+            try:
+                target.wait(timeout=8)
+            except psutil.TimeoutExpired:
+                target.kill()
+                target.wait(timeout=5)
+        except psutil.NoSuchProcess:
+            pass
+        except (psutil.AccessDenied, psutil.Error, OSError) as exc:
+            raise LocalModelError(
+                f"Não foi possível encerrar com segurança o llama-server "
+                f"(PID {process_id}): {exc}"
+            ) from exc
+
+        if target.is_running():
+            raise LocalModelError(
+                f"O llama-server (PID {process_id}) continuou em execução "
+                "após a solicitação de encerramento."
+            )
+
+        if popen_process is not None:
+            try:
+                popen_process.wait(timeout=1)
             except subprocess.TimeoutExpired:
-                _process.kill()
-                _process.wait(timeout=5)
+                raise LocalModelError(
+                    f"O processo llama-server (PID {process_id}) não confirmou "
+                    "seu encerramento."
+                )
+
+        remaining_listener = _find_listening_process(port)
+        if remaining_listener is not None:
+            raise LocalModelError(
+                f"A porta {port} continua ocupada após o encerramento do PID "
+                f"{process_id}. Nenhum outro processo será terminado."
+            )
+
         _process = None
-        if _log_handle is not None:
-            try:
-                _log_handle.close()
-            except OSError:
-                pass
-            _log_handle = None
+        _close_local_log_handle()
+        logger.info(
+            "Servidor llama.cpp encerrado e porta liberada: pid=%s port=%s",
+            process_id,
+            port,
+        )
+        return {
+            "stopped": True,
+            "already_stopped": False,
+            "pid": process_id,
+            "port": port,
+        }

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -7,6 +8,8 @@ from fastapi.responses import FileResponse
 from starlette.responses import JSONResponse
 
 from backend.api.routes import router
+from backend.api.lifecycle import router as lifecycle_router
+from backend.core.tab_sessions import tab_sessions
 from backend.core.database import initialize_database
 from backend.core.paths import FRONTEND_DIR, LOGS_DIR, ensure_directories
 from backend.providers.local import stop_local_server
@@ -45,7 +48,8 @@ async def lifespan(app: FastAPI):
     _configure_backend_logging()
     initialize_database()
     yield
-    stop_local_server()
+    await tab_sessions.mark_server_stopping()
+    await asyncio.to_thread(stop_local_server)
 
 
 app = FastAPI(
@@ -56,15 +60,20 @@ app = FastAPI(
 )
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
 app.include_router(router, prefix="/api")
+app.include_router(lifecycle_router, prefix="/api")
 
 
 @app.middleware("http")
 async def validate_mutation_origin(request: Request, call_next):
-    """Block cross-origin browser requests that mutate local AlexIA state."""
+    """Validate browser origin and require the active AlexIA tab session."""
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    is_browser_request = bool(origin or referer)
+
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         allowed = is_trusted_browser_origin(
-            request.headers.get("origin"),
-            request.headers.get("referer"),
+            origin,
+            referer,
             request.headers.get("host", ""),
         )
         if not allowed:
@@ -72,6 +81,22 @@ async def validate_mutation_origin(request: Request, call_next):
                 status_code=403,
                 content={"detail": "Origem não autorizada para alterar a AlexIA."},
             )
+
+    # PowerShell and local scripts without browser Origin/Referer remain usable.
+    # Browser tabs must present the current token issued through /api/session.
+    if request.url.path.startswith("/api/") and is_browser_request:
+        session_token = request.headers.get("x-alexia-session")
+        if not tab_sessions.is_active_token(session_token):
+            return JSONResponse(
+                status_code=423,
+                content={
+                    "detail": (
+                        "A AlexIA está ativa em outra aba. Aguarde a liberação "
+                        "automática para utilizar esta aba."
+                    )
+                },
+            )
+
     return await call_next(request)
 
 

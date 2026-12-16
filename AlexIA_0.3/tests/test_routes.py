@@ -348,6 +348,39 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("apresente o link oficial", captured_context["memory_context"])
 
 
+    def test_alexia_model_question_skips_external_research_and_uses_local_model(self):
+        question = (
+            "Qual modelo de IA a AlexIA utiliza atualmente? Quem desenvolveu esse modelo? "
+            "Isso significa que a AlexIA foi criada pela mesma empresa?"
+        )
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["history"] = history
+            return (
+                "A AlexIA utiliza o Qwen3-8B, desenvolvido pela Alibaba/Qwen. "
+                "Isso não significa que a Alibaba tenha criado a aplicação AlexIA."
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={"provider": "local", "mode": "hybrid"},
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=fake_local_reply,
+             ), \\
+             patch.object(routes, "execute_research") as research_mock:
+            result = routes.send_message(1, MessageInput(content=question))
+
+        research_mock.assert_not_called()
+        self.assertIsNone(result["research_metadata"])
+        self.assertIn(question, captured["history"][-1]["content"])
+        self.assertIn("Qwen3-8B", result["assistant_message"])
+
     def test_unrecognized_preference_is_not_claimed_as_persisted(self):
         captured = {}
 

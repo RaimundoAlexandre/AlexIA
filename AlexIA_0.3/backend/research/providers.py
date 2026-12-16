@@ -395,8 +395,10 @@ def _duplicate_source_content(left: dict[str, Any], right: dict[str, Any]) -> bo
         return True
 
     def text_tokens(source: dict[str, Any]) -> set[str]:
-        value = " ".join(
-            str(source.get("title") or "") + " " + str(source.get("snippet") or "")
+        value = (
+            str(source.get("title") or "")
+            + " "
+            + str(source.get("snippet") or "")
         )
         normalized = _normalized_search_text(value)
         return {

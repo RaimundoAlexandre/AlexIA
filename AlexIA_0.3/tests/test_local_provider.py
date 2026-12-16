@@ -69,6 +69,7 @@ class LocalProviderTests(unittest.TestCase):
             manual_command[manual_command.index("--n-gpu-layers") + 1],
             "20",
         )
+        self.assertEqual(manual_command[manual_command.index("--fit") + 1], "off")
 
         cpu_config = dict(_DEFAULTS)
         cpu_config["gpu_layers"] = 0
@@ -79,6 +80,7 @@ class LocalProviderTests(unittest.TestCase):
             cpu_command[cpu_command.index("--n-gpu-layers") + 1],
             "0",
         )
+        self.assertEqual(cpu_command[cpu_command.index("--fit") + 1], "off")
 
     def test_invalid_negative_gpu_layer_count_is_rejected(self):
         invalid_config = dict(_DEFAULTS)
@@ -575,8 +577,8 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("HARDWARE DETECTADO", context)
         self.assertIn("Windows-11-test", context)
         self.assertIn("AMD Ryzen 5 5500", context)
-        self.assertIn("6 físicos", context)
-        self.assertIn("12 lógicos", context)
+        self.assertIn("núcleos físicos: 6", context)
+        self.assertIn("núcleos lógicos: 12", context)
         self.assertIn("16.0 GiB total", context)
         self.assertIn("6.0 GiB disponíveis", context)
         self.assertIn("NVIDIA GeForce RTX 3070 Ti", context)

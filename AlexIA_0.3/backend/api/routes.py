@@ -230,20 +230,35 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
 def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
     """Describe the implemented feedback mechanism without overstating model learning."""
     lines = [
-        "A AlexIA ainda não faz aprendizado contínuo do próprio modelo: não altera os "
-        "pesos nem treina ou retreina o arquivo GGUF.",
-        "O que existe hoje é uma adaptação limitada por avaliações e correções:",
-        "- Avaliações negativas com uma categoria ou explicação reconhecida, e algumas "
-        "correções explícitas identificadas pelo sistema, podem gerar orientações "
-        "padronizadas.",
-        "- Um voto negativo isolado sem explicação ou categoria não cria automaticamente "
-        "uma regra. Avaliações negativas repetidas sobre o mesmo assunto podem gerar "
-        "um alerta para redobrar a verificação.",
-        "- As orientações ficam no banco SQLite local e podem ser incluídas no contexto "
-        "de respostas futuras do provedor local quando o assunto corresponde. Elas "
-        "orientam a forma de responder; não acrescentam fatos novos nem ensinam "
-        "habilidades ao modelo.",
-        "- Preferências declaradas explicitamente são armazenadas separadamente, quando "
+        "A AlexIA não faz fine-tuning nem treinamento contínuo do Qwen3-8B. Os pesos "
+        "do modelo e o arquivo GGUF não são modificados pelas conversas ou avaliações.",
+        "O histórico normal das mensagens continua salvo no SQLite. Separadamente, "
+        "o mecanismo de feedback registra:",
+        "- Cada avaliação vinculada à resposta e à conversa: voto útil/não útil, "
+        "categoria selecionada, comentário opcional e data. Quando uma avaliação é "
+        "alterada, o histórico de eventos registra o voto anterior, o novo voto e os "
+        "dados dessa alteração.",
+        "- Uma correção explícita só é considerada quando é reconhecida pelo sistema "
+        "e vem logo após uma resposta da AlexIA. A mensagem de correção permanece no "
+        "histórico e pode originar uma evidência com a conversa, a mensagem de origem, "
+        "o tipo de sinal e um trecho limitado a 1.000 caracteres.",
+        "- Quando uma categoria ou explicação permite reconhecer um padrão, o sistema "
+        "registra uma orientação padronizada com chave, escopo e instrução. Cada "
+        "orientação mantém no máximo 100 evidências. Categorias conhecidas incluem "
+        "precisão factual, fonte não verificada, canal/vídeo errado, resposta fora "
+        "do assunto e resposta longa demais.",
+        "- O sistema registra quais orientações foram incluídas em cada resposta local "
+        "e, quando ela recebe uma avaliação posterior, associa o resultado à orientação "
+        "que foi aplicada.",
+        "- Um voto negativo isolado sem categoria reconhecida nem explicação "
+        "classificável não cria automaticamente uma orientação. Votos negativos "
+        "repetidos no mesmo assunto podem gerar um alerta de qualidade.",
+        "Em uma pergunta futura do mesmo assunto, o provedor local pode receber até "
+        "oito orientações pertinentes. O bloco de aprendizado envia as instruções "
+        "padronizadas e contagens agregadas, não o comentário ou trecho bruto como "
+        "uma regra. Isso orienta o comportamento da resposta, mas não ensina fatos "
+        "novos nem habilidades ao modelo.",
+        "Preferências declaradas explicitamente são armazenadas separadamente, quando "
         "o sistema reconhece o assunto ou escopo.",
     ]
     if not enabled:

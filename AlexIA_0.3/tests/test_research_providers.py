@@ -1312,6 +1312,81 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
         self.assertNotIn("kiquo.com", [source["url"] for source in selected])
 
+    def test_research_relevance_rejects_unrelated_wikipedia_article_about_same_brand(self):
+        query = (
+            "Pesquise a história oficial da LEGO: ano de fundação, fundador "
+            "e página institucional, comparando com uma fonte independente."
+        )
+        unrelated = {
+            "title": "LEGO Indiana Jones — Wikipédia",
+            "url": "https://pt.wikipedia.org/wiki/LEGO_Indiana_Jones",
+            "snippet": (
+                "LEGO Indiana Jones é uma linha de brinquedos baseada na franquia "
+                "de filmes Indiana Jones."
+            ),
+            "score": 0.99,
+        }
+        relevant = {
+            "title": "The LEGO Group",
+            "url": "https://en.wikipedia.org/wiki/The_Lego_Group",
+            "snippet": (
+                "The LEGO Group is a Danish toy company founded in 1932 "
+                "by Ole Kirk Christiansen."
+            ),
+            "score": 0.80,
+        }
+
+        self.assertFalse(providers._research_source_matches_query(unrelated, query))
+        self.assertTrue(providers._research_source_matches_query(relevant, query))
+        self.assertFalse(providers._official_topical_page_match(unrelated, query))
+
+    def test_execute_research_does_not_accept_irrelevant_wikipedia_as_second_source(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="história oficial LEGO fundação fundador",
+            summary="",
+            sources=(
+                {
+                    "title": "LEGO Indiana Jones — Wikipédia",
+                    "url": "https://pt.wikipedia.org/wiki/LEGO_Indiana_Jones",
+                    "snippet": (
+                        "LEGO Indiana Jones é uma linha de brinquedos baseada "
+                        "na franquia de filmes Indiana Jones."
+                    ),
+                    "score": 0.99,
+                },
+                {
+                    "title": "Lego: A história por trás da criação do popular brinquedo",
+                    "url": (
+                        "https://www1.folha.uol.com.br/ilustrada/2023/12/"
+                        "lego-a-historia-por-tras-da-criacao-do-popular-brinquedo.shtml"
+                    ),
+                    "snippet": (
+                        "A reportagem informa que a LEGO foi fundada em 1932 "
+                        "por Ole Kirk Christiansen."
+                    ),
+                    "score": 0.80,
+                },
+            ),
+        )
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
+            context, metadata = providers.execute_research(
+                "Pesquise a história oficial da LEGO: ano de fundação, fundador "
+                "e página institucional, comparando com uma fonte independente.",
+                topic="general",
+            )
+
+        self.assertEqual(metadata["status"], "primary_source_missing")
+        self.assertEqual(len(metadata["sources"]), 1)
+        self.assertIn("folha.uol.com.br", metadata["sources"][0]["url"])
+        self.assertNotIn("LEGO_Indiana_Jones", context)
+        self.assertEqual(metadata["irrelevant_source_total"], 1)
+        self.assertFalse(metadata["official_source_found"])
+        self.assertFalse(metadata["primary_source_found"])
+
     def test_execute_research_returns_only_lego_official_page_and_wikipedia(self):
         result = providers.ResearchResult(
             provider="Tavily Search",

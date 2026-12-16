@@ -1190,6 +1190,28 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("language", body)
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
 
+    def test_official_topical_match_recognizes_documentation_but_rejects_wrong_topic(self):
+        official_docs = {
+            "title": "Lexical analysis — Python 3 documentation",
+            "url": "https://docs.python.org/3/reference/lexical_analysis.html",
+            "snippet": "Formatted string literals, also known as f-strings, are supported by Python.",
+        }
+        unrelated_docs = {
+            "title": "The math module — Python documentation",
+            "url": "https://docs.python.org/3/library/math.html",
+            "snippet": "The math module provides access to mathematical functions.",
+        }
+        homepage = {
+            "title": "Welcome to Python.org",
+            "url": "https://www.python.org/",
+            "snippet": "The official home of the Python Programming Language.",
+        }
+        query = "Pesquise a documentação oficial de f-strings em Python."
+
+        self.assertTrue(providers._official_topical_page_match(official_docs, query))
+        self.assertFalse(providers._official_topical_page_match(unrelated_docs, query))
+        self.assertFalse(providers._official_topical_page_match(homepage, query))
+
     def test_official_history_selection_rejects_brand_homepage_and_prefers_relevant_page(self):
         sources = (
             {

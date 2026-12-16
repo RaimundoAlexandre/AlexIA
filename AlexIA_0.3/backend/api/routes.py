@@ -848,12 +848,12 @@ def _apply_historical_answer_guardrails(
 
     # Do not let the model refer vaguely to museum evidence that was not retrieved.
     if not has_museum_source and re.search(
-        r"\\b(?:fontes?\\s+museol[oó]gicas?|MUSAL)\\b",
+        r"\b(?:fontes?\s+museol[oó]gicas?|MUSAL)\b",
         normalized_answer,
         flags=re.IGNORECASE,
     ):
         museum_sentence = re.compile(
-            r"[^.!?\\n]*\\b(?:fontes?\\s+museol[oó]gicas?|MUSAL)\\b[^.!?\\n]*[.!?]?",
+            r"[^.!?\n]*\b(?:fontes?\s+museol[oó]gicas?|MUSAL)\b[^.!?\n]*[.!?]?",
             re.IGNORECASE,
         )
         normalized_answer, museum_removed = museum_sentence.subn("", normalized_answer)

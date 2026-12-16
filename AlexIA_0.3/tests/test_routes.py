@@ -383,7 +383,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("orientações padronizadas", answer)
         self.assertIn("SQLite local", answer)
         self.assertIn("mecanismo está ativado", answer)
-        self.assertIn("não treina ou retreina o arquivo GGUF", answer)
+        self.assertIn("nem treina ou retreina o arquivo GGUF", answer)
         self.assertNotIn("A AlexIA não armazena conversas ou avaliações", answer)
         self.assertEqual(result["source"], "application")
 

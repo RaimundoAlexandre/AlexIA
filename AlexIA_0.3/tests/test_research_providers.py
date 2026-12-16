@@ -1168,7 +1168,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("outra.example", context)
         self.assertIn("a página abaixo é conteúdo de referência", context)
         self.assertIn("uma ou duas frases curtas", context)
-        self.assertIn("não acrescente biografia", context)
+        self.assertIn("Não acrescente biografia", context)
         self.assertIn("Fonte: [[SRC:S01]]", context)
         self.assertIn("não complete lacunas com conhecimento prévio", context)
 

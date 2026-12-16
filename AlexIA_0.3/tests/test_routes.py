@@ -1777,5 +1777,64 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Não use um canal do YouTube", captured["context"])
         self.assertNotIn("Manual do Mundo", result["assistant_message"])
 
+
+    def test_historical_answer_guardrails_correct_canard_aileron_confusion(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+            "sources": [{
+                "title": "14-bis — INCAER",
+                "url": "https://www2.fab.mil.br/incaer/ideias-22.pdf",
+                "snippet": (
+                    "O canard é o leme horizontal na parte dianteira. Após o voo de "
+                    "23 de outubro foi introduzido um aileron para controlar a inclinação lateral."
+                ),
+            }],
+        }
+        answer = (
+            "O 14-Bis tinha configuração canard, ou seja, a superfície de controle "
+            "(ailerons) estava localizada na parte dianteira da asa."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertIn("plano horizontal de controle à frente", corrected)
+        self.assertIn("os ailerons eram superfícies distintas", corrected)
+        self.assertIn("inclinação lateral", corrected)
+        self.assertNotIn("superfície de controle (ailerons)", corrected)
+        self.assertIn(
+            "confusão entre o plano canard dianteiro e os ailerons",
+            metadata["citation_notice"],
+        )
+
+    def test_historical_answer_guardrails_remove_improvement_inference_from_longer_flight(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+            "sources": [{
+                "title": "Santos Dumont e a Invenção do Avião — CBPF",
+                "url": "https://www.gov.br/cbpf/pt-br/divulgacao-cientifica/livros/santosdumont.pdf",
+                "snippet": "Em 12 de novembro, o 14-Bis percorreu 220 metros em 21 segundos.",
+            }],
+        }
+        answer = (
+            "O voo de 12 de novembro foi mais longo, percorrendo 220 metros em 21 segundos, "
+            "o que indicou melhorias no projeto."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertEqual(
+            corrected,
+            "O voo de 12 de novembro foi mais longo, percorrendo 220 metros em 21 segundos.",
+        )
+        self.assertIn(
+            "conclusão de melhoria/causalidade",
+            metadata["citation_notice"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

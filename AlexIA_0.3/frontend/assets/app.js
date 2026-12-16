@@ -406,9 +406,19 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    const sourceRoleLabel = {
+      official_entity_domain: "Fonte oficial",
+      institutional_primary: "Fonte institucional",
+      wikipedia_reference: "Wikipédia",
+      trusted_independent: "Fonte independente"
+    }[String(source.source_role || "")] || "";
+    const sourceTitle = String(source.title || source.domain || url.hostname);
+    const sourceLabel = sourceRoleLabel
+      ? sourceRoleLabel + " — " + sourceTitle
+      : sourceTitle;
     link.textContent = visibleSources.length === 1
-      ? String(source.title || source.domain || url.hostname)
-      : "[" + displayNumber + "] " + String(source.title || source.domain || url.hostname);
+      ? sourceLabel
+      : "[" + displayNumber + "] " + sourceLabel;
     item.appendChild(link);
 
     if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {

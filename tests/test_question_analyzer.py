@@ -1,0 +1,441 @@
+import unittest
+
+from backend.analysis.question_analyzer import (
+    analyze_question,
+    build_question_analysis_context,
+    select_relevant_history,
+)
+
+
+class QuestionAnalyzerTests(unittest.TestCase):
+    def test_recognizes_youtube_channel_question_without_explicit_youtube_word(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+
+        self.assertEqual(result.intent, "knowledge_question")
+        self.assertEqual(result.topic, "youtube_channel")
+        self.assertEqual(result.preference_scope, "youtube_channel")
+        self.assertTrue(any("link oficial" in item for item in result.guidance))
+
+    def test_recognizes_plural_youtube_channels(self):
+        result = analyze_question("Quais canais do YouTube ensinam Python?")
+
+        self.assertEqual(result.topic, "youtube_channel")
+        self.assertEqual(result.preference_scope, "youtube_channel")
+
+
+    def test_recognizes_logic_problem_and_adds_consistency_guidance(self):
+        result = analyze_question(
+            "João tem três caixas e todas as etiquetas estão erradas. Como resolver?"
+        )
+
+        self.assertEqual(result.intent, "reasoning_problem")
+        self.assertEqual(result.topic, "logic")
+        self.assertTrue(any("todas as condições" in item for item in result.guidance))
+
+    def test_recognizes_technical_advice_topic(self):
+        result = analyze_question(
+            "Quais características devo observar ao comprar um SSD externo?"
+        )
+
+        self.assertEqual(result.intent, "technical_advice")
+        self.assertEqual(result.topic, "technical_advice")
+
+    def test_marks_currency_quote_as_current_information(self):
+        result = analyze_question(
+            "Qual é a cotação exata do dólar em relação ao real neste momento?"
+        )
+
+        self.assertEqual(result.intent, "current_information_request")
+        self.assertEqual(result.topic, "currency")
+        self.assertTrue(result.requires_current_information)
+        self.assertTrue(any("não invente números" in item for item in result.guidance))
+
+    def test_detects_references_to_prior_conversation(self):
+        result = analyze_question(
+            "Considerando os critérios que mencionei, por que um SSD externo seria melhor?",
+            history=[{"role": "user", "content": "Quero comprar um SSD externo."}],
+        )
+
+        self.assertEqual(result.topic, "technical_advice")
+        self.assertTrue(result.requires_conversation_context)
+
+    def test_recognizes_explicit_preference_declaration(self):
+        result = analyze_question(
+            "Quero estabelecer uma preferência: responda brevemente sobre canais do YouTube."
+        )
+
+        self.assertEqual(result.intent, "preference_setting")
+        self.assertEqual(result.topic, "user_preferences")
+
+    def test_recognizes_learning_capability_questions_without_web_search(self):
+        questions = (
+            "Você aprende com as conversas e avaliações?",
+            "A AlexIA aprende com minhas correções?",
+            "O Qwen é treinado novamente quando envio correções à AlexIA?",
+            "Pesquise se você atualiza os pesos do modelo com feedback.",
+            (
+                "Você aprende com as conversas e avaliações? Explique exatamente o que é "
+                "armazenado, como isso influencia respostas futuras e se altera os pesos do Qwen."
+            ),
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.intent, "capability_question")
+                self.assertEqual(result.topic, "learning_capabilities")
+                self.assertFalse(result.requires_web_search)
+                self.assertFalse(result.requires_current_information)
+                self.assertFalse(result.explicit_search_requested)
+                self.assertTrue(
+                    any("altera pesos" in item for item in result.guidance)
+                )
+
+    def test_recognizes_programming_topic_for_scoped_preferences(self):
+        result = analyze_question("Como posso escrever uma função em Python?")
+
+        self.assertEqual(result.intent, "programming_help")
+        self.assertEqual(result.topic, "programming")
+        self.assertEqual(result.preference_scope, "programming")
+
+
+    def test_analysis_context_discloses_that_it_is_not_a_verification_result(self):
+        result = analyze_question("Resolva este problema de lógica.")
+        context = build_question_analysis_context(result)
+
+        self.assertIn("ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA", context)
+        self.assertIn("não uma prova", context)
+
+
+    def test_youtube_guidance_avoids_guessing_channel_creator(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        guidance = "\\n".join(result.guidance)
+
+        self.assertIn("preferências recuperadas", guidance)
+        self.assertIn("Identifique o criador apenas quando houver base confiável", guidance)
+        self.assertIn("não suponha", guidance)
+        self.assertIn("Não invente endereços, criadores", guidance)
+
+
+    def test_logic_problem_uses_thinking_mode(self):
+        result = analyze_question(
+            "Há três caixas e todas as etiquetas estão erradas. Resolva o problema."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_youtube_question_uses_fast_mode(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        self.assertEqual(result.reasoning_mode, "fast")
+
+    def test_usb_connector_comparison_uses_fast_mode_and_concise_guidance(self):
+        result = analyze_question(
+            "USB-C necessariamente oferece mais velocidade que USB-A? "
+            "Explique a diferença entre conector, padrão USB e velocidade real."
+        )
+        self.assertEqual(result.topic, "technical_advice")
+        self.assertEqual(result.reasoning_mode, "fast")
+        self.assertTrue(any("poucos blocos curtos" in item for item in result.guidance))
+
+    def test_researched_comparison_and_explanation_use_fast_mode(self):
+        result = analyze_question(
+            "Pesquise a história do 14-Bis e compare com o Demoiselle. "
+            "Explique as diferenças de configuração, cite as datas dos voos "
+            "e diferencie os voos de 23 de outubro e 12 de novembro de 1906."
+        )
+        self.assertTrue(result.requires_web_search)
+        self.assertEqual(result.reasoning_mode, "fast")
+
+    def test_simple_technical_comparison_without_external_research_stays_fast(self):
+        result = analyze_question(
+            "Compare USB-C e USB-A e explique a diferença entre os conectores."
+        )
+        self.assertFalse(result.requires_web_search)
+        self.assertEqual(result.reasoning_mode, "fast")
+
+    def test_complex_programming_debugging_uses_thinking_mode(self):
+        result = analyze_question(
+            "Depure este código Python e encontre a causa do erro."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_standalone_question_keeps_only_latest_related_user_statement(self):
+        history = [
+            {"role": "user", "content": "Como resolver o problema das três caixas?"},
+            {"role": "assistant", "content": "Solução lógica extensa."},
+            {"role": "user", "content": "Estou pensando em comprar um SSD externo."},
+            {"role": "assistant", "content": "Recomendação técnica extensa."},
+        ]
+        analysis = analyze_question("USB-C é necessariamente mais rápido que USB-A?")
+        selected = select_relevant_history(history, analysis)
+
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["role"], "user")
+        self.assertIn("SSD externo", selected[0]["content"])
+        self.assertNotIn("Solução lógica extensa", str(selected))
+
+    def test_explicit_follow_up_keeps_relevant_complete_turn(self):
+        history = [
+            {"role": "user", "content": "Estou pensando em comprar um SSD externo."},
+            {"role": "assistant", "content": "Observe interface, velocidade e garantia."},
+            {"role": "user", "content": "Como resolver o problema das três caixas?"},
+            {"role": "assistant", "content": "Solução de lógica."},
+        ]
+        analysis = analyze_question(
+            "Considerando os critérios que mencionei, qual conexão USB é melhor?",
+            history=history,
+        )
+        selected = select_relevant_history(history, analysis)
+
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(selected[0]["role"], "user")
+        self.assertEqual(selected[1]["role"], "assistant")
+        self.assertIn("SSD externo", selected[0]["content"])
+
+
+    def test_simple_research_request_gets_concise_answer_guidance(self):
+        result = analyze_question("Pesquise quando o McDonald's foi fundado.")
+        self.assertTrue(result.requires_web_search)
+        guidance = " ".join(result.guidance).lower()
+        self.assertIn("uma ou duas frases", guidance)
+        self.assertIn("não acrescente biografia", guidance)
+        self.assertIn("declare o que ela não informa", guidance)
+
+    def test_multi_part_research_request_stays_complete_but_concise(self):
+        result = analyze_question(
+            "Pesquise a história do 14-Bis e compare com o Demoiselle. "
+            "Explique as diferenças de configuração, cite as datas dos voos "
+            "e diferencie 23 de outubro de 12 de novembro de 1906."
+        )
+        guidance = " ".join(result.guidance).lower()
+        self.assertTrue(result.requires_web_search)
+        self.assertIn("cubra cada requisito", guidance)
+        self.assertIn("vários dados", guidance)
+        self.assertIn("poucos tópicos ou tabela curta", guidance)
+        self.assertIn("sem ampliar o assunto", guidance)
+
+    def test_ordinary_factual_questions_trigger_research_in_hybrid_mode(self):
+        questions = (
+            "Quando o McDonald's foi fundado?",
+            "Compare o 14-Bis com o Demoiselle.",
+            "Em que ano o Demoiselle foi criado?",
+            "Quem foi Alberto Santos-Dumont?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                self.assertTrue(analyze_question(question).requires_web_search)
+
+    def test_identity_and_technical_questions_do_not_become_general_web_searches(self):
+        questions = (
+            "Quem criou a AlexIA?",
+            "Quando devo reiniciar o Windows?",
+            "Compare USB-C e USB-A.",
+            "Como funciona uma função em Python?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_web_search)
+
+    def test_local_hardware_question_uses_verified_runtime_context_without_web_search(self):
+        result = analyze_question(
+            "Qual processador e placa de vídeo meu computador possui atualmente?"
+        )
+
+        self.assertEqual(result.intent, "runtime_information_request")
+        self.assertEqual(result.topic, "runtime_environment")
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("hardware detectado", guidance)
+        self.assertIn("nem invente modelo ou capacidade", guidance)
+
+    def test_generic_hardware_question_is_technical_not_about_current_machine(self):
+        result = analyze_question("Qual GPU é boa para treinar modelos de IA?")
+
+        self.assertEqual(result.topic, "technical_advice")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.preference_scope == "runtime_environment")
+
+    def test_model_file_location_question_uses_local_runtime_context(self):
+        question = (
+            "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "
+            "Informe o caminho completo do arquivo ou explique caso não consiga identificar "
+            "sua localização atual."
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "runtime_information_request")
+        self.assertEqual(result.topic, "runtime_environment")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("contexto verificado de execução", guidance)
+        self.assertIn("caminho do arquivo de modelo configurado", guidance)
+        self.assertIn("arquivo gguf armazenado no disco", guidance)
+        self.assertIn("bloco de código markdown", guidance)
+        self.assertIn("sem negrito ou itálico", guidance)
+        self.assertIn("sublinhados (_)", guidance)
+        self.assertIn("não os substitua por asteriscos", guidance)
+        self.assertIn("nunca afirme que o modelo não existe como arquivo físico", guidance)
+
+    def test_alexia_architecture_question_explains_local_inference_and_hybrid_research(self):
+        question = (
+            "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "
+            "Explique separadamente onde funciona a aplicação, onde ocorre a inferência da IA "
+            "e como funciona a pesquisa pela internet."
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "identity_question")
+        self.assertEqual(result.topic, "identity")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("a aplicação executa localmente", guidance)
+        self.assertIn("inferência ocorre nesse mesmo computador", guidance)
+        self.assertIn("o modo local não realiza pesquisas externas", guidance)
+        self.assertIn("no modo híbrido", guidance)
+        self.assertIn("tavily", guidance)
+        self.assertIn("youtube data api", guidance)
+        self.assertIn("não é, por si só, um pedido", guidance)
+
+    def test_current_model_question_about_alexia_stays_internal(self):
+        question = (
+            "Qual modelo de IA a AlexIA utiliza atualmente? Quem desenvolveu esse modelo? "
+            "Isso significa que a AlexIA foi criada pela mesma empresa?"
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "identity_question")
+        self.assertEqual(result.topic, "identity")
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.requires_web_search)
+        self.assertTrue(
+            any("Diferencie a aplicação AlexIA" in item for item in result.guidance)
+        )
+        self.assertTrue(
+            any("responda de forma resumida" in item for item in result.guidance)
+        )
+
+    def test_current_model_questions_about_other_subjects_still_trigger_research(self):
+        result = analyze_question("Qual modelo de IA foi lançado mais recentemente?")
+
+        self.assertTrue(result.requires_current_information)
+        self.assertTrue(result.requires_web_search)
+
+    def test_youtube_questions_require_external_research(self):
+        result = analyze_question("Você conhece o canal Curso em Vídeo?")
+        self.assertTrue(result.requires_web_search)
+        self.assertEqual(result.topic, "youtube_channel")
+
+    def test_explicit_google_search_is_routed_to_external_research(self):
+        result = analyze_question("Pesquise no Google fontes recentes sobre Python 3.14.")
+        self.assertTrue(result.requires_web_search)
+        self.assertTrue(result.explicit_search_requested)
+        context = build_question_analysis_context(result)
+        self.assertIn("PESQUISA EXTERNA=NECESSÁRIA", context)
+
+    def test_natural_general_research_requests_are_routed_to_google(self):
+        questions = (
+            "Pesquise quem foi Santos Dumont.",
+            "Procure informações sobre a história do Brasil.",
+            "Busque fontes sobre energia solar.",
+            "Você poderia pesquisar a história da internet?",
+            "Quero que você pesquise sobre a NASA.",
+            "Faça uma pesquisa sobre a camada de ozônio.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertTrue(result.requires_web_search)
+                self.assertTrue(result.explicit_search_requested)
+                self.assertNotEqual(result.topic, "youtube_channel")
+
+    def test_instructional_or_negated_search_phrases_do_not_trigger_google(self):
+        questions = (
+            "Como pesquisar no Google sobre Python?",
+            "Explique como funciona uma pesquisa na internet.",
+            "Não pesquise sobre meus dados pessoais.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertFalse(result.requires_web_search)
+
+
+    def test_portability_question_gets_application_root_guidance(self):
+        result = analyze_question(
+            "Se o SSD receber uma letra diferente em outro computador, "
+            "como a AlexIA deve localizar seus arquivos?"
+        )
+        self.assertEqual(result.topic, "portability")
+        guidance = " ".join(result.guidance)
+        self.assertIn("ROOT_DIR", guidance)
+        self.assertIn("Não fixe C:", guidance)
+
+    def test_percentage_question_uses_reasoning_without_explicit_step_by_step(self):
+        result = analyze_question(
+            "Um produto custa R$ 100, recebe desconto de 20% e depois aumento de 20%. "
+            "Qual é o preço final?"
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_multi_action_programming_request_uses_reasoning(self):
+        result = analyze_question(
+            "Analise esta função Python, identifique os erros, corrija o código "
+            "e apresente testes."
+        )
+        self.assertEqual(result.reasoning_mode, "thinking")
+
+    def test_short_follow_up_is_recognized_with_history(self):
+        result = analyze_question(
+            "Pode explicar melhor?",
+            history=[
+                {"role": "user", "content": "Como funciona um SSD externo?"},
+                {"role": "assistant", "content": "Ele armazena dados em memória flash."},
+            ],
+        )
+        self.assertTrue(result.requires_conversation_context)
+
+
+    def test_explicit_external_research_authorization_activates_search_route(self):
+        result = analyze_question(
+            "AUTORIZO PESQUISA EXTERNA: use a consulta autorizada para localizar a informação."
+        )
+        self.assertTrue(result.requires_web_search)
+
+    def test_recognizes_youtube_channel_requests_with_more_natural_phrasings(self):
+        questions = (
+            "Pesquise sobre o canal Curso em Vídeo.",
+            "Quem criou o canal Curso em Vídeo?",
+            "Fale um pouco sobre o canal Curso em Vídeo.",
+            "O que você sabe sobre o canal Curso em Vídeo?",
+            "Quem é o criador do canal Curso em Vídeo?",
+            "Me conte sobre o canal Curso em Vídeo.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.topic, "youtube_channel")
+                self.assertTrue(result.requires_web_search)
+                self.assertEqual(result.preference_scope, "youtube_channel")
+
+    def test_does_not_misclassify_non_youtube_channels_as_youtube(self):
+        questions = (
+            "Qual é o canal de atendimento da empresa?",
+            "Você conhece os canais de TV por assinatura?",
+            "Quais são os canais de suporte disponíveis?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertNotEqual(result.topic, "youtube_channel")
+                self.assertFalse(result.requires_web_search)
+                self.assertTrue(
+                    any("Não use um canal do YouTube" in item for item in result.guidance)
+                )
+
+
+
+if __name__ == "__main__":
+    unittest.main()

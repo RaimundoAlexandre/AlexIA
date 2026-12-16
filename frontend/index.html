@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171717"><title>AlexIA</title>
+<link rel="stylesheet" href="/assets/style.css?v=20261216-app-lifecycle2">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><div class="logo" aria-hidden="true">A</div><div class="brand-copy"><strong>AlexIA</strong><small>ASSISTENTE PESSOAL</small></div></div>
+    <button id="new-chat" class="new-chat" type="button"><span class="new-chat-icon" aria-hidden="true">＋</span><span>Nova conversa</span></button>
+    <div class="side-label">HISTÓRICO</div><div id="conversation-list" class="conversation-list"></div>
+    <div class="sidebar-bottom">
+      <div class="status"><span class="dot"></span><span>Servidor local</span><b id="server-status">Verificando...</b></div>
+      <button id="settings-toggle" class="settings-button" type="button">⚙ Configurações</button>
+      <button id="shutdown-app" class="shutdown-button" type="button">⏻ Encerrar AlexIA</button>
+      <small id="shutdown-feedback" class="shutdown-feedback" aria-live="polite"></small>
+      <small>AlexIA 0.4.5 · Dados locais</small>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="top-left">
+      <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu">☰</button>
+      <div class="topbar-heading"><span class="top-title">Assistente</span><span id="provider-pill" class="mode-pill">DEMONSTRAÇÃO</span></div>
+    </div><div class="top-actions">
+      <div class="system-telemetry" aria-label="Monitoramento resumido do sistema">
+        <span class="telemetry-item" title="Uso do processador"><span>CPU</span><strong id="telemetry-cpu">--</strong></span>
+        <span class="telemetry-item" title="Uso da memória RAM"><span>RAM</span><strong id="telemetry-memory">--</strong></span>
+        <span class="telemetry-item" title="Uso da placa de vídeo"><span>GPU</span><strong id="telemetry-gpu">--</strong></span>
+        <span class="telemetry-item" title="Uso da memória de vídeo"><span>VRAM</span><strong id="telemetry-vram">--</strong></span>
+      </div>
+      <button id="resources-toggle" class="icon-button" type="button" title="Abrir detalhes de CPU, RAM e GPU"><span aria-hidden="true">◫</span><span>Recursos</span></button>
+      <button id="search-toggle" class="icon-button" type="button" title="Pesquisar mensagens (Ctrl+F)"><span aria-hidden="true">⌕</span><span>Pesquisar</span></button>
+      <button id="delete-chat" class="icon-button" type="button">Excluir</button>
+    </div></header>
+    <section id="welcome" class="welcome">
+      <div class="welcome-mark" aria-hidden="true">A</div><h1>Como posso ajudar?</h1>
+      <p>Seu espaço pessoal para pensar, criar e resolver.</p>
+      <div class="notice"><strong>Escolha o provedor nas configurações</strong><br>
+      Demonstração não usa um modelo real. O Modelo local exige que você instale o llama.cpp e o arquivo GGUF pelo instalador incluído.</div>
+    </section>
+    <section id="messages" class="messages" aria-live="polite"></section>
+    <form id="composer" class="composer">
+      <textarea id="message-input" rows="1" maxlength="20000" placeholder="Envie uma mensagem para a AlexIA..." aria-label="Mensagem"></textarea>
+      <div class="composer-footer"><span>Enter para enviar · Shift + Enter para nova linha</span><button id="send-button" type="submit">Enviar ↑</button></div>
+    </form>
+    <div class="fine-print">As conversas são armazenadas localmente. Confira as respostas antes de utilizá-las.</div>
+  </main>
+  <div id="resources-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="resources-title">
+    <div class="settings-card resources-card">
+      <div class="settings-heading">
+        <h2 id="resources-title">Recursos do sistema</h2>
+        <button id="close-resources" class="icon-button" type="button" aria-label="Fechar monitoramento">✕</button>
+      </div>
+      <p id="resources-status" class="resources-status" aria-live="polite">Aguardando leitura...</p>
+      <div class="resources-grid">
+        <section class="resource-card">
+          <div class="resource-card-heading"><span>Processador (CPU)</span><strong id="cpu-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da CPU" aria-valuemin="0" aria-valuemax="100"><span id="cpu-usage-bar"></span></div>
+          <p id="cpu-detail" class="resource-detail">Núcleos: --</p>
+        </section>
+        <section class="resource-card">
+          <div class="resource-card-heading"><span>Memória RAM</span><strong id="memory-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da memória RAM" aria-valuemin="0" aria-valuemax="100"><span id="memory-usage-bar"></span></div>
+          <p id="memory-detail" class="resource-detail">--</p>
+        </section>
+        <section class="resource-card resource-card-wide">
+          <div class="resource-card-heading"><span>Placa de vídeo (GPU)</span><strong id="gpu-usage-value">--</strong></div>
+          <p id="gpu-name" class="resource-detail">Detectando GPU...</p>
+          <div class="resource-track" role="meter" aria-label="Uso da GPU" aria-valuemin="0" aria-valuemax="100"><span id="gpu-usage-bar"></span></div>
+          <div class="resource-card-heading resource-subheading"><span>Memória de vídeo (VRAM)</span><strong id="gpu-memory-usage-value">--</strong></div>
+          <div class="resource-track" role="meter" aria-label="Uso da VRAM" aria-valuemin="0" aria-valuemax="100"><span id="gpu-memory-usage-bar"></span></div>
+          <p id="gpu-memory-detail" class="resource-detail">--</p>
+        </section>
+      </div>
+      <p class="resources-footnote">CPU, RAM, GPU e VRAM permanecem visíveis na barra superior. Os valores são atualizados automaticamente a cada 5 segundos; este painel mostra os detalhes da leitura local.</p>
+    </div>
+  </div>
+  <div id="search-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="search-title">
+    <div class="settings-card search-card">
+      <div class="settings-heading"><h2 id="search-title">Pesquisar mensagens</h2><button id="close-search" class="icon-button" type="button" aria-label="Fechar pesquisa">✕</button></div>
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="search" minlength="2" maxlength="200" placeholder="Digite uma palavra ou trecho..." autocomplete="off" aria-label="Pesquisar no histórico">
+        <button class="primary-button" type="submit">Pesquisar</button>
+      </form>
+      <div id="search-results" class="search-results" aria-live="polite">A pesquisa considera todas as conversas salvas neste computador.</div>
+    </div>
+  </div>
+  <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="settings-card">
+      <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>
+      <label>Modo de operação<select id="mode-select"><option value="local">Local</option><option value="hybrid">Híbrido</option></select></label>
+      <label>Provedor preferencial<select id="provider-select">
+        <option value="demo">Demonstração</option><option value="local">Modelo local (llama.cpp)</option>
+      </select></label>
+      <div class="local-status" id="local-status">Verificando instalação do modelo local...</div>
+      <div class="local-status research-status" id="research-status">
+        Verificando as credenciais opcionais de pesquisa externa...
+      </div>
+      <section class="learning-settings" aria-labelledby="learning-settings-title">
+        <div class="learning-settings-heading">
+          <strong id="learning-settings-title">Aprendizado com avaliações</strong>
+          <label class="learning-toggle"><input id="learning-enabled" type="checkbox" checked><span>Ativado</span></label>
+        </div>
+        <p id="learning-status" class="settings-note">As avaliações e correções podem orientar respostas futuras em outras conversas.</p>
+        <ul id="learning-lessons" class="learning-lessons" aria-label="Orientações aprendidas"></ul>
+        <button id="reset-learning" class="secondary-button" type="button">Reiniciar orientações aprendidas</button>
+      </section>
+      <p class="settings-note">
+        No modo Híbrido, a AlexIA pode consultar o Google Search (Gemini Grounding) e a YouTube Data API
+        para perguntas públicas. Configure as chaves em <code>.env</code> usando o arquivo
+        <code>.env.example</code>. O Google Search fica desativado por padrão: para habilitá-lo, defina
+        <code>GEMINI_SEARCH_ENABLED=true</code> e aceite as regras de billing/cobrança do Google.
+        A YouTube Data API funciona separadamente. Perguntas que aparentem conter dados pessoais são
+        bloqueadas antes do envio; para autorizar uma consulta específica, comece a mensagem com
+        <code>AUTORIZO PESQUISA EXTERNA:</code>.
+        OpenAI e Claude ainda não estão integrados.
+      </p>
+      <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
+      <p id="settings-feedback" class="feedback" aria-live="polite"></p>
+    </div>
+  </div>
+</div>
+<div id="session-overlay" class="session-overlay" role="status" aria-live="polite">
+  <div class="session-card">
+    <div class="session-indicator" aria-hidden="true"></div>
+    <h1 id="session-title">Conectando à AlexIA</h1>
+    <p id="session-message">Verificando se esta aba pode utilizar a aplicação.</p>
+    <small id="session-detail"></small>
+  </div>
+</div>
+<script src="/assets/app.js?v=20261216-app-lifecycle2"></script>
+</body></html>

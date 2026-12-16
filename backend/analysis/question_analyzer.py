@@ -1,0 +1,656 @@
+"""Lightweight question analysis without an additional model-generation call."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class QuestionAnalysis:
+    intent: str
+    topic: str
+    requires_conversation_context: bool
+    requires_current_information: bool
+    requires_web_search: bool
+    explicit_search_requested: bool
+    preference_scope: str | None
+    reasoning_mode: str
+    guidance: tuple[str, ...]
+
+
+def _normalize(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    return "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    ).casefold()
+
+
+def analyze_question(
+    question: str,
+    history: list[dict[str, Any]] | None = None,
+) -> QuestionAnalysis:
+    """Classify common request patterns and prepare bounded response guidance.
+
+    This deterministic planner does not claim that the final answer has been
+    independently checked. Unknown or ambiguous questions remain general.
+    """
+    raw_question = question if isinstance(question, str) else ""
+    text = _normalize(raw_question)
+    history_available = bool(history)
+
+    is_preference_setting = bool(
+        re.search(r"\bquero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
+    )
+    has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
+    explicit_youtube_reference = "youtube" in text and any(
+        term in text for term in ("canal", "canais", "video")
+    )
+    implicit_youtube_request = has_channel_reference and bool(
+        re.search(
+            r"\b(?:conhece|conhecer|me\s+fale|fale|me\s+conte|conte|"
+            r"explique|pesquise|pesquisar|procure|busque|quem\s+criou|"
+            r"criador|o\s+que\s+(?:voce\s+)?sabe|sabe\s+algo)\b",
+            text,
+        )
+    )
+    non_youtube_channel_context = bool(
+        re.search(
+            r"\b(?:canal|canais)\s+(?:de\s+(?:atendimento|suporte|vendas|comunicacao)|"
+            r"de\s+(?:tv|televisao))\b",
+            text,
+        )
+    )
+    is_youtube = explicit_youtube_reference or (
+        implicit_youtube_request and not non_youtube_channel_context
+    )
+    # O modelo configurado da própria AlexIA é informação de execução local,
+    # não uma consulta factual externa. "Atualmente" não deve sobrescrever
+    # essa intenção quando a pergunta identifica a AlexIA e o modelo que ela usa.
+    is_alexia_model_question = bool(
+        re.search(
+            r"\b(?:qual|que)\s+(?:e\s+)?(?:o\s+)?modelo\b.{0,100}\balexia\b",
+            text,
+        )
+        and re.search(
+            r"\b(?:usa|utiliza|esta\s+usando|e\s+usado|e\s+utilizado|"
+            r"foi\s+configurado)\b",
+            text,
+        )
+    )
+    is_currency = any(
+        term in text
+        for term in (
+            "cotacao do dolar",
+            "dolar em relacao ao real",
+            "real em relacao ao dolar",
+            "quanto esta o dolar",
+            "taxa de cambio",
+            "cotacao cambial",
+        )
+    )
+    is_model_file_location_question = (
+        "alexia" in text
+        and bool(
+            re.search(
+                r"\b(?:arquivo|ficheiro)\s+(?:do|de)\s+modelo\b",
+                text,
+            )
+        )
+        and any(
+            marker in text
+            for marker in (
+                "onde",
+                "armazenado",
+                "localizado",
+                "localizacao",
+                "caminho",
+            )
+        )
+    )
+    hardware_environment_reference = any(
+        marker in text
+        for marker in (
+            "meu computador",
+            "meu pc",
+            "meu notebook",
+            "meu hardware",
+            "minha maquina",
+            "este notebook",
+            "notebook atual",
+            "meu equipamento",
+            "este computador",
+            "este pc",
+            "computador atual",
+            "hardware atual",
+            "ambiente local",
+            "hardware da alexia",
+            "hardware utilizado pela alexia",
+            "computador onde a alexia",
+            "maquina onde a alexia",
+        )
+    )
+    hardware_detail = bool(
+        re.search(
+            r"\b(?:hardware|processador|cpu|ram|gpu|vram|placa\s+de\s+video|"
+            r"sistema\s+operacional|nucleos|especificacoes|memoria\s+ram)\b",
+            text,
+        )
+    )
+    is_hardware_environment_question = (
+        hardware_environment_reference and hardware_detail
+    )
+    learning_terms = bool(
+        re.search(
+            r"\b(?:aprend\w*|aprendiz\w*|trein\w*|evolu\w*|fine[\s-]?tun\w*)\b",
+            text,
+        )
+    )
+    learning_self_reference = bool(
+        re.search(
+            r"\b(?:voce|alexia|assistente|sistema|sua\s+ia|sua\s+inteligencia\s+artificial|"
+            r"seu\s+modelo|seu\s+mecanismo|qwen)\b",
+            text,
+        )
+    )
+    changes_model_weights = bool(
+        re.search(
+            r"\b(?:altera|atualiza|muda|modifica)\b.{0,30}\bpesos?\b",
+            text,
+        )
+    )
+    is_learning_capability_question = (
+        (learning_terms or changes_model_weights) and learning_self_reference
+    )
+
+    is_current = not is_hardware_environment_question and (
+        is_currency or any(
+            term in text
+            for term in (
+                "neste momento",
+                "em tempo real",
+                "agora",
+                "hoje",
+                "atualmente",
+                "mais recente",
+                "ultima cotacao",
+                "preco atual",
+            )
+            if term != "atualmente" or not is_alexia_model_question
+        )
+    )
+    search_command = re.match(
+        r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
+        r"(?:(?:quero|preciso)\s+(?:que\s+(?:voce\s+)?)?)?"
+        r"(?:(?:voce\s+)?(?:pode|poderia)\s+)?"
+        r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize)\b",
+        text,
+    )
+    search_request = re.match(
+        r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
+        r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa\b",
+        text,
+    )
+    is_explicit_search = (
+        text.startswith("autorizo pesquisa externa")
+        or bool(search_command or search_request)
+        or text.startswith("fontes atualizadas")
+    )
+    is_portability = any(
+        term in text
+        for term in (
+            "letra da unidade", "letra do disco", "letra diferente",
+            "caminho relativo", "caminho absoluto", "ssd em outro computador",
+            "outro computador", "portabilidade", "aplicacao portatil",
+            "unidade externa", "drive letter",
+        )
+    )
+    is_logic = any(
+        term in text
+        for term in (
+            "todas as etiquetas estao erradas",
+            "tres caixas",
+            "raciocinio logico",
+            "resolva passo a passo",
+            "deduza",
+            "problema de logica",
+            "moeda falsa",
+            "balanca de dois pratos",
+            "todos os casos possiveis",
+        )
+    )
+    is_programming = any(
+        term in text
+        for term in (
+            "python",
+            "javascript",
+            "programacao",
+            "programar",
+            "codigo",
+            "desenvolvimento de software",
+        )
+    )
+    is_technical = any(
+        term in text
+        for term in (
+            "hardware",
+            "processador",
+            "cpu",
+            "gpu",
+            "vram",
+            "placa de video",
+            "memoria ram",
+            "ssd",
+            "pendrive",
+            "usb",
+            "nvme",
+            "ntfs",
+            "exfat",
+            "fat32",
+            "hardware",
+            "windows",
+        )
+    )
+    is_alexia_architecture_question = (
+        "alexia" in text
+        and any(
+            marker in text
+            for marker in (
+                "alibaba cloud",
+                "hospedada",
+                "hospedagem",
+                "executada localmente",
+                "execucao local",
+                "inferencia",
+                "pesquisa pela internet",
+                "pesquisa na internet",
+                "como funciona a pesquisa",
+                "modo hibrido",
+                "modo local",
+                "servidor local",
+                "onde funciona a aplicacao",
+                "onde ocorre a inferencia",
+            )
+        )
+    )
+    is_identity = is_alexia_model_question or is_alexia_architecture_question or any(
+        phrase in text
+        for phrase in (
+            "quem e voce",
+            "qual e o seu objetivo",
+            "qual modelo de inteligencia artificial",
+            "quem desenvolveu a alexia",
+            "quem criou a alexia",
+            "criador da alexia",
+            "quem te criou",
+        )
+    )
+
+    continuity_markers = (
+        "considerando",
+        "com base no que",
+        "como mencionei",
+        "que mencionei",
+        "sobre isso",
+        "e por que",
+        "nesse caso",
+        "aquela resposta",
+        "na pergunta anterior",
+        "nesse cenario",
+        "nessa situacao",
+        "pode explicar melhor",
+        "explica melhor",
+        "como assim",
+        "e se",
+        "mas e",
+        "entao",
+        "essa parte",
+        "qual deles",
+        "qual dessas",
+        "e depois",
+        "e quanto",
+    )
+    is_continuity = history_available and any(
+        marker in text for marker in continuity_markers
+    )
+
+    if is_preference_setting:
+        intent = "preference_setting"
+        topic = "user_preferences"
+    elif is_learning_capability_question:
+        intent = "capability_question"
+        topic = "learning_capabilities"
+    elif is_youtube:
+        intent = "knowledge_question"
+        topic = "youtube_channel"
+    elif is_model_file_location_question or is_hardware_environment_question:
+        intent = "runtime_information_request"
+        topic = "runtime_environment"
+    elif is_currency:
+        intent = "current_information_request"
+        topic = "currency"
+    elif is_current:
+        intent = "current_information_request"
+        topic = "current_information"
+    elif is_portability:
+        intent = "continuity_follow_up" if is_continuity else "technical_advice"
+        topic = "portability"
+    elif is_logic:
+        intent = "reasoning_problem"
+        topic = "logic"
+    elif is_programming:
+        intent = "programming_help"
+        topic = "programming"
+    elif is_technical:
+        intent = "continuity_follow_up" if is_continuity else "technical_advice"
+        topic = "technical_advice"
+    elif is_identity:
+        intent = "identity_question"
+        topic = "identity"
+    elif is_continuity:
+        intent = "continuity_follow_up"
+        topic = "general"
+    else:
+        intent = "general_question"
+        topic = "general"
+
+    # Pesquisas factuais objetivas são acionadas no modo Híbrido mesmo sem
+    # o verbo "pesquise". O escopo geral evita buscas em dúvidas técnicas,
+    # programação, identidade da AlexIA e problemas de lógica.
+    objective_fact_patterns = (
+        r"\bquando\b.{0,100}\b(?:foi|foram|era|eram|ocorreu|aconteceu|fundado|fundada|criado|criada|lancado|lancada)\b",
+        r"\bem\s+que\s+ano\b",
+        r"\bqual\s+(?:(?:foi|e)\s+)?(?:a\s+)?(?:data|ano)\b",
+        r"\bdata\s+de\s+(?:fundacao|criacao|lancamento)\b",
+        r"\bquem\s+(?:foi|criou|inventou|desenvolveu)\b",
+        r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
+        r"\b(?:compare|comparar|comparacao|diferencas?\s+entre|versus|vs\.?)\b",
+    )
+    is_objective_fact_lookup = (
+        topic == "general"
+        and not is_identity
+        and not is_preference_setting
+        and not is_logic
+        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
+    )
+
+    reasoning_markers = (
+        "passo a passo",
+        "raciocine",
+        "raciocinio",
+        "deduza",
+        "calcule",
+        "resolva o problema",
+        "analise em etapas",
+        "analise a causa",
+        "investigue a falha",
+        "depure",
+        "depurar",
+        "debug",
+        "corrija o bug",
+        "encontre o erro",
+        "refatore",
+        "otimize o codigo",
+        "arquitetura do sistema",
+        "planeje a implementacao",
+        "verifique a consistencia",
+        "varias etapas",
+    )
+    complex_programming_markers = (
+        "erro",
+        "bug",
+        "depur",
+        "debug",
+        "refator",
+        "otimiz",
+        "arquitetura",
+        "integrar",
+        "concorrencia",
+        "desempenho",
+    )
+    is_complex_programming = is_programming and any(
+        marker in text for marker in complex_programming_markers
+    )
+    multi_action_markers = (
+        "analise", "identifique", "corrija", "implemente", "desenvolva",
+        "apresente testes",
+        "apresente os testes", "verifique", "avalie", "calcule", "teste",
+    )
+    action_count = sum(1 for marker in multi_action_markers if marker in text)
+    numeric_values = re.findall(r"(?<!\w)\d+(?:[.,]\d+)?", text)
+    is_percentage_problem = (
+        ("%" in text or "por cento" in text)
+        and len(numeric_values) >= 2
+        and any(term in text for term in ("desconto", "aumento", "juros", "preco"))
+    )
+    code_fence = chr(96) * 3
+    is_code_task = code_fence in raw_question and any(
+        term in text for term in ("corrija", "depure", "teste")
+    )
+    is_explicit_multi_step = (
+        action_count >= 2
+        or is_percentage_problem
+        or is_code_task
+        or any(term in text for term in ("em seguida", "ao final", "por fim", "e depois"))
+    )
+    reasoning_mode = (
+        "thinking"
+        if is_logic
+        or is_complex_programming
+        or is_explicit_multi_step
+        or any(marker in text for marker in reasoning_markers)
+        else "fast"
+    )
+    requires_web_search = (
+        not is_learning_capability_question
+        and (is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
+    )
+
+    guidance: list[str] = [
+        "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
+    ]
+    if topic == "learning_capabilities":
+        guidance.append(
+            "Descreva somente o mecanismo realmente implementado: avaliações negativas "
+            "com categoria/explicação reconhecida e correções explícitas identificadas podem "
+            "gerar orientações padronizadas, armazenadas localmente e aplicadas a respostas "
+            "futuras do provedor local quando pertinentes. Um voto negativo isolado sem "
+            "explicação/categoria não cria automaticamente uma regra. Não afirme que a AlexIA "
+            "aprende com toda conversa, adquire automaticamente fatos ou habilidades, altera "
+            "pesos, treina ou retreina o modelo GGUF."
+        )
+    if non_youtube_channel_context:
+        guidance.append(
+            "Quando a pergunta tratar de canais de atendimento, TV por assinatura ou suporte de software, "
+            "explique somente a categoria solicitada. Não associe a pergunta a canais, empresas ou serviços "
+            "específicos que o usuário não mencionou. Não use um canal do YouTube como exemplo de canal de TV."
+        )
+    if topic == "youtube_channel":
+        guidance.append(
+            "Para perguntas sobre canais do YouTube, aplique as preferências recuperadas para esse assunto e use "
+            "os resultados de pesquisa externa quando fornecidos. Diferencie canais homônimos; não escolha apenas "
+            "o primeiro resultado se houver ambiguidade. Informe o tema a partir da descrição disponível. "
+            "Identifique o criador apenas quando houver base confiável; se não tiver certeza, não suponha. "
+            "Use somente o link oficial retornado pela pesquisa. Não invente endereços, criadores ou estatísticas."
+        )
+    elif topic == "runtime_environment":
+        if is_hardware_environment_question:
+            guidance.append(
+                "Para perguntas sobre o hardware do computador onde a AlexIA está executando, use "
+                "somente o bloco HARDWARE DETECTADO do CONTEXTO VERIFICADO DE EXECUÇÃO. Diferencie "
+                "modelo identificado de dado indisponível; RAM total de RAM disponível; VRAM total, "
+                "usada e livre. Esses valores são uma leitura recente e podem variar. Se o monitoramento "
+                "NVIDIA não estiver disponível, não conclua que não existe GPU nem invente modelo ou capacidade. "
+                "Não substitua dados detectados por suposições, requisitos do modelo ou informações antigas."
+            )
+        else:
+            guidance.append(
+                "Para perguntas sobre a localização do arquivo do modelo desta instalação, use o "
+                "CONTEXTO VERIFICADO DE EXECUÇÃO. Informe o caminho do arquivo de modelo configurado "
+                "exatamente como aparece nesse contexto e diga se o arquivo foi encontrado no caminho. "
+                "Apresente o caminho absoluto sozinho em um bloco de código Markdown (```text), sem "
+                "negrito ou itálico. Preserve literalmente todos os caracteres do caminho, especialmente "
+                "sublinhados (_); não os substitua por asteriscos nem altere a grafia. "
+                "Diferencie o arquivo GGUF armazenado no disco do modelo carregado na memória durante "
+                "a execução. Nunca afirme que o modelo não existe como arquivo físico, não invente "
+                "outro caminho e não confunda o caminho configurado com uma confirmação de que o arquivo "
+                "foi encontrado."
+            )
+    elif topic == "portability":
+        guidance.append(
+            "Para portabilidade entre unidades e computadores, derive os caminhos da raiz real da aplicação "
+            "(por exemplo, ROOT_DIR ou Path(__file__).resolve()). Não fixe C:, D: ou outra letra de unidade e "
+            "não dependa do diretório de trabalho atual. Diferencie caminhos configurados da identificação "
+            "física da unidade, que não deve ser presumida."
+        )
+    elif topic in ("currency", "current_information"):
+        guidance.append(
+            "A pergunta depende de informação atual. Consulte uma fonte atualizada somente se uma ferramenta de pesquisa estiver realmente disponível; informe fonte e horário quando consultados. Sem consulta, declare a limitação e não invente números, datas ou fontes."
+        )
+    elif topic == "logic":
+        guidance.append(
+            "Resolva a questão a partir das premissas. Verifique cada dedução contra todas as condições e confira se a conclusão atribui um conteúdo distinto a cada caixa antes de responder."
+        )
+    elif topic == "technical_advice":
+        guidance.append(
+            "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. Evite generalizações e limites numéricos sem base; destaque dependências de modelo e compatibilidade. Em comparações técnicas diretas, responda de forma objetiva, em poucos blocos curtos, cobrindo somente os conceitos solicitados e sem acrescentar recomendações não pedidas."
+        )
+    elif topic == "programming":
+        guidance.append(
+            "Explique o código e as decisões técnicas com precisão. Não invente APIs, bibliotecas ou resultados de execução; diferencie código testado de código apenas proposto."
+        )
+    elif topic == "identity":
+        guidance.append(
+            "Diferencie a aplicação AlexIA, seu criador e o modelo-base; não atribua ao fornecedor do modelo a autoria da aplicação. "
+            "Em perguntas objetivas sobre o modelo local, responda de forma resumida: informe o nome do modelo, seu desenvolvedor "
+            "e esclareça que isso não significa que a mesma empresa criou a AlexIA. Não detalhe arquitetura, arquivos ou configuração "
+            "sem solicitação."
+        )
+        if is_alexia_architecture_question:
+            guidance.append(
+                "Ao explicar a arquitetura da AlexIA, separe três componentes: a aplicação executa localmente no computador "
+                "onde está instalada; o provedor local usa llama.cpp e o arquivo GGUF configurado, portanto a inferência ocorre "
+                "nesse mesmo computador, não na Alibaba Cloud; a pesquisa pela internet é uma etapa externa e separada. "
+                "O modo Local não realiza pesquisas externas. No modo Híbrido, com o provedor local, a pesquisa só é executada "
+                "quando a análise identifica um pedido explícito de pesquisa, informação atual, consulta sobre canal do YouTube "
+                "ou pergunta factual objetiva. Pesquisas gerais usam Tavily e consultas de canais usam a YouTube Data API. "
+                "Mesmo quando há pesquisa externa, a geração da resposta continua sendo feita pelo modelo local. "
+                "Explicar essa arquitetura não é, por si só, um pedido para pesquisar na internet."
+            )
+    elif topic == "user_preferences":
+        guidance.append(
+            "Reconheça apenas a preferência explicitamente declarada. Não a transforme em uma regra mais ampla do que o usuário escreveu."
+        )
+
+    if is_continuity:
+        guidance.append(
+            "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
+            "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
+            "mensagem anterior."
+        )
+    if requires_web_search:
+        guidance.append(
+            "Em pesquisas, responda primeiro e diretamente ao que foi perguntado. Para um fato simples, use uma ou duas frases; "
+            "não acrescente biografia, trajetória, curiosidades ou contexto não solicitado. Se o pedido exigir comparação ou "
+            "vários dados, cubra cada requisito em poucos tópicos ou tabela curta, sem ampliar o assunto. "
+            "Use somente as informações sustentadas pela fonte e declare o que ela não informa. "
+            "Nunca afirme que pesquisou se a pesquisa não foi executada."
+        )
+
+    preference_scope = (
+        topic
+        if topic not in (
+            "general", "user_preferences", "current_information",
+            "runtime_environment", "learning_capabilities",
+        )
+        else None
+    )
+    return QuestionAnalysis(
+        intent=intent,
+        topic=topic,
+        requires_conversation_context=is_continuity,
+        requires_current_information=is_current and not is_learning_capability_question,
+        requires_web_search=requires_web_search,
+        explicit_search_requested=is_explicit_search and not is_learning_capability_question,
+        preference_scope=preference_scope,
+        reasoning_mode=reasoning_mode,
+        guidance=tuple(guidance),
+    )
+
+
+def select_relevant_history(
+    history: list[dict[str, Any]] | None,
+    analysis: QuestionAnalysis,
+    max_turns: int = 2,
+) -> list[dict[str, str]]:
+    """Keep only same-topic history; preserve full turns for explicit follow-ups.
+
+    A standalone question keeps at most the latest matching user statement,
+    omitting the older assistant answer. Explicit follow-ups keep up to
+    max_turns matching user/assistant turns. This reduces prompt prefill work
+    without changing the persisted conversation history.
+    """
+    if not history:
+        return []
+
+    turns: list[list[dict[str, str]]] = []
+    current_turn: list[dict[str, str]] = []
+
+    for item in history:
+        role = item.get("role")
+        content = item.get("content", "")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        if role == "user":
+            if current_turn:
+                turns.append(current_turn)
+            current_turn = [{"role": "user", "content": content}]
+        elif current_turn:
+            current_turn.append({"role": "assistant", "content": content})
+
+    if current_turn:
+        turns.append(current_turn)
+
+    matching_turns = [
+        turn
+        for turn in turns
+        if analyze_question(turn[0]["content"]).topic == analysis.topic
+    ]
+
+    if analysis.requires_conversation_context:
+        selected = matching_turns[-max(1, max_turns):]
+        if not selected and turns:
+            selected = turns[-1:]
+        return [message for turn in selected for message in turn]
+
+    if not matching_turns:
+        return []
+
+    # For an independent question, a prior user statement can supply relevant
+    # constraints without forcing the model to reread a long earlier answer.
+    return [dict(matching_turns[-1][0])]
+
+
+def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
+    """Render a compact, explicit analysis plan for the language model."""
+    lines = [
+        "ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA",
+        f"INTENÇÃO={analysis.intent}",
+        f"ASSUNTO={analysis.topic}",
+        "MODO DE GERAÇÃO="
+        + ("RACIOCÍNIO" if analysis.reasoning_mode == "thinking" else "RÁPIDO"),
+        "CONTEXTO ANTERIOR="
+        + ("NECESSÁRIO" if analysis.requires_conversation_context else "NÃO IDENTIFICADO COMO NECESSÁRIO"),
+        "INFORMAÇÃO ATUALIZADA="
+        + ("NECESSÁRIA" if analysis.requires_current_information else "NÃO EXIGIDA PELO CLASSIFICADOR"),
+        "PESQUISA EXTERNA="
+        + ("NECESSÁRIA QUANDO O MODO HÍBRIDO ESTIVER ATIVO" if analysis.requires_web_search else "NÃO NECESSÁRIA"),
+        "DIRETRIZES:",
+    ]
+    lines.extend(f"- {item}" for item in analysis.guidance)
+    lines.append(
+        "Esta análise é uma orientação de planejamento, não uma prova de que a resposta final esteja correta."
+    )
+    return "\n".join(lines)

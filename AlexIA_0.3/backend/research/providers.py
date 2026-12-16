@@ -1761,19 +1761,26 @@ def execute_research(
         )
         if has_santos_dumont_aircraft:
             context_lines.append(
-                "REGRAS HISTÓRICAS: 14-Bis = biplano canard; seu plano horizontal dianteiro "
-                "não é aileron. Ailerons são superfícies separadas para controle lateral. "
-                "Demoiselle = monoplano; cauda em junta universal controla profundor e leme; "
-                "torção das asas controla rolamento; não o descreva com ailerons. "
-                "Voos distintos: 23/10/1906, Bagatelle, cerca de 60 m e Taça Archdeacon "
-                "(3.000 francos); 12/11/1906, 220 m em cerca de 21 s e prêmio distinto de "
-                "1.500 francos do Aeroclube da França. Use cada dado somente se as fontes "
-                "o confirmarem. Não chame 23/10 de primeiro voo absoluto sem evidência; "
-                "não infira melhoria, superioridade ou causalidade apenas pela distância. "
-                "Não atribua fatos à ANAC ou ao MUSAL sem fonte da instituição nesta pesquisa. "
-                "Só mencione o Nº 19 (1907), Nº 20 (1909), apelidos ou outros detalhes se "
-                "uma fonte atual os sustentar; não confunda a carreira anterior com balões "
-                "e dirigíveis com o marco do 14-Bis."
+                "REGRAS HISTÓRICAS E DE IDENTIDADE: o 14-Bis e o Demoiselle são aeronaves "
+                "distintas, ambas projetadas por Alberto Santos-Dumont. O Demoiselle não foi "
+                "criado por Antoine de Saint-Exupéry; não confunda o inventor com o escritor "
+                "e aviador francês. O 14-Bis é um biplano de configuração canard; seu plano "
+                "horizontal dianteiro não é um aileron. O 14-Bis usou aileron octogonal "
+                "separado para controle lateral. O Demoiselle é monoplano; junta universal "
+                "na cauda controla profundor e leme, e a torção das asas controla rolamento. "
+                "Nunca atribua a junta universal ou a torção das asas do Demoiselle ao 14-Bis. "
+                "Cronologia: em 23/10/1906 o 14-Bis percorreu cerca de 60 m e venceu a Taça "
+                "Archdeacon (3.000 francos), conforme fontes que sustentem esse registro. "
+                "Em 12/11/1906 houve vários ensaios: registros citam 40 m, 60 m, 50 m e "
+                "82,6 m em tentativas anteriores ao voo final de 220 m em 21 s. Portanto, "
+                "60 m no dia 12/11 não contradiz os 220 m: são voos diferentes do mesmo dia. "
+                "O voo final de 220 m recebeu prêmio distinto do Aeroclube da França. "
+                "Diferencie eventuais variações de distância em 23/10 conforme a fonte; "
+                "não misture medidas de ensaios diferentes. Só atribua datas, medidas e "
+                "prêmios a uma instituição quando a respectiva fonte estiver nos resultados. "
+                "Não chame 23/10 de primeiro voo absoluto sem qualificação; não infira "
+                "melhoria, superioridade ou causalidade apenas pela distância. Não confunda "
+                "a carreira anterior de Santos-Dumont em balões e dirigíveis com o 14-Bis."
             )
         if result.validation:
             validation = result.validation
@@ -1829,10 +1836,15 @@ def execute_research(
         selected_wikipedia = any(
             _is_wikipedia_source(evidence_sources[index]) for index in selected_indices
         )
+        wikipedia_page_count = sum(
+            1 for index in selected_indices
+            if _is_wikipedia_source(evidence_sources[index])
+        )
         external_count = sum(
             1 for index in selected_indices
             if not _is_wikipedia_source(evidence_sources[index])
         )
+        selected_publisher_count = external_count + (1 if selected_wikipedia else 0)
         if topic != "youtube_channel":
             wikipedia_applicable = topic not in {"currency", "current_information"}
             selection_notice_parts: list[str] = []
@@ -1841,22 +1853,24 @@ def execute_research(
                     wikipedia_lookup_notice
                     or "A Wikipédia não foi localizada nesta pesquisa."
                 )
-            if len(selected_indices) == 1:
+            if selected_publisher_count == 1:
                 selection_notice_parts.append(
-                    "Foi selecionada apenas 1 fonte distinta de 5 pretendidas."
+                    "Foi selecionado apenas 1 publicador distinto de 5 pretendidos."
                 )
-            elif len(selected_indices) < 5:
+            elif selected_publisher_count < 5:
                 selection_notice_parts.append(
-                    f"Foram selecionadas {len(selected_indices)} fontes distintas de 5 pretendidas."
+                    f"Foram selecionados {selected_publisher_count} publicadores distintos de 5 pretendidos."
                 )
             metadata["source_selection"] = {
                 "target_total": 5,
-                "selected_total": len(selected_indices),
+                "selected_total": selected_publisher_count,
+                "selected_page_total": len(selected_indices),
                 "wikipedia_applicable": wikipedia_applicable,
                 "wikipedia_included": selected_wikipedia,
+                "wikipedia_page_total": wikipedia_page_count,
                 "external_publisher_count": external_count,
-                "shortfall_total": max(0, 5 - len(selected_indices)),
-                "comparison_possible": len(selected_indices) >= 2,
+                "shortfall_total": max(0, 5 - selected_publisher_count),
+                "comparison_possible": selected_publisher_count >= 2,
                 "notice": " ".join(selection_notice_parts) or None,
             }
             if wikipedia_lookup_notice and selected_wikipedia:

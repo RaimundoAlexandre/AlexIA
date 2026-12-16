@@ -130,8 +130,8 @@ def analyze_question(
     )
     hardware_detail = bool(
         re.search(
-            r"\\b(?:hardware|processador|cpu|ram|gpu|vram|placa\\s+de\\s+video|"
-            r"sistema\\s+operacional|nucleos|especificacoes|memoria\\s+ram)\\b",
+            r"\b(?:hardware|processador|cpu|ram|gpu|vram|placa\s+de\s+video|"
+            r"sistema\s+operacional|nucleos|especificacoes|memoria\s+ram)\b",
             text,
         )
     )

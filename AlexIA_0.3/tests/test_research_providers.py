@@ -42,6 +42,133 @@ class ResearchProviderTests(unittest.TestCase):
             "Explique o que significa CPF."
         ))
 
+    def test_youtube_handle_url_uses_direct_channels_list_lookup(self):
+        channel_payload = {
+            "items": [{
+                "id": "UC1234567890123456789012",
+                "snippet": {
+                    "title": "Alexandre Galdino",
+                    "description": "Canal pessoal com conteúdos variados.",
+                    "customUrl": "@alexandregaldino5508",
+                },
+            }]
+        }
+        with (
+            patch.object(providers, "_youtube_key", return_value="fake-key"),
+            patch.object(
+                providers,
+                "_youtube_channel_page_verification",
+                side_effect=AssertionError("A consulta direta não deve fazer uma busca adicional."),
+            ),
+            patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(channel_payload),
+            ) as mocked,
+        ):
+            result = providers.search_youtube_channels(
+                "Você conhece o canal https://www.youtube.com/@alexandregaldino5508/?"
+            )
+
+        self.assertEqual(result.query, "@alexandregaldino5508")
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(result.sources[0]["title"], "Alexandre Galdino")
+        self.assertEqual(
+            result.sources[0]["url"],
+            "https://www.youtube.com/@alexandregaldino5508",
+        )
+        self.assertEqual(result.sources[0]["handle"], "@alexandregaldino5508")
+        self.assertEqual(result.sources[0]["validation_status"], "confirmed_by_channels_list")
+        self.assertEqual(mocked.call_count, 1)
+
+        request = mocked.call_args.args[0]
+        params = parse_qs(urlparse(request.full_url).query)
+        self.assertEqual(urlparse(request.full_url).path, "/youtube/v3/channels")
+        self.assertEqual(params["forHandle"], ["@alexandregaldino5508"])
+        self.assertNotIn("q", params)
+        self.assertNotIn("type", params)
+
+        validation = result.metadata()["validation"]
+        self.assertEqual(validation["method"], "channels.list direct")
+        self.assertTrue(validation["channel_resource_confirmed"])
+        self.assertFalse(validation["official_identity_confirmed"])
+        self.assertFalse(validation["verification_badge_checked_on_public_page"])
+
+    def test_youtube_bare_handle_uses_direct_channels_list_lookup(self):
+        channel_payload = {
+            "items": [{
+                "id": "UC1234567890123456789012",
+                "snippet": {
+                    "title": "Canal Alexandre",
+                    "description": "Descrição pública do canal.",
+                    "customUrl": "@alexandregaldino5508",
+                },
+            }]
+        }
+        with (
+            patch.object(providers, "_youtube_key", return_value="fake-key"),
+            patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(channel_payload),
+            ) as mocked,
+        ):
+            result = providers.search_youtube_channels(
+                "Você conhece o canal @alexandregaldino5508?"
+            )
+
+        self.assertEqual(result.query, "@alexandregaldino5508")
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(mocked.call_count, 1)
+        params = parse_qs(urlparse(mocked.call_args.args[0].full_url).query)
+        self.assertEqual(params["forHandle"], ["@alexandregaldino5508"])
+
+    def test_youtube_channel_id_url_uses_direct_id_lookup(self):
+        channel_id = "UC1234567890123456789012"
+        channel_payload = {
+            "items": [{
+                "id": channel_id,
+                "snippet": {
+                    "title": "Canal pelo ID",
+                    "description": "Metadados retornados pelo ID.",
+                },
+            }]
+        }
+        with (
+            patch.object(providers, "_youtube_key", return_value="fake-key"),
+            patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(channel_payload),
+            ) as mocked,
+        ):
+            result = providers.search_youtube_channels(
+                f"https://www.youtube.com/channel/{channel_id}"
+            )
+
+        self.assertEqual(result.query, channel_id)
+        self.assertEqual(len(result.sources), 1)
+        params = parse_qs(urlparse(mocked.call_args.args[0].full_url).query)
+        self.assertEqual(params["id"], [channel_id])
+        self.assertNotIn("forHandle", params)
+
+    def test_youtube_locator_does_not_treat_video_urls_or_email_addresses_as_channels(self):
+        self.assertIsNone(
+            providers._extract_youtube_channel_locator(
+                "https://www.youtube.com/watch?v=video123"
+            )
+        )
+        self.assertIsNone(
+            providers._extract_youtube_channel_locator(
+                "contato@example.com"
+            )
+        )
+        self.assertIsNone(
+            providers._extract_youtube_channel_locator(
+                "https://youtube.com.evil.example/@canalvalido"
+            )
+        )
+
     def test_youtube_search_confirms_channel_id_and_returns_public_metadata(self):
         search_payload = {
             "items": [{

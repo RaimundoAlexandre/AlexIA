@@ -399,6 +399,33 @@ class LocalProviderTests(unittest.TestCase):
         self.assertNotIn(source_three, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], current_question)
 
+
+    def test_context_budget_compacts_research_header_before_rejecting_first_source(self):
+        current_question = "Compare o 14-Bis e o Demoiselle."
+        heading = "PESQUISA EXTERNA VERIFICÁVEL — evidências abaixo."
+        long_rules = "REGRA HISTÓRICA " + ("instrução redundante " * 500)
+        source = "- [[SRC:S01]] Fonte institucional | https://example.org/aviacao | O 14-Bis era um biplano canard."
+        memory = "\\n".join((heading, long_rules, source))
+        minimal_prompt_size = (
+            len("system") + len(heading) + len(source) + len(current_question)
+        )
+
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=[{"role": "user", "content": current_question}],
+            context_size=minimal_prompt_size + 40 + 20,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        self.assertIn(heading, messages[0]["content"])
+        self.assertIn(source, messages[0]["content"])
+        self.assertNotIn("REGRA HISTÓRICA", messages[0]["content"])
+        self.assertEqual(messages[-1]["content"], current_question)
+
+
     def test_context_budget_reports_when_even_one_research_source_cannot_fit(self):
         current_question = "Pesquise quem foi Santos Dumont."
         research_header = (
@@ -408,8 +435,9 @@ class LocalProviderTests(unittest.TestCase):
         )
         source = "- [FONTE 1] Museu de referência | https://example.org/santos-dumont"
         memory = research_header + source
+        minimum_header = "PESQUISA EXTERNA VERIFICÁVEL."
         prompt_budget = (
-            len("system") + len(research_header) + len(source)
+            len("system") + len(minimum_header) + len(source)
             + len(current_question) - 1
         )
 

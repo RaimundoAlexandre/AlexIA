@@ -227,6 +227,45 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
     )
 
 
+def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
+    """Describe the implemented feedback mechanism without overstating model learning."""
+    lines = [
+        "A AlexIA ainda não faz aprendizado contínuo do próprio modelo: não altera os "
+        "pesos nem treina ou retreina o arquivo GGUF.",
+        "O que existe hoje é uma adaptação limitada por avaliações e correções:",
+        "- Avaliações negativas com uma categoria ou explicação reconhecida, e algumas "
+        "correções explícitas identificadas pelo sistema, podem gerar orientações "
+        "padronizadas.",
+        "- Um voto negativo isolado sem explicação ou categoria não cria automaticamente "
+        "uma regra. Avaliações negativas repetidas sobre o mesmo assunto podem gerar "
+        "um alerta para redobrar a verificação.",
+        "- As orientações ficam no banco SQLite local e podem ser incluídas no contexto "
+        "de respostas futuras do provedor local quando o assunto corresponde. Elas "
+        "orientam a forma de responder; não acrescentam fatos novos nem ensinam "
+        "habilidades ao modelo.",
+        "- Preferências declaradas explicitamente são armazenadas separadamente, quando "
+        "o sistema reconhece o assunto ou escopo.",
+    ]
+    if not enabled:
+        lines.append(
+            "No momento, o mecanismo de avaliações e correções está desativado. "
+            "As avaliações continuam no histórico, mas as orientações não são geradas "
+            "nem aplicadas enquanto essa opção estiver desligada."
+        )
+    elif provider == "local":
+        lines.append(
+            "Na configuração atual, o mecanismo está ativado e o provedor local está "
+            "configurado; orientações pertinentes podem ser usadas nas próximas respostas locais."
+        )
+    else:
+        lines.append(
+            "Na configuração atual, o mecanismo está ativado, mas o provedor Demonstração "
+            "não aplica essas orientações. Elas são usadas na geração somente quando o "
+            "provedor local está selecionado."
+        )
+    return "\\n".join(lines)
+
+
 def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:
     """Build a channel answer only from verifiable YouTube research metadata.
 
@@ -999,6 +1038,12 @@ def _send_message(
                 referenced_message_context, referenced_message_characters = "", 0
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
+            learning_capability_reply = (
+                _build_learning_capability_reply(provider, feedback_learning_enabled)
+                if literal_message_reply is None
+                and question_analysis.topic == "learning_capabilities"
+                else None
+            )
             analysis_context = build_question_analysis_context(question_analysis)
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
@@ -1021,6 +1066,7 @@ def _send_message(
                 get_applicable_feedback_lessons(db, content)
                 if feedback_learning_enabled and provider == "local"
                     and literal_message_reply is None
+                    and learning_capability_reply is None
                 else []
             )
             applied_feedback_lesson_keys = [
@@ -1030,6 +1076,7 @@ def _send_message(
                 build_feedback_context(db, content, applicable_feedback_lessons)
                 if feedback_learning_enabled and provider == "local"
                     and literal_message_reply is None
+                    and learning_capability_reply is None
                 else ""
             )
             memory_context = "\n\n".join(
@@ -1166,6 +1213,8 @@ def _send_message(
 
         if literal_message_reply is not None:
             answer = literal_message_reply
+        elif learning_capability_reply is not None:
+            answer = learning_capability_reply
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
         elif research_failure_reply is not None:
@@ -1336,7 +1385,12 @@ def _send_message(
         "assistant_message": answer,
         "assistant_message_id": assistant_message_id,
         "provider": provider,
-        "source": "sqlite" if literal_message_reply is not None else provider,
+        "source": (
+            "application"
+            if learning_capability_reply is not None
+            else "sqlite" if literal_message_reply is not None
+            else provider
+        ),
         "research_metadata": research_metadata,
     }
 

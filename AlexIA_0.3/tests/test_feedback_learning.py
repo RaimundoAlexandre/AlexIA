@@ -30,7 +30,9 @@ class FeedbackLearningTests(unittest.TestCase):
                 conversation_id INTEGER NOT NULL,
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT 'now'
+                created_at TEXT NOT NULL DEFAULT 'now',
+                FOREIGN KEY(conversation_id)
+                    REFERENCES conversations(id) ON DELETE CASCADE
             );
             INSERT INTO conversations(id, title) VALUES
                 (1, 'Primeira conversa'),
@@ -148,12 +150,24 @@ class FeedbackLearningTests(unittest.TestCase):
                 "VALUES(1,'user',?)",
                 (f"Correção {index}",),
             ).lastrowid
+            source_key = f"test-correction:{message_id}"
+            from backend.core.feedback_learning import _upsert_learning_signal
+            _upsert_learning_signal(
+                self.db,
+                source_key,
+                "explicit_correction",
+                "general",
+                None,
+                "explicit_correction",
+                has_explanation=True,
+            )
             _store_evidence(
                 self.db,
                 "global.correction_reconciliation",
                 1,
                 "explicit_correction",
                 f"Correção {index}",
+                source_key=source_key,
                 correction_message_id=message_id,
             )
 
@@ -175,8 +189,7 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertEqual(lessons, [])
         context = build_feedback_context(self.db, "Pesquise outro canal do YouTube.")
         self.assertNotIn("canais homônimos", context)
-        self.assertIn("SINAL DE SATISFAÇÃO", context)
-        self.assertNotIn("ORIENTAÇÕES APRENDIDAS", context)
+        self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
 
     def test_repeated_negative_votes_create_topic_caution_without_guessing_a_rule(self):
         for index in range(2):
@@ -224,7 +237,8 @@ class FeedbackLearningTests(unittest.TestCase):
         )
         context = build_feedback_context(self.db, "Pesquise no YouTube.")
         self.assertNotIn("canais homônimos", context)
-        self.assertNotIn("APRENDIZADO LOCAL DA ALEXIA", context)
+        self.assertIn("SINAL DE SATISFAÇÃO", context)
+        self.assertNotIn("ORIENTAÇÕES APRENDIDAS", context)
 
     def test_single_category_only_vote_waits_for_independent_confirmation(self):
         _, first_assistant_id = self.add_turn(

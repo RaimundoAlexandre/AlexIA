@@ -1161,6 +1161,54 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("language", body)
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
 
+    def test_official_history_selection_rejects_brand_homepage_and_prefers_relevant_page(self):
+        sources = (
+            {
+                "title": "Home | Official LEGO Shop US",
+                "url": "https://www.lego.com/en-us",
+                "snippet": "Shop LEGO sets, toys and gifts for children and adults.",
+                "score": 0.99,
+            },
+            {
+                "title": "The LEGO Group History",
+                "url": "https://www.lego.com/en-us/aboutus/lego-group/the-lego-group-history",
+                "snippet": "The LEGO Group was founded in 1932 by Ole Kirk Kristiansen.",
+                "score": 0.82,
+            },
+            {
+                "title": "The Lego Group",
+                "url": "https://en.wikipedia.org/wiki/The_Lego_Group",
+                "snippet": "The Lego company was founded in 1932 by Ole Kirk Christiansen.",
+                "score": 0.94,
+            },
+            {
+                "title": "Ole Christiansen",
+                "url": "https://lemelson.mit.edu/resources/ole-christiansen",
+                "snippet": "He set up his own business in Billund in 1932 and made wooden toys.",
+                "score": 0.84,
+            },
+        )
+        query = "Pesquise a história oficial da LEGO, fundador e ano de fundação."
+
+        selected, _ = providers._select_research_sources(sources, query, max_sources=4)
+
+        official = next(source for source in selected if source["url"].startswith("https://www.lego.com/"))
+        self.assertEqual(
+            official["url"],
+            "https://www.lego.com/en-us/aboutus/lego-group/the-lego-group-history",
+        )
+        self.assertTrue(official["official_domain_match"])
+        self.assertTrue(official["official_page_match"])
+        self.assertEqual(official["source_role"], "official_entity_domain")
+
+        homepage = next(source for source in selected if source["url"] == "https://www.lego.com/en-us")
+        self.assertTrue(homepage["official_domain_match"])
+        self.assertFalse(homepage["official_page_match"])
+        self.assertNotEqual(homepage["source_role"], "official_entity_domain")
+
+        self.assertTrue(any("wikipedia.org" in source["url"] for source in selected))
+        self.assertTrue(any("mit.edu" in source["url"] for source in selected))
+
     def test_source_selection_prioritizes_matching_official_domain_and_rejects_feeds_and_quizzes(self):
         sources = (
             {

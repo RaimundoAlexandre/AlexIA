@@ -355,7 +355,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signals (
             source_key TEXT PRIMARY KEY,
             signal_type TEXT NOT NULL CHECK(
-                signal_type IN ('feedback', 'explicit_correction', 'explicit_correction')
+                signal_type IN ('feedback', 'explicit_correction')
             ),
             topic TEXT NOT NULL,
             rating INTEGER CHECK(rating IN (-1, 1) OR rating IS NULL),
@@ -1065,7 +1065,8 @@ def build_feedback_context(
 
 
 def clear_feedback_learning(db: sqlite3.Connection) -> None:
-    """Apaga orientações/correções aprendidas; preserva avaliações agregadas."""
+    """Apaga orientações, aplicações e correções; preserva avaliações agregadas."""
+    db.execute("DELETE FROM assistant_feedback_learning_applications")
     db.execute("DELETE FROM assistant_feedback_learning_evidence")
     db.execute("DELETE FROM assistant_feedback_learning_signal_lessons")
     db.execute(

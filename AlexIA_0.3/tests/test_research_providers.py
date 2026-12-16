@@ -816,7 +816,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(metadata["model_source_ids"], ["S01"])
         self.assertIn("primeiro voo motorizado de asa fixa do mundo", context)
         self.assertIn("primeiro voo público bem-sucedido de um avião movido a", context)
-        self.assertIn("irmãos Wright em 17/12/1903", context)
+        self.assertIn("os irmãos Wright já haviam realizado um voo motorizado em 1903", context)
         self.assertIn("em Bagatelle", context)
         self.assertIn("cerca de 60 m", context)
         self.assertIn("Taça/Prêmio Archdeacon", context)

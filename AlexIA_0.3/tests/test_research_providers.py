@@ -1132,6 +1132,21 @@ class ResearchProviderTests(unittest.TestCase):
             )
         )
 
+    def test_official_domain_suggestions_are_conservative_and_normalize_brand_names(self):
+        lego = providers._suggest_official_domains(
+            "Pesquise a história oficial da LEGO: ano de fundação, fundador e página institucional."
+        )
+        mcdonalds = providers._suggest_official_domains(
+            "Pesquise a história oficial do McDonald's e compare com uma fonte independente."
+        )
+        ordinary = providers._suggest_official_domains(
+            "Explique como funciona a fabricação de brinquedos."
+        )
+
+        self.assertIn("lego.com", lego)
+        self.assertIn("mcdonalds.com", mcdonalds)
+        self.assertEqual(ordinary, ())
+
     def test_official_source_search_uses_more_basic_results_without_more_credits(self):
         payload = {
             "results": [{
@@ -1157,6 +1172,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["max_results"], 8)
         self.assertIn("site oficial", body["query"])
         self.assertIn("official company history official website", body["query"])
+        self.assertEqual(body["include_domains"], ["mcdonalds.com"])
+        self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertNotIn("country", body)
         self.assertNotIn("language", body)
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
@@ -1290,6 +1307,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(metadata["official_source_requested"])
         self.assertFalse(metadata["official_source_found"])
         self.assertIn("nenhum resultado tem domínio correspondente", context)
+        self.assertEqual(metadata["retrieved_domains"], ["www.loc.gov", "www.example-encyclopedia.org"])
+        self.assertEqual(metadata["requested_official_domains"], ["mcdonalds.com"])
         self.assertEqual(metadata["cache_status"], "api")
 
     def test_execute_research_selects_multiple_readable_publishers_and_skips_social_results(self):

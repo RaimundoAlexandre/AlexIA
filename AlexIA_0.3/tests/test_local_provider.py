@@ -10,6 +10,7 @@ from backend.providers.local import (
     _SYSTEM_PROMPT,
     _RESEARCH_SYSTEM_PROMPT,
     _build_runtime_context,
+    _safe_prompt_value,
     _needs_runtime_context,
     _effective_threads,
     _build_server_command,
@@ -473,6 +474,18 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("Raimundo Alexandre", _SYSTEM_PROMPT)
         self.assertIn("Alibaba", _SYSTEM_PROMPT)
         self.assertIn("não é", _SYSTEM_PROMPT.lower())
+
+    def test_safe_prompt_value_preserves_windows_path_separators(self):
+        windows_path = (
+            r"C:\Users\Alexandre Galdino\Documents\GitHub\AlexIA\AlexIA_0.3"
+            r"\Modelos\Geral\Qwen3-8B-Q4_K_M.gguf"
+        )
+
+        self.assertEqual(_safe_prompt_value(windows_path), windows_path)
+        self.assertEqual(
+            _safe_prompt_value(f"{windows_path}\\n detalhe"),
+            f"{windows_path} detalhe",
+        )
 
     def test_runtime_context_reports_application_model_and_local_server_paths(self):
         with patch("backend.providers.local.ROOT_DIR", Path("E:/AlexIA")):

@@ -79,6 +79,22 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("duas fontes", reply)
         self.assertIn("não vou apresentar referências como se tivessem sido consultadas", reply)
 
+    def test_research_failure_explains_when_requested_primary_source_is_missing(self):
+        reply = routes._build_research_failure_reply({
+            "status": "primary_source_missing",
+            "sources": [
+                {
+                    "title": "Reportagem independente",
+                    "url": "https://example.org/lego-history",
+                }
+            ],
+        })
+
+        self.assertIn("Não foi encontrada uma página oficial temática", reply)
+        self.assertIn("fonte institucional primária", reply)
+        self.assertIn("não substituem a referência principal solicitada", reply)
+        self.assertIn("não vou apresentar a pesquisa como corroborada", reply)
+
     def test_redundant_source_bibliography_is_removed_for_web_research_only(self):
         metadata = {
             "status": "ok",

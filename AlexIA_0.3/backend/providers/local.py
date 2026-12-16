@@ -623,6 +623,58 @@ def _fit_messages_to_context(
 
     return messages
 
+def _sync_research_source_visibility(
+    research_metadata: dict[str, Any] | None,
+    messages: list[dict[str, str]],
+) -> None:
+    """Keep citation metadata aligned with source records that survived prompt fitting."""
+    if not isinstance(research_metadata, dict):
+        return
+    original_ids = research_metadata.get("model_source_ids")
+    sources = research_metadata.get("sources")
+    if not isinstance(original_ids, list) or not isinstance(sources, list):
+        return
+
+    prompt_text = "\n".join(
+        str(message.get("content") or "")
+        for message in messages
+        if isinstance(message, dict)
+    )
+    if "PESQUISA EXTERNA VERIFICÁVEL" not in prompt_text:
+        return
+
+    included_ids = set(re.findall(r"\[\[SRC:(S\d{2})\]\]", prompt_text))
+    ordered_ids = [
+        str(source_id) for source_id in original_ids
+        if isinstance(source_id, str) and source_id in included_ids
+    ]
+    original_count = len(original_ids)
+
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        citation_id = str(source.get("citation_id") or "")
+        if citation_id in original_ids:
+            source["shown_to_model"] = citation_id in ordered_ids
+
+    research_metadata["model_source_ids"] = ordered_ids
+    selection = research_metadata.get("source_selection")
+    if isinstance(selection, dict):
+        selection["model_source_total"] = len(ordered_ids)
+        selection["context_pruned_total"] = max(0, original_count - len(ordered_ids))
+        target = selection.get("target_total")
+        if isinstance(target, int) and not isinstance(target, bool) and target >= 0:
+            selection["shortfall_total"] = max(0, target - len(ordered_ids))
+        if len(ordered_ids) < original_count:
+            note = (
+                f"O contexto disponível comportou {len(ordered_ids)} das "
+                f"{original_count} fontes inicialmente selecionadas."
+            )
+            existing = str(selection.get("notice") or "").strip()
+            if note not in existing:
+                selection["notice"] = (existing + " " + note).strip()
+
+
 def _build_server_command(
     executable: Path,
     model: Path,
@@ -749,6 +801,7 @@ def generate_reply(
     memory_context: str | None = None,
     referenced_message_characters: int = 0,
     referenced_message_context: str | None = None,
+    research_metadata: dict[str, Any] | None = None,
 ) -> str:
     config = load_local_config()
     ensure_local_server()
@@ -920,6 +973,7 @@ def generate_reply(
     try:
         prompt_started = time.monotonic()
         messages = fit_prompt(max_tokens)
+        messages_used = messages
         logger.info(
             "Prompt local preparado: modo=%s duração=%.2fs mensagens=%d histórico_selecionado=%d",
             reasoning_mode,
@@ -953,6 +1007,7 @@ def generate_reply(
                 )
                 answer = ""  # descarta qualquer trecho parcial da geração interrompida
             else:
+                messages_used = retry_messages
                 answer, finish_reason, reasoning_chars = request_completion(
                     retry_messages,
                     retry_budget,
@@ -980,6 +1035,7 @@ def generate_reply(
                     break
             try:
                 fallback_messages = fit_prompt(fallback_budget, fallback_history)
+                messages_used = fallback_messages
                 answer, finish_reason, reasoning_chars = request_completion(
                     fallback_messages,
                     fallback_budget,
@@ -1025,6 +1081,7 @@ def generate_reply(
                 "llama.cpp não informou finish_reason; não é possível confirmar "
                 "automaticamente se a resposta atingiu o limite de tokens."
             )
+        _sync_research_source_visibility(research_metadata, messages_used)
         return answer
 
     except urllib.error.HTTPError as exc:

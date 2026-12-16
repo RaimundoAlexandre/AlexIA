@@ -115,8 +115,12 @@ def analyze_question(
         for marker in (
             "meu computador",
             "meu pc",
+            "meu notebook",
             "meu hardware",
             "minha maquina",
+            "este notebook",
+            "notebook atual",
+            "meu equipamento",
             "este computador",
             "este pc",
             "computador atual",
@@ -231,6 +235,13 @@ def analyze_question(
     is_technical = any(
         term in text
         for term in (
+            "hardware",
+            "processador",
+            "cpu",
+            "gpu",
+            "vram",
+            "placa de video",
+            "memoria ram",
             "ssd",
             "pendrive",
             "usb",

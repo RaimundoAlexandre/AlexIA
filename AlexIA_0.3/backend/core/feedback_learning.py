@@ -355,7 +355,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signals (
             source_key TEXT PRIMARY KEY,
             signal_type TEXT NOT NULL CHECK(
-                signal_type IN ('feedback', 'explicit_correction', 'legacy_memory')
+                signal_type IN ('feedback', 'explicit_correction', 'explicit_correction')
             ),
             topic TEXT NOT NULL,
             rating INTEGER CHECK(rating IN (-1, 1) OR rating IS NULL),
@@ -379,6 +379,12 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_feedback_learning_signal_lessons_lesson
             ON assistant_feedback_learning_signal_lessons(lesson_key, source_key);
         """
+    )
+
+    # Compatibilidade com bancos que possam ter sido abertos entre migrações.
+    _ensure_learning_column(
+        db, "assistant_feedback_learning_signals", "has_explanation",
+        "INTEGER NOT NULL DEFAULT 0",
     )
 
     # Aditivo e idempotente: não recria nem apaga dados existentes.
@@ -490,7 +496,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         if evidence["feedback_id"] is not None:
             signal_key = f"feedback:{evidence['feedback_id']}"
             feedback = db.execute(
-                "SELECT rating,category FROM assistant_feedback WHERE id=?",
+                "SELECT rating,category,comment FROM assistant_feedback WHERE id=?",
                 (evidence["feedback_id"],),
             ).fetchone()
             _upsert_learning_signal(
@@ -542,7 +548,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         _upsert_learning_signal(
             db,
             signal_key,
-            "legacy_memory",
+            "explicit_correction",
             _scope_topic(str(lesson["scope"])),
             None,
             "migrated_legacy_lesson",
@@ -704,7 +710,7 @@ def _lesson_is_active(db: sqlite3.Connection, lesson_key: str) -> bool:
         SELECT COUNT(*) AS support_count,
                MAX(signal.has_explanation) AS has_explanation,
                MAX(CASE WHEN signal.signal_type IN (
-                   'explicit_correction','legacy_memory'
+                   'explicit_correction'
                ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
         FROM assistant_feedback_learning_signal_lessons AS link
         JOIN assistant_feedback_learning_signals AS signal
@@ -867,7 +873,7 @@ def get_applicable_feedback_lessons(
                MAX(signal.created_at) AS last_evidence_at,
                MAX(signal.has_explanation) AS has_explanation,
                MAX(CASE WHEN signal.signal_type IN (
-                   'explicit_correction','legacy_memory'
+                   'explicit_correction'
                ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
         FROM assistant_feedback_lessons AS lesson
         JOIN assistant_feedback_learning_signal_lessons AS link
@@ -880,7 +886,7 @@ def get_applicable_feedback_lessons(
                  lesson.positive_outcomes, lesson.negative_outcomes
         HAVING MAX(signal.has_explanation)=1
             OR MAX(CASE WHEN signal.signal_type IN (
-                'explicit_correction','legacy_memory'
+                'explicit_correction'
             ) THEN 1 ELSE 0 END)=1
             OR COUNT(DISTINCT signal.source_key)>=2
         ORDER BY evidence_count DESC, last_evidence_at DESC
@@ -1101,7 +1107,7 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
                  lesson.positive_outcomes, lesson.negative_outcomes
         HAVING MAX(signal.has_explanation)=1
             OR MAX(CASE WHEN signal.signal_type IN (
-                'explicit_correction','legacy_memory'
+                'explicit_correction'
             ) THEN 1 ELSE 0 END)=1
             OR COUNT(DISTINCT signal.source_key)>=2
         ORDER BY last_evidence_at DESC

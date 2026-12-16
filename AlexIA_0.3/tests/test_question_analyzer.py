@@ -184,7 +184,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
         )
         guidance = " ".join(result.guidance).lower()
         self.assertTrue(result.requires_web_search)
-        self.assertIn("cub ra", guidance) if False else None
+        self.assertIn("cubra cada requisito", guidance)
         self.assertIn("vários dados", guidance)
         self.assertIn("poucos tópicos ou tabela curta", guidance)
         self.assertIn("sem ampliar o assunto", guidance)

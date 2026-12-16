@@ -1411,9 +1411,13 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     if subject_terms:
         matched = sum(1 for term in subject_terms if term_matches(term))
         coverage = matched / len(subject_terms)
-        # Require meaningful subject coverage; simple plural/hyphen variants
-        # are normalized without treating a brand-only mention as sufficient.
-        if matched == 0 or coverage < 0.6:
+        is_comparison = bool(re.search(
+            r"\\b(?:compare|comparar|comparando|comparacao|diferencas?|between|versus|vs)\\b",
+            normalized_query,
+        ))
+        # In a comparison, one source may cover only one of the compared
+        # subjects. Outside comparisons, require broader query-term coverage.
+        if matched == 0 or (not is_comparison and coverage < 0.6):
             return False
 
     normalized_query = _normalized_search_text(query)

@@ -215,10 +215,19 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Foram adicionados testes de regressão para a forma plural “registros da ANAC”, atribuições diretas, comparações sem suporte, conclusões de eficácia, citações órfãs e títulos de PDF que são apenas URLs.
 
 
-### Correção da configuração canard e das inferências sobre o voo — 16/12/2026
+### Correção da configuração canard e das inferências sobre o voo — 15/12/2026
 
 - O contexto diferencia explicitamente o plano horizontal dianteiro da configuração canard e os ailerons: não são o mesmo componente nem exercem a mesma função.
 - A orientação histórica informa que o aileron octogonal do 14-Bis foi introduzido após o voo de 23/10/1906 e instalado nas células externas das asas, não na parte dianteira.
 - A resposta não deve concluir que o voo de 12/11/1906 indicou melhorias no projeto apenas por ter percorrido uma distância maior. Alterações entre os voos e resultados posteriores devem ser descritos separadamente, sem causalidade não declarada pela fonte.
 - O pós-processamento corrige a confusão explícita entre canard e ailerons e remove a inferência causal não sustentada.
 - Testes de regressão cobrem a frase observada no teste manual e a preservação dos dados objetivos de distância e duração.
+
+
+### Validação CI após as correções canard/ailerons — 15/12/2026
+
+- **258/258 testes automatizados Python aprovados**.
+- Compilação Python: **OK**.
+- Verificação de sintaxe JavaScript com Node.js: **OK**.
+- CI de push #376 e CI da PR #377 concluídos com sucesso no commit `5d4500a5a8aaddb3cfcaff1ce7f4de4a4d6a7fc3`.
+- A validação confirma o pós-processamento e as instruções por testes automatizados. Ainda falta repetir o teste manual no Windows com Qwen3-8B e Tavily real; a CI não comprova sozinha a qualidade semântica de toda geração do modelo.

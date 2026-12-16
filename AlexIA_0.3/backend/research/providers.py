@@ -1362,8 +1362,8 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     )
 
 
-def _official_history_page_match(source: dict[str, Any], query: str) -> bool:
-    """Require a topical company/history page, not just a matching brand domain."""
+def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
+    """Require an entity-owned page that actually matches the requested topic."""
     if not _official_entity_domain_match(source, query):
         return False
 
@@ -1372,13 +1372,14 @@ def _official_history_page_match(source: dict[str, Any], query: str) -> bool:
     except ValueError:
         return False
 
-    path = _normalized_search_text(parsed.path.replace("/", " ").replace("-", " ").replace("_", " "))
+    path = _normalized_search_text(
+        parsed.path.replace("/", " ").replace("-", " ").replace("_", " ")
+    )
     title = _normalized_search_text(str(source.get("title") or ""))
     snippet = _normalized_search_text(str(source.get("snippet") or ""))
     page_text = " ".join((path, title, snippet))
 
-    # Locale-only URLs such as /en-us and the store homepage are not evidence
-    # for a requested company history, even though the domain belongs to the brand.
+    # Locale-only URLs such as /en-us and the store homepage are not topical pages.
     path_parts = [part for part in parsed.path.split("/") if part]
     if not path_parts or (
         len(path_parts) == 1
@@ -1386,24 +1387,61 @@ def _official_history_page_match(source: dict[str, Any], query: str) -> bool:
     ):
         return False
 
-    topic_markers = (
-        "history", "histor", "historia", "about", "company", "our story",
-        "who we are", "timeline", "heritage", "founder", "founding",
-        "fundacao", "fundador", "sobre", "empresa", "quem somos",
-    )
-    if not any(marker in path or marker in title for marker in topic_markers):
+    try:
+        domain_token = re.sub(
+            r"[^a-z0-9]",
+            "",
+            _publisher_key(str(source.get("url") or "")).split(".")[0].casefold(),
+        )
+    except ValueError:
         return False
 
+    query_terms = _research_query_terms(query)
     generic_terms = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
         "company", "group", "history", "historias", "historico", "historica",
         "official", "institutional", "institucional", "pagina", "site",
-        "empresa", "grupo", "the", "our",
+        "empresa", "grupo", "the", "our", "documentacao", "documentation",
+        "institucional", "informacao", "informacoes", "topic", "about",
     }
-    entity_terms = [
-        term for term in _research_query_terms(query)
-        if len(term) >= 3 and term not in generic_terms
+    entity_terms = {
+        term for term in query_terms
+        if domain_token in {term, term + "s", term + "es"}
+        or (term.endswith("s") and domain_token == term[:-1])
+    }
+    topic_terms = [
+        term for term in query_terms
+        if len(term) >= 3 and term not in generic_terms and term not in entity_terms
     ]
-    return bool(entity_terms) and any(term in page_text for term in entity_terms)
+
+    # If the user's request contains a specific subject, the page must mention
+    # at least one of those terms in its URL, title or extracted passage.
+    def term_matches(term: str) -> bool:
+        variants = {term, term.rstrip("s")}
+        return any(
+            variant and variant in page_text
+            for variant in variants
+        )
+
+    if topic_terms:
+        return any(term_matches(term) for term in topic_terms)
+
+    # Generic requests such as "official company history" still require a
+    # recognizably topical path/title and the matched entity name on the page.
+    topical_markers = (
+        "history", "histor", "historia", "about", "company", "our story",
+        "who we are", "timeline", "heritage", "founder", "founding",
+        "fundacao", "fundador", "sobre", "empresa", "quem somos",
+        "documentation", "docs", "tutorial", "reference", "manual", "guide",
+        "standard", "specification", "regulation", "policy", "research",
+        "study", "report", "statistics", "dataset", "biography", "profile",
+        "support", "safety", "security", "press", "news", "event",
+    )
+    marker_match = any(
+        marker in path or marker in title
+        for marker in topical_markers
+    )
+    return bool(marker_match and any(term in page_text for term in entity_terms))
+
 
 
 def _research_source_relevance(
@@ -1459,7 +1497,7 @@ def _select_research_sources(
     ranked: list[dict[str, Any]] = []
     for index, source in enumerate(eligible):
         source["official_domain_match"] = _official_entity_domain_match(source, query)
-        source["official_page_match"] = _official_history_page_match(source, query)
+        source["official_page_match"] = _official_topical_page_match(source, query)
         source["institutional_source"] = _is_institutional_source(source)
         source["wikipedia_reference"] = _is_wikipedia_source(source)
         source["trusted_independent"] = _is_trusted_independent_source(source)
@@ -1861,7 +1899,7 @@ def execute_research(
             for source in evidence_sources
         )
         official_source_found = any(
-            _official_history_page_match(source, result.query or query)
+            _official_topical_page_match(source, result.query or query)
             for source in evidence_sources
         )
         institutional_source_found = any(

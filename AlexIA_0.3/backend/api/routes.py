@@ -925,7 +925,7 @@ def _apply_historical_answer_guardrails(
         r"(?:indica|indicou|demonstra|demonstrou|comprova|comprovou|"
         r"confirma|confirmou|evidencia|evidenciou|aponta|apontou|sugere|sugeriu)\s+"
         r"(?:que\s+)?(?:houve\s+)?(?:uma?\s+)?"
-        r"(?:melhoras?|aperfeiçoamentos?|avanços?|evolução|"
+        r"(?:melhoras?|melhorias?|aperfeiçoamentos?|avanços?|evolução|"
         r"maior\s+eficiência|aprimoramentos?)"
         r"(?:\s+(?:no|na|do|da|para\s+o)\s+[^.!?\n]+)?",
         re.IGNORECASE,

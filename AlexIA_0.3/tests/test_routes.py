@@ -79,6 +79,24 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("duas fontes", reply)
         self.assertIn("não vou apresentar referências como se tivessem sido consultadas", reply)
 
+    def test_research_failure_distinguishes_irrelevant_results_from_no_search_results(self):
+        rejected = routes._build_research_failure_reply({
+            "status": "no_relevant_sources",
+            "search_candidate_total": 8,
+            "extracted_candidate_total": 8,
+            "sources": [],
+        })
+        self.assertIn("retornou 8 página(s)", rejected)
+        self.assertIn("relevância e qualidade", rejected)
+        self.assertIn("não significa que a internet não tenha informações", rejected)
+
+        empty = routes._build_research_failure_reply({
+            "status": "no_results",
+            "sources": [],
+            "notice": "O serviço de pesquisa não retornou resultados de páginas para esta consulta.",
+        })
+        self.assertIn("não retornou resultados de páginas", empty)
+
     def test_research_failure_explains_when_requested_primary_source_is_missing(self):
         reply = routes._build_research_failure_reply({
             "status": "primary_source_missing",

@@ -1202,6 +1202,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertTrue(metadata["sources"][2]["shown_to_model"])
         self.assertFalse(metadata["sources"][3]["shown_to_model"])
         self.assertEqual(metadata["source_selection"]["model_source_total"], 2)
+        self.assertTrue(metadata["source_selection"]["comparison_possible"])
         self.assertEqual(metadata["source_selection"]["context_pruned_total"], 1)
         self.assertEqual(metadata["source_selection"]["shortfall_total"], 3)
         self.assertIn("comportou 2 das 3 fontes", metadata["source_selection"]["notice"])

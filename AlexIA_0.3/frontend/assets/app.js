@@ -1046,12 +1046,43 @@ async function refreshLocalStatus() {
   try {
     const status = await api("/local/status");
     const parts = [];
-    parts.push(status.runtime_installed ? "llama.cpp instalado" : "llama.cpp ainda não instalado");
-    parts.push(status.model_installed ? "modelo GGUF encontrado" : "modelo GGUF ainda não encontrado");
-    parts.push(status.server_running ? "servidor do modelo em execução" : "servidor do modelo parado");
+    parts.push(status.runtime_installed ? "llama.cpp instalado" : "llama.cpp não encontrado");
+
+    if (!status.model_file_exists) {
+      parts.push("arquivo GGUF não encontrado");
+    } else if (!status.model_installed) {
+      parts.push("arquivo GGUF encontrado, mas parece incompleto");
+    } else {
+      parts.push("arquivo GGUF encontrado");
+    }
+
+    const loadedModelName = String(
+      status.loaded_model_path || status.loaded_model_alias || ""
+    ).split(/[\\/]/).filter(Boolean).pop();
+
+    const stateMessages = {
+      unreachable: "servidor sem resposta (não iniciado ou inacessível)",
+      loading: "servidor em execução; modelo carregando",
+      ready: "servidor pronto; modelo " + (loadedModelName || "configurado") + " carregado",
+      sleeping: "servidor pronto; modelo " + (loadedModelName || "configurado") + " em suspensão",
+      model_mismatch: "servidor pronto, mas usando outro modelo" + (loadedModelName ? " (" + loadedModelName + ")" : ""),
+      identity_unverified: "servidor pronto, mas a identidade do modelo não foi confirmada",
+      incompatible: "há um serviço na porta configurada, mas não é um llama.cpp reconhecido",
+      error: "servidor respondeu com erro" + (status.server_error ? ": " + status.server_error : ""),
+      configuration_error: "configuração local inválida: " + (status.server_error || "erro não identificado")
+    };
+    parts.push(stateMessages[status.server_state] || "estado do servidor não identificado");
+
+    if (status.provider_ready) {
+      parts.push("provedor local pronto para gerar respostas");
+    } else if (["model_mismatch", "identity_unverified", "incompatible"].includes(status.server_state)) {
+      parts.push("geração local bloqueada até confirmar o modelo correto");
+    }
+
     $("local-status").textContent = parts.join(" · ");
   } catch (error) {
-    $("local-status").textContent = `Não foi possível verificar o modelo local: ${error.message}`;
+    $("local-status").textContent =
+      "Não foi possível verificar o modelo local: " + error.message;
   }
 }
 

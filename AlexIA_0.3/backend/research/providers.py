@@ -1369,6 +1369,7 @@ _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
     "fonte", "fontes", "site", "sites", "pagina", "página", "paginas",
     "institucional", "institutional", "second", "segunda", "duas",
     "documentacao", "documentation", "docs", "tutorial", "manual", "reference",
+    "voo", "voos", "flight", "flights",
     "year", "years", "ano", "anos", "today", "hoje", "latest", "recent",
     "current", "atual", "atualmente", "noticia", "noticias", "news",
 }
@@ -1395,11 +1396,23 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         term for term in _research_query_terms(query)
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
     ]
+    def term_matches(term: str) -> bool:
+        variants = {term, term.rstrip("s")}
+        compact_page_text = re.sub(r"[^a-z0-9]", "", page_text)
+        return any(
+            variant in page_text
+            or (
+                re.sub(r"[^a-z0-9]", "", variant)
+                and re.sub(r"[^a-z0-9]", "", variant) in compact_page_text
+            )
+            for variant in variants
+        )
+
     if subject_terms:
-        matched = sum(1 for term in subject_terms if term in page_text)
+        matched = sum(1 for term in subject_terms if term_matches(term))
         coverage = matched / len(subject_terms)
-        # Require at least half of the meaningful subject terms. A single
-        # generic brand mention cannot make an unrelated article relevant.
+        # Require meaningful subject coverage; simple plural/hyphen variants
+        # are normalized without treating a brand-only mention as sufficient.
         if matched == 0 or coverage < 0.6:
             return False
 
@@ -1426,6 +1439,13 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     if asks_documentation and not any(
         marker in page_text
         for marker in ("documentation", "documentacao", "docs", "tutorial", "manual", "reference")
+    ):
+        return False
+
+    asks_flights = bool(re.search(r"\\b(?:voo|voos|flight|flights)\\b", normalized_query))
+    if asks_flights and not any(
+        marker in page_text
+        for marker in ("voo", "flight", "tentativa", "percorreu", "flew", "flying")
     ):
         return False
 

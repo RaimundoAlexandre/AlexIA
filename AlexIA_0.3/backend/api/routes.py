@@ -203,7 +203,14 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
             "significa que os resultados recebidos não foram considerados adequados."
         )
     elif status == "no_results" or (status == "ok" and not has_sources):
-        notice = str(research.get("notice") or "").strip()
+        # Show detailed empty-search diagnostics only when supplied by the
+        # general web-search pipeline; older and simulated metadata keep the
+        # stable generic wording.
+        notice = (
+            str(research.get("notice") or "").strip()
+            if "search_candidate_total" in research
+            else ""
+        )
         reason = notice or (
             "O serviço de pesquisa não retornou páginas com conteúdo aproveitável."
         )

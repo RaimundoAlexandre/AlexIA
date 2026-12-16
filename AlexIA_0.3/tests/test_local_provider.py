@@ -12,6 +12,7 @@ from backend.providers.local import (
     _build_runtime_context,
     _safe_prompt_value,
     _needs_runtime_context,
+    _needs_hardware_context,
     _effective_threads,
     _build_server_command,
     _trim_history,
@@ -34,7 +35,7 @@ from backend.providers.local import (
 class LocalProviderTests(unittest.TestCase):
     def test_initial_profile_is_configurable(self):
         self.assertEqual(_DEFAULTS["context_size"], 4096)
-        self.assertEqual(_DEFAULTS["gpu_layers"], 20)
+        self.assertEqual(_DEFAULTS["gpu_layers"], -1)
 
     def test_local_server_command_limits_parallel_slots_to_one(self):
         command = _build_server_command(
@@ -44,6 +45,48 @@ class LocalProviderTests(unittest.TestCase):
         )
         parallel_index = command.index("--parallel")
         self.assertEqual(command[parallel_index + 1], "1")
+
+    def test_local_server_command_uses_memory_fit_and_keeps_context_fixed(self):
+        command = _build_server_command(
+            Path("llama-server.exe"),
+            Path("model.gguf"),
+            dict(_DEFAULTS),
+        )
+
+        self.assertIn("--fit", command)
+        self.assertEqual(command[command.index("--fit") + 1], "on")
+        self.assertEqual(command[command.index("--ctx-size") + 1], "4096")
+        self.assertNotIn("--n-gpu-layers", command)
+        self.assertEqual(command[command.index("--parallel") + 1], "1")
+
+    def test_manual_gpu_layer_count_is_preserved_and_cpu_only_is_supported(self):
+        manual_config = dict(_DEFAULTS)
+        manual_config["gpu_layers"] = 20
+        manual_command = _build_server_command(
+            Path("llama-server.exe"), Path("model.gguf"), manual_config
+        )
+        self.assertEqual(
+            manual_command[manual_command.index("--n-gpu-layers") + 1],
+            "20",
+        )
+
+        cpu_config = dict(_DEFAULTS)
+        cpu_config["gpu_layers"] = 0
+        cpu_command = _build_server_command(
+            Path("llama-server.exe"), Path("model.gguf"), cpu_config
+        )
+        self.assertEqual(
+            cpu_command[cpu_command.index("--n-gpu-layers") + 1],
+            "0",
+        )
+
+    def test_invalid_negative_gpu_layer_count_is_rejected(self):
+        invalid_config = dict(_DEFAULTS)
+        invalid_config["gpu_layers"] = -2
+        with self.assertRaisesRegex(LocalModelError, "gpu_layers"):
+            _build_server_command(
+                Path("llama-server.exe"), Path("model.gguf"), invalid_config
+            )
 
     def test_threads_are_detected_automatically(self):
         with patch("backend.providers.local.os.cpu_count", return_value=12):
@@ -496,6 +539,91 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("não conclua que é pendrive", context.lower())
         self.assertIn("\nCriador da aplicação AlexIA", context)
         self.assertNotIn("\\nCriador da aplicação AlexIA", context)
+
+    def test_hardware_context_reports_cached_local_machine_snapshot(self):
+        snapshot = {
+            "system": {
+                "operating_system": "Windows-11-test",
+                "machine": "AMD64",
+                "cpu_model": "AMD Ryzen 5 5500",
+            },
+            "cpu": {
+                "usage_percent": 18.4,
+                "logical_cores": 12,
+                "physical_cores": 6,
+            },
+            "memory": {
+                "total_mb": 16384,
+                "available_mb": 6144,
+                "used_percent": 62.5,
+            },
+            "gpu": {
+                "name": "NVIDIA GeForce RTX 3070 Ti",
+                "memory_total_mb": 8192,
+                "memory_used_mb": 4096,
+                "memory_free_mb": 4096,
+                "utilization_percent": 49,
+                "available": True,
+            },
+        }
+        with patch(
+            "backend.providers.local.get_system_resources",
+            return_value=snapshot,
+        ) as get_resources:
+            context = _build_runtime_context(dict(_DEFAULTS), include_hardware=True)
+
+        self.assertIn("HARDWARE DETECTADO", context)
+        self.assertIn("Windows-11-test", context)
+        self.assertIn("AMD Ryzen 5 5500", context)
+        self.assertIn("6 físicos", context)
+        self.assertIn("12 lógicos", context)
+        self.assertIn("16.0 GiB total", context)
+        self.assertIn("6.0 GiB disponíveis", context)
+        self.assertIn("NVIDIA GeForce RTX 3070 Ti", context)
+        self.assertIn("8.0 GiB total", context)
+        self.assertIn("4.0 GiB livres", context)
+        get_resources.assert_called_once_with()
+
+    def test_hardware_context_does_not_invent_gpu_when_monitoring_is_unavailable(self):
+        snapshot = {
+            "system": {
+                "operating_system": "Windows-test",
+                "machine": "AMD64",
+                "cpu_model": "CPU de teste",
+            },
+            "cpu": {"usage_percent": 5, "logical_cores": 4, "physical_cores": 2},
+            "memory": {"total_mb": 8192, "available_mb": 4096, "used_percent": 50},
+            "gpu": None,
+        }
+        with patch(
+            "backend.providers.local.get_system_resources",
+            return_value=snapshot,
+        ):
+            context = _build_runtime_context(dict(_DEFAULTS), include_hardware=True)
+
+        self.assertIn("monitoramento NVIDIA indisponível", context)
+        self.assertIn("não comprova que o computador não tenha uma GPU", context)
+        self.assertNotIn("RTX 3070 Ti", context)
+
+    def test_hardware_context_is_added_only_for_questions_about_current_machine(self):
+        self.assertTrue(
+            _needs_hardware_context([{
+                "role": "user",
+                "content": "Qual processador e GPU meu computador possui?",
+            }])
+        )
+        self.assertTrue(
+            _needs_hardware_context([{
+                "role": "user",
+                "content": "Quais são as especificações de hardware da AlexIA?",
+            }])
+        )
+        self.assertFalse(
+            _needs_hardware_context([{
+                "role": "user",
+                "content": "Qual GPU é boa para treinar modelos de IA?",
+            }])
+        )
 
     def test_runtime_context_is_requested_only_for_relevant_latest_questions(self):
         self.assertTrue(

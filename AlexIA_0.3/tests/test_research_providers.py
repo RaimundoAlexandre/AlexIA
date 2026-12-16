@@ -983,7 +983,9 @@ class ResearchProviderTests(unittest.TestCase):
         google_search.assert_called_once()
         self.assertIn("site:youtube.com", google_search.call_args.args[0])
         self.assertEqual(metadata["status"], "ok")
-        self.assertIn("Curso em Vídeo", context)
+        self.assertEqual(metadata["sources"][0]["title"], "Curso em Vídeo")
+        self.assertIn("youtube.com/channel/", metadata["sources"][0]["url"])
+        self.assertIn("não confirmam, por si só", context)
 
 
     def test_youtube_query_normalization_handles_common_request_phrasings(self):
@@ -1181,7 +1183,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["search_depth"], "basic")
         self.assertEqual(body["max_results"], 8)
         self.assertIn("site oficial", body["query"])
-        self.assertIn("official company history official website", body["query"])
+        self.assertIn("official company history institutional page", body["query"])
         self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
         self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertNotIn("country", body)

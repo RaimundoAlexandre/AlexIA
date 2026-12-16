@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AlexIA API",
-    version="0.3.0",
+    version="0.4.5",
     description="API local da AlexIA com provider demonstrativo e llama.cpp local.",
     lifespan=lifespan,
 )

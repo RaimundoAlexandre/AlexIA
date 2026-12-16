@@ -1,8 +1,8 @@
-# AlexIA 0.4 — Interface, memória e avaliação de respostas
+# AlexIA 0.4.5 — Interface, memória e avaliação de respostas
 
 **Inteligência pessoal. Privacidade. Liberdade.**
 
-A AlexIA 0.4 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento, permitindo avaliar respostas e reutilizando correções explícitas como orientações de qualidade nas conversas futuras. As avaliações e evidências ficam registradas localmente no SQLite.
+A AlexIA 0.4.5 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento, permitindo avaliar respostas e reutilizando correções explícitas como orientações de qualidade nas conversas futuras. As avaliações e evidências ficam registradas localmente no SQLite.
 
 > **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 
@@ -264,4 +264,6 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Antes de parar o modelo, o backend confere o executável, o diretório de trabalho, o caminho do modelo GGUF e a porta configurada. Se a identidade do processo for ambígua ou não puder ser confirmada, preserva o processo e registra a falha; não encerra um PID por aproximação.
 - O launcher executa `python -m backend.runner`, que registra o PID real do Uvicorn. O script de encerramento confere também o processo que realmente possui a porta 8765, sem confiar cegamente em um PID antigo.
 
-A validação automatizada cobre registro de abas, bloqueio de abas adicionais, duplicação de identificadores, reconexão após reload, promoção da aba em espera, atraso de encerramento, bloqueio durante geração e falhas no endpoint. A validação final de uso real ainda precisa ocorrer no Windows: abrir duas abas, confirmar que só uma responde, fechar/recarregar a ativa, conferir a promoção e testar o botão durante e fora de uma geração.
+A validação automatizada do commit `cfb7d0f75ab2668b6d449558895f1187b56b0cde` passou na CI #915 com **335/335 testes Python**, compilação dos módulos, benchmark determinístico de 1.000 iterações por etapa e verificação de sintaxe JavaScript. A suíte cobre registro e exclusividade de abas, duplicação de identificadores, reconexão após reload, queda abrupta simulada do WebSocket dentro da tolerância, expiração da sessão e retorno tardio sem recuperar o controle, promoção da aba em espera, encerramento automático e proteção durante geração. Os testes de queda/reconexão usam WebSockets simulados e não equivalem a uma interrupção física prolongada do transporte no navegador.
+
+A validação manual no Windows foi concluída em 16/12/2026. Foram aprovados: uma única aba ativa com as demais em espera; recarregamento repetido sem perda de controle; organização e promoção sequencial de várias abas; alternância para outras páginas e minimização do navegador sem encerrar a AlexIA; encerramento automático após fechar a última aba; encerramento pelo botão fora de geração; bloqueio do botão durante uma geração sem interromper a resposta; encerramento pelo `Encerrar_AlexIA.bat`; e execução repetida do launcher sem criar outro backend ou outro servidor do modelo. O encerramento pelo BAT foi validado novamente após corrigir a identificação do Python do ambiente virtual. A simulação Offline do DevTools não foi considerada um teste de queda prolongada do WebSocket local.

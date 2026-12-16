@@ -495,7 +495,7 @@ def health():
     return {
         "status": "ok",
         "app": "AlexIA",
-        "version": "0.4.0",
+        "version": "0.4.5",
         "lifecycle_protocol": "tabs-v1",
     }
 

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.5",
   "default_mode": "hybrid",
   "default_provider": "demo",
   "host": "127.0.0.1",

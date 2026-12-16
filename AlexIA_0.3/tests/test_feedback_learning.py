@@ -210,6 +210,35 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertIn("SINAL DE QUALIDADE DESTE ASSUNTO", context)
         self.assertIn("2 resposta(s) marcada(s) como não útil", context)
 
+    def test_positive_majority_prevents_negative_feedback_warning(self):
+        for index in range(2):
+            _, assistant_id = self.add_turn(
+                1 if index == 0 else 2,
+                "Pesquise um canal no YouTube.",
+                f"Resposta marcada como não útil {index}.",
+            )
+            feedback = record_feedback(self.db, assistant_id, -1)
+            record_feedback_learning(
+                self.db, feedback["feedback_id"], assistant_id, -1, ""
+            )
+
+        for index in range(3):
+            _, assistant_id = self.add_turn(
+                2 if index % 2 else 1,
+                "Pesquise outro canal no YouTube.",
+                f"Resposta marcada como útil {index}.",
+            )
+            feedback = record_feedback(self.db, assistant_id, 1)
+            record_feedback_learning(
+                self.db, feedback["feedback_id"], assistant_id, 1, ""
+            )
+
+        context = build_feedback_context(
+            self.db, "Pesquise mais um canal no YouTube."
+        )
+        self.assertIn("SINAL DE SATISFAÇÃO", context)
+        self.assertNotIn("SINAL DE QUALIDADE DESTE ASSUNTO", context)
+
     def test_changing_negative_rating_to_positive_removes_its_learned_evidence(self):
         _, assistant_id = self.add_turn(
             1, "Pesquise um canal do YouTube.", "Resposta."

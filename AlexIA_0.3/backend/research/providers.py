@@ -566,7 +566,7 @@ def _select_context_source_indices(
         if not host:
             continue
         is_preferred = any(
-            host == domain or host.endswith("." + domain)
+            host == domain or (domain != "gov.br" and host.endswith("." + domain))
             for domain in preferred
         )
         (preferred_indices if is_preferred else other_indices).append(index)
@@ -1730,26 +1730,29 @@ def execute_research(
             1 for index in selected_indices
             if not _is_wikipedia_source(evidence_sources[index])
         )
-        selection_notice_parts: list[str] = []
-        if not selected_wikipedia and topic not in {"currency", "current_information", "youtube_channel"}:
-            selection_notice_parts.append(
-                wikipedia_lookup_notice
-                or "A Wikipédia não foi localizada nesta pesquisa."
-            )
-        if len(selected_indices) < 5:
-            selection_notice_parts.append(
-                f"Foram selecionadas {len(selected_indices)} fontes distintas de 5 pretendidas."
-            )
-        metadata["source_selection"] = {
-            "target_total": 5,
-            "selected_total": len(selected_indices),
-            "wikipedia_included": selected_wikipedia,
-            "external_publisher_count": external_count,
-            "shortfall_total": max(0, 5 - len(selected_indices)),
-            "notice": " ".join(selection_notice_parts) or None,
-        }
-        if wikipedia_lookup_notice and selected_wikipedia:
-            metadata["source_selection"]["wikipedia_lookup_note"] = wikipedia_lookup_notice
+        if topic != "youtube_channel":
+            wikipedia_applicable = topic not in {"currency", "current_information"}
+            selection_notice_parts: list[str] = []
+            if wikipedia_applicable and not selected_wikipedia:
+                selection_notice_parts.append(
+                    wikipedia_lookup_notice
+                    or "A Wikipédia não foi localizada nesta pesquisa."
+                )
+            if len(selected_indices) < 5:
+                selection_notice_parts.append(
+                    f"Foram selecionadas {len(selected_indices)} fontes distintas de 5 pretendidas."
+                )
+            metadata["source_selection"] = {
+                "target_total": 5,
+                "selected_total": len(selected_indices),
+                "wikipedia_applicable": wikipedia_applicable,
+                "wikipedia_included": selected_wikipedia,
+                "external_publisher_count": external_count,
+                "shortfall_total": max(0, 5 - len(selected_indices)),
+                "notice": " ".join(selection_notice_parts) or None,
+            }
+            if wikipedia_lookup_notice and selected_wikipedia:
+                metadata["source_selection"]["wikipedia_lookup_note"] = wikipedia_lookup_notice
 
         display_indices = selected_indices + [
             index for index in range(len(evidence_sources))
@@ -1764,12 +1767,13 @@ def execute_research(
             source["citation_id"] = f"S{display_number:02d}"
             source["citation_number"] = display_number
             source["shown_to_model"] = source_index in selected_set
-            if _is_wikipedia_source(source):
-                source["source_role"] = "wikipedia_reference"
-            elif source_index in selected_set:
-                source["source_role"] = "comparison_source"
-            else:
-                source["source_role"] = "additional_result"
+            if topic != "youtube_channel":
+                if _is_wikipedia_source(source):
+                    source["source_role"] = "wikipedia_reference"
+                elif source_index in selected_set:
+                    source["source_role"] = "comparison_source"
+                else:
+                    source["source_role"] = "additional_result"
             display_sources.append(source)
 
         metadata["sources"] = display_sources

@@ -654,6 +654,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources[0]["published_at"], "2024-05-01")
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
         self.assertEqual(result.metadata()["request_id"], "req-tavily-123")
+        self.assertEqual(result.metadata()["cache_status"], "api")
+        self.assertEqual(cached.metadata()["cache_status"], "cache")
         self.assertEqual(cached.sources, result.sources)
         self.assertEqual(mocked.call_count, 1)
 
@@ -1107,6 +1109,114 @@ class ResearchProviderTests(unittest.TestCase):
             ):
                 providers.search_youtube_channels("Curso em Vídeo")
 
+
+    def test_official_source_search_uses_more_basic_results_without_more_credits(self):
+        payload = {
+            "results": [{
+                "title": "História oficial",
+                "url": "https://corporate.mcdonalds.com/us/en-us/about-us/history.html",
+                "content": "Em 1940, os irmãos Dick e Mac McDonald abriram um restaurante.",
+                "score": 0.8,
+            }],
+            "usage": {"credits": 1},
+        }
+        with patch.object(providers, "_tavily_key", return_value="tavily-secret"), \
+             patch.object(
+                 providers.urllib.request,
+                 "urlopen",
+                 return_value=FakeResponse(payload),
+             ) as mocked:
+            result = providers.search_tavily(
+                "Pesquise em que ano o McDonald's foi fundado e compare com uma fonte oficial."
+            )
+
+        body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["search_depth"], "basic")
+        self.assertEqual(body["max_results"], 8)
+        self.assertIn("site oficial", body["query"])
+        self.assertEqual(result.metadata()["usage"], {"credits": 1})
+
+    def test_source_selection_prioritizes_matching_official_domain_and_rejects_feeds_and_quizzes(self):
+        sources = (
+            {
+                "title": "Arquivo de picles - FoodBiz",
+                "url": "https://foodbizbrasil.com/tag/picles/feed",
+                "snippet": "Conteúdo relacionado ao McDonald's e à história dos restaurantes.",
+                "score": 0.99,
+            },
+            {
+                "title": "Quiz de O que veio primeiro? - Questionários e Testes",
+                "url": "https://kiquo.com/pt/o-que-veio-primeiro",
+                "snippet": "McDonald's foi fundado em 1940 pelos irmãos Richard e Maurice McDonald.",
+                "score": 0.95,
+            },
+            {
+                "title": "Our History",
+                "url": "https://corporate.mcdonalds.com/us/en-us/about-us/history.html",
+                "snippet": "In 1940, brothers Dick and Mac McDonald opened a restaurant in San Bernardino.",
+                "score": 0.72,
+            },
+            {
+                "title": "McDonald's Founded in 1940",
+                "url": "https://www.loc.gov/item/today-in-history/may-15/",
+                "snippet": "Richard and Maurice McDonald opened their first restaurant in 1940.",
+                "score": 0.86,
+            },
+        )
+
+        selected, candidate_total = providers._select_research_sources(
+            sources,
+            "Pesquise quando o McDonald's foi fundado, comparando com uma fonte oficial.",
+            max_sources=4,
+        )
+
+        self.assertEqual(candidate_total, 4)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(
+            selected[0]["url"],
+            "https://corporate.mcdonalds.com/us/en-us/about-us/history.html",
+        )
+        self.assertTrue(selected[0]["official_domain_match"])
+        self.assertEqual(selected[0]["source_role"], "official_entity_domain")
+        self.assertEqual(
+            selected[1]["url"],
+            "https://www.loc.gov/item/today-in-history/may-15/",
+        )
+        self.assertFalse(selected[1]["official_domain_match"])
+        self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
+        self.assertNotIn("kiquo.com", [source["url"] for source in selected])
+
+    def test_execute_research_discloses_when_requested_official_source_was_not_found(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="McDonald's fundação fonte oficial",
+            summary="",
+            sources=(
+                {
+                    "title": "Library of Congress",
+                    "url": "https://www.loc.gov/item/today-in-history/may-15/",
+                    "snippet": "Richard and Maurice McDonald opened their first restaurant in 1940.",
+                },
+                {
+                    "title": "Encyclopedia",
+                    "url": "https://www.example-encyclopedia.org/mcdonalds",
+                    "snippet": "The McDonald brothers opened a restaurant in 1940.",
+                },
+            ),
+        )
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
+            context, metadata = providers.execute_research(
+                "Pesquise a fundação do McDonald's e compare com uma fonte oficial.",
+                topic="general",
+            )
+
+        self.assertTrue(metadata["official_source_requested"])
+        self.assertFalse(metadata["official_source_found"])
+        self.assertIn("nenhum resultado tem domínio correspondente", context)
+        self.assertEqual(metadata["cache_status"], "api")
 
     def test_execute_research_selects_multiple_readable_publishers_and_skips_social_results(self):
         sources = (

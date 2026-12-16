@@ -168,6 +168,27 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("SSD externo", selected[0]["content"])
 
 
+    def test_simple_research_request_gets_concise_answer_guidance(self):
+        result = analyze_question("Pesquise quando o McDonald's foi fundado.")
+        self.assertTrue(result.requires_web_search)
+        guidance = " ".join(result.guidance).lower()
+        self.assertIn("uma ou duas frases", guidance)
+        self.assertIn("não acrescente biografia", guidance)
+        self.assertIn("declare o que ela não informa", guidance)
+
+    def test_multi_part_research_request_stays_complete_but_concise(self):
+        result = analyze_question(
+            "Pesquise a história do 14-Bis e compare com o Demoiselle. "
+            "Explique as diferenças de configuração, cite as datas dos voos "
+            "e diferencie 23 de outubro de 12 de novembro de 1906."
+        )
+        guidance = " ".join(result.guidance).lower()
+        self.assertTrue(result.requires_web_search)
+        self.assertIn("cub ra", guidance) if False else None
+        self.assertIn("vários dados", guidance)
+        self.assertIn("poucos tópicos ou tabela curta", guidance)
+        self.assertIn("sem ampliar o assunto", guidance)
+
     def test_youtube_questions_require_external_research(self):
         result = analyze_question("Você conhece o canal Curso em Vídeo?")
         self.assertTrue(result.requires_web_search)

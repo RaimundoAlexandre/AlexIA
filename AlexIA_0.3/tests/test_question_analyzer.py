@@ -246,7 +246,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertFalse(result.explicit_search_requested)
         guidance = " ".join(result.guidance).casefold()
         self.assertIn("hardware detectado", guidance)
-        self.assertIn("não invente modelo ou capacidade", guidance)
+        self.assertIn("nem invente modelo ou capacidade", guidance)
 
     def test_generic_hardware_question_is_technical_not_about_current_machine(self):
         result = analyze_question("Qual GPU é boa para treinar modelos de IA?")

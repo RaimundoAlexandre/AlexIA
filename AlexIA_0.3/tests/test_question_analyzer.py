@@ -211,6 +211,27 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_web_search)
 
+    def test_alexia_architecture_question_explains_local_inference_and_hybrid_research(self):
+        question = (
+            "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "
+            "Explique separadamente onde funciona a aplicação, onde ocorre a inferência da IA "
+            "e como funciona a pesquisa pela internet."
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "identity_question")
+        self.assertEqual(result.topic, "identity")
+        self.assertFalse(result.requires_web_search)
+        self.assertFalse(result.explicit_search_requested)
+        guidance = " ".join(result.guidance).casefold()
+        self.assertIn("a aplicação executa localmente", guidance)
+        self.assertIn("inferência ocorre nesse mesmo computador", guidance)
+        self.assertIn("o modo local não realiza pesquisas externas", guidance)
+        self.assertIn("no modo híbrido", guidance)
+        self.assertIn("tavily", guidance)
+        self.assertIn("youtube data api", guidance)
+        self.assertIn("não é, por si só, um pedido", guidance)
+
     def test_current_model_question_about_alexia_stays_internal(self):
         question = (
             "Qual modelo de IA a AlexIA utiliza atualmente? Quem desenvolveu esse modelo? "

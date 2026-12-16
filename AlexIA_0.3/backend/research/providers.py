@@ -1413,9 +1413,11 @@ def _suggest_official_domains(query: str, *, limit: int = 4) -> tuple[str, ...]:
 
     normalized = _normalized_search_text(query)
     candidates: list[str] = []
+    possessive_stems: set[str] = set()
 
     # Preserve possessive brand spellings such as McDonald's -> mcdonalds.
     for match in re.finditer(r"\b([a-z0-9]{3,})['’]s\b", normalized):
+        possessive_stems.add(match.group(1))
         candidates.append(match.group(1) + "s")
 
     entity_terms = [
@@ -1423,6 +1425,7 @@ def _suggest_official_domains(query: str, *, limit: int = 4) -> tuple[str, ...]:
         for term in _research_query_terms(query)
         if len(term.replace("-", "")) >= 3
         and term not in _OFFICIAL_DOMAIN_GENERIC_TERMS
+        and term not in possessive_stems
     ]
     # Multiword names are useful for brands such as Banco do Brasil; individual
     # terms remain as fallbacks, but the list is deliberately kept short.

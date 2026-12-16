@@ -753,8 +753,8 @@ def _sync_research_source_visibility(
             selection["shortfall_total"] = max(0, target - publisher_count)
         if len(ordered_ids) < original_count:
             note = (
-                f"O contexto disponível comportou {len(ordered_ids)} das "
-                f"{original_count} fontes inicialmente selecionadas."
+                f"O contexto disponível comportou {len(ordered_ids)} dos "
+                f"{original_count} registros de fonte inicialmente selecionados."
             )
             existing = str(selection.get("notice") or "").strip()
             if note not in existing:

@@ -141,7 +141,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("uma ou duas frases curtas", prompt)
         self.assertIn("não acrescente introdução, biografia, trajetória", prompt)
         self.assertIn("cubra todos os itens", prompt)
-        self.assertIn("somente os fatos que aparecem", prompt)
+        self.assertIn("exclusivamente os fatos que aparecem", prompt)
         self.assertIn("não complete lacunas com conhecimento prévio", prompt)
         self.assertIn("fonte: [[src:s01]]", prompt)
         self.assertIn("só desenvolva uma explicação longa quando o usuário pedir", prompt)

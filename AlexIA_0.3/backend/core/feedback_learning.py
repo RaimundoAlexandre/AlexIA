@@ -501,7 +501,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         if evidence["feedback_id"] is not None:
             signal_key = f"feedback:{evidence['feedback_id']}"
             feedback = db.execute(
-                "SELECT rating,category,comment FROM assistant_feedback WHERE id=?",
+                "SELECT assistant_message_id,rating,category,comment FROM assistant_feedback WHERE id=?",
                 (evidence["feedback_id"],),
             ).fetchone()
             _upsert_learning_signal(

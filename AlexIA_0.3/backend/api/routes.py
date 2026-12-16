@@ -155,6 +155,30 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
             "O serviço de pesquisa aplicou um limite temporário de consultas. "
             "A AlexIA não repetiu a chamada nem tentou outro serviço automaticamente."
         )
+    elif status == "primary_source_missing":
+        source_total = len(sources) if isinstance(sources, list) else 0
+        if source_total:
+            reason = (
+                "Não foi encontrada uma página oficial temática nem uma fonte institucional "
+                "primária adequada ao assunto. "
+                f"Foram encontradas {source_total} fonte(s) independente(s) relevante(s), "
+                "listadas abaixo para consulta, mas elas não substituem a referência principal solicitada."
+            )
+        else:
+            reason = (
+                "Não foi encontrada uma página oficial temática nem uma fonte institucional "
+                "primária adequada ao assunto."
+            )
+        if source_total < 2:
+            reason += (
+                f" Também não foram encontradas duas fontes independentes relevantes "
+                f"(foram encontradas {source_total})."
+            )
+        return (
+            reason
+            + " Não vou apresentar a pesquisa como corroborada nem gerar uma resposta "
+            "factual como se a fonte principal tivesse sido consultada."
+        )
     elif status == "insufficient_sources":
         source_total = len(sources) if isinstance(sources, list) else 0
         reason = (

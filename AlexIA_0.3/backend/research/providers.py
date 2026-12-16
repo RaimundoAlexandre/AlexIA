@@ -581,11 +581,10 @@ def _select_context_source_indices(
     preferred_domains: list[str] | None = None,
     preferred_only: bool = False,
 ) -> list[int]:
-    """Select Wikipedia first, then up to four distinct external publishers.
+    """Select up to two Wikipedia article pages plus distinct external publishers.
 
-    The legacy preferred_only parameter remains accepted, but relevant
-    non-preferred publishers can now fill unused slots. Domain preferences rank
-    candidates; concrete exclusions are handled separately by the source filter.
+    ``limit`` is a publisher target, not a raw page count. Multiple Wikipedia
+    articles can provide subject coverage, but Wikipedia still counts as one site.
     """
     if limit <= 0:
         return []
@@ -598,16 +597,26 @@ def _select_context_source_indices(
     selected: list[int] = []
     seen_publishers: set[str] = set()
     selected_content: list[dict[str, Any]] = []
+    wikipedia_page_count = 0
 
-    # Wikipedia has a reserved reference slot whenever a relevant page exists.
     for index, source in enumerate(sources):
-        if _is_wikipedia_source(source):
-            publisher = _publisher_key(source)
-            if publisher:
-                selected.append(index)
-                seen_publishers.add(publisher)
-                selected_content.append(source)
+        if not _is_wikipedia_source(source):
+            continue
+        if wikipedia_page_count >= 2:
             break
+        if any(
+            _duplicate_source_content(source, chosen)
+            for chosen in selected_content
+            if _is_wikipedia_source(chosen)
+        ):
+            continue
+        publisher = _publisher_key(source)
+        if not publisher:
+            continue
+        selected.append(index)
+        selected_content.append(source)
+        seen_publishers.add(publisher)
+        wikipedia_page_count += 1
 
     preferred_indices: list[int] = []
     other_indices: list[int] = []
@@ -624,8 +633,6 @@ def _select_context_source_indices(
         )
         (preferred_indices if is_preferred else other_indices).append(index)
 
-    # Preferred sources are considered first, but other relevant publishers can
-    # fill the remaining slots. The incoming search order preserves relevance.
     for index in preferred_indices + other_indices:
         publisher = _publisher_key(sources[index])
         if not publisher or publisher in seen_publishers:
@@ -638,10 +645,9 @@ def _select_context_source_indices(
         selected.append(index)
         seen_publishers.add(publisher)
         selected_content.append(sources[index])
-        if len(selected) >= limit:
+        if len(seen_publishers) >= limit:
             break
     return selected
-
 
 def _cache_key(provider: str, query: str) -> str:
     digest = hashlib.sha256(query.casefold().encode("utf-8")).hexdigest()
@@ -1684,15 +1690,26 @@ def execute_research(
                     "com os demais sites disponíveis."
                 )
             if wikipedia_result and wikipedia_result.sources:
-                existing_wikipedia = any(
-                    _is_wikipedia_source(source) for source in research_sources
+                existing_wikipedia = [
+                    source for source in research_sources
+                    if _is_wikipedia_source(source)
+                ]
+                non_wikipedia_sources = tuple(
+                    source for source in research_sources
+                    if not _is_wikipedia_source(source)
                 )
-                if not existing_wikipedia:
-                    research_sources = tuple(wikipedia_result.sources) + tuple(research_sources)
-                else:
-                    # Keep the search provider's ranked Wikipedia result; do not
-                    # count the direct REST result as a second independent source.
-                    wikipedia_lookup_notice = None
+                merged_wikipedia: list[dict[str, Any]] = []
+                seen_wikipedia_urls: set[str] = set()
+                for source in tuple(wikipedia_result.sources) + tuple(existing_wikipedia):
+                    url = _safe_url(str(source.get("url") or ""))
+                    if not url or url in seen_wikipedia_urls:
+                        continue
+                    seen_wikipedia_urls.add(url)
+                    merged_wikipedia.append(dict(source))
+                    if len(merged_wikipedia) >= 2:
+                        break
+                research_sources = tuple(merged_wikipedia) + non_wikipedia_sources
+                wikipedia_lookup_notice = None
             elif wikipedia_lookup_notice is None:
                 wikipedia_lookup_notice = (
                     "A Wikipédia não retornou uma página adequada para esta consulta."

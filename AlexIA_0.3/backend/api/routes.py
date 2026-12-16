@@ -185,9 +185,27 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
             f"A pesquisa encontrou apenas {source_total} fonte confiável e distinta. "
             "São necessárias duas fontes para apresentar o resultado como pesquisa corroborada."
         )
-    elif status == "no_results" or (status == "ok" and not has_sources):
+    elif status == "no_relevant_sources":
+        searched = research.get("search_candidate_total")
+        extracted = research.get("extracted_candidate_total")
+        try:
+            searched_total = max(0, int(searched))
+        except (TypeError, ValueError):
+            searched_total = 0
+        try:
+            extracted_total = max(0, int(extracted))
+        except (TypeError, ValueError):
+            extracted_total = 0
         reason = (
-            "A consulta foi executada, mas não retornou fontes externas verificáveis."
+            f"O serviço de pesquisa retornou {extracted_total or searched_total} página(s), "
+            "mas nenhuma passou pelo filtro de relevância e qualidade. "
+            "Isso não significa que a internet não tenha informações sobre o assunto; "
+            "significa que os resultados recebidos não foram considerados adequados."
+        )
+    elif status == "no_results" or (status == "ok" and not has_sources):
+        notice = str(research.get("notice") or "").strip()
+        reason = notice or (
+            "O serviço de pesquisa não retornou páginas com conteúdo aproveitável."
         )
     else:
         reason = (

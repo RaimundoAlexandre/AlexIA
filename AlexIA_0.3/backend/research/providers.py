@@ -1382,7 +1382,8 @@ def search_tavily(
 
     official_source_requested = _query_requests_official_source(safe_query)
     search_query = (
-        safe_query + " site oficial história institucional"
+        safe_query
+        + " site oficial história institucional official company history official website"
         if official_source_requested
         else safe_query
     )
@@ -1391,7 +1392,6 @@ def search_tavily(
         "search_depth": "basic",
         "max_results": 8 if official_source_requested else 4,
         "topic": tavily_topic,
-        "language": "pt",
         "include_published_date": True,
         "include_answer": False,
         "include_raw_content": "markdown",
@@ -1399,8 +1399,10 @@ def search_tavily(
         "auto_parameters": False,
         "safe_search": True,
     }
-    if tavily_topic == "general":
-        payload["country"] = "brazil"
+    if not official_source_requested:
+        payload["language"] = "pt"
+        if tavily_topic == "general":
+            payload["country"] = "brazil"
 
     response = _request_json(
         "https://api.tavily.com/search",

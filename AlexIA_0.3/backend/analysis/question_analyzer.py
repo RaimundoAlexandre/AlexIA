@@ -66,6 +66,20 @@ def analyze_question(
     is_youtube = explicit_youtube_reference or (
         implicit_youtube_request and not non_youtube_channel_context
     )
+    # O modelo configurado da própria AlexIA é informação de execução local,
+    # não uma consulta factual externa. "Atualmente" não deve sobrescrever
+    # essa intenção quando a pergunta identifica a AlexIA e o modelo que ela usa.
+    is_alexia_model_question = bool(
+        re.search(
+            r"\b(?:qual|que)\s+(?:e\s+)?(?:o\s+)?modelo\b.{0,100}\balexia\b",
+            text,
+        )
+        and re.search(
+            r"\b(?:usa|utiliza|esta\s+usando|e\s+usado|e\s+utilizado|"
+            r"foi\s+configurado)\b",
+            text,
+        )
+    )
     is_currency = any(
         term in text
         for term in (
@@ -89,6 +103,7 @@ def analyze_question(
             "ultima cotacao",
             "preco atual",
         )
+        if term != "atualmente" or not is_alexia_model_question
     )
     search_command = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
@@ -155,7 +170,7 @@ def analyze_question(
             "windows",
         )
     )
-    is_identity = any(
+    is_identity = is_alexia_model_question or any(
         phrase in text
         for phrase in (
             "quem e voce",

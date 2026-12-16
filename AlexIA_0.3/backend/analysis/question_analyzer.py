@@ -110,6 +110,29 @@ def analyze_question(
             )
         )
     )
+    learning_terms = bool(
+        re.search(
+            r"\\b(?:aprend\\w*|aprendiz\\w*|trein\\w*|evolu\\w*|fine[\\s-]?tun\\w*)\\b",
+            text,
+        )
+    )
+    learning_self_reference = bool(
+        re.search(
+            r"\\b(?:voce|alexia|assistente|sua\\s+ia|sua\\s+inteligencia\\s+artificial|"
+            r"seu\\s+modelo|seu\\s+mecanismo|qwen)\\b",
+            text,
+        )
+    )
+    changes_model_weights = bool(
+        re.search(
+            r"\\b(?:altera|atualiza|muda|modifica)\\b.{0,30}\\bpesos?\\b",
+            text,
+        )
+    )
+    is_learning_capability_question = (
+        (learning_terms or changes_model_weights) and learning_self_reference
+    )
+
     is_current = is_currency or any(
         term in text
         for term in (
@@ -255,6 +278,9 @@ def analyze_question(
     if is_preference_setting:
         intent = "preference_setting"
         topic = "user_preferences"
+    elif is_learning_capability_question:
+        intent = "capability_question"
+        topic = "learning_capabilities"
     elif is_youtube:
         intent = "knowledge_question"
         topic = "youtube_channel"
@@ -377,12 +403,23 @@ def analyze_question(
         else "fast"
     )
     requires_web_search = (
-        is_youtube or is_current or is_explicit_search or is_objective_fact_lookup
+        not is_learning_capability_question
+        and (is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
     )
 
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
+    if topic == "learning_capabilities":
+        guidance.append(
+            "Descreva somente o mecanismo realmente implementado: avaliações negativas "
+            "com categoria/explicação reconhecida e correções explícitas identificadas podem "
+            "gerar orientações padronizadas, armazenadas localmente e aplicadas a respostas "
+            "futuras do provedor local quando pertinentes. Um voto negativo isolado sem "
+            "explicação/categoria não cria automaticamente uma regra. Não afirme que a AlexIA "
+            "aprende com toda conversa, adquire automaticamente fatos ou habilidades, altera "
+            "pesos, treina ou retreina o modelo GGUF."
+        )
     if non_youtube_channel_context:
         guidance.append(
             "Quando a pergunta tratar de canais de atendimento, TV por assinatura ou suporte de software, "
@@ -473,16 +510,19 @@ def analyze_question(
 
     preference_scope = (
         topic
-        if topic not in ("general", "user_preferences", "current_information", "runtime_environment")
+        if topic not in (
+            "general", "user_preferences", "current_information",
+            "runtime_environment", "learning_capabilities",
+        )
         else None
     )
     return QuestionAnalysis(
         intent=intent,
         topic=topic,
         requires_conversation_context=is_continuity,
-        requires_current_information=is_current,
+        requires_current_information=is_current and not is_learning_capability_question,
         requires_web_search=requires_web_search,
-        explicit_search_requested=is_explicit_search,
+        explicit_search_requested=is_explicit_search and not is_learning_capability_question,
         preference_scope=preference_scope,
         reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),

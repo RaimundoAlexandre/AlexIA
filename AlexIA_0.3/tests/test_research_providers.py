@@ -30,6 +30,11 @@ class ResearchProviderTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {}, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
+        self.wikipedia_search_patcher = patch.object(
+            providers, "search_wikipedia", return_value=None
+        )
+        self.wikipedia_search_patcher.start()
+        self.addCleanup(lambda: self.wikipedia_search_patcher.stop())
 
     def test_private_data_is_detected_without_blocking_generic_cpf_questions(self):
         self.assertTrue(providers.query_contains_personal_data(
@@ -661,7 +666,7 @@ class ResearchProviderTests(unittest.TestCase):
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body["query"], "quem foi Santos Dumont")
         self.assertEqual(body["search_depth"], "basic")
-        self.assertEqual(body["max_results"], 5)
+        self.assertEqual(body["max_results"], 10)
         self.assertEqual(body["chunks_per_source"], 2)
         self.assertFalse(body["auto_parameters"])
         self.assertFalse(body["include_answer"])
@@ -721,12 +726,13 @@ class ResearchProviderTests(unittest.TestCase):
             {"url": "https://www.gov.br/anac/aviacao.pdf"},
             {"url": "https://www.mctic.gov.br/arquivo.pdf"},
         )
+        self.assertIn("wikipedia.org", domains)
         selected = providers._select_context_source_indices(
             sources,
-            limit=4,
+            limit=5,
             preferred_domains=domains,
         )
-        self.assertEqual(selected, [2, 3, 4, 5])
+        self.assertEqual(selected, [1, 2, 3, 4, 5])
 
     def test_historical_source_filter_removes_social_video_and_known_conflicting_pages(self):
         query = "Pesquise a história do 14-Bis e do Demoiselle."
@@ -773,21 +779,24 @@ class ResearchProviderTests(unittest.TestCase):
             preferred_only=True,
         )
 
-        self.assertEqual(selected, [0, 1, 4])
+        self.assertEqual(selected, [0, 1, 2, 4])
 
     def test_historical_selector_returns_empty_when_no_preferred_source_exists(self):
         sources = (
             {"url": "https://example.org/history"},
             {"url": "https://www.facebook.com/aviation"},
         )
+        eligible_sources = providers._filter_historical_sources(
+            sources, "Pesquise a história da aviação."
+        )
         selected = providers._select_context_source_indices(
-            sources,
-            limit=4,
+            eligible_sources,
+            limit=5,
             preferred_domains=["fab.mil.br", "gov.br", "sciencemuseumgroup.org.uk"],
             preferred_only=True,
         )
 
-        self.assertEqual(selected, [])
+        self.assertEqual(selected, [0])
 
     def test_historical_selector_does_not_prioritize_every_gov_br_subdomain(self):
         sources = (
@@ -886,7 +895,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertIn("fab.mil.br", body["include_domains"])
         self.assertIn("museus.gov.br", body["include_domains"])
-        self.assertEqual(body["max_results"], 5)
+        self.assertEqual(body["max_results"], 10)
         self.assertEqual(result.sources[0]["score"], 0.88)
 
     def test_tavily_current_information_uses_news_search_topic(self):
@@ -1028,23 +1037,26 @@ class ResearchProviderTests(unittest.TestCase):
                 topic="general",
             )
 
-        self.assertEqual(len(metadata["sources"]), 3)
-        self.assertEqual(context.count("- [[SRC:"), 3)
-        self.assertIn("- [[SRC:S01]] Fonte 3 | https://fab.mil.br/source-3", context)
-        self.assertIn("- [[SRC:S02]] Fonte 4 | https://ipt.br/source-4", context)
-        self.assertIn("- [[SRC:S03]] Fonte 5 | https://economia.uol.com.br/source-5", context)
-        self.assertNotIn("wikipedia.org", context)
+        self.assertEqual(len(metadata["sources"]), 5)
+        self.assertEqual(context.count("- [[SRC:"), 5)
+        self.assertIn("- [[SRC:S01]] Fonte 1 | https://wikipedia.org/source-1", context)
+        self.assertIn("- [[SRC:S02]] Fonte 3 | https://fab.mil.br/source-3", context)
+        self.assertIn("- [[SRC:S03]] Fonte 4 | https://ipt.br/source-4", context)
+        self.assertIn("- [[SRC:S04]] Fonte 5 | https://economia.uol.com.br/source-5", context)
+        self.assertIn("- [[SRC:S05]] Fonte 7 | https://example.org/source-7", context)
         self.assertNotIn("brasilescola.uol.com.br", context)
-        self.assertNotIn("example.org", context)
+        self.assertTrue(metadata["source_selection"]["wikipedia_included"])
+        self.assertEqual(metadata["source_selection"]["external_publisher_count"], 4)
+        self.assertEqual(metadata["source_selection"]["shortfall_total"], 0)
         self.assertEqual(
             [source["citation_id"] for source in metadata["sources"]],
-            ["S01", "S02", "S03"],
+            ["S01", "S02", "S03", "S04", "S05"],
         )
         self.assertEqual(
             [source["title"] for source in metadata["sources"]],
-            ["Fonte 3", "Fonte 4", "Fonte 5"],
+            ["Fonte 1", "Fonte 3", "Fonte 4", "Fonte 5", "Fonte 7"],
         )
-        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03"])
+        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03", "S04", "S05"])
         self.assertTrue(all(source["shown_to_model"] for source in metadata["sources"]))
         self.assertEqual(
             [source["citation_number"] for source in metadata["sources"]],
@@ -1059,8 +1071,10 @@ class ResearchProviderTests(unittest.TestCase):
             for line in context.splitlines()
             if line.startswith("- [[SRC:")
         ]
-        self.assertTrue(all(len(snippet) <= 800 for snippet in snippets))
+        self.assertTrue(all(len(snippet) <= 450 for snippet in snippets))
         self.assertGreater(len(metadata["sources"][0]["snippet"]), 280)
+        self.assertIn("A Wikipédia é uma referência inicial importante", context)
+        self.assertIn("Não conte subdomínios, cópias ou republicações", context)
         self.assertEqual(metadata["usage"], {"credits": 1})
 
     def test_personal_query_is_blocked_before_external_request(self):
@@ -1340,6 +1354,89 @@ class ResearchProviderTests(unittest.TestCase):
                 "chave da YouTube Data API não está configurada",
             ):
                 providers.search_youtube_channels("Curso em Vídeo")
+
+    def test_wikipedia_search_uses_rest_api_and_cleans_excerpt(self):
+        self.wikipedia_search_patcher.stop()
+        payload = {
+            "pages": [{
+                "id": 123,
+                "key": "Santos_Dumont",
+                "title": "Santos Dumont",
+                "excerpt": "Pioneiro <span class=\"searchmatch\">brasileiro</span> da aviação.",
+                "description": "Inventor e aeronauta brasileiro.",
+            }]
+        }
+        try:
+            with patch.object(
+                providers.urllib.request,
+                "urlopen",
+                return_value=FakeResponse(payload),
+            ) as mocked:
+                result = providers.search_wikipedia("Santos Dumont")
+
+            self.assertIsNotNone(result)
+            self.assertEqual(result.provider, "Wikimedia REST API")
+            self.assertEqual(
+                result.sources[0]["url"],
+                "https://pt.wikipedia.org/wiki/Santos_Dumont",
+            )
+            self.assertIn("brasileiro", result.sources[0]["snippet"])
+            self.assertNotIn("<span", result.sources[0]["snippet"])
+            request = mocked.call_args.args[0]
+            self.assertIn("/w/rest.php/v1/search/page?", request.full_url)
+            self.assertIn("Santos", request.full_url)
+            self.assertIn("AlexIA/0.3", request.get_header("User-agent"))
+        finally:
+            self.wikipedia_search_patcher = patch.object(
+                providers, "search_wikipedia", return_value=None
+            )
+            self.wikipedia_search_patcher.start()
+
+    def test_selector_keeps_wikipedia_and_groups_publisher_subdomains(self):
+        sources = (
+            {"url": "https://pt.wikipedia.org/wiki/Aviação"},
+            {"url": "https://en.wikipedia.org/wiki/Aviation"},
+            {"url": "https://agenciabrasil.ebc.com.br/aviacao"},
+            {"url": "https://economia.uol.com.br/aviacao"},
+            {"url": "https://brasil.uol.com.br/aviacao"},
+            {"url": "https://www2.fab.mil.br/cendoc/aviacao"},
+            {"url": "https://fab.mil.br/aviacao"},
+            {"url": "https://www.sciencemuseumgroup.org.uk/aviacao"},
+        )
+        selected = providers._select_context_source_indices(sources, limit=5)
+
+        self.assertEqual(selected, [0, 2, 3, 5, 7])
+        self.assertEqual(
+            len({providers._publisher_key(sources[index]) for index in selected}),
+            5,
+        )
+
+    def test_research_reports_shortfall_when_fewer_than_five_publishers_exist(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=({
+                "title": "Agência Brasil",
+                "url": "https://agenciabrasil.ebc.com.br/santos-dumont",
+                "snippet": "Santos Dumont foi um pioneiro da aviação.",
+                "kind": "web",
+            },),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result), \
+             patch.object(providers, "search_wikipedia", return_value=None):
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.", topic="general"
+            )
+
+        self.assertEqual(metadata["status"], "ok")
+        self.assertEqual(metadata["source_selection"]["selected_total"], 1)
+        self.assertEqual(metadata["source_selection"]["shortfall_total"], 4)
+        self.assertIn("Wikipédia não retornou", metadata["source_selection"]["notice"])
+        self.assertIn("1 fontes distintas", metadata["source_selection"]["notice"])
+        self.assertIn("Agência Brasil", context)
+
 
 if __name__ == "__main__":
     unittest.main()

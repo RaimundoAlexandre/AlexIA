@@ -71,13 +71,21 @@ def _normalize(value: str) -> str:
 
 
 def detect_feedback_topic(value: str) -> str:
-    """Classifica apenas o assunto amplo necessário para aplicar regras pertinentes."""
+    """Classifica o assunto sem confundir canais de atendimento/TV com YouTube."""
     text = _normalize(value)
-    if (
-        "youtube" in text
-        or "youtu.be" in text
-        or "youtube.com" in text
-        or re.search(r"\b(canal|handle|inscritos|video|videos)\b", text)
+    has_explicit_youtube = any(
+        marker in text for marker in ("youtube", "youtu.be", "youtube.com")
+    )
+    is_non_youtube_channel = bool(
+        re.search(
+            r"\b(?:canal|canais)\s+(?:de\s+)?"
+            r"(?:atendimento|suporte|vendas|comunicacao|tv|televisao)\b",
+            text,
+        )
+    )
+    if has_explicit_youtube or (
+        not is_non_youtube_channel
+        and re.search(r"\b(canal|handle|inscritos|video|videos)\b", text)
     ):
         return "youtube"
     if re.search(

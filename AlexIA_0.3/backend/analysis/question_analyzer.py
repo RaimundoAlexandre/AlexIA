@@ -91,6 +91,25 @@ def analyze_question(
             "cotacao cambial",
         )
     )
+    is_model_file_location_question = (
+        "alexia" in text
+        and bool(
+            re.search(
+                r"\\b(?:arquivo|ficheiro)\\s+(?:do|de)\\s+modelo\\b",
+                text,
+            )
+        )
+        and any(
+            marker in text
+            for marker in (
+                "onde",
+                "armazenado",
+                "localizado",
+                "localizacao",
+                "caminho",
+            )
+        )
+    )
     is_current = is_currency or any(
         term in text
         for term in (
@@ -239,6 +258,9 @@ def analyze_question(
     elif is_youtube:
         intent = "knowledge_question"
         topic = "youtube_channel"
+    elif is_model_file_location_question:
+        intent = "runtime_information_request"
+        topic = "runtime_environment"
     elif is_currency:
         intent = "current_information_request"
         topic = "currency"
@@ -375,6 +397,16 @@ def analyze_question(
             "Identifique o criador apenas quando houver base confiável; se não tiver certeza, não suponha. "
             "Use somente o link oficial retornado pela pesquisa. Não invente endereços, criadores ou estatísticas."
         )
+    elif topic == "runtime_environment":
+        guidance.append(
+            "Para perguntas sobre a localização do arquivo do modelo desta instalação, use o "
+            "CONTEXTO VERIFICADO DE EXECUÇÃO. Informe o caminho do arquivo de modelo configurado "
+            "exatamente como aparece nesse contexto e diga se o arquivo foi encontrado no caminho. "
+            "Diferencie o arquivo GGUF armazenado no disco do modelo carregado na memória durante "
+            "a execução. Nunca afirme que o modelo não existe como arquivo físico, não invente "
+            "outro caminho e não confunda o caminho configurado com uma confirmação de que o arquivo "
+            "foi encontrado."
+        )
     elif topic == "portability":
         guidance.append(
             "Para portabilidade entre unidades e computadores, derive os caminhos da raiz real da aplicação "
@@ -438,7 +470,7 @@ def analyze_question(
 
     preference_scope = (
         topic
-        if topic not in ("general", "user_preferences", "current_information")
+        if topic not in ("general", "user_preferences", "current_information", "runtime_environment")
         else None
     )
     return QuestionAnalysis(

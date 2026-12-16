@@ -1052,7 +1052,7 @@ def _query_requests_official_source(query: str) -> bool:
     normalized = _normalized_search_text(query)
     patterns = (
         r"\b(?:fontes?|sites?|paginas?|informacoes?)\s+(?:proprias?\s+)?(?:oficial|oficiais)\b",
-        r"\b(?:historias?|historicos?|historicas?)\s+oficial(?:is)?\b",
+        r"\b(?:historias?|historicos?|historicas?)\s+ofici(?:al|ais)\b",
         r"\b(?:sites?|paginas?|portais?)\s+institucion(?:al|ais)\b",
         r"\binstitucional\s+(?:da|do|de)\b",
         r"\bofficial\s+(?:source|site|website|history|company history)\b",

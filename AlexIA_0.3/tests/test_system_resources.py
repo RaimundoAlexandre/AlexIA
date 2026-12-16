@@ -33,7 +33,8 @@ class SystemResourceTests(unittest.TestCase):
         with patch.object(resources.psutil, "virtual_memory", return_value=memory), \
              patch.object(resources.psutil, "cpu_percent", return_value=23.4) as cpu_percent, \
              patch.object(resources.psutil, "cpu_count", side_effect=[12, 6]), \
-             patch.object(resources.platform, "platform", return_value="Windows-11-test"), \
+             patch.object(resources.platform, "system", return_value="Windows"), \
+             patch.object(resources.platform, "version", return_value="10.0.22621"), \
              patch.object(resources.platform, "machine", return_value="AMD64"), \
              patch.object(resources, "_read_cpu_model", return_value="AMD Ryzen 5 5500"), \
              patch.object(resources, "_read_gpu_metrics", return_value=None):
@@ -45,7 +46,8 @@ class SystemResourceTests(unittest.TestCase):
         self.assertEqual(snapshot["cpu"]["physical_cores"], 6)
         self.assertEqual(snapshot["memory"]["available_mb"], 8192)
         self.assertEqual(snapshot["memory"]["used_percent"], 50.0)
-        self.assertEqual(snapshot["system"]["operating_system"], "Windows-11-test")
+        self.assertEqual(snapshot["system"]["operating_system"], "Windows")
+        self.assertEqual(snapshot["system"]["operating_system_version"], "10.0.22621")
         self.assertEqual(snapshot["system"]["machine"], "AMD64")
         self.assertEqual(snapshot["system"]["cpu_model"], "AMD Ryzen 5 5500")
         self.assertIsNone(snapshot["gpu"])

@@ -1532,8 +1532,20 @@ def _send_message(
                 if isinstance(research_metadata, dict)
                 else None
             )
+            source_selection = (
+                research_metadata.get("source_selection")
+                if isinstance(research_metadata, dict)
+                else None
+            )
+            comparison_flag = (
+                source_selection.get("comparison_possible")
+                if isinstance(source_selection, dict)
+                else None
+            )
             has_multiple_research_sources = (
-                isinstance(model_source_ids, list) and len(model_source_ids) > 1
+                bool(comparison_flag)
+                if isinstance(comparison_flag, bool)
+                else isinstance(model_source_ids, list) and len(model_source_ids) > 1
             )
             conversation_activity.set_state(
                 conversation_id,

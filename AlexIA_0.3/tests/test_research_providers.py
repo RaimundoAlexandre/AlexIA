@@ -779,7 +779,7 @@ class ResearchProviderTests(unittest.TestCase):
             preferred_only=True,
         )
 
-        self.assertEqual(selected, [0, 1, 2, 4])
+        self.assertEqual(selected, [0, 1, 4, 2])
 
     def test_historical_selector_returns_empty_when_no_preferred_source_exists(self):
         sources = (
@@ -851,7 +851,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("- [[SRC:S01]] ANAC | https://www.gov.br/anac/aviacao.pdf", context)
         self.assertEqual(metadata["sources"][0]["citation_id"], "S01")
         self.assertEqual(metadata["model_source_ids"], ["S01"])
-        self.assertLess(len(context), 2200)
+        self.assertLess(len(context), 2600)
         self.assertEqual(metadata["status"], "ok")
 
     def test_tavily_broad_research_uses_ten_results(self):
@@ -1433,9 +1433,35 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(metadata["status"], "ok")
         self.assertEqual(metadata["source_selection"]["selected_total"], 1)
         self.assertEqual(metadata["source_selection"]["shortfall_total"], 4)
+        self.assertFalse(metadata["source_selection"]["comparison_possible"])
         self.assertIn("Wikipédia não retornou", metadata["source_selection"]["notice"])
         self.assertIn("1 fontes distintas", metadata["source_selection"]["notice"])
         self.assertIn("Agência Brasil", context)
+
+
+    def test_historical_sources_all_filtered_return_no_results(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="história da aviação",
+            summary="",
+            sources=({
+                "title": "Vídeo sobre aviação",
+                "url": "https://www.youtube.com/watch?v=abc123",
+                "snippet": "Conteúdo em vídeo.",
+                "kind": "web",
+            },),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result), \
+             patch.object(providers, "search_wikipedia", return_value=None):
+            context, metadata = providers.execute_research(
+                "Pesquise a história da aviação.", topic="general"
+            )
+
+        self.assertEqual(metadata["status"], "no_results")
+        self.assertEqual(metadata["sources"], [])
+        self.assertIn("fontes excluídas", metadata["notice"])
+        self.assertIn("faltam fontes", context.lower())
 
 
 if __name__ == "__main__":

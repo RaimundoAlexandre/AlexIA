@@ -601,6 +601,11 @@ def _fit_messages_to_context(
             # Keep at least one source so the model never answers as if evidence
             # were supplied after all citations have silently been removed.
             research_records.pop()
+        elif len(research_header) > 1:
+            # Research instructions are duplicated by _RESEARCH_SYSTEM_PROMPT.
+            # When needed, discard verbose provider-side details before dropping
+            # the final source or the user's current question.
+            research_header.pop()
         elif research_records:
             raise PromptBudgetError(
                 "A pesquisa foi concluída, mas o conjunto mínimo de instruções, pergunta "

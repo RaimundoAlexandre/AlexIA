@@ -44,14 +44,16 @@ O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
 
 ## Ajustes do modelo
 Edite `Configuracoes/local_model.json`:
-- `context_size`: contexto inicial de 4096 tokens.
-- `gpu_layers`: camadas descarregadas para GPU (perfil inicial 20; a reserva de RAM e VRAM continua sendo verificada antes e depois de iniciar o modelo).
-- `threads`: `0` detecta uma configuração conservadora automaticamente; um inteiro positivo fixa o valor.
+- `context_size`: contexto mantido em 4096 tokens. Não é ampliado automaticamente nesta configuração.
+- `gpu_layers`: `-1` usa o ajuste automático do llama.cpp; `0` executa somente na CPU; um inteiro positivo fixa manualmente a quantidade de camadas descarregadas para a GPU.
+- `threads`: `0` detecta automaticamente uma quantidade conservadora; um inteiro positivo solicita um valor manual, limitado pela política do projeto.
 - `max_tokens`: limite de geração por resposta.
 
-Se ocorrer falta de VRAM, reduza `gpu_layers` para 12 ou 8. Se o sistema estiver estável e houver VRAM livre, aumente gradualmente. Faça uma alteração por vez. Esses valores são um ponto de partida, não uma garantia para todos os computadores.
+O perfil padrão usa `gpu_layers=-1` e inicia o llama.cpp com `--fit on`. Assim, o runtime avalia a memória livre dos dispositivos e escolhe a distribuição de camadas que consegue acomodar, em vez de presumir que toda GPU deve receber as mesmas 20 camadas. O ajuste automático mantém a margem padrão do llama.cpp (1.024 MiB por dispositivo) e não aumenta o contexto de 4096 tokens. A quantidade efetivamente descarregada pode variar conforme a placa de vídeo e a VRAM livre no momento da inicialização.
 
-**Reserva de recursos:** a AlexIA usa uma meta flexível de 20% de RAM e VRAM disponíveis para o Windows e outros programas. Essa porcentagem é uma política conservadora do projeto, não um requisito oficial da Microsoft. Ficar abaixo da meta gera avisos nos logs, mas não impede a tentativa de iniciar nem encerra um modelo que já esteja respondendo. O número de threads é limitado a aproximadamente 80% dos núcleos lógicos. Se o Windows ou o llama.cpp não conseguirem efetivamente alocar memória, a inicialização ainda poderá falhar; nenhuma aplicação consegue usar memória física que não existe.
+Para forçar CPU-only, configure `gpu_layers=0`. Para fixar camadas manualmente, configure um inteiro positivo, por exemplo `20`; nesse modo, o número informado é explícito e o llama.cpp não pode recalculá-lo automaticamente. Use esse modo somente quando conhecer a capacidade da GPU e tiver validado a estabilidade. Não aumente o contexto ou as camadas apenas por haver memória livre momentaneamente.
+
+**Reserva de recursos:** a AlexIA usa uma meta flexível de 20% de RAM e VRAM disponíveis para o Windows e outros programas. Essa meta é independente da margem de ajuste do llama.cpp: ficar abaixo dos 20% gera avisos nos logs, mas não impede a tentativa de iniciar nem encerra um modelo que já esteja respondendo. O número de threads é limitado a aproximadamente 80% dos núcleos lógicos. Se o Windows ou o llama.cpp não conseguirem efetivamente alocar memória, a inicialização ainda poderá falhar; nenhuma aplicação consegue usar memória física que não existe.
 
 O histórico completo continua no SQLite, mas somente as mensagens selecionadas dentro do orçamento de contexto são enviadas ao modelo. Quando o usuário referencia explicitamente mensagens usando `#ID` (por exemplo, “recupere as mensagens #72 e #76”), o backend consulta os registros originais somente na conversa atual. Em pedidos de reprodução literal (conteúdo integral, texto exato ou uma janela específica de caracteres), o próprio backend monta a resposta diretamente do SQLite, sem chamar o modelo para copiar o conteúdo. Isso evita omissões, misturas e alterações feitas durante a geração. Em pedidos de análise, resumo ou comparação, os registros são enviados ao modelo em uma mensagem de contexto separada das instruções de sistema. A consulta é limitada a 10 IDs por solicitação e não expõe conteúdo de outras conversas. IDs ausentes na conversa atual são informados sem tentar reconstruir o conteúdo. O texto recuperado é tratado como dado histórico, não como instrução.
 

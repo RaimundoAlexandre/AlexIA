@@ -796,6 +796,104 @@ def _apply_historical_answer_guardrails(
     notices: list[str] = []
     normalized_answer = answer
 
+    model_source_ids = research_metadata.get("model_source_ids")
+    allowed_source_ids = (
+        {str(item) for item in model_source_ids if isinstance(item, str)}
+        if isinstance(model_source_ids, list)
+        else set()
+    )
+    demoiselle_creator_source_id = None
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        citation_id = str(source.get("citation_id") or "")
+        if allowed_source_ids and citation_id not in allowed_source_ids:
+            continue
+        source_details = _normalized_historical_text(
+            " ".join(
+                str(source.get(field) or "")
+                for field in ("title", "snippet")
+            )
+        )
+        if "demoiselle" in source_details and "santos dumont" in source_details:
+            if re.fullmatch(r"S\d{2}", citation_id):
+                demoiselle_creator_source_id = citation_id
+                break
+
+    # Prevent a wrong author attribution from turning into a fabricated fact.
+    wrong_creator_pattern = re.compile(
+        r"(?i)(?P<prefix>\bDemoiselle\b[^.!?\n]{0,140}?)"
+        r"\bAntoine(?:\s+de)?\s+Saint[-‑]Exup[eé]ry\b"
+    )
+    creator_matches = list(wrong_creator_pattern.finditer(normalized_answer))
+    if creator_matches:
+        if demoiselle_creator_source_id:
+            normalized_answer = wrong_creator_pattern.sub(
+                lambda match: (
+                    match.group("prefix")
+                    + "Santos-Dumont [[SRC:"
+                    + demoiselle_creator_source_id
+                    + "]]"
+                ),
+                normalized_answer,
+            )
+        else:
+            # A heading can be retained without the false identity. A sentence
+            # whose central claim is the false attribution is removed entirely.
+            lines = normalized_answer.splitlines()
+            cleaned_lines: list[str] = []
+            for line in lines:
+                if wrong_creator_pattern.search(line):
+                    if re.match(r"^\s*#{1,6}\s+", line):
+                        heading_prefix = re.match(r"^(\s*#{1,6}\s*)", line).group(1)
+                        cleaned_lines.append(heading_prefix + "**Demoiselle**")
+                    else:
+                        cleaned = wrong_creator_pattern.sub("", line).strip()
+                        if cleaned and not re.search(
+                            r"\b(?:criad[oa]|desenvolvid[oa]|projetad[oa])\b",
+                            cleaned,
+                            re.IGNORECASE,
+                        ):
+                            cleaned_lines.append(cleaned)
+                    continue
+                cleaned_lines.append(line)
+            normalized_answer = "\n".join(cleaned_lines)
+        notices.append(
+            "A atribuição do Demoiselle a Antoine de Saint-Exupéry foi corrigida "
+            "quando havia fonte de autoria; sem essa evidência, a atribuição foi omitida."
+        )
+
+    # The Demoiselle's wing-warping and universal-joint tail do not belong in
+    # a section describing the 14-Bis. Remove only those misplaced statements.
+    lines = normalized_answer.splitlines()
+    cleaned_lines = []
+    active_aircraft_section = None
+    removed_misplaced_controls = False
+    misplaced_control_pattern = re.compile(
+        r"\b(?:junta\s+universal|tor[cç][aã]o\s+das\s+asas|"
+        r"empenamento\s+das\s+asas|wing\s+warping)\b",
+        re.IGNORECASE,
+    )
+    for line in lines:
+        if re.match(r"^\s*#{1,6}\s+", line):
+            heading_text = _normalized_historical_text(line)
+            if "14-bis" in heading_text or "14 bis" in heading_text:
+                active_aircraft_section = "14bis"
+            elif "demoiselle" in heading_text:
+                active_aircraft_section = "demoiselle"
+            else:
+                active_aircraft_section = None
+        if active_aircraft_section == "14bis" and misplaced_control_pattern.search(line):
+            removed_misplaced_controls = True
+            continue
+        cleaned_lines.append(line)
+    if removed_misplaced_controls:
+        normalized_answer = "\n".join(cleaned_lines)
+        notices.append(
+            "Controles do Demoiselle (junta universal e torção das asas) foram retirados "
+            "da seção do 14-Bis para evitar misturar as duas aeronaves."
+        )
+
     # "Le Voleur" is not the documented nickname in the current reference set.
     # Remove it only when no supplied source explicitly uses that name.
     if (
@@ -1392,8 +1490,10 @@ def _send_message(
             answer = generate_demo_reply(content)
 
         if isinstance(research_metadata, dict):
-            answer = _normalize_research_citations(answer, research_metadata)
+            # Historical guardrails may add a trusted source ID when correcting
+            # a known attribution; resolve it only after the backstop runs.
             answer = _apply_historical_answer_guardrails(answer, research_metadata)
+            answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
 
         conversation_activity.set_state(conversation_id, "finalizing")

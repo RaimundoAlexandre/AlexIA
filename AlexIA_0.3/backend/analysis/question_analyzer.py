@@ -95,7 +95,7 @@ def analyze_question(
         "alexia" in text
         and bool(
             re.search(
-                r"\\b(?:arquivo|ficheiro)\\s+(?:do|de)\\s+modelo\\b",
+                r"\b(?:arquivo|ficheiro)\s+(?:do|de)\s+modelo\b",
                 text,
             )
         )

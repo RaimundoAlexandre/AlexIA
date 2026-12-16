@@ -662,6 +662,7 @@ def _sync_research_source_visibility(
     if isinstance(selection, dict):
         selection["model_source_total"] = len(ordered_ids)
         selection["context_pruned_total"] = max(0, original_count - len(ordered_ids))
+        selection["comparison_possible"] = len(ordered_ids) >= 2
         target = selection.get("target_total")
         if isinstance(target, int) and not isinstance(target, bool) and target >= 0:
             selection["shortfall_total"] = max(0, target - len(ordered_ids))

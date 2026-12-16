@@ -1643,5 +1643,106 @@ class ResearchProviderTests(unittest.TestCase):
             self.wikipedia_search_patcher.start()
 
 
+    def test_research_marks_uncovered_aircraft_instead_of_suggesting_comparison(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="história do 14-Bis e Demoiselle",
+            summary="",
+            sources=(
+                {
+                    "title": "14-Bis",
+                    "url": "https://pt.wikipedia.org/wiki/14-bis",
+                    "snippet": "O 14-Bis era um biplano canard.",
+                    "kind": "web",
+                },
+                {
+                    "title": "Agência Brasil",
+                    "url": "https://agenciabrasil.ebc.com.br/14-bis",
+                    "snippet": "Santos Dumont apresentou o 14-Bis em Paris.",
+                    "kind": "web",
+                },
+            ),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=result), \
+             patch.object(providers, "search_wikipedia", return_value=None):
+            context, metadata = providers.execute_research(
+                "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+                topic="general",
+            )
+
+        coverage = metadata["source_selection"]["subject_coverage"]
+        self.assertTrue(coverage["14-Bis"])
+        self.assertFalse(coverage["Demoiselle"])
+        self.assertIn("COBERTURA INSUFICIENTE", context)
+        self.assertIn("não invente configuração, controles, autoria ou datas", context)
+        self.assertIn("Demoiselle", metadata["source_selection"]["notice"])
+
+    def test_execute_research_keeps_two_wikipedia_articles_but_counts_one_publisher(self):
+        tavily_result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="14-Bis e Demoiselle",
+            summary="",
+            sources=(
+                {
+                    "title": "14-Bis",
+                    "url": "https://pt.wikipedia.org/wiki/14-bis",
+                    "snippet": "O 14-Bis era um biplano canard.",
+                    "kind": "web",
+                },
+                {
+                    "title": "Agência Brasil",
+                    "url": "https://agenciabrasil.ebc.com.br/14-bis",
+                    "snippet": "Santos Dumont apresentou o 14-Bis em Paris.",
+                    "kind": "web",
+                },
+            ),
+        )
+        wikipedia_result = providers.ResearchResult(
+            provider="Wikimedia REST API",
+            query="14-Bis Demoiselle",
+            summary="",
+            sources=(
+                {
+                    "title": "14-Bis",
+                    "url": "https://pt.wikipedia.org/wiki/14-bis",
+                    "snippet": "O 14-Bis era um biplano canard.",
+                    "kind": "web",
+                    "source_role": "wikipedia_reference",
+                },
+                {
+                    "title": "Demoiselle",
+                    "url": "https://pt.wikipedia.org/wiki/Demoiselle",
+                    "snippet": "O Demoiselle foi projetado por Alberto Santos-Dumont.",
+                    "kind": "web",
+                    "source_role": "wikipedia_reference",
+                },
+            ),
+        )
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
+             patch.object(providers, "search_tavily", return_value=tavily_result), \
+             patch.object(providers, "search_wikipedia", return_value=wikipedia_result):
+            context, metadata = providers.execute_research(
+                "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+                topic="general",
+            )
+
+        selection = metadata["source_selection"]
+        self.assertEqual(selection["selected_total"], 2)
+        self.assertEqual(selection["selected_page_total"], 3)
+        self.assertEqual(selection["wikipedia_page_total"], 2)
+        self.assertEqual(selection["external_publisher_count"], 1)
+        self.assertTrue(selection["subject_coverage"]["14-Bis"])
+        self.assertTrue(selection["subject_coverage"]["Demoiselle"])
+        self.assertIn("Demoiselle", context)
+        self.assertEqual(
+            sum(
+                1 for source in metadata["sources"]
+                if source["source_role"] == "wikipedia_reference"
+            ),
+            2,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

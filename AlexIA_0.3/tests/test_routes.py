@@ -392,7 +392,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("SQLite", answer)
         self.assertIn("aprendizado está ativado", answer)
         self.assertIn("sinal de satisfação", answer)
-        self.assertIn("duas marcações independentes", answer)
+        self.assertIn("marcações independentes em respostas distintas", answer)
         self.assertIn("não apaga o comportamento", answer)
         self.assertIn("não é aceita automaticamente como verdade", answer)
         self.assertIn("o arquivo GGUF não são modificados", answer)

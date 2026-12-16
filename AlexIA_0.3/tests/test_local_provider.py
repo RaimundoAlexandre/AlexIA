@@ -140,7 +140,7 @@ class LocalProviderTests(unittest.TestCase):
         prompt = _RESEARCH_SYSTEM_PROMPT.lower()
         self.assertIn("uma ou duas frases curtas", prompt)
         self.assertIn("não acrescente introdução, biografia, trajetória", prompt)
-        self.assertIn("cub ra todos", prompt) if False else None
+        self.assertIn("cubra todos os itens", prompt)
         self.assertIn("somente os fatos que aparecem", prompt)
         self.assertIn("não complete lacunas com conhecimento prévio", prompt)
         self.assertIn("fonte: [[src:s01]]", prompt)

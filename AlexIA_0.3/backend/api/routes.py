@@ -952,7 +952,7 @@ def _apply_historical_answer_guardrails(
     )
     for line in lines:
         if re.match(r"^\s*#{1,6}\s+", line):
-            heading_text = _normalized_historical_text(line)
+            heading_text = line.casefold().replace("_", " ")
             if "14-bis" in heading_text or "14 bis" in heading_text:
                 active_aircraft_section = "14bis"
             elif "demoiselle" in heading_text:

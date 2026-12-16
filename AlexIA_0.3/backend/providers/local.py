@@ -601,7 +601,7 @@ def _fit_messages_to_context(
     memory_header = memory_lines[:first_record]
     memory_records = memory_lines[first_record:]
     remaining_history = [dict(item) for item in history]
-    research_snippet_limits = (320, 220, 150, 100, 60, 0)
+    research_snippet_limits = (3600, 2800, 2000, 1400, 800, 400, 0)
     research_compaction_level = 0
 
     def compose() -> list[dict[str, str]]:

@@ -1254,6 +1254,50 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     )
 
 
+def _official_history_page_match(source: dict[str, Any], query: str) -> bool:
+    """Require a topical company/history page, not just a matching brand domain."""
+    if not _official_entity_domain_match(source, query):
+        return False
+
+    try:
+        parsed = urllib.parse.urlparse(str(source.get("url") or "").strip())
+    except ValueError:
+        return False
+
+    path = _normalized_search_text(parsed.path.replace("/", " ").replace("-", " ").replace("_", " "))
+    title = _normalized_search_text(str(source.get("title") or ""))
+    snippet = _normalized_search_text(str(source.get("snippet") or ""))
+    page_text = " ".join((path, title, snippet))
+
+    # Locale-only URLs such as /en-us and the store homepage are not evidence
+    # for a requested company history, even though the domain belongs to the brand.
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if not path_parts or (
+        len(path_parts) == 1
+        and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", path_parts[0].casefold())
+    ):
+        return False
+
+    topic_markers = (
+        "history", "histor", "historia", "about", "company", "our story",
+        "who we are", "timeline", "heritage", "founder", "founding",
+        "fundacao", "fundador", "sobre", "empresa", "quem somos",
+    )
+    if not any(marker in path or marker in title for marker in topic_markers):
+        return False
+
+    generic_terms = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
+        "company", "group", "history", "historias", "historico", "historica",
+        "official", "institutional", "institucional", "pagina", "site",
+        "empresa", "grupo", "the", "our",
+    }
+    entity_terms = [
+        term for term in _research_query_terms(query)
+        if len(term) >= 3 and term not in generic_terms
+    ]
+    return bool(entity_terms) and any(term in page_text for term in entity_terms)
+
+
 def _research_source_relevance(
     source: dict[str, Any],
     query: str,
@@ -1311,14 +1355,19 @@ def _select_research_sources(
 
     ranked = []
     for index, source in enumerate(candidates):
-        official_match = (
+        official_domain_match = (
             official_requested
             and _official_entity_domain_match(source, query)
         )
-        source["official_domain_match"] = bool(official_match)
+        official_page_match = (
+            official_requested
+            and _official_history_page_match(source, query)
+        )
+        source["official_domain_match"] = bool(official_domain_match)
+        source["official_page_match"] = bool(official_page_match)
         source["relevance_score"] = _research_source_relevance(source, query, index)
         ranked.append((
-            1 if official_match else 0,
+            1 if official_page_match else 0,
             source["relevance_score"],
             index,
             source,
@@ -1335,7 +1384,7 @@ def _select_research_sources(
         host = (urllib.parse.urlparse(str(source.get("url") or "")).hostname or "").casefold()
         source["source_role"] = (
             "official_entity_domain"
-            if source.get("official_domain_match")
+            if source.get("official_page_match")
             else "wikipedia_reference"
             if host == "wikipedia.org" or host.endswith(".wikipedia.org")
             else "external_publisher"
@@ -1591,8 +1640,11 @@ def execute_research(
             max_sources=4,
         )
         official_source_requested = _query_requests_official_source(result.query or query)
-        official_source_found = any(
+        official_domain_match_found = any(
             source.get("official_domain_match") for source in selected_sources
+        )
+        official_source_found = any(
+            source.get("official_page_match") for source in selected_sources
         )
         excluded_low_quality_total = sum(
             1 for source in evidence_sources
@@ -1604,6 +1656,7 @@ def execute_research(
             metadata["model_source_ids"] = []
             metadata["search_candidate_total"] = candidate_total
             metadata["official_source_requested"] = official_source_requested
+            metadata["official_domain_match_found"] = official_domain_match_found
             metadata["official_source_found"] = False
             metadata["excluded_low_quality_total"] = excluded_low_quality_total
             metadata["notice"] = (
@@ -1619,9 +1672,18 @@ def execute_research(
         if official_source_requested:
             if official_source_found:
                 context_lines.append(
-                    "A pesquisa encontrou uma página cujo domínio registrável corresponde "
-                    "ao nome da entidade consultada; priorize-a como candidata a fonte oficial "
-                    "e compare-a com as fontes independentes. Não atribua oficialidade às demais."
+                    "A pesquisa encontrou uma página em domínio correspondente à entidade "
+                    "e com sinais de relevância institucional/histórica no endereço ou título. "
+                    "Use-a como candidata a fonte primária, confirme que o trecho sustenta a "
+                    "afirmação e compare-a com fontes independentes."
+                )
+            elif official_domain_match_found:
+                context_lines.append(
+                    "Foi encontrado um domínio correspondente à entidade, mas as páginas "
+                    "recuperadas não demonstram relevância institucional/histórica suficiente "
+                    "(por exemplo, podem ser apenas loja ou página inicial). Não as apresente "
+                    "como fonte histórica oficial nem diga que a informação foi confirmada "
+                    "pela página institucional. Use fontes independentes e informe a limitação."
                 )
             else:
                 context_lines.append(
@@ -1643,8 +1705,10 @@ def execute_research(
             url = str(source.get("url") or "").strip()
             snippet = " ".join(str(source.get("snippet") or "").split())[:2000]
             source_details = f"- [[SRC:{citation_id}]] {title} | {url}"
-            if source.get("official_domain_match"):
-                source_details += " | domínio correspondente à entidade (candidato a fonte oficial)"
+            if source.get("official_page_match"):
+                source_details += " | página institucional/histórica candidata no domínio da entidade"
+            elif source.get("official_domain_match"):
+                source_details += " | domínio correspondente à entidade; página sem relevância institucional confirmada"
             if snippet:
                 source_details += " | " + snippet
             if source.get("published_at"):
@@ -1662,6 +1726,7 @@ def execute_research(
         metadata["sources"] = display_sources
         metadata["search_candidate_total"] = candidate_total
         metadata["official_source_requested"] = official_source_requested
+        metadata["official_domain_match_found"] = official_domain_match_found
         metadata["official_source_found"] = official_source_found
         metadata["excluded_low_quality_total"] = excluded_low_quality_total
         metadata["selection_strategy"] = (
@@ -1708,6 +1773,7 @@ def execute_research(
             "sources": [],
             "cache_status": "error",
             "official_source_requested": _query_requests_official_source(query),
+            "official_domain_match_found": False,
             "official_source_found": False,
             "notice": str(exc),
         }

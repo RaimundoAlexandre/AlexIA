@@ -287,10 +287,11 @@ def _wikipedia_search_terms(query: str) -> str:
 
 
 def search_wikipedia(query: str) -> ResearchResult | None:
-    """Find one Portuguese Wikipedia page to use as an initial reference.
+    """Find relevant Portuguese Wikipedia pages as a non-authoritative reference.
 
-    Wikipedia is not treated as an authority or as a substitute for independent
-    publishers. The result is compared with external sites by the research flow.
+    For the known 14-Bis/Demoiselle comparison, keep a separate article for each
+    aircraft when the search endpoint returns both. These pages remain one
+    publisher for independence counting.
     """
     search_query, authorized = _prepare_query(query)
     if not search_query:
@@ -304,64 +305,79 @@ def search_wikipedia(query: str) -> ResearchResult | None:
     if cached:
         return cached
 
+    requested_topics: list[str] = []
+    normalized_query = _normalized_search_text(search_query)
+    if "14-bis" in normalized_query or "14 bis" in normalized_query:
+        requested_topics.append("14-bis")
+    if "demoiselle" in normalized_query:
+        requested_topics.append("demoiselle")
+
     endpoint = "https://pt.wikipedia.org/w/rest.php/v1/search/page?"
-    request_url = endpoint + urllib.parse.urlencode({
-        "q": search_query,
-        "limit": 5,
-    })
+    request_url = endpoint + urllib.parse.urlencode({"q": search_query, "limit": 10})
     payload = _request_json(
         request_url,
-        headers={
-            "User-Agent": "AlexIA/0.3 (https://github.com/RaimundoAlexandre/AlexIA)",
-        },
+        headers={"User-Agent": "AlexIA/0.3 (https://github.com/RaimundoAlexandre/AlexIA)"},
         timeout=8,
     )
     pages = payload.get("pages", [])
     if not isinstance(pages, list):
         return None
 
+    candidates: list[tuple[dict[str, str], set[str]]] = []
+    seen_urls: set[str] = set()
     for page in pages:
         if not isinstance(page, dict):
             continue
         title = " ".join(str(page.get("title") or "").split())[:240]
-        key = str(page.get("key") or "").strip()
+        key = str(page.get("key") or "").strip() or title.replace(" ", "_")
         excerpt = str(page.get("excerpt") or "")
         description = str(page.get("description") or "")
-        snippet = " ".join(
-            html.unescape(re.sub(r"<[^>]*>", " ", excerpt)).split()
-        )
+        snippet = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", excerpt)).split())
         if description:
-            cleaned_description = " ".join(
-                html.unescape(re.sub(r"<[^>]*>", " ", description)).split()
-            )
+            cleaned_description = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", description)).split())
             if cleaned_description and cleaned_description.casefold() not in snippet.casefold():
                 snippet = (cleaned_description + (". " + snippet if snippet else ""))[:1200]
         if not snippet:
             continue
-        if not key:
-            key = title.replace(" ", "_")
         encoded_key = urllib.parse.quote(key.replace(" ", "_"), safe="_()!,.-")
         url = _safe_url("https://pt.wikipedia.org/wiki/" + encoded_key)
-        if not title or not url:
+        if not title or not url or url in seen_urls:
             continue
-        source = {
-            "title": title,
-            "url": url,
-            "domain": "pt.wikipedia.org",
-            "snippet": snippet[:1200],
-            "kind": "web",
-            "source_role": "wikipedia_reference",
-        }
-        result = ResearchResult(
-            provider="Wikimedia REST API",
-            query=search_query,
-            summary="",
-            sources=(source,),
-        )
-        _cache_put(cache_key, result, sensitive=authorized)
-        return result
-    return None
+        seen_urls.add(url)
 
+        searchable_text = _normalized_search_text(title + " " + snippet)
+        matched_topics: set[str] = set()
+        if "14-bis" in searchable_text or "14 bis" in searchable_text:
+            matched_topics.add("14-bis")
+        if "demoiselle" in searchable_text:
+            matched_topics.add("demoiselle")
+        candidates.append(({
+            "title": title, "url": url, "domain": "pt.wikipedia.org",
+            "snippet": snippet[:900], "kind": "web",
+            "source_role": "wikipedia_reference",
+        }, matched_topics))
+
+    if not candidates:
+        return None
+
+    selected: list[dict[str, str]] = []
+    if len(requested_topics) > 1:
+        for topic_marker in requested_topics:
+            candidate = next((
+                source for source, matched in candidates
+                if topic_marker in matched and all(source["url"] != chosen["url"] for chosen in selected)
+            ), None)
+            if candidate:
+                selected.append(candidate)
+    if not selected:
+        selected.append(candidates[0][0])
+
+    result = ResearchResult(
+        provider="Wikimedia REST API", query=search_query, summary="",
+        sources=tuple(selected[:2]),
+    )
+    _cache_put(cache_key, result, sensitive=authorized)
+    return result
 
 def _publisher_key(source: dict[str, Any]) -> str:
     """Group language/mobile/www subdomains from the same publisher."""

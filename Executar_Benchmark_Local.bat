@@ -3,6 +3,21 @@ setlocal
 cd /d "%~dp0"
 title AlexIA - Benchmark de desempenho local
 
+where python >nul 2>nul
+if errorlevel 1 (
+  echo Python nao foi encontrado no PATH. Nao foi possivel verificar a estrutura antiga.
+  pause
+  exit /b 1
+)
+echo [AlexIA] Verificando a migracao da pasta antiga...
+python "scripts\migrate_legacy_layout.py"
+if errorlevel 1 (
+  echo.
+  echo A migracao nao foi concluida. O benchmark nao sera iniciado.
+  pause
+  exit /b 1
+)
+
 if not exist ".venv\Scripts\python.exe" (
   echo [AlexIA] Ambiente Python nao encontrado.
   echo Execute Iniciar_AlexIA.bat ao menos uma vez antes do benchmark.

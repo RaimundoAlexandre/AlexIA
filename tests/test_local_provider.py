@@ -522,7 +522,7 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_safe_prompt_value_preserves_windows_path_separators(self):
         windows_path = (
-            r"C:\Users\Alexandre Galdino\Documents\GitHub\AlexIA\AlexIA_0.3"
+            r"E:\Portable\AlexIA"
             r"\Modelos\Geral\Qwen3-8B-Q4_K_M.gguf"
         )
 

@@ -23,3 +23,6 @@ data/indexes/**
 # Backups produzidos pelo sistema de atualização da AlexIA.
 Update/Backups/**
 !Update/Backups/.gitkeep
+
+# Legacy folder: local files may remain here until the one-time migration.
+/AlexIA_0.3/

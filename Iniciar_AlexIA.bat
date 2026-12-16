@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title AlexIA 0.3
+title AlexIA
 where python >nul 2>nul
 if errorlevel 1 (
   echo Python 3.10 ou superior nao foi encontrado no PATH.
@@ -9,6 +9,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+echo [AlexIA] Verificando a migracao da pasta antiga...
+python "scripts\migrate_legacy_layout.py"
+if errorlevel 1 goto erro
 if not exist ".venv\Scripts\python.exe" (
   echo [AlexIA] Criando ambiente Python...
   python -m venv .venv

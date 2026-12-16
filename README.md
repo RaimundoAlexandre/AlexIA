@@ -25,7 +25,7 @@ O primeiro instalador foi preparado para Windows x64 com GPU NVIDIA. A arquitetu
 
 ## Instalação
 1. Mantenha a AlexIA 0.2 intacta como versão de segurança.
-2. Extraia este ZIP em uma pasta nova, por exemplo `AlexIA_0.3`, preferencialmente no SSD externo.
+2. Extraia este ZIP em uma pasta chamada `AlexIA`, preferencialmente no SSD externo. Mantenha esse nome nas próximas atualizações; a versão é identificada dentro da aplicação, não no nome da pasta.
 3. Execute `Instalar_Modelo_AlexIA.bat`.
 4. O instalador procura a release oficial mais recente do `llama.cpp` que contenha os pacotes Windows x64 CUDA 12.4 e cudart, baixa os dois e verifica os hashes quando publicados pelo GitHub.
 5. O instalador baixa o Qwen3 8B Q4_K_M do repositório oficial Qwen e verifica o SHA-256 do arquivo.
@@ -39,8 +39,18 @@ O modelo ocupa cerca de 5,03 GB. A unidade precisa usar NTFS ou exFAT; FAT32 nã
 O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
 1. Encerre a AlexIA 0.2.
 2. Faça uma cópia de `AlexIA_0.2/data/alexia.sqlite3`.
-3. Copie essa cópia para `AlexIA_0.3/data/alexia.sqlite3` antes da primeira inicialização da 0.3.
+3. Copie essa cópia para `data/alexia.sqlite3` na raiz da pasta `AlexIA` antes da primeira inicialização da versão nova.
 4. Não copie `.venv`, logs ou modelos.
+
+## Migração única da antiga estrutura de pastas
+
+A partir desta organização, a própria pasta do repositório/instalação `AlexIA` é a raiz da aplicação. Não existe mais uma subpasta com o número da versão. Atualizações futuras substituem os arquivos dentro da mesma pasta `AlexIA`, sem exigir renomear diretórios.
+
+Ao atualizar uma instalação que ainda usa a subpasta `AlexIA_0.3`, encerre a aplicação e confirme que os serviços Python e `llama-server.exe` pararam antes de atualizar pelo GitHub Desktop. Na primeira execução de `Iniciar_AlexIA.bat`, `Instalar_Modelo_AlexIA.bat` ou `Executar_Benchmark_Local.bat`, o script `scripts/migrate_legacy_layout.py` transfere para a raiz os dados e componentes locais não versionados: ambiente virtual, `.env`, banco e demais dados, logs, modelos, runtime, ferramentas locais, atualizações e arquivos locais adicionais.
+
+A migração acontece no mesmo volume, para evitar copiar novamente o modelo de vários gigabytes. Antes de mover qualquer item, verifica se as portas locais 8765 e 8081 estão livres e se existem conflitos nos destinos. Se algum serviço estiver ativo ou houver um arquivo diferente com o mesmo destino, a migração é interrompida sem sobrescrever arquivos. Arquivos pequenos e idênticos podem ser consolidados; arquivos grandes que já existam no destino são tratados como conflito conservador. Arquivos desconhecidos que permaneçam na pasta antiga não são apagados; o script os informa e mantém a pasta para inspeção.
+
+Faça um backup de `data`, `.env` e de configurações que você tenha editado manualmente antes da primeira atualização com essa reorganização. A migração não baixa novamente o modelo nem o runtime e não modifica os parâmetros do modelo.
 
 ## Ajustes do modelo
 Edite `Configuracoes/local_model.json`:
@@ -93,7 +103,7 @@ A pesquisa externa é opcional e somente é executada quando **Modo de operaçã
 
 ### Configuração das chaves
 
-1. Copie `.env.example` para um arquivo chamado `.env` dentro da pasta `AlexIA_0.3`.
+1. Copie `.env.example` para um arquivo chamado `.env` na raiz da pasta `AlexIA`.
 2. Crie uma conta gratuita no site da Tavily, selecione o plano Researcher gratuito e gere uma chave no painel. O plano gratuito divulgado pela Tavily oferece 1.000 créditos por mês e não exige cartão. **Não ative Pay As You Go**. Configure a chave em `TAVILY_API_KEY`.
 3. Para pesquisar canais do YouTube, ative a YouTube Data API v3 no Google Cloud e configure `YOUTUBE_API_KEY`. Esta é uma integração separada da Tavily.
 4. Deixe `GEMINI_SEARCH_ENABLED=false` e `GEMINI_API_KEY` vazia para manter o Google/Gemini desativado.

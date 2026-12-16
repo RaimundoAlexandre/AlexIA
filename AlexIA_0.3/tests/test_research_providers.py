@@ -816,10 +816,10 @@ class ResearchProviderTests(unittest.TestCase):
         )
         self.assertEqual(selected, [2, 3, 4])
 
-    def test_santos_dumont_aircraft_research_adds_precise_historical_guardrails(self):
+    def test_santos_dumont_aircraft_research_uses_only_selected_evidence(self):
         result = providers.ResearchResult(
             provider="Tavily Search",
-            query="história do 14-Bis e diferença para o Demoiselle",
+            query="história do 14-Bis e do Demoiselle",
             summary="",
             sources=({
                 "title": "ANAC",
@@ -839,18 +839,18 @@ class ResearchProviderTests(unittest.TestCase):
             )
 
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", context)
-        self.assertIn("O 14-Bis é um biplano de configuração canard", context)
-        self.assertIn("seu plano horizontal dianteiro não é um aileron", context)
-        self.assertIn("o 14-Bis usou aileron octogonal separado para controle lateral", context)
-        self.assertIn("O Demoiselle é monoplano", context)
-        self.assertIn("junta universal na cauda controla profundor e leme", context)
-        self.assertIn("torção das asas controla rolamento", context)
-        self.assertIn("Em 23/10/1906, o 14-Bis percorreu cerca de 60 m", context)
-        self.assertIn("Taça Archdeacon (3.000 francos)", context)
-        self.assertIn("voo final de 220 m em 21 s", context)
-        self.assertIn("prêmio distinto do Aeroclube da França (1.500 francos)", context)
-        self.assertIn("não infira melhoria, superioridade ou causalidade", context)
+        self.assertIn("não misture configurações ou controles", context.casefold())
+        self.assertIn("descreva autoria, configuração", context.casefold())
+        self.assertIn("diferencie ensaios distintos", context.casefold())
         self.assertIn("não atribua fatos à anac ou ao musal", context.casefold())
+        self.assertIn("COBERTURA INSUFICIENTE", context)
+        self.assertIn("Demoiselle", context)
+        self.assertNotIn("junta universal", context.casefold())
+        self.assertNotIn("torção das asas", context.casefold())
+        self.assertNotIn("3.000 francos", context)
+        self.assertNotIn("1.500 francos", context)
+        self.assertTrue(metadata["source_selection"]["subject_coverage"]["14-Bis"])
+        self.assertFalse(metadata["source_selection"]["subject_coverage"]["Demoiselle"])
         self.assertIn("- [[SRC:S01]] ANAC | https://www.gov.br/anac/aviacao.pdf", context)
         self.assertEqual(metadata["sources"][0]["citation_id"], "S01")
         self.assertEqual(metadata["model_source_ids"], ["S01"])

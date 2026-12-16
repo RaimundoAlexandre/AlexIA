@@ -1829,14 +1829,21 @@ def execute_research(
         # institutional primary source, even when the user did not request it
         # explicitly. This is the default research policy for AlexIA.
         official_source_requested = bool((result.query or query).strip())
+        # Diagnostics inspect all extracted candidates, not only the two
+        # selected records. This distinguishes "not returned by search" from
+        # "returned but rejected as a generic homepage".
         official_domain_match_found = any(
-            source.get("official_domain_match") for source in selected_sources
+            _official_entity_domain_match(source, result.query or query)
+            for source in evidence_sources
         )
         official_source_found = any(
-            source.get("official_page_match") for source in selected_sources
+            _official_history_page_match(source, result.query or query)
+            for source in evidence_sources
         )
         institutional_source_found = any(
-            source.get("institutional_source") for source in selected_sources
+            source.get("institutional_source")
+            or _is_institutional_source(source)
+            for source in selected_sources
         )
         primary_source_found = official_source_found or institutional_source_found
         excluded_low_quality_total = sum(
@@ -1852,10 +1859,10 @@ def execute_research(
             metadata["requested_official_domains"] = requested_official_domains
             metadata["retrieved_domains"] = retrieved_domains
             metadata["official_domain_match_found"] = official_domain_match_found
-            metadata["official_source_found"] = False
-            metadata["institutional_source_found"] = False
-            metadata["primary_source_found"] = False
-            metadata["official_entity_page_found"] = False
+            metadata["official_source_found"] = official_source_found
+            metadata["institutional_source_found"] = institutional_source_found
+            metadata["primary_source_found"] = official_source_found or institutional_source_found
+            metadata["official_entity_page_found"] = official_source_found
             metadata["minimum_source_total"] = 2
             metadata["excluded_low_quality_total"] = excluded_low_quality_total
             metadata["notice"] = (

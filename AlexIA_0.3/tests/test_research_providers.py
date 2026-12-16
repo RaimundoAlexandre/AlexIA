@@ -1435,7 +1435,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(metadata["source_selection"]["shortfall_total"], 4)
         self.assertFalse(metadata["source_selection"]["comparison_possible"])
         self.assertIn("Wikipédia não retornou", metadata["source_selection"]["notice"])
-        self.assertIn("1 fontes distintas", metadata["source_selection"]["notice"])
+        self.assertIn("1 fonte distinta", metadata["source_selection"]["notice"])
         self.assertIn("Agência Brasil", context)
 
 

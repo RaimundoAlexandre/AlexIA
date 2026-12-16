@@ -20,7 +20,7 @@ _DEFAULTS = {
     "host": "127.0.0.1",
     "port": 8081,
     "context_size": 4096,
-    "gpu_layers": 20,
+    "gpu_layers": -1,
     "threads": 0,
     "max_tokens": 1000,
     "temperature": 0.7,
@@ -249,11 +249,35 @@ _RUNTIME_CONTEXT_TRIGGERS = (
     "alibaba cloud",
     "hospedada",
     "hospedagem",
+    "hardware",
+    "processador",
+    "cpu",
+    "gpu",
+    "vram",
+    "placa de vídeo",
+    "placa de video",
+    "memória ram",
+    "memoria ram",
+    "memória livre",
+    "memoria livre",
+    "memória do computador",
+    "memoria do computador",
+    "sistema operacional",
+    "núcleos",
+    "nucleos",
+    "meu computador",
+    "meu pc",
+    "minha máquina",
+    "minha maquina",
+    "meu hardware",
+    "hardware atual",
+    "computador atual",
+    "especificações do computador",
+    "especificacoes do computador",
 )
 
 
-def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
-    """Load installation details only when the latest user question needs them."""
+def _latest_user_question(history: list[dict[str, str]]) -> str:
     latest_user_message = next(
         (
             item.get("content", "")
@@ -262,11 +286,55 @@ def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
         ),
         "",
     )
-    normalized_question = " ".join(latest_user_message.casefold().split())
+    return " ".join(latest_user_message.casefold().split())
+
+
+_HARDWARE_CONTEXT_TRIGGERS = (
+    "hardware",
+    "processador",
+    "cpu",
+    "gpu",
+    "vram",
+    "placa de vídeo",
+    "placa de video",
+    "memória ram",
+    "memoria ram",
+    "memória livre",
+    "memoria livre",
+    "memória do computador",
+    "memoria do computador",
+    "sistema operacional",
+    "núcleos",
+    "nucleos",
+    "meu computador",
+    "meu pc",
+    "minha máquina",
+    "minha maquina",
+    "meu hardware",
+    "hardware atual",
+    "computador atual",
+    "especificações do computador",
+    "especificacoes do computador",
+)
+
+
+def _needs_hardware_context(history: list[dict[str, str]]) -> bool:
+    """Include live machine details only when the latest question needs them."""
+    question = _latest_user_question(history)
+    return any(trigger in question for trigger in _HARDWARE_CONTEXT_TRIGGERS)
+
+
+def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
+    """Load installation details only when the latest user question needs them."""
+    normalized_question = _latest_user_question(history)
     return any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
 
 
-def _build_runtime_context(config: dict[str, Any]) -> str:
+def _build_runtime_context(
+    config: dict[str, Any],
+    *,
+    include_hardware: bool = False,
+) -> str:
     """Build a factual, local-only description of this AlexIA installation."""
     app_root = ROOT_DIR.resolve()
     model_path = _model_path(config)
@@ -292,57 +360,90 @@ def _build_runtime_context(config: dict[str, Any]) -> str:
             "Não atribua sua autoria a uma empresa sem outra evidência."
         )
 
-    return "\n".join(
-        [
-            "CONTEXTO VERIFICADO DE EXECUÇÃO — dados obtidos da configuração local:",
-            "Criador da aplicação AlexIA: Raimundo Alexandre.",
-            f"Arquivo de modelo configurado: {model_name}.",
-            f"Arquivo de modelo encontrado no caminho configurado: {'sim' if model_exists else 'não'}.",
-            f"Caminho da pasta da aplicação: {app_location}.",
-            f"Caminho do arquivo de modelo configurado: {model_location}.",
-            f"Servidor usado pelo provedor local: llama.cpp em http://127.0.0.1:{port}.",
-            "O endereço 127.0.0.1 é loopback: o provedor local envia a geração para um "
-            "serviço no mesmo computador, não para um endereço da Alibaba Cloud.",
-            model_origin,
-            "Tipo físico da unidade de armazenamento: não identificado por esta verificação. "
-            "Não conclua que é pendrive, HD externo ou SSD apenas pelo caminho ou pela letra "
-            "da unidade. Informe o caminho conhecido e diga que o tipo físico não foi confirmado.",
-            "Este bloco descreve configuração e caminhos conhecidos; não alegue ter inspecionado "
-            "fisicamente o dispositivo nem outro computador.",
-        ]
-    )
+    context_lines = [
+        "CONTEXTO VERIFICADO DE EXECUÇÃO — dados obtidos da configuração local:",
+        "Criador da aplicação AlexIA: Raimundo Alexandre.",
+        f"Arquivo de modelo configurado: {model_name}.",
+        f"Arquivo de modelo encontrado no caminho configurado: {'sim' if model_exists else 'não'}.",
+        f"Caminho da pasta da aplicação: {app_location}.",
+        f"Caminho do arquivo de modelo configurado: {model_location}.",
+        f"Servidor usado pelo provedor local: llama.cpp em http://127.0.0.1:{port}.",
+        "O endereço 127.0.0.1 é loopback: o provedor local envia a geração para um "
+        "serviço no mesmo computador, não para um endereço da Alibaba Cloud.",
+        model_origin,
+        "Tipo físico da unidade de armazenamento: não identificado por esta verificação. "
+        "Não conclua que é pendrive, HD externo ou SSD apenas pelo caminho ou pela letra "
+        "da unidade. Informe o caminho conhecido e diga que o tipo físico não foi confirmado.",
+        "Este bloco descreve configuração e caminhos conhecidos; não alegue ter inspecionado "
+        "fisicamente o dispositivo nem outro computador.",
+    ]
 
-
-def _request_server_json(
-    port: int,
-    endpoint: str,
-    *,
-    timeout: int = 2,
-) -> tuple[int | None, dict[str, Any] | None, str | None]:
-    """Consulta um endpoint JSON do llama-server sem esconder códigos HTTP."""
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}{endpoint}",
-        headers={"User-Agent": "AlexIA-local-client"},
-    )
-
-    def decode_payload(raw: bytes) -> dict[str, Any] | None:
+    if include_hardware:
         try:
-            payload = json.loads(raw.decode("utf-8")) if raw else None
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return None
-        return payload if isinstance(payload, dict) else None
+            resources = get_system_resources()
+        except (OSError, RuntimeError, ValueError):
+            resources = {}
 
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return int(response.status), decode_payload(response.read()), None
-    except urllib.error.HTTPError as exc:
-        try:
-            payload = decode_payload(exc.read())
-        except OSError:
-            payload = None
-        return int(exc.code), payload, None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return None, None, str(exc)
+        system = resources.get("system") if isinstance(resources.get("system"), dict) else {}
+        cpu = resources.get("cpu") if isinstance(resources.get("cpu"), dict) else {}
+        memory = resources.get("memory") if isinstance(resources.get("memory"), dict) else {}
+        gpu = resources.get("gpu") if isinstance(resources.get("gpu"), dict) else None
+
+        def memory_amount(value: object) -> str:
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+                return f"{value / 1024:.1f} GiB"
+            return "não identificado"
+
+        def percentage(value: object) -> str:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return f"{value:.1f}%"
+            return "não identificado"
+
+        system_name = _safe_prompt_value(
+            system.get("operating_system") or "não identificado",
+            max_length=180,
+        )
+        cpu_name = _safe_prompt_value(
+            system.get("cpu_model") or "modelo não identificado",
+            max_length=180,
+        )
+        physical_cores = cpu.get("physical_cores")
+        logical_cores = cpu.get("logical_cores")
+        context_lines.extend(
+            [
+                "HARDWARE DETECTADO — leitura local recente; os valores de uso e memória podem variar:",
+                f"Sistema operacional reportado: {system_name}.",
+                f"Processador reportado: {cpu_name}; núcleos físicos: {physical_cores if physical_cores is not None else 'não identificado'}; "
+                f"núcleos lógicos: {logical_cores if logical_cores is not None else 'não identificado'}; "
+                f"uso atual da CPU: {percentage(cpu.get('usage_percent'))}.",
+                f"RAM: {memory_amount(memory.get('total_mb'))} total; "
+                f"{memory_amount(memory.get('available_mb'))} disponíveis; "
+                f"uso: {percentage(memory.get('used_percent'))}.",
+            ]
+        )
+        if gpu and gpu.get("available"):
+            gpu_name = _safe_prompt_value(
+                gpu.get("name") or "GPU NVIDIA não identificada",
+                max_length=180,
+            )
+            context_lines.append(
+                f"GPU monitorada: {gpu_name}; uso: {percentage(gpu.get('utilization_percent'))}; "
+                f"VRAM: {memory_amount(gpu.get('memory_total_mb'))} total, "
+                f"{memory_amount(gpu.get('memory_used_mb'))} usados e "
+                f"{memory_amount(gpu.get('memory_free_mb'))} livres."
+            )
+        else:
+            context_lines.append(
+                "GPU/VRAM: monitoramento NVIDIA indisponível nesta leitura (nvidia-smi não retornou dados). "
+                "Isso não comprova que o computador não tenha uma GPU; não invente modelo ou capacidade."
+            )
+        context_lines.append(
+            "Use esses valores como leitura do computador onde a AlexIA está executando. "
+            "Não os confunda com requisitos do modelo, configurações pretendidas ou dados fornecidos em conversas anteriores."
+        )
+
+    return "\n".join(context_lines)
+
 
 
 def _normalize_model_path(value: object) -> str | None:
@@ -987,18 +1088,29 @@ def _build_server_command(
     model: Path,
     config: dict[str, Any],
 ) -> list[str]:
-    """Build the llama.cpp command with one server slot for predictable VRAM use."""
-    return [
+    """Build a one-slot llama.cpp command with memory-based GPU fitting."""
+    gpu_layers = int(config.get("gpu_layers", -1))
+    if gpu_layers < -1:
+        raise LocalModelError(
+            "gpu_layers deve ser -1 (automático), 0 (CPU) ou um inteiro positivo."
+        )
+
+    command = [
         str(executable),
         "--model", str(model),
         "--host", "127.0.0.1",
         "--port", str(int(config["port"])),
         "--ctx-size", str(int(config["context_size"])),
-        "--n-gpu-layers", str(int(config["gpu_layers"])),
         "--threads", str(_effective_threads(config)),
         "--parallel", "1",
         "--jinja",
+        "--fit", "on",
     ]
+    # An explicit GPU-layer count prevents --fit from recalculating offloading.
+    # In automatic mode, omit the option and keep llama.cpp's default behavior.
+    if gpu_layers >= 0:
+        command.extend(["--n-gpu-layers", str(gpu_layers)])
+    return command
 
 
 def _server_can_be_reused(probe: dict[str, Any]) -> bool:
@@ -1076,7 +1188,7 @@ def ensure_local_server() -> None:
     config = load_local_config()
     port = int(config["port"])
     model = _model_path(config)
-    require_gpu_monitoring = int(config.get("gpu_layers", 0)) > 0
+    require_gpu_monitoring = int(config.get("gpu_layers", -1)) != 0
 
     initial_probe = _inspect_local_server(port, model)
     if _server_can_be_reused(initial_probe):
@@ -1254,7 +1366,10 @@ def generate_reply(
     )
     system_prompt = selected_system_prompt
     if _needs_runtime_context(trimmed_history):
-        system_prompt += "\n\n" + _build_runtime_context(config)
+        system_prompt += "\\n\\n" + _build_runtime_context(
+            config,
+            include_hardware=_needs_hardware_context(trimmed_history),
+        )
 
     def fit_prompt(
         token_budget: int,

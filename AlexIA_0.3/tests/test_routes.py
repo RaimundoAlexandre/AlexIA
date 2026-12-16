@@ -171,6 +171,68 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertNotIn("citation_integrity", metadata)
 
+    def test_historical_answer_guardrails_remove_unsupported_nickname_anac_credit_and_career_start(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
+            "sources": [{
+                "title": "Santos Dumont e a Invenção do Avião — CBPF",
+                "url": "https://k5wjimuivujmf4qkjnhqx0.mctic.gov.br/upd_blob/0002/2097.pdf",
+                "snippet": "Santos Dumont trabalhou com balões e dirigíveis antes de projetar aviões.",
+            }],
+        }
+        answer = (
+            "O 14-Bis, também conhecido como *Le Voleur* (O Ladrão), foi um avião. "
+            "O marco de 23 de outubro é o primeiro voo público bem-sucedido, conforme registrado pela ANAC. "
+            "Esse voo marcou o início da carreira de Santos Dumont na aviação."
+        )
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertNotIn("Le Voleur", corrected)
+        self.assertNotIn("O Ladrão", corrected)
+        self.assertNotIn("ANAC", corrected)
+        self.assertIn(
+            "marcou uma etapa decisiva na trajetória aeronáutica de Santos Dumont",
+            corrected,
+        )
+        self.assertIn("apelido não confirmado", metadata["citation_notice"])
+        self.assertIn("nenhuma fonte da agência", metadata["citation_notice"])
+        self.assertIn("começou antes de 1906", metadata["citation_notice"])
+
+    def test_historical_answer_guardrails_keep_anac_attribution_when_anac_source_is_present(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "História do 14-Bis",
+            "sources": [{
+                "title": "ANAC — Introdução à Aviação",
+                "url": "https://www.gov.br/anac/pt-br/documentos/introducao.pdf",
+                "snippet": "Primeiro voo público bem-sucedido de um avião movido a motor a gasolina.",
+            }],
+        }
+        answer = "Foi o primeiro voo público bem-sucedido, conforme registrado pela ANAC."
+
+        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+
+        self.assertEqual(corrected, answer)
+        self.assertNotIn("citation_notice", metadata)
+
+    def test_historical_answer_guardrails_do_not_change_unrelated_queries(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "query": "Le Voleur: história de um romance",
+            "sources": [],
+        }
+        answer = "Le Voleur também é o título de uma obra."
+
+        self.assertEqual(
+            routes._apply_historical_answer_guardrails(answer, metadata),
+            answer,
+        )
+
     def test_failed_local_model_persists_user_message_as_failed(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \

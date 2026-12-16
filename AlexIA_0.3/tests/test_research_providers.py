@@ -834,7 +834,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("nem afirme que o Demoiselle foi desenvolvido diretamente", context)
         self.assertIn("modelo Nº 19 voou em 1907", context)
         self.assertIn("controle de rolamento era feito por torção/empenamento das asas", context)
-        self.assertIn("O nome documentado para o 14-Bis é Oiseau de Proie", context)
+        self.assertIn("Referências históricas identificam o 14-Bis como Oiseau de Proie", context)
         self.assertIn("Não o chame de Le Voleur", context)
         self.assertIn("não marcou o início da carreira aeronáutica de Santos Dumont", context)
         self.assertIn("só pode ser atribuída à ANAC quando uma fonte da própria agência", context)

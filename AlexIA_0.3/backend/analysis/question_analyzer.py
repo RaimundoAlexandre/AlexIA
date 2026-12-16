@@ -378,7 +378,10 @@ def analyze_question(
         )
     elif topic == "identity":
         guidance.append(
-            "Diferencie a aplicação AlexIA, seu criador e o modelo-base; não atribua ao fornecedor do modelo a autoria da aplicação."
+            "Diferencie a aplicação AlexIA, seu criador e o modelo-base; não atribua ao fornecedor do modelo a autoria da aplicação. "
+            "Em perguntas objetivas sobre o modelo local, responda de forma resumida: informe o nome do modelo, seu desenvolvedor "
+            "e esclareça que isso não significa que a mesma empresa criou a AlexIA. Não detalhe arquitetura, arquivos ou configuração "
+            "sem solicitação."
         )
     elif topic == "user_preferences":
         guidance.append(

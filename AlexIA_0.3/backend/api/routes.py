@@ -1235,6 +1235,7 @@ def _send_message(
 
         if isinstance(research_metadata, dict):
             answer = _normalize_research_citations(answer, research_metadata)
+            answer = _apply_historical_answer_guardrails(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
 
         conversation_activity.set_state(conversation_id, "finalizing")

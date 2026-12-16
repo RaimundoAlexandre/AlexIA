@@ -397,9 +397,11 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       source && source.shown_to_model === true &&
       source.source_role !== "wikipedia_reference"
     ).length;
-    selectionSummary.textContent = selection.wikipedia_included
-      ? `Fontes no contexto: Wikipédia como referência inicial e ${externalCount} sites externos (${modelCount} de ${target} fontes).`
-      : `Fontes no contexto: ${modelCount} de ${target} sites externos; a Wikipédia não foi localizada.`;
+    selectionSummary.textContent = selection.wikipedia_applicable === false
+      ? `Fontes no contexto: ${modelCount} de ${target} resultados selecionados.`
+      : selection.wikipedia_included
+        ? `Fontes no contexto: Wikipédia como referência inicial e ${externalCount} sites externos (${modelCount} de ${target} fontes).`
+        : `Fontes no contexto: ${modelCount} de ${target} sites externos; a Wikipédia não foi localizada.`;
     section.appendChild(selectionSummary);
 
     if (selection.notice) {

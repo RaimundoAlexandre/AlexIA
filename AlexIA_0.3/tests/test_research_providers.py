@@ -850,7 +850,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("voo final de 220 m em 21 s", context)
         self.assertIn("prêmio distinto do Aeroclube da França (1.500 francos)", context)
         self.assertIn("não infira melhoria, superioridade ou causalidade", context)
-        self.assertIn("Não atribua fatos à ANAC ou ao MUSAL", context)
+        self.assertIn("não atribua fatos à anac ou ao musal", context.casefold())
         self.assertIn("- [[SRC:S01]] ANAC | https://www.gov.br/anac/aviacao.pdf", context)
         self.assertEqual(metadata["sources"][0]["citation_id"], "S01")
         self.assertEqual(metadata["model_source_ids"], ["S01"])

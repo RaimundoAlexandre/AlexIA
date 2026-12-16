@@ -864,7 +864,7 @@ def _apply_historical_answer_guardrails(
     comparative_matches = list(comparative_sentence.finditer(normalized_answer))
     unsupported_comparison = any(
         any(
-            phrase not in source_text
+            phrase.casefold() not in source_text
             for phrase in re.findall(
                 r"\bmais\s+(?:complex[oa]|evolu[ií]d[oa]|avançad[oa]|"
                 r"sofisticad[oa]|eficiente|complet[oa]|simples)\b",
@@ -883,7 +883,67 @@ def _apply_historical_answer_guardrails(
                 "Uma comparação de complexidade/evolução sem respaldo explícito nas fontes foi omitida."
             )
 
+    # The forward canard plane and the ailerons are different control surfaces.
+    canard_aileron_confusion = re.compile(
+        r"[^.!?\n]*\bcanard\b[^.!?\n]*\bailerons?\b[^.!?\n]*"
+        r"\b(?:dianteir[oa]|frontal|na\s+frente|parte\s+da\s+frente)\b"
+        r"[^.!?\n]*[.!?]?",
+        re.IGNORECASE,
+    )
+    misleading_canard_sentences = list(
+        canard_aileron_confusion.finditer(normalized_answer)
+    )
+    for match in reversed(misleading_canard_sentences):
+        sentence = match.group(0)
+        explicit_distinction = re.search(
+            r"\b(?:não\s+(?:era?m?|são)\s+(?:os\s+)?ailerons?|"
+            r"ailerons?\s+(?:são|eram)\s+(?:superfícies\s+)?"
+            r"(?:distintas|separadas|diferentes))\b",
+            sentence,
+            flags=re.IGNORECASE,
+        )
+        if explicit_distinction:
+            continue
+        correction = (
+            "A configuração canard posicionava um plano horizontal de controle à frente; "
+            "os ailerons eram superfícies distintas, usadas para controlar a inclinação lateral."
+        )
+        normalized_answer = (
+            normalized_answer[:match.start()]
+            + correction
+            + normalized_answer[match.end():]
+        )
+        notices.append(
+            "Uma confusão entre o plano canard dianteiro e os ailerons foi corrigida: "
+            "são superfícies distintas."
+        )
+
     # A longer flight does not by itself prove overall design efficiency or causation.
+    # Do not infer improvements from distance alone.
+    improvement_inference = re.compile(
+        r",?\s*(?:o\s+que|isso|fato\s+que)\s+"
+        r"(?:indica|indicou|demonstra|demonstrou|comprova|comprovou|"
+        r"confirma|confirmou|evidencia|evidenciou|aponta|apontou|sugere|sugeriu)\s+"
+        r"(?:que\s+)?(?:houve\s+)?(?:uma?\s+)?"
+        r"(?:melhoras?|aperfeiçoamentos?|avanços?|evolução|"
+        r"maior\s+eficiência|aprimoramentos?)"
+        r"(?:\s+(?:no|na|do|da|para\s+o)\s+[^.!?\n]+)?",
+        re.IGNORECASE,
+    )
+    def keep_only_source_explicit_improvement(match: re.Match[str]) -> str:
+        claim = match.group(0).lstrip(", \t").casefold()
+        return match.group(0) if claim and claim in source_text else ""
+
+    normalized_answer, removed_inferences = improvement_inference.subn(
+        keep_only_source_explicit_improvement,
+        normalized_answer,
+    )
+    if removed_inferences:
+        notices.append(
+            "Uma conclusão de melhoria/causalidade inferida apenas da distância maior "
+            "do voo foi omitida."
+        )
+
     efficacy_clause = re.compile(
         r",?\s*(?:que\s+)?(?:evidenciou|demonstrou|comprovou|confirmou)\s+"
         r"(?:a\s+)?efic[aá]cia(?:\s+do\s+projeto)?[^.!?\n]*",

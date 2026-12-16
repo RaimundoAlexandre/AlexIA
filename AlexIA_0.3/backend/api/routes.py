@@ -809,11 +809,13 @@ def _apply_historical_answer_guardrails(
         citation_id = str(source.get("citation_id") or "")
         if allowed_source_ids and citation_id not in allowed_source_ids:
             continue
-        source_details = _normalized_historical_text(
+        source_details = re.sub(
+            r"[-_]",
+            " ",
             " ".join(
                 str(source.get(field) or "")
                 for field in ("title", "snippet")
-            )
+            ).casefold(),
         )
         if "demoiselle" in source_details and "santos dumont" in source_details:
             if re.fullmatch(r"S\d{2}", citation_id):

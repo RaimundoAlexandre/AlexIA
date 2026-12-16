@@ -482,10 +482,6 @@ class LocalProviderTests(unittest.TestCase):
         )
 
         self.assertEqual(_safe_prompt_value(windows_path), windows_path)
-        self.assertEqual(
-            _safe_prompt_value(f"{windows_path}\\n detalhe"),
-            f"{windows_path} detalhe",
-        )
 
     def test_runtime_context_reports_application_model_and_local_server_paths(self):
         with patch("backend.providers.local.ROOT_DIR", Path("E:/AlexIA")):

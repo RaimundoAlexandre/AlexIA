@@ -350,24 +350,26 @@ class MessagePersistenceTests(unittest.TestCase):
 
     def test_learning_capability_answer_is_grounded_and_skips_model_and_research(self):
         question = "Você aprende com as conversas e avaliações?"
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(
-                 routes,
-                 "get_config",
-                 return_value={
-                     "provider": "local",
-                     "mode": "hybrid",
-                     "feedback_learning_enabled": "true",
-                 },
-             ), \\
-             patch.object(
-                 routes,
-                 "generate_local_reply",
-                 side_effect=AssertionError(
-                     "A descrição do mecanismo deve ser determinística."
-                 ),
-             ) as model_mock, \\
-             patch.object(routes, "execute_research") as research_mock:
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={
+                    "provider": "local",
+                    "mode": "hybrid",
+                    "feedback_learning_enabled": "true",
+                },
+            ),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A descrição do mecanismo deve ser determinística."
+                ),
+            ) as model_mock,
+            patch.object(routes, "execute_research") as research_mock,
+        ):
             result = routes.send_message(1, MessageInput(content=question))
 
         model_mock.assert_not_called()
@@ -381,55 +383,65 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(result["source"], "application")
 
     def test_learning_capability_answer_reports_disabled_setting(self):
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(
-                 routes,
-                 "get_config",
-                 return_value={
-                     "provider": "local",
-                     "mode": "local",
-                     "feedback_learning_enabled": "false",
-                 },
-             ), \\
-             patch.object(
-                 routes,
-                 "generate_local_reply",
-                 side_effect=AssertionError(
-                     "A descrição do mecanismo deve ser determinística."
-                 ),
-             ) as model_mock:
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={
+                    "provider": "local",
+                    "mode": "local",
+                    "feedback_learning_enabled": "false",
+                },
+            ),
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A descrição do mecanismo deve ser determinística."
+                ),
+            ) as model_mock,
+        ):
             result = routes.send_message(
                 1, MessageInput(content="A AlexIA aprende com minhas avaliações?")
             )
 
         model_mock.assert_not_called()
-        self.assertIn("mecanismo de avaliações e correções está desativado", result["assistant_message"])
+        self.assertIn(
+            "mecanismo de avaliações e correções está desativado",
+            result["assistant_message"],
+        )
         self.assertIn("continuam no histórico", result["assistant_message"])
 
     def test_learning_capability_answer_explains_demo_provider_limit(self):
-        with patch.object(routes, "connect", self.connect_test_db), \\
-             patch.object(
-                 routes,
-                 "get_config",
-                 return_value={
-                     "provider": "demo",
-                     "mode": "local",
-                     "feedback_learning_enabled": "true",
-                 },
-             ), \\
-             patch.object(
-                 routes,
-                 "generate_demo_reply",
-                 side_effect=AssertionError(
-                     "A descrição do mecanismo deve ser determinística."
-                 ),
-             ) as model_mock:
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={
+                    "provider": "demo",
+                    "mode": "local",
+                    "feedback_learning_enabled": "true",
+                },
+            ),
+            patch.object(
+                routes,
+                "generate_demo_reply",
+                side_effect=AssertionError(
+                    "A descrição do mecanismo deve ser determinística."
+                ),
+            ) as model_mock,
+        ):
             result = routes.send_message(
                 1, MessageInput(content="O sistema aprende com feedback?")
             )
 
         model_mock.assert_not_called()
-        self.assertIn("provedor Demonstração não aplica", result["assistant_message"])
+        self.assertIn(
+            "provedor Demonstração não aplica",
+            result["assistant_message"],
+        )
 
     def test_model_file_location_question_does_not_start_web_research(self):
         question = (

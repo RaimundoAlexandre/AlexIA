@@ -249,31 +249,6 @@ _RUNTIME_CONTEXT_TRIGGERS = (
     "alibaba cloud",
     "hospedada",
     "hospedagem",
-    "hardware",
-    "processador",
-    "cpu",
-    "gpu",
-    "vram",
-    "placa de vídeo",
-    "placa de video",
-    "memória ram",
-    "memoria ram",
-    "memória livre",
-    "memoria livre",
-    "memória do computador",
-    "memoria do computador",
-    "sistema operacional",
-    "núcleos",
-    "nucleos",
-    "meu computador",
-    "meu pc",
-    "minha máquina",
-    "minha maquina",
-    "meu hardware",
-    "hardware atual",
-    "computador atual",
-    "especificações do computador",
-    "especificacoes do computador",
 )
 
 
@@ -289,45 +264,50 @@ def _latest_user_question(history: list[dict[str, str]]) -> str:
     return " ".join(latest_user_message.casefold().split())
 
 
-_HARDWARE_CONTEXT_TRIGGERS = (
-    "hardware",
-    "processador",
-    "cpu",
-    "gpu",
-    "vram",
-    "placa de vídeo",
-    "placa de video",
-    "memória ram",
-    "memoria ram",
-    "memória livre",
-    "memoria livre",
-    "memória do computador",
-    "memoria do computador",
-    "sistema operacional",
-    "núcleos",
-    "nucleos",
+_HARDWARE_ENVIRONMENT_REFERENCES = (
+    "alexia",
     "meu computador",
     "meu pc",
+    "meu hardware",
     "minha máquina",
     "minha maquina",
-    "meu hardware",
-    "hardware atual",
+    "este computador",
+    "este pc",
     "computador atual",
-    "especificações do computador",
-    "especificacoes do computador",
+    "hardware atual",
+    "ambiente local",
+    "hardware da alexia",
+    "hardware utilizado pela alexia",
+    "computador onde a alexia",
+    "máquina onde a alexia",
+    "maquina onde a alexia",
 )
 
 
 def _needs_hardware_context(history: list[dict[str, str]]) -> bool:
     """Include live machine details only when the latest question needs them."""
     question = _latest_user_question(history)
-    return any(trigger in question for trigger in _HARDWARE_CONTEXT_TRIGGERS)
+    has_environment_reference = any(
+        marker in question for marker in _HARDWARE_ENVIRONMENT_REFERENCES
+    )
+    has_hardware_detail = bool(
+        re.search(
+            r"\b(?:hardware|processador|cpu|ram|gpu|vram|placa\s+de\s+video|"
+            r"sistema\s+operacional|nucleos|especificacoes|memoria\s+ram)\b",
+            question,
+        )
+    )
+    return has_environment_reference and has_hardware_detail
+
 
 
 def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
     """Load installation details only when the latest user question needs them."""
     normalized_question = _latest_user_question(history)
-    return any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
+    return (
+        any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
+        or _needs_hardware_context(history)
+    )
 
 
 def _build_runtime_context(

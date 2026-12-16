@@ -841,7 +841,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", context)
         self.assertIn("O 14-Bis é um biplano de configuração canard", context)
         self.assertIn("seu plano horizontal dianteiro não é um aileron", context)
-        self.assertIn("O 14-Bis usou aileron octogonal separado para controle lateral", context)
+        self.assertIn("o 14-Bis usou aileron octogonal separado para controle lateral", context)
         self.assertIn("O Demoiselle é monoplano", context)
         self.assertIn("junta universal na cauda controla profundor e leme", context)
         self.assertIn("torção das asas controla rolamento", context)

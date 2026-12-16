@@ -1208,5 +1208,59 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("comportou 2 das 3 fontes", metadata["source_selection"]["notice"])
 
 
+    def test_context_budget_compacts_source_snippets_before_dropping_publishers(self):
+        heading = "PESQUISA EXTERNA VERIFICÁVEL."
+        question = "Compare as evidências encontradas nas cinco fontes."
+        records = [
+            (
+                f"- [[SRC:S{index:02d}]] Publicador {index} | "
+                f"https://publisher{index}.example/article | "
+                + (f"Trecho independente da fonte {index} com dados históricos. " * 8)
+            )
+            for index in range(1, 6)
+        ]
+        memory = "\n".join([heading, *records])
+        minimum_records = [
+            line.split(" | ", 2)[0] + " | " + line.split(" | ", 2)[1]
+            for line in records
+        ]
+        prompt_budget = (
+            len("system") + len(heading) + sum(len(line) for line in minimum_records)
+            + len(question) + 100
+        )
+
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context=memory,
+            history=[{"role": "user", "content": question}],
+            context_size=prompt_budget + 40 + 20,
+            max_tokens=40,
+            safety_margin=20,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+
+        prompt = messages[0]["content"]
+        self.assertTrue(all(f"[[SRC:S{index:02d}]]" in prompt for index in range(1, 6)))
+        self.assertEqual(messages[-1]["content"], question)
+        self.assertLess(prompt.count("Trecho independente"), 5 * 8)
+        self.assertIn("https://publisher5.example/article", prompt)
+
+    def test_research_source_compaction_preserves_publication_metadata(self):
+        from backend.providers.local import _compact_research_source_record
+
+        record = (
+            "- [[SRC:S01]] Fonte institucional | https://example.org/article | "
+            + ("Trecho histórico detalhado e repetitivo. " * 20)
+            + " | publicado em: 2026-12-15 | validação: verificado"
+        )
+        compacted = _compact_research_source_record(record, 70)
+
+        self.assertIn("[[SRC:S01]]", compacted)
+        self.assertIn("https://example.org/article", compacted)
+        self.assertIn("publicado em: 2026-12-15", compacted)
+        self.assertIn("validação: verificado", compacted)
+        self.assertLess(len(compacted), len(record))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1264,6 +1264,21 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("validação: verificado", compacted)
         self.assertLess(len(compacted), len(record))
 
+    def test_long_page_excerpt_keeps_useful_content_at_first_compaction_level(self):
+        from backend.providers.local import _compact_research_source_record
+
+        record = (
+            "- [[SRC:S01]] Museu de Aviação | https://museu.example/14-bis | "
+            + ("Detalhe histórico relevante sobre o 14-Bis. " * 100)
+            + " | publicado em: 2026-12-15"
+        )
+        compacted = _compact_research_source_record(record, 3600)
+
+        self.assertIn("[[SRC:S01]]", compacted)
+        self.assertIn("https://museu.example/14-bis", compacted)
+        self.assertGreater(len(compacted), 3000)
+        self.assertIn("publicado em: 2026-12-15", compacted)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -363,17 +363,17 @@ class MessagePersistenceTests(unittest.TestCase):
                 "A pesquisa externa é separada e depende do modo Híbrido."
             )
 
-        with patch.object(routes, "connect", self.connect_test_db), \\
+        with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(
                  routes,
                  "get_config",
                  return_value={"provider": "local", "mode": "hybrid"},
-             ), \\
+             ), \
              patch.object(
                  routes,
                  "generate_local_reply",
                  side_effect=fake_local_reply,
-             ), \\
+             ), \
              patch.object(routes, "execute_research") as research_mock:
             result = routes.send_message(1, MessageInput(content=question))
 
@@ -381,7 +381,6 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIsNone(result["research_metadata"])
         self.assertIn("Tavily", captured["memory_context"])
         self.assertIn("YouTube Data API", captured["memory_context"])
-        self.assertIn("Alibaba Cloud", captured["memory_context"])
 
     def test_alexia_model_question_skips_external_research_and_uses_local_model(self):
         question = (

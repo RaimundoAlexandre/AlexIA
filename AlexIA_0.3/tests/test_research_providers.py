@@ -1167,6 +1167,10 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("youtube.com", context)
         self.assertNotIn("outra.example", context)
         self.assertIn("página selecionada como fonte principal", context)
+        self.assertIn("uma ou duas frases curtas", context)
+        self.assertIn("não acrescente biografia", context)
+        self.assertIn("Fonte: [[SRC:S01]]", context)
+        self.assertIn("não complete lacunas com conhecimento prévio", context)
 
     def test_execute_research_uses_one_source_without_combining_other_results(self):
         result = providers.ResearchResult(

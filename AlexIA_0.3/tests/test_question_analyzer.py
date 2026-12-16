@@ -227,6 +227,10 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("contexto verificado de execução", guidance)
         self.assertIn("caminho do arquivo de modelo configurado", guidance)
         self.assertIn("arquivo gguf armazenado no disco", guidance)
+        self.assertIn("bloco de código markdown", guidance)
+        self.assertIn("sem negrito ou itálico", guidance)
+        self.assertIn("sublinhados (_)", guidance)
+        self.assertIn("não os substitua por asteriscos", guidance)
         self.assertIn("nunca afirme que o modelo não existe como arquivo físico", guidance)
 
     def test_alexia_architecture_question_explains_local_inference_and_hybrid_research(self):

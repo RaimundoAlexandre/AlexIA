@@ -371,6 +371,91 @@ def _normalize_channel_title(value: str) -> str:
     return "".join(char for char in without_accents.casefold() if char.isalnum())
 
 
+
+def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
+    """Extract a precise YouTube channel identifier from a URL or @handle.
+
+    Direct identifiers are resolved with channels.list; display names continue
+    to use search.list because channel titles are not unique.
+    """
+    text = " ".join(str(raw or "").split())
+    url_match = re.search(
+        r"(?i)(?:https?://)?(?:www\\.|m\\.)?youtube\\.com/[^\\s<>\\\"']+",
+        text,
+    )
+    if url_match:
+        url_text = url_match.group(0).rstrip(".,;!?)]}")
+        if "://" not in url_text:
+            url_text = "https://" + url_text
+        try:
+            parsed = urllib.parse.urlsplit(url_text)
+            port = parsed.port
+        except ValueError:
+            return None
+        if (
+            parsed.scheme.casefold() not in {"http", "https"}
+            or (parsed.hostname or "").casefold()
+            not in {"youtube.com", "www.youtube.com", "m.youtube.com"}
+            or parsed.username
+            or parsed.password
+            or port not in (None, 80, 443)
+        ):
+            return None
+
+        parts = [
+            urllib.parse.unquote(part)
+            for part in parsed.path.split("/")
+            if part
+        ]
+        if not parts:
+            return None
+
+        first = parts[0]
+        if re.fullmatch(r"@[A-Za-z0-9._-]{3,30}", first):
+            return {
+                "filter": "forHandle",
+                "value": first,
+                "query": first,
+            }
+        if (
+            first.casefold() == "channel"
+            and len(parts) >= 2
+            and re.fullmatch(r"UC[A-Za-z0-9_-]{10,100}", parts[1])
+        ):
+            return {
+                "filter": "id",
+                "value": parts[1],
+                "query": parts[1],
+            }
+        if (
+            first.casefold() == "user"
+            and len(parts) >= 2
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", parts[1])
+        ):
+            return {
+                "filter": "forUsername",
+                "value": parts[1],
+                "query": parts[1],
+            }
+        return None
+
+    handles = re.findall(
+        r"(?<![A-Za-z0-9._-])@[A-Za-z0-9._-]{3,30}(?![A-Za-z0-9._-])",
+        text,
+    )
+    unique_handles = list(dict.fromkeys(handle.casefold() for handle in handles))
+    if len(unique_handles) == 1:
+        handle = next(
+            value for value in handles
+            if value.casefold() == unique_handles[0]
+        )
+        return {
+            "filter": "forHandle",
+            "value": handle,
+            "query": handle,
+        }
+    return None
+
 def _iter_json_objects(value: Any):
     """Yield nested dictionaries from a decoded YouTube page payload."""
     if isinstance(value, dict):
@@ -500,72 +585,113 @@ def _youtube_channel_page_verification(channel_id: str) -> bool | None:
 
 
 def search_youtube_channels(query: str) -> ResearchResult:
-    """Search candidates, then confirm their channel resources by ID."""
+    """Resolve channel URLs and handles directly; search display names as candidates."""
     key = _youtube_key()
     if not key:
         raise ResearchError("A chave da YouTube Data API não está configurada.")
-    safe_query, authorized = _prepare_query(query, youtube=True)
-    if not safe_query:
+
+    prepared_query, authorized = _prepare_query(query, youtube=True)
+    if not prepared_query:
         raise ResearchError("A pesquisa não contém um nome de canal válido.")
+
+    locator = _extract_youtube_channel_locator(query)
+    safe_query = locator["query"] if locator else prepared_query
+    direct_lookup = locator is not None
 
     cache_key = _cache_key("youtube", safe_query)
     cached = _cache_get(cache_key) if not authorized else None
     if cached:
         return replace(cached, cache_status="cache")
 
-    search_params = urllib.parse.urlencode({
-        "part": "snippet",
-        "type": "channel",
-        "q": safe_query,
-        "maxResults": "5",
-        "relevanceLanguage": "pt",
-        "safeSearch": "moderate",
-        "key": key,
-    })
-    search_data = _request_json(
-        "https://youtube.googleapis.com/youtube/v3/search?" + search_params
-    )
-
     candidates: dict[str, dict[str, str]] = {}
-    for item in search_data.get("items", []):
-        if not isinstance(item, dict):
-            continue
-        identifier = item.get("id", {})
-        snippet = item.get("snippet", {})
-        channel_id = (
-            identifier.get("channelId")
-            if isinstance(identifier, dict)
-            else None
+    if direct_lookup:
+        # A supplied handle or channel ID is already a unique identifier.
+        # Search.list would introduce homonyms and consume extra API quota.
+        detail_params = urllib.parse.urlencode({
+            "part": "snippet",
+            locator["filter"]: locator["value"],
+            "key": key,
+        })
+        detail_data = _request_json(
+            "https://youtube.googleapis.com/youtube/v3/channels?" + detail_params
         )
-        if (
-            not isinstance(channel_id, str)
-            or not re.fullmatch(r"[A-Za-z0-9_-]{3,100}", channel_id)
-            or not isinstance(snippet, dict)
-            or channel_id in candidates
-        ):
-            continue
+        for item in detail_data.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            channel_id = item.get("id")
+            snippet = item.get("snippet", {})
+            if (
+                not isinstance(channel_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{3,100}", channel_id)
+                or not isinstance(snippet, dict)
+                or channel_id in candidates
+            ):
+                continue
+            candidates[channel_id] = {
+                "title": str(snippet.get("title") or "Canal do YouTube").strip()[:240],
+                "url": f"https://www.youtube.com/channel/{channel_id}",
+                "domain": "youtube.com",
+                "snippet": " ".join(str(snippet.get("description") or "").split())[:1000],
+                "kind": "youtube_channel",
+                "channel_id": channel_id,
+            }
+    else:
+        search_params = urllib.parse.urlencode({
+            "part": "snippet",
+            "type": "channel",
+            "q": safe_query,
+            "maxResults": "5",
+            "relevanceLanguage": "pt",
+            "safeSearch": "moderate",
+            "key": key,
+        })
+        search_data = _request_json(
+            "https://youtube.googleapis.com/youtube/v3/search?" + search_params
+        )
 
-        title = str(snippet.get("title") or "Canal do YouTube").strip()
-        description = " ".join(str(snippet.get("description") or "").split())
-        candidates[channel_id] = {
-            "title": title[:240],
-            "url": f"https://www.youtube.com/channel/{channel_id}",
-            "domain": "youtube.com",
-            "snippet": description[:1000],
-            "kind": "youtube_channel",
-            "channel_id": channel_id,
-        }
-        if len(candidates) >= 5:
-            break
+        for item in search_data.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            identifier = item.get("id", {})
+            snippet = item.get("snippet", {})
+            channel_id = (
+                identifier.get("channelId")
+                if isinstance(identifier, dict)
+                else None
+            )
+            if (
+                not isinstance(channel_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{3,100}", channel_id)
+                or not isinstance(snippet, dict)
+                or channel_id in candidates
+            ):
+                continue
+
+            title = str(snippet.get("title") or "Canal do YouTube").strip()
+            description = " ".join(str(snippet.get("description") or "").split())
+            candidates[channel_id] = {
+                "title": title[:240],
+                "url": f"https://www.youtube.com/channel/{channel_id}",
+                "domain": "youtube.com",
+                "snippet": description[:1000],
+                "kind": "youtube_channel",
+                "channel_id": channel_id,
+            }
+            if len(candidates) >= 5:
+                break
 
     if not candidates:
         result = ResearchResult(
             provider="YouTube Data API",
             query=safe_query,
-            summary="A YouTube Data API não encontrou canais candidatos para a consulta informada.",
+            summary=(
+                "A consulta direta não encontrou um canal associado ao identificador informado."
+                if direct_lookup
+                else "A YouTube Data API não encontrou canais candidatos para a consulta informada."
+            ),
             search_queries=(safe_query,),
             validation={
-                "method": "search.list + channels.list",
+                "method": "channels.list direct" if direct_lookup else "search.list + channels.list",
                 "status": "no_candidates",
                 "candidate_count": 0,
                 "validated_count": 0,
@@ -573,57 +699,61 @@ def search_youtube_channels(query: str) -> ResearchResult:
                 "official_identity_confirmed": False,
                 "verification_badge_exposed_by_api": False,
                 "notice": (
-                    "A API pública não fornece um campo para confirmar selo de "
-                    "verificação ou titularidade oficial."
+                    "A consulta por identificador não retornou um recurso de canal."
+                    if direct_lookup
+                    else (
+                        "A API pública não fornece um campo para confirmar selo de "
+                        "verificação ou titularidade oficial."
+                    )
                 ),
             },
         )
         _cache_put(cache_key, result, sensitive=authorized)
         return result
 
-    # channels.list accepts up to 50 IDs per request and costs one quota unit.
-    # A single request confirms the returned channel resources and refreshes
-    # their public metadata without relying on search-result snippets.
-    detail_params = urllib.parse.urlencode({
-        "part": "snippet",
-        "id": ",".join(candidates),
-        "key": key,
-    })
-    try:
-        detail_data = _request_json(
-            "https://youtube.googleapis.com/youtube/v3/channels?" + detail_params
-        )
-    except ResearchError as exc:
-        unvalidated_sources = []
-        for candidate in candidates.values():
-            source = dict(candidate)
-            source["validation_status"] = "not_completed"
-            source["official_status"] = "not_confirmed"
-            unvalidated_sources.append(source)
+    if not direct_lookup:
+        # Search.list returns candidates by title; channels.list confirms their
+        # current public metadata by channel ID before any candidate is shown.
+        detail_params = urllib.parse.urlencode({
+            "part": "snippet",
+            "id": ",".join(candidates),
+            "key": key,
+        })
+        try:
+            detail_data = _request_json(
+                "https://youtube.googleapis.com/youtube/v3/channels?" + detail_params
+            )
+        except ResearchError as exc:
+            unvalidated_sources = []
+            for candidate in candidates.values():
+                source = dict(candidate)
+                source["validation_status"] = "not_completed"
+                source["official_status"] = "not_confirmed"
+                unvalidated_sources.append(source)
 
-        result = ResearchResult(
-            provider="YouTube Data API",
-            query=safe_query,
-            summary=(
-                "A pesquisa encontrou canais candidatos, mas a consulta adicional "
-                "por ID não pôde confirmar os metadados atuais. Os resultados devem "
-                "ser tratados apenas como candidatos, não como canais oficiais."
-            ),
-            sources=tuple(unvalidated_sources),
-            search_queries=(safe_query,),
-            validation={
-                "method": "search.list + channels.list",
-                "status": "lookup_failed",
-                "candidate_count": len(candidates),
-                "validated_count": 0,
-                "channel_resource_confirmed": False,
-                "official_identity_confirmed": False,
-                "verification_badge_exposed_by_api": False,
-                "notice": str(exc),
-            },
-        )
-        _cache_put(cache_key, result, sensitive=authorized)
-        return result
+            result = ResearchResult(
+                provider="YouTube Data API",
+                query=safe_query,
+                summary=(
+                    "A pesquisa encontrou canais candidatos, mas a consulta adicional "
+                    "por ID não pôde confirmar os metadados atuais. Os resultados devem "
+                    "ser tratados apenas como candidatos, não como canais oficiais."
+                ),
+                sources=tuple(unvalidated_sources),
+                search_queries=(safe_query,),
+                validation={
+                    "method": "search.list + channels.list",
+                    "status": "lookup_failed",
+                    "candidate_count": len(candidates),
+                    "validated_count": 0,
+                    "channel_resource_confirmed": False,
+                    "official_identity_confirmed": False,
+                    "verification_badge_exposed_by_api": False,
+                    "notice": str(exc),
+                },
+            )
+            _cache_put(cache_key, result, sensitive=authorized)
+            return result
 
     validated_sources: list[dict[str, str]] = []
     seen_ids: set[str] = set()
@@ -677,46 +807,57 @@ def search_youtube_channels(query: str) -> ResearchResult:
         validation_status = "no_channel_resource"
     else:
         normalized_query = _normalize_channel_title(safe_query)
-        exact_matches = [
-            source for source in validated_sources
-            if _normalize_channel_title(source.get("title", "")) == normalized_query
-        ]
-        if exact_matches:
-            # A title match ranks candidates; only a badge read from that exact
-            # channel's own public page can confirm its official identity.
-            validated_sources = exact_matches[:3]
-            for source in validated_sources:
-                badge = _youtube_channel_page_verification(source["channel_id"])
-                source["verification_status"] = (
-                    "verified" if badge is True
-                    else "not_verified" if badge is False
-                    else "unavailable"
-                )
-                source["official_status"] = (
-                    "confirmed" if badge is True else "not_confirmed"
-                )
-
-            verified_matches = [
+        exact_matches = (
+            list(validated_sources)
+            if direct_lookup
+            else [
                 source for source in validated_sources
-                if source["verification_status"] == "verified"
+                if _normalize_channel_title(source.get("title", "")) == normalized_query
             ]
-            if len(verified_matches) == 1:
-                validated_sources = verified_matches
+        )
+        if exact_matches:
+            validated_sources = exact_matches[:3]
+            if direct_lookup:
+                # The Data API resolved the supplied handle/ID itself. Avoid
+                # spending time on a separate public-page badge scrape.
                 summary = (
-                    "O canal corresponde ao nome pesquisado e possui selo de "
-                    "verificação na própria página pública do YouTube."
-                )
-            elif len(verified_matches) > 1:
-                validated_sources = verified_matches
-                summary = (
-                    "Mais de um canal com o nome pesquisado possui selo de "
-                    "verificação. A identidade pretendida permanece ambígua."
+                    "A consulta direta confirmou o canal associado ao identificador informado."
                 )
             else:
-                summary = (
-                    "O título corresponde exatamente ao nome pesquisado, mas não "
-                    "foi possível confirmar um selo de verificação na página pública."
-                )
+                # A title match ranks candidates; only a badge read from that exact
+                # channel's own public page can confirm its official identity.
+                for source in validated_sources:
+                    badge = _youtube_channel_page_verification(source["channel_id"])
+                    source["verification_status"] = (
+                        "verified" if badge is True
+                        else "not_verified" if badge is False
+                        else "unavailable"
+                    )
+                    source["official_status"] = (
+                        "confirmed" if badge is True else "not_confirmed"
+                    )
+
+                verified_matches = [
+                    source for source in validated_sources
+                    if source["verification_status"] == "verified"
+                ]
+                if len(verified_matches) == 1:
+                    validated_sources = verified_matches
+                    summary = (
+                        "O canal corresponde ao nome pesquisado e possui selo de "
+                        "verificação na própria página pública do YouTube."
+                    )
+                elif len(verified_matches) > 1:
+                    validated_sources = verified_matches
+                    summary = (
+                        "Mais de um canal com o nome pesquisado possui selo de "
+                        "verificação. A identidade pretendida permanece ambígua."
+                    )
+                else:
+                    summary = (
+                        "O título corresponde exatamente ao nome pesquisado, mas não "
+                        "foi possível confirmar um selo de verificação na página pública."
+                    )
         else:
             summary = (
                 "A pesquisa confirmou os recursos dos canais, mas nenhum título "

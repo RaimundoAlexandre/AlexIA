@@ -203,3 +203,5 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - A expressão histórica atribuída à ANAC só pode ser creditada à agência quando uma fonte da própria ANAC estiver incluída no conjunto apresentado ao modelo. Atribuições a instituições ausentes não devem ser geradas.
 - O backend aplica uma proteção determinística adicional: remove apelidos não presentes nas fontes, elimina atribuições à ANAC sem fonte da agência e corrige a afirmação de que 23/10/1906 iniciou a carreira de Santos Dumont. A interface informa quando essas correções são aplicadas.
 - Testes cobrem a remoção de afirmações não comprovadas, a preservação de atribuições quando a fonte institucional está presente e a não interferência em consultas sem relação com o assunto.
+
+- Reivindicações sobre o Demoiselle como meio de transporte pessoal preferido, ou atribuições ao MUSAL/fontes museológicas, também exigem uma página de museu/MUSAL nos resultados atuais. O pós-processamento remove a frase quando essa fonte não aparece; testes verificam os cenários com e sem uma fonte museológica.

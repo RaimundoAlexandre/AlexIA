@@ -704,13 +704,13 @@ class ResearchProviderTests(unittest.TestCase):
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["topic"], "finance")
-        self.assertEqual(body["max_results"], 8)
+        self.assertEqual(body["max_results"], 4)
         self.assertNotIn("include_domains", body)
         self.assertNotIn("include_domains_mode", body)
         self.assertNotIn("country", body)
         self.assertEqual(result.sources[0]["score"], 0.94)
 
-    def test_tavily_research_requests_four_results(self):
+    def test_tavily_research_requests_eight_candidates_for_factual_queries(self):
         payload = {
             "results": [{"title": "Fonte", "url": "https://example.org", "content": "Conteúdo."}],
             "usage": {"credits": 1},
@@ -725,7 +725,7 @@ class ResearchProviderTests(unittest.TestCase):
                 "Compare detalhadamente os impactos e as diferenças entre duas tecnologias."
             )
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
-        self.assertEqual(body["max_results"], 4)
+        self.assertEqual(body["max_results"], 8)
 
     def test_tavily_current_information_uses_news_search_topic(self):
         payload = {
@@ -1184,8 +1184,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("official company history official website", body["query"])
         self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
         self.assertEqual(body["include_domains_mode"], "prefer")
-        self.assertEqual(body["country"], "brazil")
-        self.assertEqual(body["language"], "pt")
+        self.assertNotIn("country", body)
+        self.assertNotIn("language", body)
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
 
     def test_official_history_selection_rejects_brand_homepage_and_prefers_relevant_page(self):

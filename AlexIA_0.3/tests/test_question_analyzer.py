@@ -73,6 +73,10 @@ class QuestionAnalyzerTests(unittest.TestCase):
             "A AlexIA aprende com minhas correções?",
             "O Qwen é treinado novamente quando envio correções à AlexIA?",
             "Pesquise se você atualiza os pesos do modelo com feedback.",
+            (
+                "Você aprende com as conversas e avaliações? Explique exatamente o que é "
+                "armazenado, como isso influencia respostas futuras e se altera os pesos do Qwen."
+            ),
         )
         for question in questions:
             with self.subTest(question=question):

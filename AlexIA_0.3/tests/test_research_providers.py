@@ -1391,6 +1391,7 @@ class ResearchProviderTests(unittest.TestCase):
             self.assertIn("/w/rest.php/v1/search/page?", request.full_url)
             self.assertIn("Santos", request.full_url)
             self.assertIn("AlexIA/0.3", request.get_header("User-agent"))
+            self.assertEqual(mocked.call_args.kwargs["timeout"], 8)
         finally:
             self.wikipedia_search_patcher = patch.object(
                 providers, "search_wikipedia", return_value=None

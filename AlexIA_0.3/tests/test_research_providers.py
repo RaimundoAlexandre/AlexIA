@@ -819,7 +819,7 @@ class ResearchProviderTests(unittest.TestCase):
             search_queries=("14-Bis Demoiselle",),
             usage={"credits": 1},
         )
-        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \\
+        with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
              patch.object(providers, "search_tavily", return_value=result):
             context, metadata = providers.execute_research(
                 "Pesquise a história do 14-Bis e compare com o Demoiselle.",

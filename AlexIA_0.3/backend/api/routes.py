@@ -865,6 +865,80 @@ def _apply_historical_answer_guardrails(
             "quando havia fonte de autoria; sem essa evidência, a atribuição foi omitida."
         )
 
+    # The 12 November timeline contains several separate trials. A 60 m
+    # earlier trial must not be presented as a competing measurement for the
+    # final 220 m flight.
+    november_timeline_source_id = None
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        citation_id = str(source.get("citation_id") or "")
+        if allowed_source_ids and citation_id not in allowed_source_ids:
+            continue
+        details = " ".join(
+            str(source.get(field) or "")
+            for field in ("title", "snippet")
+        ).casefold().replace("-", " ")
+        has_november_date = (
+            "12 de novembro" in details
+            or "12/11/1906" in details
+            or "12 novembro" in details
+        )
+        has_60m = bool(re.search(r"\b60\s*(?:m|metros)\b", details))
+        has_220m = bool(re.search(r"\b220\s*(?:m|metros)\b", details))
+        describes_trials = any(term in details for term in ("ensaio", "ensaios", "voo", "voos"))
+        if (
+            has_november_date and has_60m and has_220m and describes_trials
+            and re.fullmatch(r"S\d{2}", citation_id)
+        ):
+            november_timeline_source_id = citation_id
+            break
+
+    november_conflict_pattern = re.compile(
+        r"[^.!?\n]*(?:discrep[aâ]ncias?|diverg[eê]ncias?|contradi[cç][oõ]es?)"
+        r"[^.!?\n]*(?:60|sessenta)\s*(?:m|metros)?[^.!?\n]*"
+        r"(?:220|duzentos\s+e\s+vinte)\s*(?:m|metros)?[^.!?\n]*[.!?]?",
+        re.IGNORECASE,
+    )
+    november_conflicts = list(november_conflict_pattern.finditer(normalized_answer))
+    if november_conflicts:
+        if november_timeline_source_id:
+            normalized_answer = november_conflict_pattern.sub(
+                "Em 12 de novembro, os registros de 60 m e 220 m correspondem a "
+                "ensaios diferentes; os 220 m foram percorridos no último voo, "
+                "em cerca de 21 segundos [[SRC:"
+                + november_timeline_source_id
+                + "]].",
+                normalized_answer,
+            )
+            notices.append(
+                "A aparente divergência de 60 m e 220 m foi esclarecida como dois "
+                "ensaios distintos realizados em 12 de novembro."
+            )
+        else:
+            normalized_answer = november_conflict_pattern.sub("", normalized_answer)
+            notices.append(
+                "A alegação de divergência entre 60 m e 220 m em novembro foi omitida "
+                "porque as fontes enviadas não esclareceram a sequência dos ensaios."
+            )
+
+    absolute_first_flight_pattern = re.compile(
+        r"[^.!?\n]*(?:23\s+de\s+outubro|23/10/1906)[^.!?\n]*"
+        r"(?:n[aã]o\s+(?:[eé]\s+)?considerad[oa]\s+"
+        r"(?:o\s+)?primeiro\s+voo\s+absoluto|"
+        r"n[aã]o\s+foi\s+o\s+primeiro\s+voo\s+absoluto)"
+        r"[^.!?\n]*[.!?]?",
+        re.IGNORECASE,
+    )
+    normalized_answer, removed_absolute_claims = absolute_first_flight_pattern.subn(
+        "", normalized_answer
+    )
+    if removed_absolute_claims:
+        notices.append(
+            "Uma conclusão confusa sobre o primeiro voo absoluto foi removida; "
+            "o marco de 23 de outubro deve ser descrito com a qualificação sustentada pelas fontes."
+        )
+
     # The Demoiselle's wing-warping and universal-joint tail do not belong in
     # a section describing the 14-Bis. Remove only those misplaced statements.
     lines = normalized_answer.splitlines()

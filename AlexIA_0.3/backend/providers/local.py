@@ -196,8 +196,8 @@ def _model_path(config: dict[str, Any]) -> Path:
 
 
 def _safe_prompt_value(value: object, max_length: int = 320) -> str:
-    """Keep runtime values on one line before adding them to the system context."""
-    return " ".join(str(value).replace("\\", "/").split())[:max_length]
+    """Keep runtime values on one line without changing path separators."""
+    return " ".join(str(value).split())[:max_length]
 
 
 

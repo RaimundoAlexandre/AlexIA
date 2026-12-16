@@ -195,3 +195,11 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - O contexto histórico agora proíbe explicitamente atribuir ailerons ao Demoiselle: o controle lateral descrito para ele é por torção/empenamento das asas. Os ailerons mencionados nas cronologias de novembro de 1906 pertencem ao 14-Bis.
 - O contexto também evita chamar 23/10/1906 de primeiro voo da aeronave sem qualificação: o marco a destacar é o voo público de cerca de 60 metros. Testes curtos anteriores, incluindo referências a setembro, só devem ser citados quando sustentados por uma fonte recuperada.
 - Os testes de regressão verificam a rejeição de `brasilescola.uol.com.br` como fonte preferencial genérica e a preservação do domínio editorial da reportagem do UOL.
+
+### Correção de apelido, cronologia e atribuição de fontes — 15/12/2026
+
+- As instruções históricas identificam *Oiseau de Proie* (Ave de Rapina) como o nome documentado associado ao 14-Bis, mas exigem que ele apareça em uma fonte da pesquisa atual antes de ser mencionado. O apelido *Le Voleur* (O Ladrão) não deve ser inventado nem repetido sem evidência explícita.
+- A orientação distingue o marco de 23/10/1906 do início da carreira aeronáutica de Santos Dumont: seu trabalho com balões e dirigíveis é anterior ao 14-Bis.
+- A expressão histórica atribuída à ANAC só pode ser creditada à agência quando uma fonte da própria ANAC estiver incluída no conjunto apresentado ao modelo. Atribuições a instituições ausentes não devem ser geradas.
+- O backend aplica uma proteção determinística adicional: remove apelidos não presentes nas fontes, elimina atribuições à ANAC sem fonte da agência e corrige a afirmação de que 23/10/1906 iniciou a carreira de Santos Dumont. A interface informa quando essas correções são aplicadas.
+- Testes cobrem a remoção de afirmações não comprovadas, a preservação de atribuições quando a fonte institucional está presente e a não interferência em consultas sem relação com o assunto.

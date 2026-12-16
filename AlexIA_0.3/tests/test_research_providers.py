@@ -559,8 +559,12 @@ class ResearchProviderTests(unittest.TestCase):
         cases = (
             ("Pesquise quem foi Santos Dumont.", "quem foi Santos Dumont"),
             ("Procure informações sobre a história do Brasil.", "informações sobre a história do Brasil"),
-            ("Você poderia pesquisar a história da internet?", "a história da internet"),
-            ("Quero que você pesquise sobre a NASA.", "a NASA"),
+            ("Você poderia pesquisar a história da internet?", "história da internet"),
+            ("Quero que você pesquise sobre a NASA.", "NASA"),
+            (
+                "Pesquise a história oficial da LEGO: ano de fundação, fundador e página institucional, comparando com uma fonte independente.",
+                "história oficial da LEGO: ano de fundação, fundador e página institucional, comparando com uma fonte independente",
+            ),
             ("Faça uma pesquisa sobre energia solar.", "energia solar"),
             ("Pesquise no Google sobre Python.", "Python"),
             ("Por favor, busque na internet fontes sobre astronomia.", "fontes sobre astronomia"),
@@ -585,6 +589,44 @@ class ResearchProviderTests(unittest.TestCase):
         result = providers._extract_google_result(payload, "consulta")
         self.assertEqual(len(result.sources), 1)
         self.assertEqual(result.sources[0]["url"], "https://example.com/page")
+
+    def test_tavily_extractor_reports_raw_and_unreadable_candidate_counts(self):
+        result = providers._extract_tavily_result({
+            "results": [
+                {
+                    "title": "Página válida",
+                    "url": "https://example.org/lego-history",
+                    "content": "A história da empresa começou em 1932.",
+                },
+                {
+                    "title": "Página sem HTTPS",
+                    "url": "http://example.org/lego-history",
+                    "content": "Conteúdo que não será aceito.",
+                },
+                {
+                    "title": "Página sem conteúdo",
+                    "url": "https://example.org/empty",
+                    "content": "",
+                },
+            ],
+            "usage": {"credits": 1},
+        }, "história da LEGO")
+
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(result.raw_candidate_total, 3)
+        self.assertEqual(result.unreadable_candidate_total, 2)
+        self.assertEqual(result.metadata()["raw_candidate_total"], 3)
+
+    def test_prepare_query_removes_leading_article_after_search_verb(self):
+        query, authorized = providers._prepare_query(
+            "Pesquise a história oficial da LEGO: ano de fundação, fundador."
+        )
+
+        self.assertFalse(authorized)
+        self.assertEqual(
+            query,
+            "história oficial da LEGO: ano de fundação, fundador",
+        )
 
     def test_tavily_pdf_title_that_is_only_a_url_gets_a_neutral_document_label(self):
         pdf_url = "https://k5wjimuivujmf4qkjnhqx0.mctic.gov.br/upd_blob/0002/2097.pdf"

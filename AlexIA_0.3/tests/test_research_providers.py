@@ -1184,8 +1184,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("official company history official website", body["query"])
         self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
         self.assertEqual(body["include_domains_mode"], "prefer")
-        self.assertNotIn("country", body)
-        self.assertNotIn("language", body)
+        self.assertEqual(body["country"], "brazil")
+        self.assertEqual(body["language"], "pt")
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
 
     def test_official_history_selection_rejects_brand_homepage_and_prefers_relevant_page(self):

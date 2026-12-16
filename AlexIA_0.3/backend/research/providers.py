@@ -456,6 +456,7 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
         }
     return None
 
+
 def _iter_json_objects(value: Any):
     """Yield nested dictionaries from a decoded YouTube page payload."""
     if isinstance(value, dict):

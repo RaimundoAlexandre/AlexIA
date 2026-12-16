@@ -1778,13 +1778,15 @@ def execute_research(
                 "Em 12/11/1906 houve vários ensaios: registros citam 40 m, 60 m, 50 m e "
                 "82,6 m em tentativas anteriores ao voo final de 220 m em 21 s. Portanto, "
                 "60 m no dia 12/11 não contradiz os 220 m: são voos diferentes do mesmo dia. "
-                "O voo final de 220 m recebeu prêmio distinto do Aeroclube da França. "
-                "Diferencie eventuais variações de distância em 23/10 conforme a fonte; "
-                "não misture medidas de ensaios diferentes. Só atribua datas, medidas e "
-                "prêmios a uma instituição quando a respectiva fonte estiver nos resultados. "
-                "Não chame 23/10 de primeiro voo absoluto sem qualificação; não infira "
-                "melhoria, superioridade ou causalidade apenas pela distância. Não confunda "
-                "a carreira anterior de Santos-Dumont em balões e dirigíveis com o 14-Bis."
+                "O voo final de 220 m recebeu prêmio distinto do Aeroclube da França "
+                "(1.500 francos), se confirmado pela fonte usada. Diferencie eventuais "
+                "variações de distância em 23/10 conforme a fonte; não misture medidas de "
+                "ensaios diferentes. Só atribua datas, medidas e prêmios a uma instituição "
+                "quando a respectiva fonte estiver nos resultados. Não atribua fatos à ANAC "
+                "ou ao MUSAL sem fonte da instituição nesta pesquisa. Não chame 23/10 de "
+                "primeiro voo absoluto sem qualificação; não infira melhoria, superioridade "
+                "ou causalidade apenas pela distância. Não confunda a carreira anterior de "
+                "Santos-Dumont em balões e dirigíveis com o 14-Bis."
             )
         if result.validation:
             validation = result.validation

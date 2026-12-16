@@ -613,7 +613,8 @@ class ResearchProviderTests(unittest.TestCase):
                 {
                     "title": "Museu do Amanhã",
                     "url": "https://museudoamanha.org.br/santos-dumont",
-                    "content": "Santos Dumont foi um pioneiro da aviação brasileira.",
+                    "content": "Trecho resumido da busca.",
+                    "raw_content": "# Museu do Amanhã\n\nSantos Dumont foi um pioneiro da aviação brasileira.\n\nO conteúdo completo da página foi extraído.",
                     "published_date": "2024-05-01",
                 },
                 {
@@ -645,10 +646,8 @@ class ResearchProviderTests(unittest.TestCase):
             result.sources[0]["url"],
             "https://museudoamanha.org.br/santos-dumont",
         )
-        self.assertEqual(
-            result.sources[0]["snippet"],
-            "Santos Dumont foi um pioneiro da aviação brasileira.",
-        )
+        self.assertIn("O conteúdo completo da página foi extraído.", result.sources[0]["snippet"])
+        self.assertEqual(result.sources[0]["content_type"], "page")
         self.assertEqual(result.sources[0]["published_at"], "2024-05-01")
         self.assertEqual(result.metadata()["usage"], {"credits": 1})
         self.assertEqual(result.metadata()["request_id"], "req-tavily-123")
@@ -665,7 +664,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("chunks_per_source", body)
         self.assertFalse(body["auto_parameters"])
         self.assertFalse(body["include_answer"])
-        self.assertFalse(body["include_raw_content"])
+        self.assertEqual(body["include_raw_content"], "markdown")
         self.assertTrue(body["include_usage"])
         self.assertTrue(body["safe_search"])
         self.assertEqual(body["topic"], "general")
@@ -1106,17 +1105,44 @@ class ResearchProviderTests(unittest.TestCase):
                 providers.search_youtube_channels("Curso em Vídeo")
 
 
-    def test_execute_research_uses_first_four_results_in_search_order(self):
-        sources = tuple({
-            "title": f"Fonte {index}",
-            "url": f"https://site{index}.example/pagina",
-            "domain": f"site{index}.example",
-            "snippet": f"Trecho independente e específico da fonte {index}.",
-            "kind": "web",
-        } for index in range(1, 7))
+    def test_execute_research_selects_one_readable_page_and_skips_social_results(self):
+        sources = (
+            {
+                "title": "Publicação no Facebook",
+                "url": "https://facebook.com/post/1",
+                "domain": "facebook.com",
+                "snippet": "Texto de rede social.",
+                "content_type": "page",
+                "kind": "web",
+            },
+            {
+                "title": "Vídeo no YouTube",
+                "url": "https://youtube.com/watch?v=123",
+                "domain": "youtube.com",
+                "snippet": "Descrição do vídeo.",
+                "content_type": "page",
+                "kind": "web",
+            },
+            {
+                "title": "Museu de Aviação",
+                "url": "https://museu.example/14-bis",
+                "domain": "museu.example",
+                "snippet": "Conteúdo completo da página sobre o 14-Bis.",
+                "content_type": "page",
+                "kind": "web",
+            },
+            {
+                "title": "Outra fonte",
+                "url": "https://outra.example/14-bis",
+                "domain": "outra.example",
+                "snippet": "Outro conteúdo sobre o 14-Bis.",
+                "content_type": "page",
+                "kind": "web",
+            },
+        )
         result = providers.ResearchResult(
             provider="Tavily Search",
-            query="história da aviação",
+            query="história do 14-Bis",
             summary="",
             sources=sources,
             usage={"credits": 1},
@@ -1124,51 +1150,40 @@ class ResearchProviderTests(unittest.TestCase):
         with patch.object(providers, "_tavily_key", return_value="tavily-key"), \
              patch.object(providers, "search_tavily", return_value=result) as search:
             context, metadata = providers.execute_research(
-                "Pesquise a história da aviação.", topic="general"
+                "Pesquise a história do 14-Bis.", topic="general"
             )
 
         search.assert_called_once_with(
-            "Pesquise a história da aviação.", topic="general"
+            "Pesquise a história do 14-Bis.", topic="general"
         )
-        self.assertEqual(len(metadata["sources"]), 4)
-        self.assertEqual(metadata["model_source_ids"], ["S01", "S02", "S03", "S04"])
-        self.assertEqual(
-            [source["url"] for source in metadata["sources"]],
-            [f"https://site{index}.example/pagina" for index in range(1, 5)],
-        )
-        self.assertEqual(context.count("- [[SRC:"), 4)
-        self.assertIn("Fonte 1 | https://site1.example/pagina | Trecho independente", context)
-        self.assertIn("Fonte 4 | https://site4.example/pagina | Trecho independente", context)
-        self.assertNotIn("site5.example", context)
-        self.assertNotIn("site6.example", context)
-        self.assertIn("Trate cada fonte separadamente", context)
-        self.assertIn("Não misture informações", context)
+        self.assertEqual(metadata["search_candidate_total"], 4)
+        self.assertEqual(len(metadata["sources"]), 1)
+        self.assertEqual(metadata["model_source_ids"], ["S01"])
+        self.assertEqual(metadata["sources"][0]["url"], "https://museu.example/14-bis")
+        self.assertEqual(context.count("- [[SRC:"), 1)
+        self.assertIn("Conteúdo completo da página", context)
+        self.assertNotIn("facebook.com", context)
+        self.assertNotIn("youtube.com", context)
+        self.assertNotIn("outra.example", context)
+        self.assertIn("página selecionada como fonte principal", context)
 
-    def test_execute_research_keeps_conflicting_facts_tied_to_each_source(self):
+    def test_execute_research_uses_one_source_without_combining_other_results(self):
         result = providers.ResearchResult(
             provider="Tavily Search",
             query="voos do 14-Bis",
             summary="",
             sources=(
                 {
-                    "title": "Fonte A",
+                    "title": "Fonte principal",
                     "url": "https://a.example/14bis",
                     "snippet": "Em 23 de outubro de 1906, o voo percorreu 60 metros.",
+                    "content_type": "page",
                 },
                 {
-                    "title": "Fonte B",
+                    "title": "Outro resultado",
                     "url": "https://b.example/14bis",
                     "snippet": "Uma tentativa de 13 de setembro de 1906 percorreu 7 metros.",
-                },
-                {
-                    "title": "Fonte C",
-                    "url": "https://c.example/14bis",
-                    "snippet": "Em 12 de novembro de 1906, o voo final percorreu 220 metros.",
-                },
-                {
-                    "title": "Fonte D",
-                    "url": "https://d.example/14bis",
-                    "snippet": "O voo de novembro durou aproximadamente 21 segundos.",
+                    "content_type": "page",
                 },
             ),
         )
@@ -1178,18 +1193,11 @@ class ResearchProviderTests(unittest.TestCase):
                 "Pesquise os voos do 14-Bis.", topic="general"
             )
 
-        records = [line for line in context.splitlines() if line.startswith("- [[SRC:")]
-        self.assertEqual(len(records), 4)
-        self.assertIn("[[SRC:S01]] Fonte A", records[0])
-        self.assertIn("23 de outubro de 1906", records[0])
-        self.assertIn("[[SRC:S02]] Fonte B", records[1])
-        self.assertIn("13 de setembro de 1906", records[1])
-        self.assertIn("[[SRC:S03]] Fonte C", records[2])
-        self.assertIn("12 de novembro de 1906", records[2])
-        self.assertIn("[[SRC:S04]] Fonte D", records[3])
-        self.assertIn("21 segundos", records[3])
-        self.assertEqual(len(metadata["sources"]), 4)
-
+        self.assertEqual(len(metadata["sources"]), 1)
+        self.assertEqual(metadata["sources"][0]["title"], "Fonte principal")
+        self.assertIn("23 de outubro de 1906", context)
+        self.assertNotIn("13 de setembro de 1906", context)
+        self.assertEqual(context.count("- [[SRC:"), 1)
 
 
 if __name__ == "__main__":

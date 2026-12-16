@@ -150,8 +150,9 @@ def _summarize(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
 def run_benchmark(repeats: int) -> dict[str, Any]:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    log_path = LOGS_DIR / "benchmark-local-provider.log"
+    log_path = LOGS_DIR / f"benchmark-local-provider-{run_id}.log"
 
     provider_logger = logging.getLogger("backend.providers.local")
     provider_logger.setLevel(logging.INFO)

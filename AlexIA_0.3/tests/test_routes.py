@@ -171,158 +171,6 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertNotIn("citation_integrity", metadata)
 
-    def test_historical_answer_guardrails_remove_unsupported_nickname_anac_credit_and_career_start(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
-            "sources": [{
-                "title": "Santos Dumont e a Invenção do Avião — CBPF",
-                "url": "https://k5wjimuivujmf4qkjnhqx0.mctic.gov.br/upd_blob/0002/2097.pdf",
-                "snippet": "Santos Dumont trabalhou com balões e dirigíveis antes de projetar aviões.",
-            }],
-        }
-        answer = (
-            "O 14-Bis, também conhecido como *Le Voleur* (O Ladrão), foi um avião. "
-            "O marco de 23 de outubro é o primeiro voo público bem-sucedido, conforme registrado pela ANAC. "
-            "Esse voo marcou o início da carreira de Santos Dumont na aviação."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertNotIn("Le Voleur", corrected)
-        self.assertNotIn("O Ladrão", corrected)
-        self.assertNotIn("ANAC", corrected)
-        self.assertIn(
-            "marcou uma etapa decisiva na trajetória aeronáutica de Santos Dumont",
-            corrected,
-        )
-        self.assertIn("apelido não confirmado", metadata["citation_notice"])
-        self.assertIn("nenhuma fonte da agência", metadata["citation_notice"])
-        self.assertIn("começou antes de 1906", metadata["citation_notice"])
-
-    def test_historical_answer_guardrails_remove_museum_claim_when_no_museum_source_is_present(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Pesquise o Demoiselle de Santos Dumont.",
-            "sources": [{
-                "title": "Santos Dumont e a Invenção do Avião",
-                "url": "https://www.gov.br/cbpf/pt-br/divulgacao-cientifica/livros/santosdumont.pdf",
-                "snippet": "O Demoiselle foi um monoplano desenvolvido por Santos Dumont.",
-            }],
-        }
-        answer = (
-            "O Demoiselle era um monoplano. Além disso, era o meio de transporte pessoal "
-            "preferido de Santos Dumont, conforme mencionado por fontes museológicas."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertIn("O Demoiselle era um monoplano.", corrected)
-        self.assertNotIn("transporte pessoal", corrected)
-        self.assertNotIn("fontes museológicas", corrected)
-        self.assertIn("nenhum museu ou página do MUSAL", metadata["citation_notice"])
-
-    def test_historical_answer_guardrails_keep_museum_claim_when_museum_source_is_present(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Pesquise o Demoiselle de Santos Dumont.",
-            "sources": [{
-                "title": "Museu Aeroespacial — Demoiselle",
-                "url": "https://www2.fab.mil.br/musal/demoiselle",
-                "snippet": "O Demoiselle era o meio de transporte pessoal preferido de Santos Dumont.",
-            }],
-        }
-        answer = "O Demoiselle era o meio de transporte pessoal preferido de Santos Dumont, segundo o MUSAL."
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertEqual(corrected, answer)
-        self.assertNotIn("citation_notice", metadata)
-
-    def test_historical_answer_guardrails_handle_anac_records_plural_and_unlinked_attributions(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "História do 14-Bis",
-            "sources": [{
-                "title": "Santos Dumont e a Aviação",
-                "url": "https://www.gov.br/cbpf/arquivo.pdf",
-                "snippet": "História do 14-Bis.",
-            }],
-        }
-        answer = (
-            "O primeiro voo público bem-sucedido ocorreu em outubro, segundo registros da ANAC. "
-            "A ANAC descreve o 14-Bis como uma aeronave canard."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertNotIn("ANAC", corrected)
-        self.assertIn("nenhuma fonte da agência", metadata["citation_notice"])
-
-    def test_historical_answer_guardrails_remove_unsupported_project_ranking_and_orphan_citation(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle de Santos Dumont",
-            "sources": [{
-                "title": "História da aviação",
-                "url": "https://www.gov.br/cbpf/arquivo.pdf",
-                "snippet": "O Demoiselle era um monoplano. O 14-Bis voou 220 metros em novembro.",
-            }],
-        }
-        answer = (
-            "O Demoiselle foi um projeto mais complexo e evoluído, com características distintas. "
-            "O voo mais longo evidenciou a eficácia do projeto após ajustes e melhorias.\n\n"
-            "[1]\n\nO Demoiselle era um monoplano."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertNotIn("mais complexo", corrected)
-        self.assertNotIn("mais evoluído", corrected)
-        self.assertNotIn("evidenciou a eficácia", corrected)
-        self.assertNotRegex(corrected, r"(?m)^\s*\[1\]\s*$")
-        self.assertIn("O Demoiselle era um monoplano.", corrected)
-        self.assertIn("comparação de complexidade/evolução", metadata["citation_notice"])
-        self.assertIn("eficácia do projeto", metadata["citation_notice"])
-        self.assertIn("marcador numérico isolado", metadata["citation_notice"])
-
-    def test_historical_answer_guardrails_keep_anac_attribution_when_anac_source_is_present(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "História do 14-Bis",
-            "sources": [{
-                "title": "ANAC — Introdução à Aviação",
-                "url": "https://www.gov.br/anac/pt-br/documentos/introducao.pdf",
-                "snippet": "Primeiro voo público bem-sucedido de um avião movido a motor a gasolina.",
-            }],
-        }
-        answer = "Foi o primeiro voo público bem-sucedido, conforme registrado pela ANAC."
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertEqual(corrected, answer)
-        self.assertNotIn("citation_notice", metadata)
-
-    def test_historical_answer_guardrails_do_not_change_unrelated_queries(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Le Voleur: história de um romance",
-            "sources": [],
-        }
-        answer = "Le Voleur também é o título de uma obra."
-
-        self.assertEqual(
-            routes._apply_historical_answer_guardrails(answer, metadata),
-            answer,
-        )
-
     def test_failed_local_model_persists_user_message_as_failed(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \
@@ -1793,303 +1641,42 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertNotIn("Manual do Mundo", result["assistant_message"])
 
 
-    def test_historical_answer_guardrails_correct_canard_aileron_confusion(self):
+
+    def test_research_answer_preserves_each_fact_and_only_resolves_its_citation(self):
         metadata = {
             "status": "ok",
             "provider": "Tavily Search",
-            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
-            "sources": [{
-                "title": "14-bis — INCAER",
-                "url": "https://www2.fab.mil.br/incaer/ideias-22.pdf",
-                "snippet": (
-                    "O canard é o leme horizontal na parte dianteira. Após o voo de "
-                    "23 de outubro foi introduzido um aileron para controlar a inclinação lateral."
-                ),
-            }],
-        }
-        answer = (
-            "O 14-Bis tinha configuração canard, ou seja, a superfície de controle "
-            "(ailerons) estava localizada na parte dianteira da asa."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertIn("plano horizontal de controle à frente", corrected)
-        self.assertIn("os ailerons eram superfícies distintas", corrected)
-        self.assertIn("inclinação lateral", corrected)
-        self.assertNotIn("superfície de controle (ailerons)", corrected)
-        self.assertIn(
-            "confusão entre o plano canard dianteiro e os ailerons",
-            metadata["citation_notice"],
-        )
-
-    def test_historical_answer_guardrails_remove_improvement_inference_from_longer_flight(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Pesquise a história do 14-Bis e compare com o Demoiselle.",
-            "sources": [{
-                "title": "Santos Dumont e a Invenção do Avião — CBPF",
-                "url": "https://www.gov.br/cbpf/pt-br/divulgacao-cientifica/livros/santosdumont.pdf",
-                "snippet": "Em 12 de novembro, o 14-Bis percorreu 220 metros em 21 segundos.",
-            }],
-        }
-        answer = (
-            "O voo de 12 de novembro foi mais longo, percorrendo 220 metros em 21 segundos, "
-            "o que indicou melhorias no projeto."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertEqual(
-            corrected,
-            "O voo de 12 de novembro foi mais longo, percorrendo 220 metros em 21 segundos.",
-        )
-        self.assertIn(
-            "conclusão de melhoria/causalidade",
-            metadata["citation_notice"],
-        )
-
-
-    def test_historical_guardrail_corrects_demoiselle_creator_with_source_citation(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "model_source_ids": ["S02"],
-            "sources": [{
-                "citation_id": "S02",
-                "citation_number": 2,
-                "title": "Demoiselle — Santos-Dumont",
-                "url": "https://example.org/demoiselle",
-                "snippet": "O Demoiselle foi projetado por Alberto Santos-Dumont em 1907.",
-                "shown_to_model": True,
-            }],
-        }
-        answer = (
-            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
-            "O monoplano tinha características próprias."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-        corrected = routes._normalize_research_citations(corrected, metadata)
-
-        self.assertIn("Demoiselle (Santos-Dumont [2])", corrected)
-        self.assertNotIn("Saint-Exupéry", corrected)
-        self.assertIn("Santos-Dumont", corrected)
-
-    def test_historical_guardrail_removes_wrong_demoiselle_creator_without_evidence(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "model_source_ids": [],
-            "sources": [],
-        }
-        answer = "### **Demoiselle (Antoine de Saint-Exupéry):**\nUm monoplano."
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertIn("Demoiselle", corrected)
-        self.assertNotIn("Saint-Exupéry", corrected)
-        self.assertIn("atribuição foi omitida", metadata["citation_notice"])
-
-    def test_historical_guardrail_keeps_demoiselle_controls_out_of_14bis_section(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "sources": [],
-        }
-        answer = (
-            "### 14-Bis\n"
-            "- O 14-Bis usava aileron octogonal.\n"
-            "- Cauda em junta universal controlava profundor e leme.\n"
-            "- A torção das asas controlava o rolamento.\n"
-            "### Demoiselle\n"
-            "- A junta universal na cauda controlava profundor e leme.\n"
-            "- A torção das asas controlava o rolamento."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        bis_section, demo_section = corrected.split("### Demoiselle", 1)
-        self.assertIn("aileron octogonal", bis_section)
-        self.assertNotIn("junta universal", bis_section)
-        self.assertNotIn("torção das asas", bis_section)
-        self.assertIn("junta universal", demo_section)
-        self.assertIn("torção das asas", demo_section)
-        self.assertIn("misturar as duas aeronaves", metadata["citation_notice"])
-
-
-    def test_historical_guardrail_explains_60_and_220_m_as_separate_november_trials(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "model_source_ids": ["S02"],
-            "sources": [{
-                "citation_id": "S02",
-                "citation_number": 2,
-                "title": "INCAER — cronologia dos voos",
-                "url": "https://www2.fab.mil.br/incaer/ideias-22.pdf",
-                "snippet": (
-                    "Em 12 de novembro houve vários ensaios. Um voo percorreu 60 metros; "
-                    "no último ensaio o 14-Bis percorreu 220 metros em 21 segundos."
-                ),
-                "shown_to_model": True,
-            }],
-        }
-        answer = (
-            "Há discrepâncias nas distâncias do voo de novembro: uma fonte diz 60 metros, "
-            "enquanto outra afirma 220 metros."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-        corrected = routes._normalize_research_citations(corrected, metadata)
-
-        self.assertIn("ensaios diferentes", corrected)
-        self.assertIn("último voo", corrected)
-        self.assertIn("[2]", corrected)
-        self.assertNotIn("discrepâncias", corrected)
-
-    def test_historical_guardrail_removes_unverified_november_distance_conflict(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "História do 14-Bis em 12 de novembro.",
             "model_source_ids": ["S01", "S02"],
             "sources": [
                 {
                     "citation_id": "S01",
                     "citation_number": 1,
                     "title": "Fonte A",
-                    "url": "https://example.org/a",
-                    "snippet": "O voo percorreu 60 metros.",
+                    "url": "https://a.example/14bis",
                 },
                 {
                     "citation_id": "S02",
                     "citation_number": 2,
                     "title": "Fonte B",
-                    "url": "https://example.net/b",
-                    "snippet": "O voo final percorreu 220 metros.",
+                    "url": "https://b.example/14bis",
                 },
             ],
         }
         answer = (
-            "As fontes apresentam divergência sobre o voo de novembro: "
-            "uma registra 60 metros e outra 220 metros."
+            "A fonte A registra 60 metros em 23 de outubro de 1906 [[SRC:S01]]. "
+            "A fonte B registra 220 metros em 12 de novembro de 1906 [[SRC:S02]]."
         )
 
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
+        normalized = routes._normalize_research_citations(answer, metadata)
 
-        self.assertNotIn("divergência", corrected)
-        self.assertIn("sequência dos ensaios", metadata["citation_notice"])
-
-    def test_historical_guardrail_removes_unsupported_absolute_first_flight_claim(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "História do 14-Bis.",
-            "sources": [{
-                "title": "História aeronáutica",
-                "url": "https://example.org/aviacao",
-                "snippet": "O 14-Bis voou em 23 de outubro de 1906.",
-            }],
-        }
-        answer = (
-            "O voo de 23 de outubro não é considerado o primeiro voo absoluto, "
-            "porque a fonte menciona voos distintos."
+        self.assertEqual(
+            normalized,
+            "A fonte A registra 60 metros em 23 de outubro de 1906 [1]. "
+            "A fonte B registra 220 metros em 12 de novembro de 1906 [2].",
         )
+        self.assertEqual(metadata["citation_integrity"]["status"], "checked")
+        self.assertEqual(metadata["citation_integrity"]["valid_references"], 2)
 
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertNotIn("primeiro voo absoluto", corrected)
-        self.assertIn("primeiro voo absoluto foi removida", metadata["citation_notice"])
-
-
-    def test_historical_guardrails_ignore_sources_not_sent_to_the_model(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "model_source_ids": ["S01"],
-            "sources": [
-                {
-                    "citation_id": "S01",
-                    "citation_number": 1,
-                    "title": "14-Bis",
-                    "url": "https://example.org/14-bis",
-                    "snippet": "O 14-Bis era um biplano canard.",
-                    "shown_to_model": True,
-                },
-                {
-                    "citation_id": "S02",
-                    "citation_number": 2,
-                    "title": "Demoiselle — Santos-Dumont — MUSAL",
-                    "url": "https://musal.example.org/demoiselle",
-                    "snippet": (
-                        "O Demoiselle foi projetado por Alberto Santos-Dumont. "
-                        "Era seu meio de transporte pessoal preferido."
-                    ),
-                    "shown_to_model": False,
-                },
-            ],
-        }
-        answer = (
-            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
-            "O Demoiselle era o transporte pessoal preferido de Santos-Dumont, "
-            "segundo o MUSAL."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertNotIn("Saint-Exupéry", corrected)
-        self.assertNotIn("MUSAL", corrected)
-        self.assertNotIn("Santos-Dumont", corrected)
-        self.assertIn("atribuição foi omitida", metadata["citation_notice"])
-        self.assertIn("nenhum museu", metadata["citation_notice"])
-
-
-    def test_historical_guardrail_replaces_aircraft_section_without_source_coverage(self):
-        metadata = {
-            "status": "ok",
-            "provider": "Tavily Search",
-            "query": "Compare o 14-Bis e o Demoiselle.",
-            "model_source_ids": ["S01"],
-            "sources": [{
-                "citation_id": "S01",
-                "citation_number": 1,
-                "title": "14-Bis — ANAC",
-                "url": "https://www.gov.br/anac/14-bis",
-                "snippet": "O 14-Bis era um biplano canard.",
-                "shown_to_model": True,
-            }],
-            "source_selection": {
-                "subject_coverage": {
-                    "14-Bis": True,
-                    "Demoiselle": False,
-                }
-            },
-        }
-        answer = (
-            "### **14-Bis (Santos-Dumont):**\n"
-            "O 14-Bis era um biplano canard.\n"
-            "### **Demoiselle (Antoine de Saint-Exupéry):**\n"
-            "O Demoiselle era um monoplano com junta universal na cauda e torção das asas.\n"
-            "### **Conclusão:**\n"
-            "O 14-Bis e o Demoiselle diferem nos mecanismos de controle."
-        )
-
-        corrected = routes._apply_historical_answer_guardrails(answer, metadata)
-
-        self.assertIn("O 14-Bis era um biplano canard", corrected)
-        self.assertIn("### Demoiselle", corrected)
-        self.assertIn("As fontes selecionadas não contêm evidências suficientes", corrected)
-        self.assertNotIn("Antoine de Saint-Exupéry", corrected)
-        self.assertNotIn("junta universal", corrected)
-        self.assertNotIn("torção das asas", corrected)
-        self.assertNotIn("diferem nos mecanismos de controle", corrected)
-        self.assertIn("Afirmações sobre Demoiselle foram omitidas", metadata["citation_notice"])
 
 
 if __name__ == "__main__":

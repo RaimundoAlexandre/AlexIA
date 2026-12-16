@@ -1412,7 +1412,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         matched = sum(1 for term in subject_terms if term_matches(term))
         coverage = matched / len(subject_terms)
         is_comparison = bool(re.search(
-            r"\\b(?:compare|comparar|comparando|comparacao|diferencas?|between|versus|vs)\\b",
+            r"\b(?:compare|comparar|comparando|comparacao|diferencas?|between|versus|vs)\b",
             normalized_query,
         ))
         # In a comparison, one source may cover only one of the compared

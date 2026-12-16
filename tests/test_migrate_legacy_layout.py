@@ -74,6 +74,7 @@ class LegacyLayoutMigrationTests(unittest.TestCase):
         )
 
     def test_active_local_service_blocks_migration(self):
+        self.legacy.mkdir(parents=True)
         (self.legacy / ".env").write_text("KEY=value", encoding="utf-8")
 
         def port_is_busy(port):

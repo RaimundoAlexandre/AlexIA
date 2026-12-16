@@ -1593,6 +1593,71 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertNotIn("Rafael Tavares", answer)
         self.assertEqual(result["research_metadata"]["status"], "ok")
 
+    def test_hybrid_youtube_handle_url_builds_answer_from_direct_channel_metadata(self):
+        metadata = {
+            "status": "ok",
+            "provider": "YouTube Data API",
+            "query": "@alexandregaldino5508",
+            "sources": [{
+                "title": "Alexandre Galdino",
+                "url": "https://www.youtube.com/@alexandregaldino5508",
+                "domain": "youtube.com",
+                "snippet": "Canal pessoal com conteúdos sobre tecnologia e programação.",
+                "kind": "youtube_channel",
+                "handle": "@alexandregaldino5508",
+                "validation_status": "confirmed_by_channels_list",
+                "official_status": "not_confirmed",
+            }],
+            "validation": {
+                "method": "channels.list direct",
+                "status": "confirmed",
+                "candidate_count": 1,
+                "validated_count": 1,
+                "channel_resource_confirmed": True,
+                "official_identity_confirmed": False,
+                "verification_badge_exposed_by_api": False,
+                "verification_badge_checked_on_public_page": False,
+            },
+        }
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(
+                routes,
+                "get_config",
+                return_value={"provider": "local", "mode": "hybrid"},
+            ),
+            patch.object(
+                routes,
+                "execute_research",
+                return_value=("metadados confirmados pela API", metadata),
+            ) as mocked_research,
+            patch.object(
+                routes,
+                "generate_local_reply",
+                side_effect=AssertionError(
+                    "A identidade do canal deve ser respondida pelos metadados diretos."
+                ),
+            ) as mocked_model,
+        ):
+            result = routes.send_message(
+                1,
+                MessageInput(
+                    content=(
+                        "Você conhece o canal "
+                        "https://www.youtube.com/@alexandregaldino5508/?"
+                    )
+                ),
+            )
+
+        mocked_research.assert_called_once()
+        mocked_model.assert_not_called()
+        answer = result["assistant_message"]
+        self.assertIn("Alexandre Galdino", answer)
+        self.assertIn("tecnologia e programação", answer)
+        self.assertIn("https://www.youtube.com/@alexandregaldino5508", answer)
+        self.assertNotIn("canal oficial", answer.casefold())
+        self.assertEqual(result["research_metadata"]["validation"]["method"], "channels.list direct")
+
     def test_hybrid_youtube_official_question_presents_verified_channel_naturally(self):
         metadata = {
             "status": "ok",

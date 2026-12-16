@@ -348,6 +348,89 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("apresente o link oficial", captured_context["memory_context"])
 
 
+    def test_learning_capability_answer_is_grounded_and_skips_model_and_research(self):
+        question = "Você aprende com as conversas e avaliações?"
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={
+                     "provider": "local",
+                     "mode": "hybrid",
+                     "feedback_learning_enabled": "true",
+                 },
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=AssertionError(
+                     "A descrição do mecanismo deve ser determinística."
+                 ),
+             ) as model_mock, \\
+             patch.object(routes, "execute_research") as research_mock:
+            result = routes.send_message(1, MessageInput(content=question))
+
+        model_mock.assert_not_called()
+        research_mock.assert_not_called()
+        answer = result["assistant_message"]
+        self.assertIn("não faz aprendizado contínuo", answer)
+        self.assertIn("não altera os pesos", answer)
+        self.assertIn("orientações padronizadas", answer)
+        self.assertIn("SQLite local", answer)
+        self.assertIn("mecanismo está ativado", answer)
+        self.assertEqual(result["source"], "application")
+
+    def test_learning_capability_answer_reports_disabled_setting(self):
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={
+                     "provider": "local",
+                     "mode": "local",
+                     "feedback_learning_enabled": "false",
+                 },
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=AssertionError(
+                     "A descrição do mecanismo deve ser determinística."
+                 ),
+             ) as model_mock:
+            result = routes.send_message(
+                1, MessageInput(content="A AlexIA aprende com minhas avaliações?")
+            )
+
+        model_mock.assert_not_called()
+        self.assertIn("mecanismo de avaliações e correções está desativado", result["assistant_message"])
+        self.assertIn("continuam no histórico", result["assistant_message"])
+
+    def test_learning_capability_answer_explains_demo_provider_limit(self):
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={
+                     "provider": "demo",
+                     "mode": "local",
+                     "feedback_learning_enabled": "true",
+                 },
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_demo_reply",
+                 side_effect=AssertionError(
+                     "A descrição do mecanismo deve ser determinística."
+                 ),
+             ) as model_mock:
+            result = routes.send_message(
+                1, MessageInput(content="O sistema aprende com feedback?")
+            )
+
+        model_mock.assert_not_called()
+        self.assertIn("provedor Demonstração não aplica", result["assistant_message"])
+
     def test_model_file_location_question_does_not_start_web_research(self):
         question = (
             "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "

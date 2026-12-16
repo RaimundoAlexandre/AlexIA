@@ -885,7 +885,7 @@ def _apply_historical_answer_guardrails(
 
     # A longer flight does not by itself prove overall design efficiency or causation.
     efficacy_clause = re.compile(
-        r",?\s*que\s+(?:evidenciou|demonstrou|comprovou|confirmou)\s+"
+        r",?\s*(?:que\s+)?(?:evidenciou|demonstrou|comprovou|confirmou)\s+"
         r"(?:a\s+)?efic[aá]cia(?:\s+do\s+projeto)?[^.!?\n]*",
         re.IGNORECASE,
     )

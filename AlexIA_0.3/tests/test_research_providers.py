@@ -1116,6 +1116,7 @@ class ResearchProviderTests(unittest.TestCase):
     def test_official_source_detector_recognizes_institutional_history_requests(self):
         queries = (
             "Pesquise a história oficial do McDonald's.",
+            "Pesquise histórias oficiais de empresas.",
             "Inclua a página institucional do McDonald's.",
             "Consulte o site institucional da empresa.",
             "Compare com a página oficial da empresa.",

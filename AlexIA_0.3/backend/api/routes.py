@@ -1,6 +1,8 @@
 import json
+import logging
 import re
 import threading
+import time
 from contextlib import contextmanager
 
 from fastapi import APIRouter, HTTPException, Query
@@ -52,6 +54,8 @@ from backend.providers.generation_guard import (
     local_generation_gate,
 )
 from backend.research.providers import execute_research, get_research_status
+
+logger = logging.getLogger(__name__)
 
 def _summarize_youtube_description(value: str) -> str:
     """Create a brief, factual display summary from the channel's own description."""
@@ -818,6 +822,9 @@ def _send_message(
     feedback_learning_enabled: bool = True,
     operation_mode: str = "local",
 ):
+    pipeline_started = time.perf_counter()
+    phase_started = pipeline_started
+    phase_durations: dict[str, float] = {}
     content = payload.content.strip()
     applied_feedback_lesson_keys: list[str] = []
     preference_persisted = False
@@ -919,6 +926,9 @@ def _send_message(
                 (user_message_id,),
             )
 
+    phase_durations["input_persistence_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+    phase_started = time.perf_counter()
+
     # A preparação do contexto também fica protegida. Qualquer falha posterior
     # à gravação inicial deve deixar a pergunta marcada como failed.
     try:
@@ -978,6 +988,9 @@ def _send_message(
                 )
                 if part
             )
+
+        phase_durations["analysis_memory_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        phase_started = time.perf_counter()
 
         if (
             provider == "local"
@@ -1078,6 +1091,9 @@ def _send_message(
                 if isinstance(research_metadata, dict):
                     research_metadata["notice_in_response"] = True
 
+        phase_durations["external_research_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        phase_started = time.perf_counter()
+
         selected_history = select_relevant_history(history, question_analysis)
         model_user_content = content
         if provider == "local" and literal_message_reply is None:
@@ -1139,6 +1155,8 @@ def _send_message(
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
 
+        phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        phase_started = time.perf_counter()
         conversation_activity.set_state(conversation_id, "finalizing")
         # A conclusão da pergunta e a inserção da resposta são atômicas.
         with connect() as db:
@@ -1191,6 +1209,15 @@ def _send_message(
                 "WHERE id=?",
                 (conversation_id,),
             )
+
+        phase_durations["finalization_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        logger.info(
+            "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s",
+            (time.perf_counter() - pipeline_started) * 1000,
+            phase_durations,
+            provider,
+            operation_mode,
+        )
 
     except LocalModelError as exc:
         _mark_generation_failed(user_message_id, str(exc))

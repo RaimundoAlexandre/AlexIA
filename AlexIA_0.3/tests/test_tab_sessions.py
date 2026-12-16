@@ -155,6 +155,87 @@ class TabSessionManagerTests(unittest.TestCase):
 
         self.run_async(scenario())
 
+    def test_active_tab_reconnects_after_unexpected_disconnect_within_grace(self):
+        async def scenario():
+            manager = TabSessionManager(
+                disconnect_grace=0.15,
+                shutdown_delay=60,
+                duplicate_wait=0.01,
+            )
+            first = FakeWebSocket()
+            waiting = FakeWebSocket()
+            first_task = asyncio.create_task(manager.serve(first))
+            await wait_until(lambda: bool(first.messages("active")))
+            waiting_task = asyncio.create_task(manager.serve(waiting))
+            await wait_until(lambda: bool(waiting.messages("standby")))
+
+            original_active = first.messages("active")[-1]
+            original_tab_id = original_active["tab_id"]
+            original_token = original_active["session_token"]
+
+            # Simula queda abrupta do transporte, sem pagehide ou encerramento
+            # voluntário da página. A identidade da aba permanece no cliente.
+            await first.disconnect()
+            await first_task
+
+            reconnected = FakeWebSocket(tab_id=original_tab_id)
+            reconnect_task = asyncio.create_task(manager.serve(reconnected))
+            await wait_until(lambda: bool(reconnected.messages("active")))
+
+            recovered = reconnected.messages("active")[-1]
+            self.assertEqual(recovered["tab_id"], original_tab_id)
+            self.assertNotEqual(recovered["session_token"], original_token)
+            self.assertFalse(manager.is_active_token(original_token))
+            self.assertTrue(manager.is_active_token(recovered["session_token"]))
+            self.assertFalse(waiting.messages("active"))
+
+            await reconnected.disconnect()
+            await reconnect_task
+            await waiting.disconnect()
+            await waiting_task
+            await cleanup_manager(manager)
+
+        self.run_async(scenario())
+
+    def test_tab_reconnecting_after_grace_joins_standby_behind_promoted_tab(self):
+        async def scenario():
+            manager = TabSessionManager(
+                disconnect_grace=0.05,
+                shutdown_delay=60,
+                duplicate_wait=0.01,
+            )
+            first = FakeWebSocket()
+            waiting = FakeWebSocket()
+            first_task = asyncio.create_task(manager.serve(first))
+            await wait_until(lambda: bool(first.messages("active")))
+            waiting_task = asyncio.create_task(manager.serve(waiting))
+            await wait_until(lambda: bool(waiting.messages("standby")))
+
+            original_tab_id = first.messages("active")[-1]["tab_id"]
+            await first.disconnect()
+            await first_task
+
+            await wait_until(lambda: bool(waiting.messages("active")), timeout=0.5)
+            promoted_token = waiting.messages("active")[-1]["session_token"]
+            self.assertTrue(manager.is_active_token(promoted_token))
+
+            late_reconnect = FakeWebSocket(tab_id=original_tab_id)
+            late_task = asyncio.create_task(manager.serve(late_reconnect))
+            await wait_until(lambda: bool(late_reconnect.messages("standby")))
+
+            late_session = late_reconnect.messages("standby")[-1]
+            self.assertNotEqual(late_session["tab_id"], original_tab_id)
+            self.assertFalse(late_reconnect.messages("active"))
+            self.assertTrue(manager.is_active_token(promoted_token))
+
+            await late_reconnect.disconnect()
+            await late_task
+            await waiting.disconnect()
+            await waiting_task
+            await cleanup_manager(manager)
+
+        self.run_async(scenario())
+
     def test_duplicate_tab_ticket_creates_a_separate_standby_session(self):
         async def scenario():
             manager = TabSessionManager(

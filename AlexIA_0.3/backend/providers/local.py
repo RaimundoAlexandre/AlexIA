@@ -425,6 +425,38 @@ def _build_runtime_context(
     return "\n".join(context_lines)
 
 
+def _request_server_json(
+    port: int,
+    endpoint: str,
+    *,
+    timeout: int = 2,
+) -> tuple[int | None, dict[str, Any] | None, str | None]:
+    """Consulta um endpoint JSON do llama-server sem esconder códigos HTTP."""
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{endpoint}",
+        headers={"User-Agent": "AlexIA-local-client"},
+    )
+
+    def decode_payload(raw: bytes) -> dict[str, Any] | None:
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return int(response.status), decode_payload(response.read()), None
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = decode_payload(exc.read())
+        except OSError:
+            payload = None
+        return int(exc.code), payload, None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return None, None, str(exc)
+
+
 
 def _normalize_model_path(value: object) -> str | None:
     """Normaliza somente caminhos absolutos; caminhos relativos são ambíguos."""

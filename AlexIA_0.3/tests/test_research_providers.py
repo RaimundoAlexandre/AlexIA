@@ -760,7 +760,7 @@ class ResearchProviderTests(unittest.TestCase):
             list(providers._HISTORICAL_EXCLUDED_DOMAINS),
         )
 
-    def test_historical_selector_uses_only_preferred_sources_when_available(self):
+    def test_historical_selector_fills_with_other_relevant_publishers(self):
         sources = (
             {"url": "https://agenciabrasil.ebc.com.br/14-bis"},
             {"url": "https://www.almg.gov.br/14-bis"},
@@ -784,7 +784,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         self.assertEqual(selected, [0, 1, 3, 2])
 
-    def test_historical_selector_returns_empty_when_no_preferred_source_exists(self):
+    def test_historical_selector_uses_relevant_fallback_without_preferred_domains(self):
         sources = (
             {"url": "https://example.org/history"},
             {"url": "https://www.facebook.com/aviation"},
@@ -896,6 +896,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["include_domains_mode"], "prefer")
+        self.assertIn("wikipedia.org", body["include_domains"])
         self.assertIn("fab.mil.br", body["include_domains"])
         self.assertIn("museus.gov.br", body["include_domains"])
         self.assertEqual(body["max_results"], 10)
@@ -920,6 +921,7 @@ class ResearchProviderTests(unittest.TestCase):
 
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["topic"], "news")
+        self.assertEqual(body["max_results"], 10)
 
     def test_tavily_missing_key_fails_before_network_request(self):
         with patch.object(providers, "_tavily_key", return_value=""), \
@@ -1008,7 +1010,7 @@ class ResearchProviderTests(unittest.TestCase):
             ):
                 providers._request_json("https://api.tavily.com/search")
 
-    def test_historical_research_context_keeps_only_preferred_sources_and_preserves_full_metadata(self):
+    def test_historical_research_context_includes_wikipedia_and_four_distinct_publishers(self):
         hosts = [
             "wikipedia.org",
             "wikipedia.org",

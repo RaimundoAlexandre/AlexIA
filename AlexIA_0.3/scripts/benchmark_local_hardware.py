@@ -36,7 +36,6 @@ from backend.providers.local import (  # noqa: E402
     generate_reply,
     load_local_config,
 )
-from backend.system.resources import get_system_resources  # noqa: E402
 
 
 TEST_CASES = (

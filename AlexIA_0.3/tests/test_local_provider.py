@@ -1173,10 +1173,10 @@ class LocalProviderTests(unittest.TestCase):
         metadata = {
             "model_source_ids": ["S01", "S02", "S03"],
             "sources": [
-                {"citation_id": "S01", "shown_to_model": True},
-                {"citation_id": "S02", "shown_to_model": True},
-                {"citation_id": "S03", "shown_to_model": True},
-                {"citation_id": "S04", "shown_to_model": False},
+                {"citation_id": "S01", "shown_to_model": True, "source_role": "wikipedia_reference"},
+                {"citation_id": "S02", "shown_to_model": True, "source_role": "wikipedia_reference"},
+                {"citation_id": "S03", "shown_to_model": True, "source_role": "comparison_source"},
+                {"citation_id": "S04", "shown_to_model": False, "source_role": "comparison_source"},
             ],
             "source_selection": {
                 "target_total": 5,

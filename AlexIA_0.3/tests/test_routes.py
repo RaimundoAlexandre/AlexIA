@@ -1206,7 +1206,11 @@ class MessagePersistenceTests(unittest.TestCase):
             )
             enabled_result = routes.message_feedback(
                 assistant_id,
-                FeedbackInput(rating=-1, category="wrong_youtube_channel"),
+                FeedbackInput(
+                    rating=-1,
+                    category="wrong_youtube_channel",
+                    comment="Os vídeos são de outro canal; confira a identidade.",
+                ),
             )
             self.assertIn(
                 "youtube.channel_identity",
@@ -1312,6 +1316,54 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertEqual(lesson["application_count"], 1)
         self.assertEqual(lesson["positive_outcomes"], 1)
+
+        # Excluir tanto a conversa que originou a orientação quanto a conversa
+        # que recebeu a aplicação deve apagar o histórico bruto, não o aprendizado.
+        with patch.object(routes, "connect", self.connect_test_db):
+            routes.delete_conversation(1)
+            source_deleted = routes.feedback_learning_status()
+            self.assertTrue(
+                any(
+                    item["lesson_key"] == "youtube.channel_identity"
+                    for item in source_deleted["lessons"]
+                )
+            )
+            routes.delete_conversation(2)
+            after_all_chats_deleted = routes.feedback_learning_status()
+
+        self.assertEqual(after_all_chats_deleted["feedback"]["total"], 2)
+        self.assertEqual(after_all_chats_deleted["feedback"]["positive"], 1)
+        self.assertEqual(after_all_chats_deleted["feedback"]["negative"], 1)
+        preserved_lesson = next(
+            item for item in after_all_chats_deleted["lessons"]
+            if item["lesson_key"] == "youtube.channel_identity"
+        )
+        self.assertEqual(preserved_lesson["evidence_count"], 1)
+        self.assertEqual(preserved_lesson["application_count"], 1)
+        self.assertEqual(preserved_lesson["positive_outcomes"], 1)
+
+        with patch.object(routes, "connect", self.connect_test_db):
+            with routes.connect() as db:
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM assistant_feedback_events").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*) FROM assistant_feedback_learning_evidence"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*) FROM assistant_feedback_learning_applications"
+                    ).fetchone()[0],
+                    0,
+                )
 
     def test_message_feedback_rejects_user_messages(self):
         with self.connect_test_db() as db:

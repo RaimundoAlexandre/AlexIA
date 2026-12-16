@@ -211,6 +211,27 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_web_search)
 
+    def test_current_model_question_about_alexia_stays_internal(self):
+        question = (
+            "Qual modelo de IA a AlexIA utiliza atualmente? Quem desenvolveu esse modelo? "
+            "Isso significa que a AlexIA foi criada pela mesma empresa?"
+        )
+        result = analyze_question(question)
+
+        self.assertEqual(result.intent, "identity_question")
+        self.assertEqual(result.topic, "identity")
+        self.assertFalse(result.requires_current_information)
+        self.assertFalse(result.requires_web_search)
+        self.assertTrue(
+            any("Diferencie a aplicação AlexIA" in item for item in result.guidance)
+        )
+
+    def test_current_model_questions_about_other_subjects_still_trigger_research(self):
+        result = analyze_question("Qual modelo de IA foi lançado mais recentemente?")
+
+        self.assertTrue(result.requires_current_information)
+        self.assertTrue(result.requires_web_search)
+
     def test_youtube_questions_require_external_research(self):
         result = analyze_question("Você conhece o canal Curso em Vídeo?")
         self.assertTrue(result.requires_web_search)

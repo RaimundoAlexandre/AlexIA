@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -7,14 +8,41 @@ from starlette.responses import JSONResponse
 
 from backend.api.routes import router
 from backend.core.database import initialize_database
-from backend.core.paths import FRONTEND_DIR, ensure_directories
+from backend.core.paths import FRONTEND_DIR, LOGS_DIR, ensure_directories
 from backend.providers.local import stop_local_server
 from backend.security.origin import is_trusted_browser_origin
+
+
+def _configure_backend_logging() -> None:
+    """Write backend INFO records to a dedicated log without changing Uvicorn logs."""
+    backend_logger = logging.getLogger("backend")
+    backend_logger.setLevel(logging.INFO)
+    backend_logger.propagate = False
+
+    if any(
+        getattr(handler, "_alexia_pipeline_handler", False)
+        for handler in backend_logger.handlers
+    ):
+        return
+
+    handler = logging.FileHandler(
+        LOGS_DIR / "server-pipeline.log",
+        encoding="utf-8",
+    )
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s"
+        )
+    )
+    handler._alexia_pipeline_handler = True
+    backend_logger.addHandler(handler)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_directories()
+    _configure_backend_logging()
     initialize_database()
     yield
     stop_local_server()

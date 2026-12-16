@@ -20,6 +20,13 @@ def make_request(token="token-active"):
 
 
 class ApplicationLifecycleRouteTests(unittest.TestCase):
+    def setUp(self):
+        self._previous_shutdown_callback = lifecycle.tab_sessions._shutdown_callback
+        lifecycle.tab_sessions.configure_shutdown_callback(lambda: None)
+
+    def tearDown(self):
+        lifecycle.tab_sessions._shutdown_callback = self._previous_shutdown_callback
+
     def run_async(self, coroutine):
         return asyncio.run(coroutine)
 

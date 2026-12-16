@@ -236,8 +236,55 @@ def _classify_lessons(
     return list(dict.fromkeys(lessons))
 
 
+def _ensure_learning_column(
+    db: sqlite3.Connection,
+    table: str,
+    column: str,
+    declaration: str,
+) -> bool:
+    columns = {
+        row["name"] if isinstance(row, sqlite3.Row) else row[1]
+        for row in db.execute(f"PRAGMA table_info('{table}')")
+    }
+    if column in columns:
+        return False
+    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    return True
+
+
+def _scope_topic(scope: str) -> str:
+    if scope in {"youtube", "programming", "technology"}:
+        return scope
+    return "general"
+
+
+def _upsert_learning_signal(
+    db: sqlite3.Connection,
+    source_key: str,
+    signal_type: str,
+    topic: str,
+    rating: int | None,
+    category: str,
+) -> None:
+    """Guarda somente um sinal estruturado; nunca copia comentário ou texto da conversa."""
+    db.execute(
+        """
+        INSERT INTO assistant_feedback_learning_signals(
+            source_key, signal_type, topic, rating, category
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(source_key) DO UPDATE SET
+            signal_type=excluded.signal_type,
+            topic=excluded.topic,
+            rating=excluded.rating,
+            category=excluded.category,
+            updated_at=datetime('now','localtime')
+        """,
+        (source_key, signal_type, topic, rating, category),
+    )
+
+
 def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
-    """Cria as tabelas de lições e evidências sem alterar os dados existentes."""
+    """Cria memória durável separada das conversas e migra os registros antigos."""
     db.executescript(
         """
         CREATE TABLE IF NOT EXISTS assistant_feedback_lessons (
@@ -245,7 +292,11 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             scope TEXT NOT NULL,
             instruction TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            conversation_count INTEGER NOT NULL DEFAULT 0,
+            application_count INTEGER NOT NULL DEFAULT 0,
+            positive_outcomes INTEGER NOT NULL DEFAULT 0,
+            negative_outcomes INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_evidence (
@@ -294,6 +345,184 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_feedback_learning_applications_lesson
             ON assistant_feedback_learning_applications(lesson_key, applied_at);
+
+        -- These two tables deliberately have no foreign key to conversations,
+        -- messages, or raw feedback. They contain only normalized signals and
+        -- behavior-rule references, so deleting a chat cannot erase learning.
+        CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signals (
+            source_key TEXT PRIMARY KEY,
+            signal_type TEXT NOT NULL CHECK(
+                signal_type IN ('feedback', 'explicit_correction')
+            ),
+            topic TEXT NOT NULL,
+            rating INTEGER CHECK(rating IN (-1, 1) OR rating IS NULL),
+            category TEXT NOT NULL DEFAULT 'other',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_learning_signals_topic
+            ON assistant_feedback_learning_signals(signal_type, topic, rating);
+
+        CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signal_lessons (
+            source_key TEXT NOT NULL,
+            lesson_key TEXT NOT NULL,
+            PRIMARY KEY(source_key, lesson_key),
+            FOREIGN KEY(source_key)
+                REFERENCES assistant_feedback_learning_signals(source_key) ON DELETE CASCADE,
+            FOREIGN KEY(lesson_key)
+                REFERENCES assistant_feedback_lessons(lesson_key) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_learning_signal_lessons_lesson
+            ON assistant_feedback_learning_signal_lessons(lesson_key, source_key);
+        """
+    )
+
+    # Aditivo e idempotente: não recria nem apaga dados existentes.
+    added_conversation_count = _ensure_learning_column(
+        db, "assistant_feedback_lessons", "conversation_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    added_application_count = _ensure_learning_column(
+        db, "assistant_feedback_lessons", "application_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    added_positive_outcomes = _ensure_learning_column(
+        db, "assistant_feedback_lessons", "positive_outcomes",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    added_negative_outcomes = _ensure_learning_column(
+        db, "assistant_feedback_lessons", "negative_outcomes",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+
+    # Backfill de contadores antes de qualquer exclusão futura de conversas.
+    if added_conversation_count:
+        db.execute(
+            """
+            UPDATE assistant_feedback_lessons
+            SET conversation_count=(
+                SELECT COUNT(DISTINCT evidence.conversation_id)
+                FROM assistant_feedback_learning_evidence AS evidence
+                WHERE evidence.lesson_key=assistant_feedback_lessons.lesson_key
+            )
+            """
+        )
+    if added_application_count:
+        db.execute(
+            """
+            UPDATE assistant_feedback_lessons
+            SET application_count=(
+                SELECT COUNT(*)
+                FROM assistant_feedback_learning_applications AS application
+                WHERE application.lesson_key=assistant_feedback_lessons.lesson_key
+            )
+            """
+        )
+    if added_positive_outcomes:
+        db.execute(
+            """
+            UPDATE assistant_feedback_lessons
+            SET positive_outcomes=(
+                SELECT COUNT(*)
+                FROM assistant_feedback_learning_applications AS application
+                WHERE application.lesson_key=assistant_feedback_lessons.lesson_key
+                  AND application.outcome_rating=1
+            )
+            """
+        )
+    if added_negative_outcomes:
+        db.execute(
+            """
+            UPDATE assistant_feedback_lessons
+            SET negative_outcomes=(
+                SELECT COUNT(*)
+                FROM assistant_feedback_learning_applications AS application
+                WHERE application.lesson_key=assistant_feedback_lessons.lesson_key
+                  AND application.outcome_rating=-1
+            )
+            """
+        )
+
+    # Migra todas as avaliações antigas, inclusive avaliações cujas conversas
+    # já tenham sido apagadas. Quando a pergunta original não existe, usa "general".
+    feedback_rows = db.execute(
+        """
+        SELECT id,conversation_id,assistant_message_id,rating,category
+        FROM assistant_feedback
+        """
+    ).fetchall()
+    for feedback in feedback_rows:
+        question = db.execute(
+            """
+            SELECT content FROM messages
+            WHERE conversation_id=? AND role='user' AND id<?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (feedback["conversation_id"], feedback["assistant_message_id"]),
+        ).fetchone()
+        topic = detect_feedback_topic(question["content"] if question else "")
+        _upsert_learning_signal(
+            db,
+            f"feedback:{feedback['id']}",
+            "feedback",
+            topic,
+            int(feedback["rating"]),
+            str(feedback["category"] or "other"),
+        )
+
+    # Migra orientações já existentes para a estrutura independente. Apenas
+    # chaves, categorias e contagens são preservadas; nenhum texto privado é copiado.
+    legacy_rows = db.execute(
+        """
+        SELECT evidence.feedback_id,evidence.correction_message_id,
+               evidence.conversation_id,evidence.signal,lesson.scope,lesson.lesson_key
+        FROM assistant_feedback_learning_evidence AS evidence
+        JOIN assistant_feedback_lessons AS lesson
+          ON lesson.lesson_key=evidence.lesson_key
+        """
+    ).fetchall()
+    for evidence in legacy_rows:
+        if evidence["feedback_id"] is not None:
+            signal_key = f"feedback:{evidence['feedback_id']}"
+            feedback = db.execute(
+                "SELECT rating,category FROM assistant_feedback WHERE id=?",
+                (evidence["feedback_id"],),
+            ).fetchone()
+            _upsert_learning_signal(
+                db,
+                signal_key,
+                "feedback",
+                _scope_topic(str(evidence["scope"])),
+                int(feedback["rating"]) if feedback else -1,
+                str(feedback["category"] or "other") if feedback else "other",
+            )
+        elif evidence["correction_message_id"] is not None:
+            signal_key = f"correction:{evidence['correction_message_id']}"
+            _upsert_learning_signal(
+                db,
+                signal_key,
+                "explicit_correction",
+                _scope_topic(str(evidence["scope"])),
+                None,
+                "explicit_correction",
+            )
+        else:
+            continue
+        db.execute(
+            """
+            INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
+                source_key, lesson_key
+            ) VALUES (?, ?)
+            """,
+            (signal_key, evidence["lesson_key"]),
+        )
+
+    # Limpa avaliações órfãs anteriores à migração. O sinal anonimizado já foi
+    # copiado para a memória durável; comentários e eventos brutos não ficam órfãos.
+    db.execute(
+        """
+        DELETE FROM assistant_feedback
+        WHERE conversation_id NOT IN (SELECT id FROM conversations)
         """
     )
 

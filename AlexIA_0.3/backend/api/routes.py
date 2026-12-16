@@ -263,7 +263,7 @@ def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
             "não aplica essas orientações. Elas são usadas na geração somente quando o "
             "provedor local está selecionado."
         )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def _build_youtube_research_reply(question: str, metadata: dict | None) -> str:

@@ -382,15 +382,19 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("não são modificados", answer)
         self.assertIn("categoria selecionada", answer)
         self.assertIn("comentário opcional", answer)
-        self.assertIn("histórico de eventos", answer)
+        self.assertIn("eventos de avaliação", answer)
         self.assertIn("evidência", answer)
         self.assertIn("1.000 caracteres", answer)
-        self.assertIn("no máximo 100 evidências", answer)
+        self.assertIn("até 100 evidências", answer)
         self.assertIn("orientação", answer)
         self.assertIn("até oito orientações", answer)
-        self.assertIn("contagens agregadas", answer)
+        self.assertIn("contadores agregados", answer)
         self.assertIn("SQLite", answer)
-        self.assertIn("mecanismo está ativado", answer)
+        self.assertIn("aprendizado está ativado", answer)
+        self.assertIn("sinal de satisfação", answer)
+        self.assertIn("duas marcações independentes", answer)
+        self.assertIn("não apaga o comportamento", answer)
+        self.assertIn("não é aceita automaticamente como verdade", answer)
         self.assertIn("o arquivo GGUF não são modificados", answer)
         self.assertNotIn("A AlexIA não armazena conversas ou avaliações", answer)
         self.assertEqual(result["source"], "application")
@@ -421,10 +425,13 @@ class MessagePersistenceTests(unittest.TestCase):
 
         model_mock.assert_not_called()
         self.assertIn(
-            "mecanismo de avaliações e correções está desativado",
+            "opção de aprendizado está desativada",
             result["assistant_message"],
         )
-        self.assertIn("continuam no histórico", result["assistant_message"])
+        self.assertIn(
+            "votos continuam sendo registrados como sinais compactos",
+            result["assistant_message"],
+        )
 
     def test_learning_capability_answer_explains_demo_provider_limit(self):
         with (

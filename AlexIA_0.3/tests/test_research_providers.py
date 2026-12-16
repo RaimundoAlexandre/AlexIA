@@ -1201,10 +1201,11 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertTrue(official["official_page_match"])
         self.assertEqual(official["source_role"], "official_entity_domain")
 
-        homepage = next(source for source in selected if source["url"] == "https://www.lego.com/en-us")
-        self.assertTrue(homepage["official_domain_match"])
-        self.assertFalse(homepage["official_page_match"])
-        self.assertNotEqual(homepage["source_role"], "official_entity_domain")
+        # The homepage shares the LEGO publisher with the historical page and
+        # must not be selected as a duplicate source.
+        self.assertFalse(
+            any(source["url"] == "https://www.lego.com/en-us" for source in selected)
+        )
 
         self.assertTrue(any("wikipedia.org" in source["url"] for source in selected))
         self.assertTrue(any("mit.edu" in source["url"] for source in selected))

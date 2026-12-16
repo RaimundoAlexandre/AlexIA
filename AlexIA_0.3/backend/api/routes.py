@@ -806,6 +806,85 @@ def _apply_historical_answer_guardrails(
     notices: list[str] = []
     normalized_answer = answer
 
+    selection_metadata = research_metadata.get("source_selection")
+    subject_coverage = (
+        selection_metadata.get("subject_coverage")
+        if isinstance(selection_metadata, dict)
+        else None
+    )
+    if isinstance(subject_coverage, dict):
+        for subject in ("14-Bis", "Demoiselle"):
+            if subject_coverage.get(subject) is not False:
+                continue
+
+            aliases = (
+                ("14-bis", "14 bis")
+                if subject == "14-Bis"
+                else ("demoiselle",)
+            )
+            lines = normalized_answer.splitlines()
+            cleaned_lines: list[str] = []
+            missing_section_level: int | None = None
+            removed_unsupported_content = False
+
+            for line in lines:
+                heading_match = re.match(r"^(\s*)(#{1,6})\s+(.*)$", line)
+                if missing_section_level is not None:
+                    if heading_match and len(heading_match.group(2)) <= missing_section_level:
+                        missing_section_level = None
+                    elif re.match(r"^\s*(?:[-*_]\s*){3,}$", line):
+                        missing_section_level = None
+                        cleaned_lines.append(line)
+                        continue
+                    else:
+                        continue
+
+                heading_text = (
+                    heading_match.group(3).casefold().replace("_", " ")
+                    if heading_match
+                    else ""
+                )
+                subject_in_heading = any(alias in heading_text for alias in aliases)
+                if heading_match and subject_in_heading:
+                    prefix = heading_match.group(1) + heading_match.group(2)
+                    cleaned_lines.append(f"{prefix} {subject}")
+                    cleaned_lines.append(
+                        "As fontes selecionadas não contêm evidências suficientes "
+                        "para confirmar autoria, configuração, controles ou cronologia "
+                        "desta aeronave; esses detalhes não serão apresentados como fatos."
+                    )
+                    missing_section_level = len(heading_match.group(2))
+                    removed_unsupported_content = True
+                    continue
+
+                line_text = line.casefold().replace("_", " ")
+                mentions_missing_subject = any(alias in line_text for alias in aliases)
+                safe_limitation = any(
+                    marker in line_text
+                    for marker in (
+                        "não encontrei fontes",
+                        "não há evidências",
+                        "não há fontes",
+                        "faltam evidências",
+                        "não foi possível confirmar",
+                        "não foi possível verificar",
+                        "não foi confirmado",
+                        "sem evidências suficientes",
+                        "fontes insuficientes",
+                    )
+                )
+                if mentions_missing_subject and not heading_match and not safe_limitation:
+                    removed_unsupported_content = True
+                    continue
+                cleaned_lines.append(line)
+
+            if removed_unsupported_content:
+                normalized_answer = "\n".join(cleaned_lines)
+                notices.append(
+                    f"Afirmações sobre {subject} foram omitidas porque as fontes "
+                    "enviadas ao modelo não cobriam esse assunto."
+                )
+
     demoiselle_creator_source_id = None
     for source in sources:
         if not isinstance(source, dict):

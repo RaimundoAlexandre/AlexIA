@@ -383,6 +383,33 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     section.appendChild(citationNotice);
   }
 
+  const selection = metadata.source_selection;
+  if (selection && typeof selection === "object") {
+    const selectionSummary = document.createElement("div");
+    selectionSummary.className = "message-research-selection";
+    const target = Number.isInteger(selection.target_total) ? selection.target_total : 5;
+    const modelCount = Number.isInteger(selection.model_source_total)
+      ? selection.model_source_total
+      : Number.isInteger(selection.selected_total)
+        ? selection.selected_total
+        : sources.filter(source => source && source.shown_to_model).length;
+    const externalCount = sources.filter(source =>
+      source && source.shown_to_model === true &&
+      source.source_role !== "wikipedia_reference"
+    ).length;
+    selectionSummary.textContent = selection.wikipedia_included
+      ? `Fontes no contexto: Wikipédia como referência inicial e ${externalCount} sites externos (${modelCount} de ${target} fontes).`
+      : `Fontes no contexto: ${modelCount} de ${target} sites externos; a Wikipédia não foi localizada.`;
+    section.appendChild(selectionSummary);
+
+    if (selection.notice) {
+      const selectionNotice = document.createElement("div");
+      selectionNotice.className = "message-research-notice";
+      selectionNotice.textContent = String(selection.notice);
+      section.appendChild(selectionNotice);
+    }
+  }
+
   const list = document.createElement("ul");
   list.className = "message-research-sources";
   for (const [index, source] of sources.slice(0, 8).entries()) {
@@ -403,6 +430,21 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     link.textContent =
       "[" + displayNumber + "] " + String(source.title || source.domain || url.hostname);
     item.appendChild(link);
+
+    let sourceRoleLabel = "";
+    if (source.shown_to_model === false) {
+      sourceRoleLabel = "Resultado adicional · não enviado ao modelo";
+    } else if (source.source_role === "wikipedia_reference") {
+      sourceRoleLabel = "Referência inicial · Wikipédia";
+    } else if (source.source_role === "comparison_source") {
+      sourceRoleLabel = "Fonte de comparação";
+    }
+    if (sourceRoleLabel) {
+      const role = document.createElement("small");
+      role.className = "message-research-source-role";
+      role.textContent = sourceRoleLabel;
+      item.appendChild(role);
+    }
 
     if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {
       const snippet = document.createElement("span");

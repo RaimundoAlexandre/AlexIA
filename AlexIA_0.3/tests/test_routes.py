@@ -349,7 +349,10 @@ class MessagePersistenceTests(unittest.TestCase):
 
 
     def test_learning_capability_answer_is_grounded_and_skips_model_and_research(self):
-        question = "Você aprende com as conversas e avaliações?"
+        question = (
+            "Você aprende com as conversas e avaliações? Explique exatamente o que é "
+            "armazenado, como isso influencia respostas futuras e se altera os pesos do Qwen."
+        )
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(
@@ -380,6 +383,8 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("orientações padronizadas", answer)
         self.assertIn("SQLite local", answer)
         self.assertIn("mecanismo está ativado", answer)
+        self.assertIn("não treina ou retreina o arquivo GGUF", answer)
+        self.assertNotIn("A AlexIA não armazena conversas ou avaliações", answer)
         self.assertEqual(result["source"], "application")
 
     def test_learning_capability_answer_reports_disabled_setting(self):

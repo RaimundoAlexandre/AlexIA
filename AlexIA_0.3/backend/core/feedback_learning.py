@@ -265,21 +265,24 @@ def _upsert_learning_signal(
     topic: str,
     rating: int | None,
     category: str,
+    *,
+    has_explanation: bool = False,
 ) -> None:
     """Guarda somente um sinal estruturado; nunca copia comentário ou texto da conversa."""
     db.execute(
         """
         INSERT INTO assistant_feedback_learning_signals(
-            source_key, signal_type, topic, rating, category
-        ) VALUES (?, ?, ?, ?, ?)
+            source_key, signal_type, topic, rating, category, has_explanation
+        ) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(source_key) DO UPDATE SET
             signal_type=excluded.signal_type,
             topic=excluded.topic,
             rating=excluded.rating,
             category=excluded.category,
+            has_explanation=excluded.has_explanation,
             updated_at=datetime('now','localtime')
         """,
-        (source_key, signal_type, topic, rating, category),
+        (source_key, signal_type, topic, rating, category, int(has_explanation)),
     )
 
 
@@ -352,11 +355,12 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signals (
             source_key TEXT PRIMARY KEY,
             signal_type TEXT NOT NULL CHECK(
-                signal_type IN ('feedback', 'explicit_correction')
+                signal_type IN ('feedback', 'explicit_correction', 'legacy_memory')
             ),
             topic TEXT NOT NULL,
             rating INTEGER CHECK(rating IN (-1, 1) OR rating IS NULL),
             category TEXT NOT NULL DEFAULT 'other',
+            has_explanation INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         );
@@ -447,7 +451,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
     # já tenham sido apagadas. Quando a pergunta original não existe, usa "general".
     feedback_rows = db.execute(
         """
-        SELECT id,conversation_id,assistant_message_id,rating,category
+        SELECT id,conversation_id,assistant_message_id,rating,category,comment
         FROM assistant_feedback
         """
     ).fetchall()
@@ -468,6 +472,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             topic,
             int(feedback["rating"]),
             str(feedback["category"] or "other"),
+            has_explanation=bool(str(feedback["comment"] or "").strip()),
         )
 
     # Migra orientações já existentes para a estrutura independente. Apenas
@@ -495,6 +500,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
                 _scope_topic(str(evidence["scope"])),
                 int(feedback["rating"]) if feedback else -1,
                 str(feedback["category"] or "other") if feedback else "other",
+                has_explanation=bool(str(feedback["comment"] or "").strip()) if feedback else False,
             )
         elif evidence["correction_message_id"] is not None:
             signal_key = f"correction:{evidence['correction_message_id']}"
@@ -517,6 +523,40 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             (signal_key, evidence["lesson_key"]),
         )
 
+
+    # Uma versão anterior podia deixar a linha da orientação, mas perder as
+    # evidências por causa do CASCADE. A própria regra antiga é uma memória
+    # válida a preservar; sua origem já não pode ser reconstruída.
+    orphaned_lessons = db.execute(
+        """
+        SELECT lesson.lesson_key,lesson.scope
+        FROM assistant_feedback_lessons AS lesson
+        WHERE NOT EXISTS (
+            SELECT 1 FROM assistant_feedback_learning_signal_lessons AS link
+            WHERE link.lesson_key=lesson.lesson_key
+        )
+        """
+    ).fetchall()
+    for lesson in orphaned_lessons:
+        signal_key = f"legacy:{lesson['lesson_key']}"
+        _upsert_learning_signal(
+            db,
+            signal_key,
+            "legacy_memory",
+            _scope_topic(str(lesson["scope"])),
+            None,
+            "migrated_legacy_lesson",
+            has_explanation=True,
+        )
+        db.execute(
+            """
+            INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
+                source_key,lesson_key
+            ) VALUES (?,?)
+            """,
+            (signal_key, lesson["lesson_key"]),
+        )
+
     # Limpa avaliações órfãs anteriores à migração. O sinal anonimizado já foi
     # copiado para a memória durável; comentários e eventos brutos não ficam órfãos.
     db.execute(
@@ -534,20 +574,31 @@ def _store_evidence(
     signal: str,
     evidence: str,
     *,
+    source_key: str,
     feedback_id: int | None = None,
     correction_message_id: int | None = None,
 ) -> None:
+    """Mantém prova temporária no chat e a orientação normalizada fora dele."""
     lesson = LESSON_CATALOG[lesson_key]
     db.execute(
         """
         INSERT INTO assistant_feedback_lessons(lesson_key, scope, instruction)
         VALUES (?, ?, ?)
         ON CONFLICT(lesson_key) DO UPDATE SET
+            instruction=excluded.instruction,
             updated_at=datetime('now','localtime')
         """,
         (lesson_key, lesson["scope"], lesson["instruction"]),
     )
-    db.execute(
+
+    existing_conversation_evidence = db.execute(
+        """
+        SELECT 1 FROM assistant_feedback_learning_evidence
+        WHERE lesson_key=? AND conversation_id=? LIMIT 1
+        """,
+        (lesson_key, conversation_id),
+    ).fetchone()
+    cursor = db.execute(
         """
         INSERT OR IGNORE INTO assistant_feedback_learning_evidence(
             lesson_key, feedback_id, correction_message_id, conversation_id,
@@ -563,7 +614,25 @@ def _store_evidence(
             (evidence or "").strip()[:1000],
         ),
     )
-    # O conjunto de evidências permanece pequeno e previsível no SSD/pendrive.
+    if cursor.rowcount and not existing_conversation_evidence:
+        db.execute(
+            """
+            UPDATE assistant_feedback_lessons
+            SET conversation_count=conversation_count+1,
+                updated_at=datetime('now','localtime')
+            WHERE lesson_key=?
+            """,
+            (lesson_key,),
+        )
+
+    db.execute(
+        """
+        INSERT OR IGNORE INTO assistant_feedback_learning_signal_lessons(
+            source_key, lesson_key
+        ) VALUES (?, ?)
+        """,
+        (source_key, lesson_key),
+    )
     db.execute(
         """
         DELETE FROM assistant_feedback_learning_evidence
@@ -586,9 +655,10 @@ def _remove_unused_lessons(db: sqlite3.Connection, lesson_keys: set[str]) -> Non
             DELETE FROM assistant_feedback_lessons
             WHERE lesson_key=?
               AND NOT EXISTS (
-                  SELECT 1 FROM assistant_feedback_learning_evidence
+                  SELECT 1 FROM assistant_feedback_learning_signal_lessons
                   WHERE lesson_key=?
               )
+              AND application_count=0
             """,
             (lesson_key, lesson_key),
         )
@@ -598,7 +668,7 @@ def remove_feedback_learning_evidence(
     db: sqlite3.Connection,
     feedback_id: int,
 ) -> None:
-    """Remove lições ligadas a uma avaliação que deixou de sustentá-las."""
+    """Retira orientações ligadas a uma avaliação substituída."""
     previous_keys = {
         row["lesson_key"]
         for row in db.execute(
@@ -607,11 +677,50 @@ def remove_feedback_learning_evidence(
             (feedback_id,),
         ).fetchall()
     }
+    previous_keys.update(
+        row["lesson_key"]
+        for row in db.execute(
+            """
+            SELECT lesson_key FROM assistant_feedback_learning_signal_lessons
+            WHERE source_key=?
+            """,
+            (f"feedback:{feedback_id}",),
+        ).fetchall()
+    )
     db.execute(
         "DELETE FROM assistant_feedback_learning_evidence WHERE feedback_id=?",
         (feedback_id,),
     )
+    db.execute(
+        "DELETE FROM assistant_feedback_learning_signal_lessons WHERE source_key=?",
+        (f"feedback:{feedback_id}",),
+    )
     _remove_unused_lessons(db, previous_keys)
+
+
+def _lesson_is_active(db: sqlite3.Connection, lesson_key: str) -> bool:
+    result = db.execute(
+        """
+        SELECT COUNT(*) AS support_count,
+               MAX(signal.has_explanation) AS has_explanation,
+               MAX(CASE WHEN signal.signal_type IN (
+                   'explicit_correction','legacy_memory'
+               ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
+        FROM assistant_feedback_learning_signal_lessons AS link
+        JOIN assistant_feedback_learning_signals AS signal
+          ON signal.source_key=link.source_key
+        WHERE link.lesson_key=?
+        """,
+        (lesson_key,),
+    ).fetchone()
+    return bool(
+        result
+        and (
+            result["trusted_behavior_signal"]
+            or result["has_explanation"]
+            or (result["support_count"] or 0) >= 2
+        )
+    )
 
 
 def record_feedback_learning(
@@ -621,12 +730,47 @@ def record_feedback_learning(
     rating: int,
     comment: str = "",
     category: str = "other",
+    *,
+    learning_enabled: bool = True,
 ) -> list[str]:
-    """Atualiza as lições derivadas do voto atual, sem contar votos repetidos."""
+    """
+    Registra sinais positivos/negativos independentemente do chat.
+    Só transforma sinais negativos fundamentados em orientações comportamentais.
+    """
     remove_feedback_learning_evidence(db, feedback_id)
 
-    explanation = (comment or "").strip()
-    if rating != -1:
+    assistant = db.execute(
+        "SELECT conversation_id FROM messages WHERE id=? AND role='assistant'",
+        (assistant_message_id,),
+    ).fetchone()
+    if assistant is None:
+        return []
+
+    question_row = db.execute(
+        """
+        SELECT content FROM messages
+        WHERE conversation_id=? AND role='user' AND id<?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (assistant["conversation_id"], assistant_message_id),
+    ).fetchone()
+    question = str(question_row["content"] if question_row else "")
+    topic = detect_feedback_topic(question)
+    explanation = (comment or "").strip()[:1000]
+
+    _upsert_learning_signal(
+        db,
+        f"feedback:{feedback_id}",
+        "feedback",
+        topic,
+        rating,
+        category,
+        has_explanation=bool(explanation),
+    )
+
+    # Um voto positivo é preservado como sinal de satisfação. Sem motivo
+    # explícito, não inferimos qual característica específica agradou.
+    if not learning_enabled or rating != -1:
         return []
 
     category_lessons = {
@@ -640,24 +784,10 @@ def record_feedback_learning(
     if not explanation and not selected_lessons:
         return []
 
-    assistant = db.execute(
-        "SELECT conversation_id FROM messages WHERE id=? AND role='assistant'",
-        (assistant_message_id,),
-    ).fetchone()
-    if assistant is None:
-        return []
-
-    question_row = db.execute(
-        "SELECT content FROM messages "
-        "WHERE conversation_id=? AND role='user' AND id<? "
-        "ORDER BY id DESC LIMIT 1",
-        (assistant["conversation_id"], assistant_message_id),
-    ).fetchone()
-    question = question_row["content"] if question_row else ""
     lesson_keys = list(dict.fromkeys(
         selected_lessons + _classify_lessons(question, explanation)
     ))
-
+    source_key = f"feedback:{feedback_id}"
     for lesson_key in lesson_keys:
         _store_evidence(
             db,
@@ -665,9 +795,16 @@ def record_feedback_learning(
             assistant["conversation_id"],
             "negative_feedback",
             explanation,
+            source_key=source_key,
             feedback_id=feedback_id,
         )
-    return lesson_keys
+
+    # Categoria isolada pode ser um clique equivocado: só é aplicada após
+    # repetição independente. Uma explicação explícita fornece contexto.
+    return [
+        lesson_key for lesson_key in lesson_keys
+        if _lesson_is_active(db, lesson_key)
+    ]
 
 
 def record_explicit_correction(
@@ -677,24 +814,28 @@ def record_explicit_correction(
     correction_text: str,
     history: list[dict[str, Any]],
 ) -> list[str]:
-    """Registra correções claras do usuário mesmo sem clique em Não útil."""
+    """Registra correções como sinal para reavaliar, nunca como fato automático."""
     if not _is_explicit_correction(correction_text):
         return []
-
-    # A correção deve responder diretamente à última resposta. Não associe
-    # um texto novo a uma resposta antiga se houve outra mensagem após ela.
     if not history or history[-1].get("role") != "assistant":
         return []
-    assistant_index = len(history) - 1
 
     question = ""
-    for item in reversed(history[:assistant_index]):
+    for item in reversed(history[:-1]):
         if item.get("role") == "user":
             question = str(item.get("content") or "")
             break
 
-    lesson_keys = _classify_lessons(
-        question, correction_text, correction=True
+    lesson_keys = _classify_lessons(question, correction_text, correction=True)
+    source_key = f"correction:{correction_message_id}"
+    _upsert_learning_signal(
+        db,
+        source_key,
+        "explicit_correction",
+        detect_feedback_topic(question),
+        None,
+        "explicit_correction",
+        has_explanation=True,
     )
     for lesson_key in lesson_keys:
         _store_evidence(
@@ -703,6 +844,7 @@ def record_explicit_correction(
             conversation_id,
             "explicit_correction",
             correction_text,
+            source_key=source_key,
             correction_message_id=correction_message_id,
         )
     return lesson_keys
@@ -712,36 +854,36 @@ def get_applicable_feedback_lessons(
     db: sqlite3.Connection,
     current_question: str,
 ) -> list[dict[str, Any]]:
-    """Retorna orientações pertinentes e métricas de uso/resultados anteriores."""
+    """Retorna memória comportamental durável e métricas agregadas."""
     topic = detect_feedback_topic(current_question)
     rows = db.execute(
         """
         SELECT lesson.lesson_key, lesson.instruction, lesson.scope,
-               COUNT(evidence.id) AS evidence_count,
-               COUNT(DISTINCT evidence.conversation_id) AS conversation_count,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-               ) AS application_count,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-                     AND application.outcome_rating=1
-               ) AS positive_outcomes,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-                     AND application.outcome_rating=-1
-               ) AS negative_outcomes
+               COUNT(DISTINCT signal.source_key) AS evidence_count,
+               lesson.conversation_count AS conversation_count,
+               lesson.application_count AS application_count,
+               lesson.positive_outcomes AS positive_outcomes,
+               lesson.negative_outcomes AS negative_outcomes,
+               MAX(signal.created_at) AS last_evidence_at,
+               MAX(signal.has_explanation) AS has_explanation,
+               MAX(CASE WHEN signal.signal_type IN (
+                   'explicit_correction','legacy_memory'
+               ) THEN 1 ELSE 0 END) AS trusted_behavior_signal
         FROM assistant_feedback_lessons AS lesson
-        JOIN assistant_feedback_learning_evidence AS evidence
-          ON evidence.lesson_key=lesson.lesson_key
+        JOIN assistant_feedback_learning_signal_lessons AS link
+          ON link.lesson_key=lesson.lesson_key
+        JOIN assistant_feedback_learning_signals AS signal
+          ON signal.source_key=link.source_key
         WHERE lesson.scope IN ('global', ?)
-        GROUP BY lesson.lesson_key, lesson.instruction, lesson.scope
-        ORDER BY evidence_count DESC, lesson.updated_at DESC
+        GROUP BY lesson.lesson_key, lesson.instruction, lesson.scope,
+                 lesson.conversation_count, lesson.application_count,
+                 lesson.positive_outcomes, lesson.negative_outcomes
+        HAVING MAX(signal.has_explanation)=1
+            OR MAX(CASE WHEN signal.signal_type IN (
+                'explicit_correction','legacy_memory'
+            ) THEN 1 ELSE 0 END)=1
+            OR COUNT(DISTINCT signal.source_key)>=2
+        ORDER BY evidence_count DESC, last_evidence_at DESC
         LIMIT 8
         """,
         (topic,),
@@ -754,11 +896,11 @@ def record_feedback_learning_application(
     assistant_message_id: int,
     lesson_keys: list[str],
 ) -> None:
-    """Registra quais orientações foram realmente incluídas na geração local."""
+    """Registra aplicações e preserva seus totais fora das mensagens."""
     for lesson_key in dict.fromkeys(lesson_keys):
         if lesson_key not in LESSON_CATALOG:
             continue
-        db.execute(
+        cursor = db.execute(
             """
             INSERT OR IGNORE INTO assistant_feedback_learning_applications(
                 assistant_message_id, lesson_key
@@ -766,6 +908,15 @@ def record_feedback_learning_application(
             """,
             (assistant_message_id, lesson_key),
         )
+        if cursor.rowcount:
+            db.execute(
+                """
+                UPDATE assistant_feedback_lessons
+                SET application_count=application_count+1
+                WHERE lesson_key=?
+                """,
+                (lesson_key,),
+            )
 
 
 def record_feedback_learning_outcome(
@@ -775,8 +926,19 @@ def record_feedback_learning_outcome(
     rating: int,
     category: str = "other",
 ) -> int:
-    """Liga a avaliação da resposta às orientações aplicadas naquela geração."""
-    cursor = db.execute(
+    """Atualiza o resultado sem contar novamente uma avaliação repetida."""
+    applications = db.execute(
+        """
+        SELECT lesson_key,outcome_rating
+        FROM assistant_feedback_learning_applications
+        WHERE assistant_message_id=?
+        """,
+        (assistant_message_id,),
+    ).fetchall()
+    if not applications:
+        return 0
+
+    db.execute(
         """
         UPDATE assistant_feedback_learning_applications
         SET outcome_feedback_id=?,
@@ -787,7 +949,48 @@ def record_feedback_learning_outcome(
         """,
         (feedback_id, rating, category, assistant_message_id),
     )
-    return cursor.rowcount
+
+    for application in applications:
+        previous_rating = application["outcome_rating"]
+        if previous_rating == rating:
+            continue
+        if previous_rating == 1:
+            db.execute(
+                """
+                UPDATE assistant_feedback_lessons
+                SET positive_outcomes=MAX(0, positive_outcomes-1)
+                WHERE lesson_key=?
+                """,
+                (application["lesson_key"],),
+            )
+        elif previous_rating == -1:
+            db.execute(
+                """
+                UPDATE assistant_feedback_lessons
+                SET negative_outcomes=MAX(0, negative_outcomes-1)
+                WHERE lesson_key=?
+                """,
+                (application["lesson_key"],),
+            )
+        if rating == 1:
+            db.execute(
+                """
+                UPDATE assistant_feedback_lessons
+                SET positive_outcomes=positive_outcomes+1
+                WHERE lesson_key=?
+                """,
+                (application["lesson_key"],),
+            )
+        elif rating == -1:
+            db.execute(
+                """
+                UPDATE assistant_feedback_lessons
+                SET negative_outcomes=negative_outcomes+1
+                WHERE lesson_key=?
+                """,
+                (application["lesson_key"],),
+            )
+    return len(applications)
 
 
 def build_feedback_context(
@@ -795,7 +998,7 @@ def build_feedback_context(
     current_question: str,
     applicable_lessons: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Monta orientações globais/temáticas e sinais agregados para a próxima resposta."""
+    """Monta orientações e sinais subjetivos sem confundi-los com fatos verificados."""
     topic = detect_feedback_topic(current_question)
     rows = (
         applicable_lessons
@@ -807,14 +1010,14 @@ def build_feedback_context(
     if rows:
         lines = [
             "ORIENTAÇÕES APRENDIDAS COM AVALIAÇÕES E CORREÇÕES ANTERIORES:",
-            "Aplique somente as orientações pertinentes. Elas são preferências de qualidade, "
+            "Aplique somente as orientações pertinentes. Elas são sinais comportamentais, "
             "não fatos sobre o assunto nem substitutos para verificar fontes.",
         ]
         for row in rows:
             lines.append(
                 f"- {row['instruction']} "
-                f"(evidências: {row['evidence_count']}; conversas: {row['conversation_count']}; "
-                f"aplicações: {row['application_count']}; "
+                f"(evidências: {row['evidence_count']}; conversas de origem: "
+                f"{row['conversation_count']}; aplicações: {row['application_count']}; "
                 f"avaliações posteriores: {row['positive_outcomes']} úteis / "
                 f"{row['negative_outcomes']} não úteis)."
             )
@@ -822,33 +1025,24 @@ def build_feedback_context(
 
     rating_rows = db.execute(
         """
-        SELECT feedback.rating,
-               COALESCE((
-                   SELECT message.content
-                   FROM messages AS message
-                   WHERE message.conversation_id=feedback.conversation_id
-                     AND message.role='user'
-                     AND message.id<feedback.assistant_message_id
-                   ORDER BY message.id DESC LIMIT 1
-               ), '') AS question
-        FROM assistant_feedback AS feedback
-        JOIN messages AS answer
-          ON answer.id=feedback.assistant_message_id
-         AND answer.role='assistant'
-        """
+        SELECT rating,COUNT(*) AS total
+        FROM assistant_feedback_learning_signals
+        WHERE signal_type='feedback' AND topic=? AND rating IN (-1,1)
+        GROUP BY rating
+        """,
+        (topic,),
     ).fetchall()
-    positive = 0
-    negative = 0
-    for row in rating_rows:
-        if detect_feedback_topic(row["question"]) != topic:
-            continue
-        if row["rating"] == -1:
-            negative += 1
-        elif row["rating"] == 1:
-            positive += 1
+    positive = sum(row["total"] for row in rating_rows if row["rating"] == 1)
+    negative = sum(row["total"] for row in rating_rows if row["rating"] == -1)
 
-    total = positive + negative
-    if negative >= 2 and (negative >= positive or total >= 3):
+    if positive:
+        sections.append(
+            "SINAL DE SATISFAÇÃO: o usuário marcou "
+            f"{positive} resposta(s) deste assunto como útil. Isso indica satisfação "
+            "subjetiva, mas não comprova correção factual nem revela, por si só, "
+            "qual característica específica agradou."
+        )
+    if negative >= 2 and (negative >= positive or positive + negative >= 3):
         sections.append(
             "SINAL DE QUALIDADE DESTE ASSUNTO: avaliações anteriores incluem "
             f"{negative} resposta(s) marcada(s) como não útil e {positive} como útil. "
@@ -865,60 +1059,60 @@ def build_feedback_context(
 
 
 def clear_feedback_learning(db: sqlite3.Connection) -> None:
-    """Remove apenas as orientações derivadas; preserva votos e eventos originais."""
+    """Apaga orientações/correções aprendidas; preserva avaliações agregadas."""
     db.execute("DELETE FROM assistant_feedback_learning_evidence")
+    db.execute("DELETE FROM assistant_feedback_learning_signal_lessons")
+    db.execute(
+        """
+        DELETE FROM assistant_feedback_learning_signals
+        WHERE signal_type!='feedback'
+        """
+    )
     db.execute("DELETE FROM assistant_feedback_lessons")
 
 
 def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
-    """Retorna um resumo auditável, sem expor comentários ou trechos privados."""
+    """Retorna métricas duráveis sem expor comentários ou trechos privados."""
     totals = db.execute(
         """
         SELECT COUNT(*) AS total,
-               SUM(CASE WHEN feedback.rating=1 THEN 1 ELSE 0 END) AS positive,
-               SUM(CASE WHEN feedback.rating=-1 THEN 1 ELSE 0 END) AS negative
-        FROM assistant_feedback AS feedback
-        JOIN messages AS answer
-          ON answer.id=feedback.assistant_message_id
-         AND answer.role='assistant'
+               SUM(CASE WHEN rating=1 THEN 1 ELSE 0 END) AS positive,
+               SUM(CASE WHEN rating=-1 THEN 1 ELSE 0 END) AS negative
+        FROM assistant_feedback_learning_signals
+        WHERE signal_type='feedback'
         """
     ).fetchone()
     lessons = db.execute(
         """
         SELECT lesson.lesson_key, lesson.scope, lesson.instruction,
-               COUNT(evidence.id) AS evidence_count,
-               COUNT(DISTINCT evidence.conversation_id) AS conversation_count,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-               ) AS application_count,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-                     AND application.outcome_rating=1
-               ) AS positive_outcomes,
-               (
-                   SELECT COUNT(*)
-                   FROM assistant_feedback_learning_applications AS application
-                   WHERE application.lesson_key=lesson.lesson_key
-                     AND application.outcome_rating=-1
-               ) AS negative_outcomes,
-               MAX(evidence.created_at) AS last_evidence_at
+               COUNT(DISTINCT signal.source_key) AS evidence_count,
+               lesson.conversation_count AS conversation_count,
+               lesson.application_count AS application_count,
+               lesson.positive_outcomes AS positive_outcomes,
+               lesson.negative_outcomes AS negative_outcomes,
+               MAX(signal.created_at) AS last_evidence_at
         FROM assistant_feedback_lessons AS lesson
-        JOIN assistant_feedback_learning_evidence AS evidence
-          ON evidence.lesson_key=lesson.lesson_key
-        GROUP BY lesson.lesson_key, lesson.scope, lesson.instruction
+        JOIN assistant_feedback_learning_signal_lessons AS link
+          ON link.lesson_key=lesson.lesson_key
+        JOIN assistant_feedback_learning_signals AS signal
+          ON signal.source_key=link.source_key
+        GROUP BY lesson.lesson_key, lesson.scope, lesson.instruction,
+                 lesson.conversation_count, lesson.application_count,
+                 lesson.positive_outcomes, lesson.negative_outcomes
+        HAVING MAX(signal.has_explanation)=1
+            OR MAX(CASE WHEN signal.signal_type IN (
+                'explicit_correction','legacy_memory'
+            ) THEN 1 ELSE 0 END)=1
+            OR COUNT(DISTINCT signal.source_key)>=2
         ORDER BY last_evidence_at DESC
         """
     ).fetchall()
     application_totals = db.execute(
         """
-        SELECT COUNT(*) AS total,
-               SUM(CASE WHEN outcome_rating=1 THEN 1 ELSE 0 END) AS positive,
-               SUM(CASE WHEN outcome_rating=-1 THEN 1 ELSE 0 END) AS negative
-        FROM assistant_feedback_learning_applications
+        SELECT COALESCE(SUM(application_count),0) AS total,
+               COALESCE(SUM(positive_outcomes),0) AS positive,
+               COALESCE(SUM(negative_outcomes),0) AS negative
+        FROM assistant_feedback_lessons
         """
     ).fetchone()
     return {
@@ -929,7 +1123,8 @@ def get_feedback_learning_summary(db: sqlite3.Connection) -> dict[str, Any]:
         },
         "applications": {
             "total": application_totals["total"] or 0,
-            "rated": (application_totals["positive"] or 0) + (application_totals["negative"] or 0),
+            "rated": (application_totals["positive"] or 0)
+                + (application_totals["negative"] or 0),
             "positive": application_totals["positive"] or 0,
             "negative": application_totals["negative"] or 0,
         },

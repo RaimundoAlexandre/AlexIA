@@ -205,3 +205,11 @@ As conversas com o Qwen3 local são processadas no computador. O download inicia
 - Testes cobrem a remoção de afirmações não comprovadas, a preservação de atribuições quando a fonte institucional está presente e a não interferência em consultas sem relação com o assunto.
 
 - Reivindicações sobre o Demoiselle como meio de transporte pessoal preferido, ou atribuições ao MUSAL/fontes museológicas, também exigem uma página de museu/MUSAL nos resultados atuais. O pós-processamento remove a frase quando essa fonte não aparece; testes verificam os cenários com e sem uma fonte museológica.
+
+### Ajustes após o teste seguinte do 14-Bis/Demoiselle — 16/12/2026
+
+- A validação de atribuição à ANAC agora reconhece construções como “segundo registros da ANAC” e também remove sentenças que começam atribuindo diretamente uma afirmação à agência quando nenhuma fonte ANAC está no painel.
+- O pós-processamento remove comparações não sustentadas sobre o Demoiselle (por exemplo, “mais complexo e evoluído”), bem como conclusões causais sobre eficácia do projeto inferidas apenas de uma distância de voo maior.
+- Marcadores numéricos isolados como `[1]` são removidos do texto da resposta e identificados no aviso das fontes, evitando referências soltas sem associação a uma afirmação.
+- Quando a Tavily retorna o próprio endereço de um PDF como título, a AlexIA agora apresenta um rótulo neutro (por exemplo, “Documento PDF — mctic.gov.br”), sem inventar o título real do documento.
+- Foram adicionados testes de regressão para a forma plural “registros da ANAC”, atribuições diretas, comparações sem suporte, conclusões de eficácia, citações órfãs e títulos de PDF que são apenas URLs.

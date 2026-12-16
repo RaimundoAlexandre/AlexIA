@@ -348,6 +348,40 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("apresente o link oficial", captured_context["memory_context"])
 
 
+    def test_model_file_location_question_does_not_start_web_research(self):
+        question = (
+            "Onde está armazenado o arquivo do modelo de IA utilizado pela AlexIA? "
+            "Informe o caminho completo do arquivo ou explique caso não consiga identificar "
+            "sua localização atual."
+        )
+        captured = {}
+
+        def fake_local_reply(history, memory_context=None, **kwargs):
+            captured["history"] = history
+            return (
+                "O arquivo configurado é Qwen3-8B-Q4_K_M.gguf. "
+                "O caminho configurado deve ser informado conforme os dados locais."
+            )
+
+        with patch.object(routes, "connect", self.connect_test_db), \\
+             patch.object(
+                 routes,
+                 "get_config",
+                 return_value={"provider": "local", "mode": "hybrid"},
+             ), \\
+             patch.object(
+                 routes,
+                 "generate_local_reply",
+                 side_effect=fake_local_reply,
+             ), \\
+             patch.object(routes, "execute_research") as research_mock:
+            result = routes.send_message(1, MessageInput(content=question))
+
+        research_mock.assert_not_called()
+        self.assertIsNone(result["research_metadata"])
+        self.assertIn(question, captured["history"][-1]["content"])
+        self.assertIn("Qwen3-8B-Q4_K_M.gguf", result["assistant_message"])
+
     def test_alexia_architecture_question_does_not_start_web_research(self):
         question = (
             "A AlexIA está hospedada na Alibaba Cloud ou é executada localmente no meu computador? "

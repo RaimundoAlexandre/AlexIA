@@ -363,7 +363,7 @@ class LocalProviderTests(unittest.TestCase):
         characters = sum(len(item["content"]) for item in messages)
         self.assertEqual(estimate, (characters + 1) // 2 + 24 * len(messages))
 
-    def test_context_budget_discards_research_sources_before_rejecting_current_question(self):
+    def test_context_budget_compacts_header_before_pruning_legacy_research_sources(self):
         current_question = "Pesquise quem foi Santos Dumont."
         memory_header = (
             "PESQUISA EXTERNA VERIFICÁVEL.\n"
@@ -376,8 +376,8 @@ class LocalProviderTests(unittest.TestCase):
         memory = memory_header + "\n".join(
             (source_one, source_two, source_three)
         )
-        # Legacy [FONTE N] records have no separate excerpt to compact, so
-        # the lowest-priority record must be removed when the prompt still does not fit.
+        # Compacting redundant header lines leaves enough room for all three
+        # legacy source records, so no evidence needs to be discarded.
         composed_memory_with_two_sources = "\\n".join(
             memory_header.splitlines() + [source_one, source_two]
         )
@@ -398,7 +398,7 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertIn(source_one, messages[0]["content"])
         self.assertIn(source_two, messages[0]["content"])
-        self.assertNotIn(source_three, messages[0]["content"])
+        self.assertIn(source_three, messages[0]["content"])
         self.assertEqual(messages[-1]["content"], current_question)
 
 

@@ -1290,6 +1290,152 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
         self.assertNotIn("kiquo.com", [source["url"] for source in selected])
 
+    def test_execute_research_returns_only_lego_official_page_and_wikipedia(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="história oficial LEGO fundação fundador",
+            summary="",
+            sources=(
+                {
+                    "title": "Official LEGO Shop",
+                    "url": "https://www.lego.com/en-us",
+                    "snippet": "Shop LEGO toys, sets and gifts.",
+                    "score": 0.99,
+                },
+                {
+                    "title": "The beginning of the LEGO Group",
+                    "url": "https://www.lego.com/en-us/history/articles/b-the-beginning-of-the-lego-group",
+                    "snippet": "The LEGO Group began in 1932, founded by Ole Kirk Christiansen.",
+                    "score": 0.88,
+                },
+                {
+                    "title": "The Lego Group",
+                    "url": "https://en.wikipedia.org/wiki/The_Lego_Group",
+                    "snippet": "The Lego Group is a Danish toy production company founded in 1932.",
+                    "score": 0.93,
+                },
+                {
+                    "title": "LEGO history timeline",
+                    "url": "https://www.lucensoftware.com/blog/lego-history-timeline",
+                    "snippet": "A blog timeline about LEGO history.",
+                    "score": 0.98,
+                },
+                {
+                    "title": "LEGO — Folha",
+                    "url": "https://www1.folha.uol.com.br/ilustrada/2023/12/lego-a-historia-por-tras-da-criacao-do-popular-brinquedo.shtml",
+                    "snippet": "Reportagem sobre a história da LEGO.",
+                    "score": 0.80,
+                },
+            ),
+            usage={"credits": 1},
+        )
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
+            context, metadata = providers.execute_research(
+                "Pesquise a história oficial da LEGO: ano de fundação, fundador e página institucional.",
+                topic="general",
+            )
+
+        self.assertEqual(metadata["status"], "ok")
+        self.assertTrue(metadata["official_source_found"])
+        self.assertEqual(len(metadata["sources"]), 2)
+        self.assertEqual(
+            metadata["sources"][0]["url"],
+            "https://www.lego.com/en-us/history/articles/b-the-beginning-of-the-lego-group",
+        )
+        self.assertEqual(
+            metadata["sources"][0]["source_role"],
+            "official_entity_domain",
+        )
+        self.assertEqual(
+            metadata["sources"][1]["url"],
+            "https://en.wikipedia.org/wiki/The_Lego_Group",
+        )
+        self.assertEqual(
+            metadata["sources"][1]["source_role"],
+            "wikipedia_reference",
+        )
+        self.assertNotIn("lucensoftware.com", context)
+        self.assertNotIn("www.lego.com/en-us |", context)
+        self.assertEqual(metadata["source_selection"]["target_total"], 2)
+        self.assertTrue(metadata["source_selection"]["comparison_possible"])
+
+    def test_execute_research_uses_wikipedia_then_trusted_independent_when_no_official_page_exists(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=(
+                {
+                    "title": "Santos Dumont — Wikipédia",
+                    "url": "https://pt.wikipedia.org/wiki/Santos_Dumont",
+                    "snippet": "Alberto Santos Dumont foi um pioneiro da aviação.",
+                    "score": 0.90,
+                },
+                {
+                    "title": "Santos-Dumont — Encyclopaedia Britannica",
+                    "url": "https://www.britannica.com/biography/Alberto-Santos-Dumont",
+                    "snippet": "Brazilian aviation pioneer Alberto Santos-Dumont.",
+                    "score": 0.86,
+                },
+                {
+                    "title": "Blog pessoal",
+                    "url": "https://blog-pessoal.example/santos-dumont",
+                    "snippet": "Texto sobre Santos Dumont.",
+                    "score": 0.99,
+                },
+            ),
+        )
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
+            _, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.", topic="general"
+            )
+
+        self.assertEqual(metadata["status"], "ok")
+        self.assertFalse(metadata["official_source_found"])
+        self.assertEqual(len(metadata["sources"]), 2)
+        self.assertEqual(metadata["sources"][0]["source_role"], "wikipedia_reference")
+        self.assertEqual(metadata["sources"][1]["source_role"], "trusted_independent")
+        self.assertEqual(
+            [item["url"] for item in metadata["sources"]],
+            [
+                "https://pt.wikipedia.org/wiki/Santos_Dumont",
+                "https://www.britannica.com/biography/Alberto-Santos-Dumont",
+            ],
+        )
+
+    def test_execute_research_refuses_to_present_a_single_source_as_corrobated(self):
+        result = providers.ResearchResult(
+            provider="Tavily Search",
+            query="quem foi Santos Dumont",
+            summary="",
+            sources=(
+                {
+                    "title": "Santos Dumont — Wikipédia",
+                    "url": "https://pt.wikipedia.org/wiki/Santos_Dumont",
+                    "snippet": "Alberto Santos Dumont foi um pioneiro da aviação.",
+                    "score": 0.90,
+                },
+            ),
+        )
+        with (
+            patch.object(providers, "_tavily_key", return_value="tavily-key"),
+            patch.object(providers, "search_tavily", return_value=result),
+        ):
+            context, metadata = providers.execute_research(
+                "Pesquise quem foi Santos Dumont.", topic="general"
+            )
+
+        self.assertEqual(metadata["status"], "insufficient_sources")
+        self.assertEqual(len(metadata["sources"]), 1)
+        self.assertEqual(metadata["model_source_ids"], ["S01"])
+        self.assertIn("São necessárias duas fontes", context)
+
     def test_execute_research_discloses_when_requested_official_source_was_not_found(self):
         result = providers.ResearchResult(
             provider="Tavily Search",

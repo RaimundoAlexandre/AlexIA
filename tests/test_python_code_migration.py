@@ -59,6 +59,22 @@ class DocumentedMigrationTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIsNone(build_documented_migration(question(source)))
 
+    def test_abstains_when_legacy_dimensions_influence_later_behavior(self):
+        for measurement in (
+            "a, b = desenho.textsize('Olá', font=fonte)",
+            "a, b = desenho.multiline_textsize('Olá', font=fonte)",
+        ):
+            for suffix in (
+                "\ndesenho.text((a, b), 'Olá', font=fonte)",
+                "\ndesenho.text((100 - a // 2, 100 - b // 2), 'Olá', font=fonte)",
+                "\ndesenho.text((0, b), 'Olá', font=fonte)",
+            ):
+                with self.subTest(measurement=measurement, suffix=suffix):
+                    self.assertIsNone(build_documented_migration(question(PREFIX + measurement + suffix)))
+        self.assertIsNotNone(build_documented_migration(question(
+            PREFIX + "a, b = desenho.textsize('Olá', font=fonte)" + SUFFIX
+        )))
+
     def test_temporary_name_does_not_collide(self):
         source = PREFIX.replace("fonte =", "_alexia_bbox =") + "w, h = desenho.textsize('Olá', font=_alexia_bbox)"
         result = build_documented_migration(question(source))

@@ -23,7 +23,8 @@ def build_documented_migration(question: str) -> str | None:
 
     Only explicit compatibility/correction requests and simple straight-line
     Pillow programs qualify. Complex scopes, arguments, additional changes
-    and ambiguous versions use the ordinary model path.
+    ambiguous versions and consumers of legacy dimensions use the ordinary
+    model path; equivalence of the old and new measurements is not assumed.
     """
     if len(question) > MAX_SOURCE or not requests_working_python_solution(question):
         return None
@@ -49,6 +50,7 @@ def build_documented_migration(question: str) -> str | None:
                  if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names)
     lines = source.splitlines()
     edit = None
+    migrated_targets: set[str] = set()
     allowed_imports = {"PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont"}
     constructors = {
         "PIL.Image.new": "PIL.image",
@@ -56,6 +58,14 @@ def build_documented_migration(question: str) -> str | None:
         "PIL.ImageFont.truetype": "PIL.font",
     }
     for statement in tree.body:
+        # Old textsize height included the vertical offset; bbox height does not.
+        # Do not silently substitute metrics that may affect later behavior.
+        if edit is not None and any(
+            isinstance(node, ast.Name) and node.id in migrated_targets
+            and isinstance(node.ctx, ast.Load)
+            for node in ast.walk(statement)
+        ):
+            return None
         if isinstance(statement, (ast.Import, ast.ImportFrom)):
             if edit is not None:
                 return None
@@ -121,6 +131,7 @@ def build_documented_migration(question: str) -> str | None:
         text = ast.get_source_segment(source, value.args[0])
         if text is None:
             return None
+        migrated_targets = {width, height}
         edit = (statement.lineno - 1, [
             f"{temporary} = {receiver}.{replacement}((0, 0), {text}, font={font.id})",
             f"{width} = {temporary}[{horizontal[0]}] - {temporary}[{horizontal[1]}]",

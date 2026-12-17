@@ -500,6 +500,25 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertTrue(analyze_question("Que horas são em Tóquio agora?").requires_web_search)
         self.assertTrue(analyze_question("Qual é a cotação atual do dólar?").requires_web_search)
 
+    def test_own_project_name_is_a_local_context_query_not_a_web_lookup(self):
+        history = [{"role": "user", "content": "Meu projeto se chama Aurora."}]
+        for question in ("Qual é o nome do meu projeto agora?",
+                         "Qual o nome do nosso projeto atualmente?",
+                         "Como meu projeto se chama agora?"):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history=history)
+                self.assertTrue(analysis.requires_conversation_context)
+                self.assertFalse(analysis.requires_web_search)
+                self.assertFalse(analysis.requires_current_information)
+        self.assertTrue(analyze_question("Pesquise a origem do nome Aurora.").requires_web_search)
+        for question in ("Qual a cotação do dólar hoje? Não faça pesquisas externas.",
+                         "Qual a cotação do dólar hoje? Não use fontes externas.",
+                         "Qual a cotação do dólar hoje? Sem consultas externas."):
+            with self.subTest(question=question):
+                analysis = analyze_question(question)
+                self.assertTrue(analysis.external_search_prohibited)
+                self.assertFalse(analysis.requires_web_search)
+
     def test_manual_regressions_conceptual_comparisons_and_local_environment(self):
         for question in (
             "Qual a diferença entre um arquivo, uma pasta e um atalho?",

@@ -234,3 +234,40 @@ Quatro testes unitários novos da política e dez regressões de citações
 executados isoladamente e aprovados. Duas regressões da rota adicionadas,
 ainda não executadas. A política não é uma validação factual universal;
 não altera avaliações, armazenamento, dependências nem configuração do Qwen.
+
+
+## Entrega incremental: invalidação por conteúdo dos pacotes SINAPSE
+
+A preparação de índices tinha cache apenas por área e caminhos, podendo
+continuar usando uma versão revogada enquanto o processo estivesse ativo.
+A nova preparação lê o pacote relevante e compara seus bytes à última
+versão preparada naquela localização. Não depende de timestamps de FAT
+ou do tamanho do arquivo. Mantém no máximo seis entradas e reutiliza a
+validação e o índice se o conteúdo permanece igual. Uma revisão diferente,
+inclusive rollback A -> B -> A, substitui a preparação anterior e verifica
+a revisão do índice. Índices ausentes podem ser reconstruídos. Pacotes
+inválidos ou ausentes não autorizam fallback para dados revogados.
+A publicação do índice continua atômica no mesmo volume e a consulta
+continua verificando os digests das linhas e as datas de validade.
+
+Sete testes isolados aprovados em Python 3.13, com funções reais de
+preparação/consulta extraídas do módulo e bancos SQLite temporários.
+Nos seis casos comparáveis com a preparação anterior, cinco falhavam
+(quatro assertivas e um erro de abertura). A nova regressão de capacidade
+também passou. Retirado o reset manual do teste existente de revogação;
+a suíte completa ainda precisa ser executada.
+
+Medição exploratória: 1.000 consultas quentes por versão, ordem alternada,
+pacote sintético de 3.258 bytes, ambiente Linux de trabalho.
+Mediana anterior 0,1371 ms, nova 0,1733 ms; p95 anterior 0,2032 ms,
+novo 0,2465 ms. A diferença não representa desempenho em pendrive nem
+garantia de escalabilidade. O custo adicional de ler os pacotes e guardar
+uma cópia dos bytes deve ser medido em volumes reais conforme cresçam.
+A leitura representa um snapshot por consulta; coordenação transacional
+de futuras escritas e invalidadores continua pendente. Não foi criado
+cache de respostas, nova dependência ou banco permanente.
+
+Auditoria adicional: pesquisa web já possui cache de 128 entradas por
+900 segundos, favicon possui cache limitado próprio e a memória usa
+índices incrementais. A política de chaves e validade da pesquisa
+precisa de revisão antes de introduzir um cache global.

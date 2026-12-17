@@ -495,7 +495,7 @@ class SinapseTests(unittest.TestCase):
         for fact in data["records"]:
             fact["state"] = "pending"
         path.write_text(json.dumps(data), encoding="utf-8")
-        sn._prepare.cache_clear()
+        # A revisão deve ser observada sem reset manual do cache.
         self.assertEqual(self.context(q), "")
 
     def test_read_failure_keeps_chat_available(self):

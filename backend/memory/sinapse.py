@@ -12,10 +12,11 @@ import re
 import sqlite3
 import tempfile
 import unicodedata
+from collections import OrderedDict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
-from functools import lru_cache
+from threading import RLock
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -132,25 +133,54 @@ def _read(path: Path):
     return db
 
 
-@lru_cache(maxsize=len(ROUTES))
+_PREPARED = OrderedDict()
+_PREPARED_LOCK = RLock()
+
+
+def _clear_prepared():
+    with _PREPARED_LOCK:
+        _PREPARED.clear()
+
+
 def _prepare(area: str, packs: Path, indexes: Path):
-    raw = (packs / f"{area}.json").read_bytes()
-    revision = hashlib.sha256(_SCHEMA + raw).hexdigest()
-    rows = list(_approved(raw))
-    path = indexes / f"{area}.sqlite3"
-    fresh = False
-    if path.is_file():
+    # Read the approved pack on every relevant lookup. FAT timestamps and file
+    # sizes cannot reliably distinguish revisions. Keep only the latest snapshot
+    # per location, so A -> B -> A also rebuilds the correct index.
+    key = (area, packs, indexes)
+    with _PREPARED_LOCK:
         try:
-            with closing(_read(path)) as db:
-                fresh = db.execute("SELECT revision FROM metadata").fetchone() == (revision,)
-        except sqlite3.DatabaseError:
-            pass
-    if not fresh:
-        _build(path, rows, revision)
-    # O índice local sozinho não pode promover uma anotação a fonte aprovada.
-    # Evita reabrir o arquivo em perguntas que só citam a área, sem um conceito.
-    triggers = frozenset(term for row in rows for term in json.loads(row[-1])[0].split())
-    return path, frozenset(_digest(row) for row in rows), triggers
+            raw = (packs / f"{area}.json").read_bytes()
+        except OSError:
+            _PREPARED.pop(key, None)
+            raise
+        cached = _PREPARED.get(key)
+        path = indexes / f"{area}.sqlite3"
+        if cached is not None and cached[0] == raw and path.is_file():
+            _PREPARED.move_to_end(key)
+            return cached[1]
+        # Never fall back to an old approved snapshot after a failed update.
+        _PREPARED.pop(key, None)
+        revision = hashlib.sha256(_SCHEMA + raw).hexdigest()
+        rows = list(_approved(raw))
+        fresh = False
+        if path.is_file():
+            try:
+                with closing(_read(path)) as db:
+                    fresh = db.execute("SELECT revision FROM metadata").fetchone() == (revision,)
+            except sqlite3.DatabaseError:
+                pass
+        if not fresh:
+            _build(path, rows, revision)
+        triggers = frozenset(term for row in rows for term in json.loads(row[-1])[0].split())
+        prepared = path, frozenset(_digest(row) for row in rows), triggers
+        _PREPARED[key] = (raw, prepared)
+        while len(_PREPARED) > len(ROUTES):
+            _PREPARED.popitem(last=False)
+        return prepared
+
+
+# Preserve the existing benchmark and test reset interface.
+_prepare.cache_clear = _clear_prepared
 
 
 def _matches(area, words, today):

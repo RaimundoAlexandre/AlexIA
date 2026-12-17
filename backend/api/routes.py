@@ -1007,6 +1007,23 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
             else:
                 detail = "pesquisa sem confirmação suficiente; não constitui resposta corroborada."
         lines.append(f"- {question} — {detail}")
+        if isinstance(metadata, dict) and metadata.get("status") == "ok" and isinstance(sources, list):
+            # Mostre apenas URLs efetivamente armazenadas, não links gerados pelo modelo.
+            # Escapar pontuação Markdown e HTML evita interpretar conteúdo da fonte.
+            seen_urls = set()
+            for source in sources:
+                if not isinstance(source, dict):
+                    continue
+                url = source.get("url")
+                if (not isinstance(url, str) or len(url) > 2048
+                        or not re.fullmatch(r"https?://[^\s<>]+", url, re.IGNORECASE)
+                        or url in seen_urls):
+                    continue
+                seen_urls.add(url)
+                safe_url = re.sub(r"([\\\x60*_{}\[\]()#!|])", r"\\\1", url.replace("&", "&amp;"))
+                lines.append(f"  - Fonte registrada: {safe_url}")
+                if len(seen_urls) >= 10:
+                    break
     lines.append("\nO registro não permite afirmar que todas as informações de uma resposta vieram de uma fonte externa.")
     return "\n".join(lines)
 

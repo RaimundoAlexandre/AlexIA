@@ -501,6 +501,18 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("só o resultado ou só o código", _SYSTEM_PROMPT.lower())
         self.assertIn("dados da pergunta ou um exemplo curto", _SYSTEM_PROMPT.lower())
 
+    def test_explanation_prompts_prioritize_real_mechanism_over_analogies(self):
+        from backend.providers.local import _EXPLANATION_SYSTEM_PROMPT
+
+        for prompt in (_SYSTEM_PROMPT, _EXPLANATION_SYSTEM_PROMPT):
+            with self.subTest(prompt=prompt[:60]):
+                self.assertIn("conceito ou mecanismo", prompt.lower())
+                self.assertIn("reduzir, impedir e eliminar", prompt.lower())
+                self.assertIn("grafia", prompt.lower())
+                self.assertIn("concordância", prompt.lower())
+                self.assertIn("opciona", prompt.lower())
+                self.assertIn("ressalvas", prompt.lower())
+
     def test_research_prompt_requires_short_answers_and_multi_source_citations(self):
         prompt = _RESEARCH_SYSTEM_PROMPT.lower()
         self.assertIn("uma ou duas frases curtas", prompt)

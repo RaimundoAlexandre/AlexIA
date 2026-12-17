@@ -72,6 +72,12 @@ As pesquisas são referências para decisões e experimentos, não funcionalidad
 
 Validar separadamente o encaminhamento determinístico e a qualidade semântica das respostas reais. Nenhum algoritmo publicado foi transplantado nesta etapa. Preservar consultas gratuitas, privacidade e compatibilidade com o hardware de referência.
 
+## Validação manual de 32 mensagens (17/12/2026)
+
+As três saudações não retomaram assuntos antigos. A pergunta de continuidade sobre instalar um dos SSDs SATA/NVMe recuperou indevidamente a ordenação de listas Python. A consulta de data disparou pesquisa externa; a consulta de hora respondeu 14h35, quando o usuário informou que o horário correto era 08h48 de 17/12/2026. Corrigidos o reconhecimento de referências pronominais a opções anteriores e o encaminhamento de pedidos isolados de data/hora ao relógio civil local do computador. Não inferir fuso remoto nem garantir sincronização do relógio. Testes simulam uma data/hora fixa para verificar a origem da informação, não a precisão do relógio físico.
+
+Pendências da amostra: conferir a duplicação do aviso de validação estática (sem pressupor que a origem seja o backend), inconsistências de contagem e SQL em exemplo com string vazia, explicações de magnetismo e dispersão da luz, generalizações sobre SSDs e refinamentos de linguagem. Distinguir erros da geração do Qwen de defeitos reproduzíveis da aplicação. Não acrescentar respostas fixas para perguntas gerais nem ampliar nichos antes da avaliação prevista.
+
 ## Bateria de 100 mensagens (17/12/2026)
 
 O corpus `scripts/quality_cases.py` estabelece dez conversas com dez mensagens únicas em cada uma: três blocos temáticos de três perguntas, seguidos de saudação ou retomada. Inclui perguntas de controle, dados insuficientes, restrição de pesquisa, identidade e cálculos. As referências esperadas são critérios de revisão, não respostas fornecidas ao Qwen.

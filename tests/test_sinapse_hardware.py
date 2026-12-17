@@ -270,16 +270,22 @@ class MeasurementTests(unittest.TestCase):
                 delivered = any(m["content"].startswith("SINAPSE local.")
                                 for m in payload["messages"])
                 self.assertEqual(attempt["delivery"] == "enviada", delivered)
-                if row["case"] in (1, 2) and row["sinapse"]:
+                if row["case"] in (1, 2, 3) and row["sinapse"]:
                     self.assertTrue(attempt["prepared"])
                     self.assertEqual(attempt["delivery"],
-                                     "enviada" if row["case"] == 1 else "omitida")
+                                     "omitida" if row["case"] == 2 else "enviada")
                 else:
                     self.assertFalse(attempt["prepared"])
                     self.assertIsNone(attempt["delivery"])
                 self.assertNotIn("Resposta fictícia de teste", str(payload))
                 if row["case"] == 3:
                     self.assertIn("COUNT(email)", str(payload))
+                    if row["sinapse"]:
+                        self.assertTrue(any(
+                            "[dados/sqlite-count," in m["content"]
+                            and "strings vazias" in m["content"]
+                            for m in payload["messages"]
+                        ))
                 if row["case"] == 6:
                     self.assertIn("SSD SATA e NVMe", str(payload))
                     self.assertNotIn("Como ordenar uma lista em Python?", str(payload))

@@ -1,4 +1,5 @@
 import copy
+from functools import lru_cache
 import csv
 import io
 import platform
@@ -127,6 +128,12 @@ def _read_cpu_model() -> str | None:
     return reported or None
 
 
+@lru_cache(maxsize=1)
+def _system_identity() -> tuple[str, str, str, str | None]:
+    """Stable for the lifetime of this process; never cache CPU/RAM/GPU usage."""
+    return (platform.system(), platform.version(), platform.machine(), _read_cpu_model())
+
+
 def _collect_system_resources() -> dict[str, Any]:
     """Collect one best-effort snapshot from the OS and NVIDIA driver."""
     virtual_memory = psutil.virtual_memory()
@@ -135,13 +142,14 @@ def _collect_system_resources() -> dict[str, Any]:
     # interval=0.1 call paused the API thread for 100 ms on every refresh.
     cpu_percent = psutil.cpu_percent(interval=None)
     gpu = _read_gpu_metrics()
+    operating_system, operating_system_version, machine, cpu_model = _system_identity()
 
     return {
         "system": {
-            "operating_system": platform.system(),
-            "operating_system_version": platform.version(),
-            "machine": platform.machine(),
-            "cpu_model": _read_cpu_model(),
+            "operating_system": operating_system,
+            "operating_system_version": operating_system_version,
+            "machine": machine,
+            "cpu_model": cpu_model,
         },
         "cpu": {
             "usage_percent": round(cpu_percent, 1),

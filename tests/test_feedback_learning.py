@@ -755,6 +755,70 @@ class FeedbackLearningTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(signal["topic"], "programming")
 
+    def test_restart_rejects_unsupported_legacy_feedback_without_deleting_votes(self):
+        key = "global.fact_verification"
+        lesson = LESSON_CATALOG[key]
+        self.db.execute(
+            "INSERT INTO assistant_feedback_lessons(lesson_key,scope,instruction) VALUES(?,?,?)",
+            (key, lesson["scope"], lesson["instruction"]),
+        )
+        for rating, comment, category in (
+            (-1, "Cliquei por engano.", "factual_accuracy"),
+            (-1, "Não inventou informações.", "factual_accuracy"),
+            (-1, "", "off_topic"),
+            (1, "Informação errada.", "factual_accuracy"),
+        ):
+            _, aid = self.add_turn(1, "Como identificar informação falsa?", "Resposta.")
+            feedback = record_feedback(self.db, aid, rating, comment, category)
+            fid = feedback["feedback_id"]
+            self.db.execute(
+                "INSERT INTO assistant_feedback_learning_evidence"
+                "(lesson_key,feedback_id,conversation_id,signal,evidence_excerpt)"
+                " VALUES(?,?,1,'negative_feedback',?)", (key, fid, comment),
+            )
+            self.db.execute(
+                "INSERT INTO assistant_feedback_learning_signals"
+                "(source_key,signal_type,topic,rating,category,has_explanation)"
+                " VALUES(?,'feedback','general',?,?,?)",
+                (f"feedback:{fid}", rating, category, int(bool(comment))),
+            )
+            self.db.execute(
+                "INSERT INTO assistant_feedback_learning_signal_lessons"
+                "(source_key,lesson_key,explanation_support) VALUES(?,?,1)",
+                (f"feedback:{fid}", key),
+            )
+        for _ in range(2):
+            ensure_feedback_learning_schema(self.db)
+            summary = get_feedback_learning_summary(self.db)
+            self.assertEqual(summary["lessons"], [])
+            self.assertEqual(summary["feedback"], {"total": 4, "positive": 1, "negative": 3})
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0], 4)
+            self.assertEqual(self.db.execute(
+                "SELECT COUNT(*) FROM assistant_feedback_learning_signal_lessons"
+            ).fetchone()[0], 0)
+        # Uma primeira migração também não pode resgatar a regra rejeitada
+        # pelo caminho de recuperação de orientações sem origem.
+        self.db.execute("DROP TABLE assistant_feedback_learning_signal_lessons")
+        self.db.execute("DROP TABLE assistant_feedback_learning_signals")
+        ensure_feedback_learning_schema(self.db)
+        self.assertEqual(get_feedback_learning_summary(self.db)["lessons"], [])
+
+    def test_restart_preserves_supported_comment_and_category_only_votes(self):
+        for category, comment in (
+            ("factual_accuracy", ""),
+            ("unverified_source", ""),
+            ("other", "Você inventou informações."),
+        ):
+            _, aid = self.add_turn(1, "Explique Python.", "Resposta.")
+            feedback = record_feedback(self.db, aid, -1, comment, category)
+            record_feedback_learning(self.db, feedback["feedback_id"], aid, -1, comment, category)
+        for _ in range(2):
+            ensure_feedback_learning_schema(self.db)
+            rows = get_feedback_learning_summary(self.db)["lessons"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["lesson_key"], "global.fact_verification")
+            self.assertEqual(rows[0]["evidence_count"], 3)
+
     def test_first_legacy_migration_still_recovers_orphaned_lesson(self):
         self.db.execute("DROP TABLE assistant_feedback_learning_signal_lessons")
         self.db.execute("DROP TABLE assistant_feedback_learning_signals")

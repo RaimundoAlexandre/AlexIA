@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - feature/sinapse
+      - feature/alexia-performance-portability
       - fix/global-local-generation-control
       - feature/single-tab-app-lifecycle
       - fix/settings-panel-responsive-scroll
@@ -41,7 +42,7 @@ jobs:
     name: Python tests and frontend syntax
     runs-on: ubuntu-24.04
     env:
-      PROJECT_DIR: ${{ (github.ref == 'refs/heads/feature/sinapse' || github.head_ref == 'fix/composer-focus-outline' || github.ref == 'refs/heads/fix/composer-focus-outline' || github.head_ref == 'feature/python-code-validation' || github.ref == 'refs/heads/feature/python-code-validation' || github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
+      PROJECT_DIR: ${{ ((github.ref == 'refs/heads/feature/sinapse' || github.ref == 'refs/heads/feature/alexia-performance-portability') || github.head_ref == 'fix/composer-focus-outline' || github.ref == 'refs/heads/fix/composer-focus-outline' || github.head_ref == 'feature/python-code-validation' || github.ref == 'refs/heads/feature/python-code-validation' || github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -81,7 +82,7 @@ jobs:
           fi
 
   sinapse-windows:
-    if: github.ref == 'refs/heads/feature/sinapse'
+    if: (github.ref == 'refs/heads/feature/sinapse' || github.ref == 'refs/heads/feature/alexia-performance-portability')
     name: SINAPSE Windows (SQLite and routing)
     runs-on: windows-latest
     timeout-minutes: 10
@@ -94,3 +95,16 @@ jobs:
       - run: python -m unittest discover -s tests -p test_sinapse.py -v
       - run: python -m unittest discover -s tests -p test_routes.py -k sinapse -v
       - run: python scripts/benchmark_sinapse.py
+
+  prepare-wasi:
+    if: github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Prepare isolated optional interpreter and verify three launches
+        shell: cmd
+        run: call Preparar_Executor_Python.bat

@@ -26,3 +26,5 @@ Update/Backups/**
 
 # Legacy folder: local files may remain here until the one-time migration.
 /AlexIA_0.3/
+
+.venv-wasi/

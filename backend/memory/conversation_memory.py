@@ -104,6 +104,7 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     affirmative = [
         clause for clause in clauses
         if not re.search(r"\b(?:nao|talvez|hipotese|sugestao|poderia|avaliar)\b|^\s*se\b|\be se\b", clause)
+        and not re.search(r"\bquero\s+(?:saber|entender|aprender|estudar|comparar|pesquisar)\b", clause)
         and re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
                       r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
     ]

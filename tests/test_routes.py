@@ -1539,10 +1539,15 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual(status["lessons"], [])
 
     def test_explanation_applies_fact_checking_without_unrelated_correction_or_vote_totals(self):
+        def reply(history, memory_context=None, feedback_delivery=None, **kwargs):
+            if feedback_delivery is not None:
+                feedback_delivery.record([{"role": "system", "content": memory_context or ""}])
+            return "Resposta."
+
         cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}
         with (patch.object(routes, "connect", self.connect_test_db),
               patch.object(routes, "get_config", return_value=cfg),
-              patch.object(routes, "generate_local_reply", return_value="Resposta.") as model):
+              patch.object(routes, "generate_local_reply", side_effect=reply) as model):
             for vote in (FeedbackInput(rating=-1, comment="Você errou. Informação errada."),
                          FeedbackInput(rating=1)):
                 result = routes.send_message(1, MessageInput(content="O que é uma lente?"))
@@ -1559,6 +1564,15 @@ class MessagePersistenceTests(unittest.TestCase):
                     "WHERE assistant_message_id=?", (result["assistant_message_id"],)
                 )
                 self.assertEqual([row[0] for row in keys], ["global.fact_verification"])
+            # O provedor não confirmou entrega: não registrar uma aplicação.
+            model.side_effect = lambda *args, **kwargs: "Resposta sem confirmação."
+            skipped = routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
+            with self.connect_test_db() as db:
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM assistant_feedback_learning_applications "
+                    "WHERE assistant_message_id=?", (skipped["assistant_message_id"],)
+                ).fetchone()[0], 0)
+            model.side_effect = reply
             routes.send_message(1, MessageInput(content="Na verdade, você errou. Confira."))
             self.assertIn("Quando o usuário corrigir", model.call_args.kwargs["memory_context"])
 
@@ -1752,8 +1766,10 @@ class MessagePersistenceTests(unittest.TestCase):
 
         captured = {}
 
-        def fake_local_reply(history, memory_context=None):
+        def fake_local_reply(history, memory_context=None, feedback_delivery=None):
             captured["memory_context"] = memory_context or ""
+            if feedback_delivery is not None:
+                feedback_delivery.record([{"role": "system", "content": memory_context or ""}])
             return "Resposta de teste."
 
         with patch.object(routes, "connect", self.connect_test_db), \

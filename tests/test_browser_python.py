@@ -1,4 +1,6 @@
+import hashlib
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -47,6 +49,44 @@ class BrowserPythonTests(unittest.TestCase):
             self.assertIsNone(req.console_source(question))
         self.assertEqual(req.console_source("testa esse codigo,\n```python\nprint(4)\n```\n```python\nprint(5)\n```"), "")
 
+    def test_checkout_works_without_preparation_network_or_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp.urllib.request, "urlopen") as fetch:
+            root = Path(tmp) / "Cópia portátil"
+            path = bp.bundle(root)
+            path.parent.mkdir(parents=True)
+            shutil.copyfile(bp.bundle(), path)
+            self.assertTrue(bp.available(root))
+            for name, digest in bp.FILES.items():
+                self.assertEqual(hashlib.sha256(bp.runtime_file(name, root)).hexdigest(), digest)
+            for name in ("../package.json", "console.html", "pyodide.js", "x/pyodide.mjs"):
+                with self.assertRaises(ValueError):
+                    bp.runtime_file(name, root)
+            bp.prepare(root, offline=True)
+            bp.prepare(root)
+            self.assertFalse(bp.folder(root).exists())
+            path.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "Pacote Pyodide"):
+                bp.runtime_file("pyodide.mjs", root)
+            with self.assertRaises(ValueError):
+                bp.prepare(root)
+            fetch.assert_not_called()
+
+    def test_legacy_install_and_incomplete_folder(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp.urllib.request, "urlopen") as fetch:
+            root = Path(tmp)
+            self.assertFalse(bp.available(root))
+            fetch.return_value.__enter__.return_value.read.return_value = bp.bundle().read_bytes()
+            bp.prepare(root)
+            fetch.assert_called_once_with(bp.URL, timeout=60)
+            self.assertTrue(bp.available(root))
+            bp.prepare(root, offline=True)
+            self.assertEqual(bp.runtime_file("pyodide.mjs", root), bp.runtime_file("pyodide.mjs"))
+            (bp.folder(root) / "pyodide.mjs").unlink()
+            self.assertFalse(bp.available(root))
+            with self.assertRaises(ValueError):
+                bp.runtime_file("pyodide.mjs", root)
+            self.assertEqual(fetch.call_count, 1)
+
     def test_missing_or_corrupt_runtime_never_downloaded_offline(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bp.urllib.request, "urlopen") as fetch:
             root = Path(tmp)
@@ -77,8 +117,7 @@ class BrowserPythonTests(unittest.TestCase):
         ):
             with (patch.object(routes.tab_sessions, "is_active_token", return_value=active),
                   patch.object(routes, "get_config", return_value={"provider": provider}),
-                  patch.object(bp, "folder") as folder):
-                folder.return_value.is_dir.return_value = installed
+                  patch.object(bp, "available", return_value=installed)):
                 if status == 200:
                     self.assertIn(bp.VERSION, routes.browser_python_status(request)["worker"])
                 else:

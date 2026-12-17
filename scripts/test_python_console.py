@@ -48,12 +48,13 @@ def check(browser):
     assert block.locator("code").text_content() == EXAMPLE
     assert "unexpected indent" not in page.locator(".message.assistant").inner_text()
     expect(block.locator(".py-terminal")).to_be_hidden()
-    # Simulate preparing the runtime after the tab is already open.
-    with tempfile.TemporaryDirectory() as absent, patch.object(
-            browser_python, "folder", return_value=Path(absent) / "not-yet-prepared"):
+    # A missing runtime must not mark the program as executed. Retry in the same tab.
+    print("Simulando cópia incompleta (HTTP 503 esperado).")
+    with patch.object(browser_python, "available", return_value=False):
         run.click()
-        expect(output).to_contain_text("Preparar_Modo_Offline.bat")
+        expect(output).to_contain_text("Aplicativo/Pacotes")
         expect(run).to_have_text("Executar")
+    print("Testando os arquivos reais sem preparação prévia.")
     for a, b in [(5, 3), (10, 20), (-7, 3), (0, 0)]:
         start = time.monotonic()
         run.click()
@@ -111,7 +112,6 @@ def check(browser):
 
 
 def main():
-    browser_python.prepare(offline=True)
     with (tempfile.TemporaryDirectory() as tmp, socket.socket() as listener,
           patch.object(database, "DB_PATH", Path(tmp) / "test.sqlite3"),
           patch("backend.api.routes.generate_local_reply", side_effect=AssertionError("Qwen")),

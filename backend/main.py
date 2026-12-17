@@ -128,7 +128,7 @@ def python_runtime(version: str, name: str, request: Request):
                                 ),
                             })
     try:
-        data = browser_python.checked_file(browser_python.folder(), name)
+        data = browser_python.runtime_file(name)
     except (OSError, ValueError):
         raise HTTPException(404, "Recurso do console indisponível.") from None
     media = {"mjs": "text/javascript", "wasm": "application/wasm", "zip": "application/zip",

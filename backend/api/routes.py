@@ -518,8 +518,8 @@ def browser_python_status(request: Request):
         raise HTTPException(423, "Abra o console na aba ativa.")
     if get_config().get("provider") != "local":
         raise HTTPException(403, "Selecione o provedor local para executar Python.")
-    if not browser_python.folder().is_dir():
-        raise HTTPException(503, "Abra Preparar_Modo_Offline.bat uma vez para instalar o console local.")
+    if not browser_python.available():
+        raise HTTPException(503, "Console ausente nesta cópia. Restaure a pasta Aplicativo/Pacotes da AlexIA.")
     return {"worker": f"/python-runtime/{browser_python.VERSION}/worker.js"}
 
 

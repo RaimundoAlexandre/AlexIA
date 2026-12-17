@@ -4,7 +4,7 @@
 
 A AlexIA 0.4.5 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-8B-Q4_K_M.gguf`, refinando a interface web, indicando atividades reais do processamento, permitindo avaliar respostas e reutilizando correções explícitas como orientações de qualidade nas conversas futuras. As avaliações e evidências ficam registradas localmente no SQLite.
 
-> **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
+> **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime do llama.cpp nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 
 ## SINAPSE e inicialização no Windows
 
@@ -12,7 +12,9 @@ Com **Modelo local** selecionado, abra **Configurações → SINAPSE · Conhecim
 
 O iniciador reaproveita o ambiente instalado. Para levar dependências na unidade portátil, execute `.\Preparar_Modo_Offline.bat` com conexão e depois `.\Iniciar_AlexIA.bat --offline` no PowerShell. O modo offline desse comando controla a instalação dos pacotes. O modelo e o runtime devem estar disponíveis no computador de destino.
 
-O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` compara o uso de recursos com e sem o recurso. Para usar [Código e Console](docs/PYTHON_EXECUTOR.md), prepare uma vez com `Preparar_Modo_Offline.bat` e clique em **Executar** no bloco Python. A preparação só do console aceita a opção `--python`.
+O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` compara o uso de recursos com e sem o recurso.
+
+O [console Python](docs/PYTHON_EXECUTOR.md) acompanha a AlexIA em `Aplicativo/Pacotes`. Cole um programa com as quebras de linha, envie e clique em **Executar**. O console dispensa a preparação offline e funciona sem baixar arquivos.
 
 ## Identidade e identificação do ambiente
 

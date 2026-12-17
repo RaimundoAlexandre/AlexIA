@@ -9,6 +9,12 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.analysis.python_code_validation import (
+    annotate_python_answer,
+    diagnostic_text,
+    may_repair_python,
+    validate_python_answer,
+)
 from backend.analysis.question_analyzer import (
     analyze_question,
     build_question_analysis_context,
@@ -1295,6 +1301,49 @@ def _send_message(
             answer = _strip_redundant_web_sources(answer, research_metadata)
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        phase_started = time.perf_counter()
+        if local_model_used:
+            # Only generated local answers, never literal SQLite retrieval.
+            report = validate_python_answer(answer, content)
+            repaired = False
+            if (
+                report.blocks
+                and generation_lease is not None
+                and research_metadata is None
+                and not referenced_message_context
+                and may_repair_python(content, report)
+            ):
+                # The request still owns the exclusive generation reservation.
+                # Never run the source; ask the model once for a static correction.
+                repair_instruction = (
+                    "Revise sua resposta anterior sem mudar a intenção do usuário. "
+                    "Mantenha um bloco Python completo, a versão e as bibliotecas solicitadas. "
+                    "Corrija os problemas estáticos apontados abaixo; não alegue execução. "
+                    "Responda novamente à solicitação original, sem mencionar este prompt.\n"
+                    f"Solicitação original:\n{content}\n"
+                    f"Diagnósticos locais:\n{diagnostic_text(report)}\n/no_think"
+                )
+                try:
+                    with local_generation_gate.acquire(generation_lease):
+                        candidate = generate_local_reply(
+                            model_history + [
+                                {"role": "assistant", "content": answer},
+                                {"role": "user", "content": repair_instruction},
+                            ],
+                            memory_context=memory_context,
+                        )
+                    candidate_report = validate_python_answer(candidate, content)
+                    if candidate_report.passed and candidate_report.blocks == report.blocks:
+                        answer, report, repaired = candidate, candidate_report, True
+                except Exception as exc:
+                    logger.warning("Revisão estática não concluída: %s", type(exc).__name__)
+            if report.blocks:
+                logger.info(
+                    "Validação Python: blocos=%d diagnósticos=%d corrigido=%s",
+                    report.blocks, len(report.issues), repaired,
+                )
+                answer = annotate_python_answer(answer, report, repaired=repaired)
+        phase_durations["python_validation_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         conversation_activity.set_state(conversation_id, "finalizing")
         # A conclusão da pergunta e a inserção da resposta são atômicas.

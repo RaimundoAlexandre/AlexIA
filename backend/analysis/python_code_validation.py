@@ -1,0 +1,262 @@
+"""Bounded, local static validation of explicitly fenced Python code.
+
+Never executes, imports, installs or evaluates generated code.
+Version grammar checks are best effort; library rules are deliberately limited.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+import unicodedata
+import warnings
+from dataclasses import dataclass
+
+MAX_BLOCK_CHARS = 24000
+MAX_ANSWER_CHARS = 100000
+MAX_BLOCKS = 16
+MAX_ISSUES = 8
+
+_FENCE = re.compile(r"^[ \t]{0,3}(" + chr(96) + r"{3,}|~{3,})([^\r\n]*)$")
+_PYTHON = re.compile(r"^(?:py|python|python3(?:\.\d+)?)$", re.I)
+_PYTHON_VERSION = re.compile(r"\bpython\s+3\.(\d{1,2})\b", re.I)
+_PILLOW_VERSION = re.compile(r"\bpillow\s*(?:==|=|vers[aã]o\s+)?\s*(\d+)(?:\.\d+)*\b", re.I)
+
+
+@dataclass(frozen=True)
+class CodeIssue:
+    block: int
+    line: int
+    kind: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class PythonValidation:
+    blocks: int
+    target: str
+    issues: tuple[CodeIssue, ...]
+
+    @property
+    def passed(self) -> bool:
+        return self.blocks > 0 and not self.issues
+
+
+def _python_blocks(answer: str):
+    """Follow fence boundaries, including non-Python fences; no nested scanning."""
+    fence = None
+    language = ""
+    body = []
+    for line in answer.splitlines():
+        match = _FENCE.fullmatch(line)
+        if fence is None:
+            if match:
+                fence, language = match.group(1), match.group(2).strip()
+                body = []
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
+            if _PYTHON.fullmatch(language):
+                yield "\n".join(body), True
+            fence = None
+            body = []
+        elif _PYTHON.fullmatch(language):
+            body.append(line)
+    if fence and _PYTHON.fullmatch(language):
+        yield "\n".join(body), False
+
+
+def _target_version(question: str) -> tuple[int | None, str]:
+    minors = {int(x) for x in _PYTHON_VERSION.findall(question)}
+    if len(minors) == 1:
+        minor = minors.pop()
+        return minor, f"Python 3.{minor}"
+    if len(minors) > 1:
+        return None, "versões múltiplas (alvo ambíguo)"
+    return sys.version_info.minor, f"Python {sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _dotted(node: ast.AST, bindings: dict[str, str]) -> str:
+    if isinstance(node, ast.Name):
+        return bindings.get(node.id, "")
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value, bindings)
+        return f"{base}.{node.attr}" if base else ""
+    if isinstance(node, ast.Call):
+        name = _dotted(node.func, bindings)
+        if name in {"PIL.ImageFont.truetype", "PIL.ImageFont.load_default", "PIL.ImageFont.load"}:
+            return "PIL.font"
+        if name == "PIL.ImageDraw.Draw":
+            return "PIL.draw"
+    return ""
+
+
+# Verified against Pillow 10 release notes:
+# https://pillow.readthedocs.io/en/stable/releasenotes/10.0.0.html
+_PILLOW_REMOVALS = {
+    "PIL.font.getsize": "getbbox() / getlength()",
+    "PIL.font.getoffset": "getbbox()",
+    "PIL.font.getsize_multiline": "ImageDraw.multiline_textbbox()",
+    "PIL.draw.textsize": "textbbox() / textlength()",
+    "PIL.draw.multiline_textsize": "multiline_textbbox()",
+    "PIL.Image.ANTIALIAS": "Image.Resampling.LANCZOS",
+}
+
+
+def _pillow_issues(tree: ast.Module, question: str, block: int):
+    version = _PILLOW_VERSION.search(question)
+    if version and int(version.group(1)) < 10:
+        return
+    bindings: dict[str, str] = {}
+    # Deliberately only simple module-level bindings: avoid guessing receiver types.
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                name = alias.asname or alias.name.split(".")[0]
+                bindings.pop(name, None)
+                if alias.name == "PIL" or alias.name.startswith("PIL."):
+                    bindings[name] = alias.name if alias.asname else "PIL"
+            continue
+        if isinstance(statement, ast.ImportFrom):
+            for alias in statement.names:
+                name = alias.asname or alias.name
+                bindings.pop(name, None)
+                if statement.level == 0 and statement.module and (
+                    statement.module == "PIL" or statement.module.startswith("PIL.")
+                ):
+                    bindings[name] = statement.module + "." + alias.name
+            continue
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings.pop(statement.name, None)
+            continue
+        # Only direct expressions and simple assignments. Complex scopes are not inferred.
+        if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Expr)):
+            for node in ast.walk(statement):
+                if isinstance(node, ast.Attribute):
+                    name = _dotted(node, bindings)
+                    replacement = _PILLOW_REMOVALS.get(name)
+                    if replacement:
+                        yield CodeIssue(block, node.lineno, "api", f"{node.attr} foi removido no Pillow 10; alternativa: {replacement}.")
+            value = getattr(statement, "value", None)
+            targets = statement.targets if isinstance(statement, ast.Assign) else (
+                [statement.target] if isinstance(statement, ast.AnnAssign) else []
+            )
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    name = _dotted(value, bindings) if value is not None else ""
+                    if name:
+                        bindings[target.id] = name
+                    else:
+                        bindings.pop(target.id, None)
+        else:
+            # A branch/loop may rebind any previous name; don't infer across it.
+            bindings.clear()
+
+
+def _name_issues(tree: ast.Module, block: int):
+    try:
+        from pyflakes.checker import Checker
+        results = Checker(tree, filename="<alexia-python>").messages
+    except Exception:
+        yield CodeIssue(block, 0, "unverified", "Verificação de nomes indisponível neste ambiente.")
+        return
+    for message in results:
+        name = type(message).__name__
+        if name in {"UndefinedName", "UndefinedLocal"}:
+            identifier = str(message.message_args[0])[:100]
+            yield CodeIssue(block, message.lineno, "name", f"Nome {identifier!r} sem definição acessível neste bloco.")
+        elif name == "ImportStarUsage":
+            yield CodeIssue(block, message.lineno, "unverified", "Importação com * impede confirmar alguns nomes estaticamente.")
+
+
+def _obvious_type_issues(tree: ast.Module, block: int):
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.Add):
+            continue
+        if not isinstance(node.left, ast.Constant) or not isinstance(node.right, ast.Constant):
+            continue
+        left, right = type(node.left.value), type(node.right.value)
+        if (left is str and right in {int, float, complex, bytes, bool}) or (
+            right is str and left in {int, float, complex, bytes, bool}
+        ):
+            yield CodeIssue(block, node.lineno, "type", "Soma direta entre texto e outro tipo literal incompatível.")
+
+
+def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
+    if not isinstance(answer, str) or not (chr(96) * 3 in answer or "~~~" in answer):
+        return PythonValidation(0, "", ())
+    minor, target = _target_version(question)
+    if len(answer) > MAX_ANSWER_CHARS:
+        # No unbounded parsing of model-generated source.
+        if re.search(r"(?im)^[ \t]{0,3}(?:" + chr(96) + r"{3,}|~{3,})[ \t]*(?:python(?:3(?:\.\d+)?)?|py)[ \t]*$", answer):
+            return PythonValidation(1, target, (CodeIssue(1, 0, "unverified", "Resposta excede o limite da análise estática."),))
+        return PythonValidation(0, "", ())
+    issues: list[CodeIssue] = []
+    count = 0
+    for count, (code, closed) in enumerate(_python_blocks(answer), 1):
+        if count > MAX_BLOCKS:
+            issues.append(CodeIssue(count, 0, "unverified", "Limite de blocos atingido."))
+            break
+        if len(issues) >= MAX_ISSUES:
+            issues.append(CodeIssue(count, 0, "unverified", "Limite de diagnósticos atingido; análise incompleta."))
+            break
+        if not closed or not code.strip() or len(code) > MAX_BLOCK_CHARS:
+            issues.append(CodeIssue(count, 0, "unverified", "Bloco vazio, incompleto ou acima do limite de análise."))
+            continue
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(code, filename="<alexia-python>")
+                # compile verifies scope restrictions too; the resulting code object is discarded.
+                compile(tree, "<alexia-python>", "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            issues.append(CodeIssue(count, exc.lineno or 0, "syntax", "Erro de sintaxe ou de estrutura: " + str(exc.msg)[:160].replace("\n", " ")))
+            continue
+        except (ValueError, TypeError, RecursionError, MemoryError, OverflowError):
+            issues.append(CodeIssue(count, 0, "unverified", "Não foi possível analisar o bloco com segurança."))
+            continue
+        if minor is None or minor > sys.version_info.minor or minor < 7:
+            issues.append(CodeIssue(count, 0, "unverified", "Não foi possível confirmar a gramática da versão solicitada."))
+        elif minor != sys.version_info.minor:
+            try:
+                ast.parse(code, feature_version=(3, minor))
+            except SyntaxError as exc:
+                issues.append(CodeIssue(count, exc.lineno or 0, "version", f"Gramática incompatível com {target}: {str(exc.msg)[:120]}."))
+            except (ValueError, TypeError, RecursionError, MemoryError, OverflowError, AssertionError):
+                issues.append(CodeIssue(count, 0, "unverified", f"Verificação de gramática para {target} indisponível."))
+        for issue in (*_name_issues(tree, count), *_pillow_issues(tree, question, count), *_obvious_type_issues(tree, count)):
+            if len(issues) >= MAX_ISSUES:
+                issues.append(CodeIssue(count, 0, "unverified", "Limite de diagnósticos atingido."))
+                break
+            if issue not in issues:
+                issues.append(issue)
+    return PythonValidation(count, target, tuple(issues))
+
+
+def may_repair_python(question: str, report: PythonValidation) -> bool:
+    """One repair only for an explicit standalone generation request."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", question.casefold()) if not unicodedata.combining(c))
+    if report.blocks != 1 or not report.issues or any(x.kind == "unverified" for x in report.issues):
+        return False
+    if re.search(r"\b(?:explique|analise|compare|demonstre|por que|porque|proposital|intencional|incorreto|invalido|exemplo de erro|explain|compare|intentionally|invalid)\b", text):
+        return False
+    return bool(re.search(r"\b(?:crie|gere|escreva|implemente|desenvolva|corrija|faca|create|write|generate|implement|fix)\b", text))
+
+
+def diagnostic_text(report: PythonValidation) -> str:
+    return "\n".join(
+        f"- Bloco {issue.block}" + (f", linha {issue.line}" if issue.line else "") + f": {issue.detail}"
+        for issue in report.issues
+    )
+
+
+def annotate_python_answer(answer: str, report: PythonValidation, *, repaired: bool = False) -> str:
+    if not report.blocks:
+        return answer
+    if report.issues:
+        return (
+            "**Validação estática Python — pontos de atenção:**\n"
+            + diagnostic_text(report)
+            + "\n\nA análise é limitada ao código apresentado; exemplos intencionalmente incorretos podem gerar avisos. O código não foi executado.\n\n"
+            + answer
+        )
+    label = "Código revisado e revalidado" if repaired else "Nenhum problema detectado nas verificações disponíveis"
+    return answer + f"\n\n*Validação estática ({report.target}): {label}. Código não executado.*"

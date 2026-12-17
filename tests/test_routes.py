@@ -67,6 +67,44 @@ class MessagePersistenceTests(unittest.TestCase):
         finally:
             db.close()
 
+
+    def test_python_validation_repairs_once_and_persists_revalidated_answer(self):
+        fence = chr(96) * 3
+        bad = f"{fence}python\nif True\n    print(1)\n{fence}"
+        good = f"{fence}python\nif True:\n    print(1)\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model:
+            result = routes.send_message(1, MessageInput(content="Crie um código Python que imprime 1."))
+        self.assertEqual(model.call_count, 2)
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
+    def test_python_validation_keeps_intentional_error_and_does_not_retry(self):
+        fence = chr(96) * 3
+        bad = f"{fence}python\nif True\n    print(1)\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value=bad) as model:
+            result = routes.send_message(1, MessageInput(content="Explique um exemplo de erro proposital de sintaxe Python."))
+        model.assert_called_once()
+        self.assertTrue(result["assistant_message"].endswith(bad))
+        self.assertIn("Erro de sintaxe", result["assistant_message"])
+
+    def test_python_validation_failed_repair_preserves_diagnostic(self):
+        fence = chr(96) * 3
+        bad = f"{fence}python\nif True\n    print(1)\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, "sem código"]) as model:
+            result = routes.send_message(1, MessageInput(content="Crie um código Python."))
+        self.assertEqual(model.call_count, 2)
+        self.assertTrue(result["assistant_message"].endswith(bad))
+        self.assertIn("Erro de sintaxe", result["assistant_message"])
+
     def test_research_failure_explains_when_two_trusted_sources_were_not_found(self):
         reply = routes._build_research_failure_reply({
             "status": "insufficient_sources",

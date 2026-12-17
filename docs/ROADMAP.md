@@ -40,3 +40,12 @@
 - Recursos de voz, imagens e documentos.
 - Ampliar compatibilidade para CPU, Vulkan, AMD e outros sistemas.
 - Preparar publicação pública e gratuita com revisão de licenças.
+
+## Validação estática de código Python (etapa 2, em validação)
+- Analisa blocos Markdown explicitamente marcados como Python antes de salvar e entregar respostas geradas pelo provedor local.
+- Sintaxe e restrições de compilação com AST e compile, sem executar o objeto compilado; gramática da versão explícita do Python em caráter de melhor esforço.
+- Pyflakes verifica nomes não definidos, sem importar os módulos do código gerado. Regras locais limitadas identificam algumas APIs removidas no Pillow 10 e tipos literais incompatíveis.
+- Uma única revisão pelo modelo pode ocorrer quando a solicitação pede geração/correção de um bloco e há diagnóstico concreto; só aceita o novo texto se a revalidação disponível passar. Caso contrário preserva a resposta original com diagnóstico.
+- Perguntas comuns, recuperação literal de mensagens e respostas sem blocos Python não são modificadas.
+- Não comprova comportamento, saída, segurança, disponibilidade de dependências, compatibilidade geral de APIs ou todos os tipos. Não instala bibliotecas do código gerado. A execução isolada é a etapa 3.
+- Referências: https://docs.python.org/3/library/ast.html e https://pillow.readthedocs.io/en/stable/releasenotes/10.0.0.html.

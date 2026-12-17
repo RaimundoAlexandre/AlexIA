@@ -1,8 +1,8 @@
 # SINAPSE na AlexIA
 
-Revisão de 17 de dezembro de 2026 · versão experimental na branch `feature/sinapse`
+Revisão de 17 de dezembro de 2026 · versão experimental na branch `feature/alexia-performance-portability`
 
-O objetivo é dar a cada área um procedimento de conferência. A primeira versão cobre **programação, matemática e SQLite**. São 12 notas revisadas e cinco famílias de verificação. Uma pergunta aberta ainda pode produzir uma resposta errada do modelo.
+O objetivo é dar a cada área um procedimento de conferência. Esta versão cobre **programação, matemática, SQLite e hardware**. São 24 notas revisadas, quatro índices independentes e sete famílias de verificação direta. O Qwen continua sendo o único modelo. Uma pergunta aberta ainda pode produzir uma resposta errada do modelo.
 
 ## Como testar com segurança
 
@@ -15,6 +15,9 @@ Na cópia de desenvolvimento, escolha o provedor local e marque **Configuraçõe
 | Em Python, o que retorna list(range(6, 0, -2))? | A lista contém 6, 4 e 2. |
 | Qual a diferença entre COUNT(*) e COUNT(valor) no SQLite? | Consulta fixa com 7, NULL e 7, contagens 3 e 2. |
 | Como calcular a hipotenusa em Python? | Pode enviar duas notas ao Qwen para explicar o método. |
+| Calcule a média de 2, 3 e 4. | Média 3, com a soma usada no cálculo. |
+| Converta 8 GiB para MiB. | 8192 MiB. Uma pergunta com bits em vez de bytes fica fora dessa conversão direta. |
+| Em Python, como percorrer duas listas em paralelo? | Recupera a nota de `zip` para orientar a explicação do modelo. |
 | Como configurar notificações push em JS? | Não associa a pergunta ao método de arrays. |
 
 A API indica `source=sinapse` nas respostas diretas. As referências são endereços da documentação guardados no pacote. Não houve consulta à internet durante a verificação. Desmarcar e salvar interrompe o uso do SINAPSE sem apagar histórico ou preferências.
@@ -33,27 +36,44 @@ A API indica `source=sinapse` nas respostas diretas. As referências são endere
 
 | Área | Conferência implementada | Limite |
 | --- | --- | --- |
-| Matemática | Pitágoras comparado com `math.hypot`, raiz inteira conferida por desigualdade, mediana por posição comparada com `statistics.median`. | Formas reconhecidas com inteiros limitados a nove dígitos, mediana de 2 a 31 valores. Unidades mistas exigem outra análise. |
+| Matemática | Pitágoras comparado com `math.hypot`, raiz inteira conferida por desigualdade, mediana por posição e média por fração conferidas com `statistics`. | Formas reconhecidas com inteiros limitados a nove dígitos, média e mediana de 2 a 31 valores. Unidades mistas exigem outra análise. |
 | Programação | `range` de Python 3 com um a três inteiros, passo zero, sentido e limite exclusivo. Mostra no máximo 24 elementos. Também orienta o cálculo de hipotenusa em Python. | Não executa código arbitrário. A validação estática do projeto continua sendo uma etapa separada. |
 | SQLite | Compara `COUNT(*)`, `COUNT(coluna)` e `COUNT(NULL)` em um banco temporário com consulta fixa. | Não executa o SQL fornecido pela pessoa nem consulta suas tabelas. |
+| Hardware | Conversão entre bytes, kB, MB, GB, KiB, MiB e GiB. Orientação sobre memória de vídeo dedicada ou compartilhada. | Entrada inteira. Não usa a nota para inferir a quantidade de memória disponível no PC. |
 
-A seleção é lexical. Parafrasear uma pergunta pode mudar a cobertura. O tratamento de conflitos identifica registros repetidos e divergência entre verificações programadas. Ainda falta reconciliar afirmações contraditórias em linguagem natural entre fontes diferentes. A resposta livre do Qwen não recebe certificação automática.
+O reconhecimento combina palavras e regras locais em português. Por exemplo, “percorrer duas listas em paralelo” aponta para `zip` quando a pergunta é sobre Python. A cobertura ainda depende das formas previstas. Se duas notas selecionáveis atribuírem valores diferentes à mesma propriedade (`claim` e `value`), o SINAPSE informa a divergência antes de escolher uma resposta. Ele não identifica todas as contradições escritas em texto livre.
 
 ## Pontos-chave da revisão geral
 
 | Prioridade | Componente | Evidência e ação recomendada |
 | --- | --- | --- |
 | 1 | Correção e transparência | Manter o resultado verificado acima da preferência de estilo. Medir a qualidade das respostas abertas do Qwen com e sem evidências em perguntas inéditas. |
-| 1 | Privacidade, dados e recuperação | Manter o modo local, autorização específica e separação por conversa. Ensaiar restauração dos dados privados em cópia descartável antes de mudar o esquema. |
-| 1 | Inicialização e portabilidade | O BAT chama pip em toda abertura e só verifica se o executável da venv existe. Testar troca de unidade, ambiente inválido e execução offline. Verificar dependências antes de reinstalar. |
+| 1 | Privacidade, dados e recuperação | Manter o modo local, autorização específica e separação por conversa. O ensaio de restauração verifica integridade, chaves estrangeiras e contagens antes e depois de migrar uma cópia. |
+| 1 | Inicialização e portabilidade | A abertura verifica dependências, reaproveita o ambiente válido e pode reconstruí-lo com pacotes locais. A velocidade em um pendrive depende do dispositivo e do estado da instalação. |
 | 1 | Pesquisa e fontes | Preservar o tratamento de homônimos, a distinção entre fonte local e pesquisa atual e o aviso quando faltam fontes. Os testes de provedor simulados não comprovam disponibilidade das APIs. |
-| 1 | Memória e desempenho | A leitura, a seleção de histórico e a persistência revisitam mensagens anteriores. Medir uma atualização incremental com marca de progresso por conversa e reconstrução em caso de inconsistência. |
-| 2 | Busca interna | A busca por Alexandre funcionou na amostra. A consulta em minúsculas por programação não encontrou PROGRAMAÇÃO. Testar índice normalizado, acentos e correspondências parciais antes de alterar a busca. |
+| 1 | Memória e desempenho | O índice marca a última resposta persistida por conversa e reaproveita os turnos relevantes. Uma edição ou exclusão histórica invalida o índice, permitindo reconstrução no próximo uso. |
+| 2 | Busca interna | A busca aceita variações de acentos e maiúsculas, incluindo `programacao` para `PROGRAMAÇÃO`. A normalização por linha ainda requer medição em acervos maiores. |
 | 2 | Aprendizado | Preservar sinais após exclusão, reversão de voto e preferência por assunto. Separar uma possível fila de fatos candidatos das regras já confirmadas. |
-| 2 | Modelo, RAM e VRAM | Medir os processos Python e llama-server antes, durante e após respostas e encerramento no Windows. Separar cache do sistema, RAM e VRAM. A referência é 16 GB de RAM, 8 GB de VRAM e 40 GB totais de armazenamento. |
+| 2 | Modelo, RAM e VRAM | O ensaio local mede os processos Python e llama-server antes, durante e após as respostas e o encerramento do servidor. Separar cache do sistema, RAM e VRAM. A referência é 16 GB de RAM, 8 GB de VRAM e 40 GB totais de armazenamento. |
 | 2 | Interface e ciclo de vida | Confirmar uma aba ativa, exclusão protegida, ausência de fila de geração, retomada e encerramento. Repetir no Windows depois de integrar uma nova versão. |
 | 2 | Executor Python | O laboratório WASI mediu reinícios rápidos após a preparação. A compilação inicial ainda é cara. O executor geral continua fora do chat. |
 | 3 | Evolução e manutenção | Manter as alterações isoladas, testes por regressão e commits rastreáveis. Separar a coordenação de mensagens do código de pesquisa e persistência ao evoluir as rotas. |
+
+## Operação no Windows
+
+Use o PowerShell na raiz da instalação. Feche a aplicação antes de preparar outro computador, testar a restauração ou executar o ensaio de hardware.
+
+| Ação | Comando e resultado |
+| --- | --- |
+| Preparar o pendrive | Com internet, use `.\Preparar_Modo_Offline.bat`. Os pacotes da aplicação ficam em `data/cache/wheels`. Use Python e arquitetura compatíveis no destino. O modelo e o runtime precisam estar instalados à parte. |
+| Abrir sem baixar dependências | `.\Iniciar_AlexIA.bat --offline` evita o índice de pacotes. Se o ambiente estiver danificado, o iniciador tenta reconstruí-lo com o cache e preserva o anterior. O modo de pesquisa da AlexIA é uma configuração independente. Escolha **Local** para as respostas. |
+| Conferir o banco | `.\.venv\Scripts\python.exe scripts\verify_database.py` ensaia a restauração em duas cópias temporárias. Acrescente `--keep` somente para conservar ambas em `data/backups`. Contêm dados privados e exigem espaço na unidade. O original nunca é substituído pelo ensaio. |
+| Preparar o laboratório Python | `.\Preparar_Executor_Python.bat` usa um ambiente opcional separado e executa um cálculo fixo. A primeira preparação exige pacotes compatíveis. A compilação fica no perfil do computador, pode ser refeita se o cache desaparecer e não acompanha o pendrive. A execução geral de código pelo chat permanece fora deste piloto. |
+| Medir o Qwen e o SINAPSE | `.\Medir_SINAPSE.bat` exige o modelo e o runtime locais e as portas livres. Grava em `Logs/sinapse-hardware-*.json`. Não altera as preferências nem abre conversas. |
+
+O ensaio de hardware aquece o modelo e alterna a ordem de cinco perguntas com e sem o SINAPSE, duas vezes, totalizando 20 respostas. A mediana do modelo exclui os pares com resposta direta. O relatório distingue RAM disponível no sistema, memória residente do Python e do servidor e VRAM global da placa. A leitura da GPU pode ficar indisponível. A amostragem pode perder picos e não isola o cache do Windows. O ensaio não atribui toda a VRAM à AlexIA. Confere a saída do servidor que iniciou.
+
+A configuração de referência é Ryzen 5 5500, 16 GB de RAM, RTX 3070 Ti com 8 GB e contexto de 4.096 tokens. A reserva de 20% é uma referência flexível. Ao final do ensaio, a soma dos tamanhos lógicos na pasta, inclusive dados, modelos, ambientes, backups e `.git`, é comparada com 40 GB decimais. A margem de 18 GB livres é verificada na unidade da instalação. A medição ignora links e junções, sinaliza leituras incompletas e exclui o cache nativo externo do laboratório. Ela não remove arquivos nem bloqueia a abertura.
 
 ## Validação reproduzível
 
@@ -63,12 +83,29 @@ Na raiz da cópia de desenvolvimento com as dependências instaladas, use os com
 python -m unittest discover -s tests -v
 python scripts/benchmark_pipeline.py --iterations 1000
 python scripts/benchmark_sinapse.py
+python scripts/benchmark_incremental.py
 node --check frontend/assets/app.js
 ```
 
-O último benchmark Python grava apenas na pasta temporária criada na unidade de trabalho. O primeiro cenário usa as 12 notas reais e mede a seleção após a análise da pergunta. O segundo compara estratégias com 60 mil registros sintéticos e abre e fecha conexões a cada iteração. A medição não inclui geração do modelo ou rede. A variação de memória residente é uma amostra do processo, sem medir pico ou VRAM.
+O ensaio do SINAPSE usa 24 notas e depois 60 mil registros sintéticos em pasta temporária. O ensaio da memória usa uma base SQLite em memória e verifica se os dois caminhos produzem o mesmo contexto e histórico selecionado na amostra. São sete repetições medidas por caminho após aquecimento, em ordem alternada. Nenhum desses tempos inclui geração pelo Qwen.
 
-### Resultados de referência
+### Resultados desta revisão
+
+No [teste do iniciador no Windows, execução 967](https://github.com/RaimundoAlexandre/AlexIA/actions/runs/49987456591), o tempo do comando `Iniciar_AlexIA.bat --offline` até receber o HTML foi de **2,015 s** sem banco anterior, seguido de **1,247 s** e **1,238 s** em duas reaberturas. O ambiente Python já estava instalado. A sessão ativa encerrou o servidor nas três tentativas e uma abertura extra durante a primeira sessão reutilizou o mesmo processo. Na rodada anterior, com PowerShell na abertura comum, o tempo foi 5,067 s. Há variação entre máquinas virtuais e execuções.
+
+Esse tempo não inclui baixar dependências, renderizar a tela no navegador, carregar o Qwen ou obter sua primeira resposta. A medição no computador de uso com o modelo instalado continua necessária.
+
+No [Windows do GitHub Actions, execução 966](https://github.com/RaimundoAlexandre/AlexIA/actions/runs/49987036709), o conjunto dos quatro índices ocupou **80 KiB**. Consultar uma área levou entre 0,161 e 0,167 ms de mediana em mil repetições por cenário. Duas áreas levaram 0,323 ms de mediana. A consulta inicial de cada área, com a criação do índice, levou de 2,43 a 3,78 ms.
+
+| Histórico sintético | Primeira indexação | Releitura completa por turno | Atualização incremental por turno |
+| ---: | ---: | ---: | ---: |
+| 24 mensagens | 4,64 ms | 1,79 ms | 0,32 ms |
+| 240 mensagens | 20,39 ms | 16,51 ms | 0,33 ms |
+| 2.400 mensagens | 227,87 ms | 158,51 ms | 0,40 ms |
+
+No [teste separado de Python isolado no Windows](https://github.com/RaimundoAlexandre/AlexIA/actions/runs/49985365268), o preparo levou cerca de 64 s. Os três processos seguintes executaram o cálculo de teste entre 0,74 e 0,91 s cada. A meta de 5 s foi atendida com o cache pronto. Ainda há custo de preparação em um computador novo.
+
+### Histórico da versão com 12 notas
 
 Medições no Linux de desenvolvimento com Python 3.12.16 e no [Windows do GitHub Actions, execução 961](https://github.com/RaimundoAlexandre/AlexIA/actions/runs/49983268170) com Python 3.11.9. O Windows executou 18 testes do SINAPSE e 5 de integração com rotas. O armazenamento e o processador são diferentes dos da instalação pessoal.
 

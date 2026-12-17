@@ -6,6 +6,14 @@ A AlexIA 0.4.5 mantém a integração com o motor `llama.cpp` e o modelo `Qwen3-
 
 > **Importante:** o ZIP contém o código e o instalador, mas não contém o runtime nem o modelo de aproximadamente 5,03 GB. O instalador baixa esses componentes das fontes oficiais. Até instalar o modelo e selecionar “Modelo local”, a AlexIA continua usando a resposta demonstrativa.
 
+## SINAPSE e inicialização no Windows
+
+Com **Modelo local** selecionado, abra **Configurações → SINAPSE · Conhecimento local → Usar** e salve. O recurso é opcional e começa desligado. As quatro áreas são programação, matemática, SQLite e hardware. A AlexIA resolve operações reconhecidas com verificações locais e pode usar referências curtas para orientar o Qwen. O aprendizado por avaliações continua independente.
+
+O iniciador reaproveita o ambiente instalado. Para levar dependências na unidade portátil, execute `.\Preparar_Modo_Offline.bat` com conexão e depois `.\Iniciar_AlexIA.bat --offline` no PowerShell. O modo offline desse comando controla a instalação dos pacotes. O modelo e o runtime devem estar disponíveis no computador de destino.
+
+O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\Medir_SINAPSE.bat` compara o uso de recursos com e sem o recurso. O laboratório opcional de Python usa `.\Preparar_Executor_Python.bat` e não faz parte da abertura do chat.
+
 ## Identidade e identificação do ambiente
 
 A aplicação AlexIA foi criada por **Raimundo Alexandre**. O modelo-base é um componente separado da aplicação: o perfil padrão utiliza o arquivo `Qwen3-8B-Q4_K_M.gguf`, da família Qwen, desenvolvida pela Alibaba. A Alibaba é responsável pelo modelo Qwen, não pela criação da aplicação AlexIA.

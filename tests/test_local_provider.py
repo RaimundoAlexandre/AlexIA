@@ -681,6 +681,18 @@ class LocalProviderTests(unittest.TestCase):
             }])
         )
 
+    def test_runtime_context_preserves_local_model_question_with_typo(self):
+        for question in ("quaal modelo de IA a AlexIA utiliza atualmente?",
+                         "Quaal é o modelo da AlexIA?"):
+            with self.subTest(question=question):
+                self.assertTrue(_needs_runtime_context([{"role": "user", "content": question}]))
+        self.assertFalse(_needs_runtime_context([
+            {"role": "user", "content": "Quaal modelo de bicicleta devo escolher?"}
+        ]))
+        self.assertTrue(_needs_hardware_context([
+            {"role": "user", "content": "Qual  processador  meu  computador  possui  atualmente?"}
+        ]))
+
     def test_runtime_context_is_requested_only_for_relevant_latest_questions(self):
         self.assertTrue(
             _needs_runtime_context([

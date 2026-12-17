@@ -106,7 +106,7 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
         clause for clause in clauses
         if not re.search(r"\b(?:nao|talvez|hipotese|sugestao|poderia|avaliar)\b|^\s*se\b|\be se\b", clause)
         and not re.search(r"\bquero\s+(?:saber|entender|aprender|estudar|comparar|pesquisar)\b", clause)
-        and (re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
+        and (re.search(r"\b(?:quero|planejando|decidi|escolho|escolhi|escolhemos|vou usar|vamos usar|"
                        r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
              or re.search(r"\b(?:back.?end|servidor|aplicacao|projeto)\b.{0,100}"
                           r"\b(?:sera desenvolvid[oa]|usara|utilizara)\b", clause))
@@ -204,13 +204,22 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
 
     flask_mentioned = "flask" in text
     fastapi_mentioned = "fastapi" in text
-    framework_selection = re.search(
-        r"(?<!nao )\b(?:escolho|escolhi|escolhemos|decidi usar|decidimos usar|"
-        r"vou usar|vamos usar|quero usar|confirmo|aprovo)\s+(?:o )?(flask|fastapi)\b",
-        text,
-    )
-    if framework_selection:
-        selected = "FastAPI" if framework_selection.group(1) == "fastapi" else "Flask"
+    framework_choices = set()
+    for clause in affirmative:
+        # Uma alternativa, comparação ou hipótese não é uma decisão.
+        if re.search(r"\b(?:ou|versus|vs|compar\w*|amb[oa]s|entre)\b", clause):
+            continue
+        if "flask" in clause and "fastapi" in clause:
+            continue
+        match = re.search(
+            r"\b(?:escolho|escolhi|escolhemos|decidi usar|decidimos usar|"
+            r"vou usar|vamos usar|quero usar|confirmo|aprovo)\s+(?:o )?(flask|fastapi)\b",
+            clause,
+        )
+        if match:
+            framework_choices.add(match.group(1))
+    if len(framework_choices) == 1:
+        selected = "FastAPI" if "fastapi" in framework_choices else "Flask"
         add(
             "technology.backend_framework",
             "technology",

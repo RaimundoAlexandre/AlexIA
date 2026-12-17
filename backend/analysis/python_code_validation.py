@@ -138,10 +138,81 @@ _PILLOW_REMOVALS = {
 }
 
 
+@dataclass(frozen=True)
+class _ApiContract:
+    """Stable required parameters and return shape; not a full type signature."""
+    required: tuple[str, ...]
+    tuple_size: int | None
+    reference: str
+
+
+_DRAW_DOC = "https://pillow.readthedocs.io/en/stable/reference/ImageDraw.html"
+# These three methods were introduced in Pillow 8.0. Their required arguments
+# and return shapes are documented independently of optional argument changes.
+_PILLOW_CONTRACTS = {
+    "PIL.draw.textbbox": _ApiContract(("xy", "text"), 4, _DRAW_DOC + "#PIL.ImageDraw.ImageDraw.textbbox"),
+    "PIL.draw.multiline_textbbox": _ApiContract(("xy", "text"), 4, _DRAW_DOC + "#PIL.ImageDraw.ImageDraw.multiline_textbbox"),
+    "PIL.draw.textlength": _ApiContract(("text",), None, _DRAW_DOC + "#PIL.ImageDraw.ImageDraw.textlength"),
+}
+
+
+def _contract_call_issues(call: ast.Call, name: str, contract: _ApiContract, block: int):
+    method = name.rsplit(".", 1)[-1]
+    # *args/**kwargs may supply missing parameters; do not guess their values.
+    if any(isinstance(arg, ast.Starred) for arg in call.args) or any(
+        keyword.arg is None for keyword in call.keywords
+    ):
+        return
+    positional = set(contract.required[:len(call.args)])
+    keywords = {keyword.arg for keyword in call.keywords}
+    missing = [param for param in contract.required if param not in positional | keywords]
+    duplicate = [param for param in contract.required if param in positional & keywords]
+    if missing:
+        yield CodeIssue(
+            block, call.lineno, "api",
+            f"{method}() exige argumento(s) obrigatório(s): {', '.join(missing)}. "
+            f"Parâmetros obrigatórios: {', '.join(contract.required)}. Referência: {contract.reference}",
+        )
+    if duplicate:
+        yield CodeIssue(
+            block, call.lineno, "api",
+            f"{method}() recebeu argumento(s) mais de uma vez: {', '.join(duplicate)}. Referência: {contract.reference}",
+        )
+
+
+def _contract_unpack_issues(target: ast.AST, name: str, contract: _ApiContract, block: int):
+    if not isinstance(target, (ast.Tuple, ast.List)):
+        return
+    method = name.rsplit(".", 1)[-1]
+    size = contract.tuple_size
+    if size is None:
+        yield CodeIssue(block, target.lineno, "api", f"{method}() retorna uma medida numérica, não uma sequência para desempacotar. Referência: {contract.reference}")
+        return
+    starred = any(isinstance(item, ast.Starred) for item in target.elts)
+    count = len(target.elts)
+    if (not starred and count != size) or (starred and count - 1 > size):
+        yield CodeIssue(
+            block, target.lineno, "api",
+            f"{method}() retorna {size} valores (left, top, right, bottom); "
+            "o desempacotamento não corresponde ao retorno. "
+            f"Use quatro coordenadas ou armazene a tupla inteira. Referência: {contract.reference}",
+        )
+
+
+def _module_expression_nodes(node: ast.AST):
+    """Avoid guessing bindings within nested scopes or assignment expressions."""
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.NamedExpr)):
+            continue
+        yield current
+        pending.extend(reversed(list(ast.iter_child_nodes(current))))
+
+
 def _pillow_issues(tree: ast.Module, question: str, block: int):
     version = _PILLOW_VERSION.search(question)
-    if version and int(version.group(1)) < 10:
-        return
+    major = int(version.group(1)) if version else None
     bindings: dict[str, str] = {}
     # Deliberately only simple module-level bindings: avoid guessing receiver types.
     for statement in tree.body:
@@ -166,23 +237,52 @@ def _pillow_issues(tree: ast.Module, question: str, block: int):
             continue
         # Only direct expressions and simple assignments. Complex scopes are not inferred.
         if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Expr)):
-            for node in ast.walk(statement):
-                if isinstance(node, ast.Attribute):
-                    name = _dotted(node, bindings)
-                    replacement = _PILLOW_REMOVALS.get(name)
-                    if replacement:
-                        yield CodeIssue(block, node.lineno, "api", f"{node.attr} foi removido no Pillow 10; alternativa: {replacement}.")
             value = getattr(statement, "value", None)
             targets = statement.targets if isinstance(statement, ast.Assign) else (
                 [statement.target] if isinstance(statement, ast.AnnAssign) else []
             )
+            # A walrus expression can change the receiver before another call.
+            if any(isinstance(node, ast.NamedExpr) for node in ast.walk(statement)):
+                bindings.clear()
+                continue
+            for node in _module_expression_nodes(statement):
+                if isinstance(node, ast.Attribute) and (major is None or major >= 10):
+                    name = _dotted(node, bindings)
+                    replacement = _PILLOW_REMOVALS.get(name)
+                    if replacement:
+                        detail = f"{node.attr} foi removido no Pillow 10; alternativa: {replacement}."
+                        if name in {"PIL.draw.textsize", "PIL.draw.multiline_textsize"}:
+                            detail += " textbbox()/multiline_textbbox() exigem xy e text e retornam quatro coordenadas; textlength() retorna uma medida. Referência: " + _DRAW_DOC
+                        yield CodeIssue(block, node.lineno, "api", detail)
+                elif isinstance(node, ast.Call):
+                    name = _dotted(node.func, bindings)
+                    contract = _PILLOW_CONTRACTS.get(name)
+                    if contract:
+                        if major is not None and major < 8:
+                            yield CodeIssue(block, node.lineno, "api", f"{name.rsplit('.', 1)[-1]}() foi introduzido no Pillow 8.0. Referência: {contract.reference}")
+                        else:
+                            yield from _contract_call_issues(node, name, contract, block)
+            if isinstance(value, ast.Call) and (major is None or major >= 8):
+                name = _dotted(value.func, bindings)
+                contract = _PILLOW_CONTRACTS.get(name)
+                if contract:
+                    for target in targets:
+                        yield from _contract_unpack_issues(target, name, contract, block)
+            # Resolve the RHS before updating any target (including chained assignment).
+            rhs = _dotted(value, bindings) if value is not None else ""
             for target in targets:
                 if isinstance(target, ast.Name):
-                    name = _dotted(value, bindings) if value is not None else ""
-                    if name:
-                        bindings[target.id] = name
+                    if rhs:
+                        bindings[target.id] = rhs
                     else:
                         bindings.pop(target.id, None)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    for node in ast.walk(target):
+                        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                            bindings.pop(node.id, None)
+                else:
+                    # Attribute/subscript mutation may invalidate a tracked receiver.
+                    bindings.clear()
         else:
             # A branch/loop may rebind any previous name; don't infer across it.
             bindings.clear()

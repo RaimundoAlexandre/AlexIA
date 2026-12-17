@@ -49,6 +49,64 @@ class PythonValidationTests(unittest.TestCase):
         correct = block("from PIL import ImageFont as F\nfont = F.truetype('font.ttf', 12)\nsize = font.getbbox('a')")
         self.assertTrue(validate_python_answer(correct, "Pillow 10").passed)
 
+    def test_pillow_bbox_contract_detects_exact_regression(self):
+        prefix = "from PIL import Image, ImageDraw, ImageFont\nimagem = Image.new('RGB', (800, 600))\ndesenho = ImageDraw.Draw(imagem)\nfonte = ImageFont.truetype('arial.ttf', 24)\n"
+        code = prefix + (
+            "largura_bbox, altura_bbox = desenho.textbbox(text='Olá, mundo!', font=fonte)\n"
+            "largura = largura_bbox[2] - largura_bbox[0]\n"
+            "altura = altura_bbox[3] - altura_bbox[1]"
+        )
+        report = validate_python_answer(block(code), "Pillow 10.0")
+        self.assertFalse(report.passed, report)
+        self.assertEqual(len(report.issues), 2, report)
+        self.assertTrue(any("obrigatório(s): xy" in x.detail for x in report.issues))
+        self.assertTrue(any("retorna 4 valores" in x.detail for x in report.issues))
+        correct = prefix + (
+            "left, top, right, bottom = desenho.textbbox((0, 0), 'Olá, mundo!', font=fonte)\n"
+            "largura, altura = right - left, bottom - top"
+        )
+        self.assertTrue(validate_python_answer(block(correct), "Pillow 10.0").passed)
+        correct_keyword = prefix + "bbox = desenho.textbbox(xy=(0, 0), text='Olá', font=fonte)"
+        self.assertTrue(validate_python_answer(block(correct_keyword), "Pillow 10.0").passed)
+
+    def test_pillow_contract_variants_and_dynamic_arguments(self):
+        prefix = "from PIL import ImageDraw as D, Image\nim = Image.new('RGB', (20, 20))\ndraw = D.Draw(im)\n"
+        for code, diagnostic in (
+            ("a, b = draw.multiline_textbbox((0, 0), 'a\\nb')", "retorna 4 valores"),
+            ("a, b = draw.textlength('abc')", "medida numérica"),
+            ("bbox = draw.textbbox((0, 0), text='a', xy=(1, 1))", "mais de uma vez: xy"),
+            ("bbox = draw.textbbox((0, 0))", "obrigatório(s): text"),
+            ("a, b, c, d, e, *rest = draw.textbbox((0, 0), 'a')", "retorna 4 valores"),
+        ):
+            with self.subTest(code=code):
+                report = validate_python_answer(block(prefix + code), "Pillow 10")
+                self.assertTrue(any(diagnostic in x.detail for x in report.issues), report)
+        for code in (
+            "a, *rest = draw.textbbox((0, 0), 'abc')",
+            "args = ((0, 0), 'abc')\nbbox = draw.textbbox(*args)",
+            "kwargs = {'xy': (0, 0), 'text': 'a'}\nbbox = draw.textbbox(**kwargs)",
+            "width = draw.textlength('abc')",
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(validate_python_answer(block(prefix + code), "Pillow 10").passed)
+        old = validate_python_answer(block(prefix + "bbox = draw.textbbox((0, 0), 'a')"), "Pillow 7.2")
+        self.assertTrue(any("introduzido no Pillow 8.0" in x.detail for x in old.issues))
+        legacy = validate_python_answer(block(prefix + "a, b = draw.textsize('a')"), "Pillow 9.5")
+        self.assertTrue(legacy.passed, legacy)
+
+    def test_pillow_contract_does_not_confuse_unrelated_receivers(self):
+        code = (
+            "from PIL import ImageDraw, Image\n"
+            "draw = ImageDraw.Draw(Image.new('RGB', (20, 20)))\n"
+            "class Custom:\n    def textbbox(self, text):\n        return (1, 2)\n"
+            "custom = Custom()\n"
+            "a, b = custom.textbbox('abc')\n"
+            "values = [draw.textbbox('abc') for draw in [custom]]\n"
+            "draw, other = custom, custom\n"
+            "a, b = draw.textbbox('abc')"
+        )
+        self.assertTrue(validate_python_answer(block(code), "Pillow 10").passed)
+
     def test_non_pillow_method_not_flagged(self):
         code = "class Font:\n    def getsize(self):\n        return 1\nfont = Font()\nprint(font.getsize())"
         self.assertTrue(validate_python_answer(block(code)).passed)

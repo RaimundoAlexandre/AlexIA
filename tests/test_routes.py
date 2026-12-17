@@ -83,6 +83,37 @@ class MessagePersistenceTests(unittest.TestCase):
             row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
             self.assertEqual(row["content"], result["assistant_message"])
 
+    def test_pillow_invalid_bbox_is_repaired_with_both_diagnostics(self):
+        fence = chr(96) * 3
+        prefix = (
+            "from PIL import Image, ImageDraw, ImageFont\n"
+            "imagem = Image.new('RGB', (800, 600), 'white')\n"
+            "desenho = ImageDraw.Draw(imagem)\n"
+            "fonte = ImageFont.truetype('arial.ttf', 24)\n"
+        )
+        question = (
+            "Analise o código abaixo e verifique sua compatibilidade com Pillow 10.0. "
+            "Identifique os métodos incompatíveis, apresente uma versão corrigida e explique as alterações.\n"
+            f"{fence}python\n{prefix}largura, altura = desenho.textsize('Olá', font=fonte)\n{fence}"
+        )
+        bad = f"{fence}python\n{prefix}a, b = desenho.textbbox(text='Olá', font=fonte)\n{fence}"
+        good = (
+            f"{fence}python\n{prefix}"
+            "left, top, right, bottom = desenho.textbbox((0, 0), 'Olá', font=fonte)\n"
+            f"largura, altura = right - left, bottom - top\n{fence}"
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("quatro coordenadas", model.call_args_list[0].kwargs["memory_context"])
+        instruction = model.call_args.args[0][-1]["content"]
+        self.assertIn("obrigatório(s): xy", instruction)
+        self.assertIn("retorna 4 valores", instruction)
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+
     def test_python_validation_keeps_intentional_error_and_does_not_retry(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

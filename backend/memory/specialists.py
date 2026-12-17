@@ -14,7 +14,8 @@ from fractions import Fraction
 from statistics import mean, median
 
 GUIDANCE = {
-    "hardware": "Distinga memória física, compartilhada e unidades. Não infira a configuração atual.",
+    "hardware": "Distinga memória física, compartilhada, unidades e interfaces. Não infira a configuração atual.",
+    "windows": "Distinga comportamento padrão de configuração específica. Não presuma acesso ao PC nem execute alterações.",
     "programacao": "Confira versão, efeito e retorno. Diferencie análise de execução.",
     "matematica": "Confira hipóteses e unidades. Peça dados ausentes.",
     "dados": "Confira dialeto, nulos e ordem. Não suponha o esquema real.",

@@ -106,6 +106,36 @@ class QuestionAnalyzerTests(unittest.TestCase):
                     select_relevant_history(history, analysis, current_question=question), expected
                 )
 
+    def test_generic_followup_prefers_latest_turn_even_across_topics(self):
+        history = [
+            {"role": "user", "content": "Por que o gelo flutua?"},
+            {"role": "assistant", "content": "O gelo é menos denso."},
+            {"role": "user", "content": "Como funciona uma função em Python?"},
+            {"role": "assistant", "content": "Uma função agrupa instruções."},
+        ]
+        for question in ("Pode explicar melhor?", "Como assim?", "E se eu quiser passar um valor?", "O que significa isso?"):
+            with self.subTest(question=question):
+                result = analyze_question(question, history)
+                self.assertTrue(result.requires_conversation_context)
+                self.assertEqual(select_relevant_history(
+                    history, result, current_question=question), history[2:])
+
+    def test_chained_followup_preserves_anchor_within_turn_limit(self):
+        history = [
+            {"role": "user", "content": "Por que o gelo flutua?"},
+            {"role": "assistant", "content": "Explicação sobre gelo."},
+            {"role": "user", "content": "Como funciona uma função em Python?"},
+            {"role": "assistant", "content": "Uma função agrupa instruções."},
+            {"role": "user", "content": "Pode explicar melhor?"},
+            {"role": "assistant", "content": "Ela pode receber argumentos."},
+        ]
+        question = "Como assim?"
+        result = analyze_question(question, history)
+        self.assertEqual(select_relevant_history(
+            history, result, current_question=question), history[2:])
+        self.assertEqual(select_relevant_history(
+            history, result, max_turns=1, current_question=question), history[-2:])
+
     def test_windows_question_has_no_unrelated_usb_advice(self):
         question = "Se eu apagar um atalho no Windows, perco o arquivo?"
         guidance = " ".join(analyze_question(question).guidance)

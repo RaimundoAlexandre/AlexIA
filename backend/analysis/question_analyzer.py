@@ -108,6 +108,26 @@ def analyze_question(
     text = _normalize(raw_question)
     history_available = bool(history)
 
+    # Uma saudação isolada é uma interação social independente. Exigir a
+    # mensagem inteira evita capturar uma saudação seguida de outra tarefa.
+    if re.fullmatch(
+        r"\s*(?:oi|ola|opa|bom\s+dia|boa\s+tarde|boa\s+noite)"
+        r"(?:[,! .]+(?:alexia|bom\s+dia|boa\s+tarde|boa\s+noite))?"
+        r"\s*[?!.]*\s*", text
+    ):
+        return QuestionAnalysis(
+            intent="greeting",
+            topic="social",
+            requires_conversation_context=False,
+            requires_current_information=False,
+            requires_web_search=False,
+            explicit_search_requested=False,
+            preference_scope=None,
+            reasoning_mode="fast",
+            guidance=("Retribua apenas a saudação de modo natural e breve. "
+                      "Não retome assuntos anteriores sem solicitação.",),
+        )
+
     is_preference_setting = bool(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
@@ -725,7 +745,7 @@ def select_relevant_history(
     max_turns matching user/assistant turns. This reduces prompt prefill work
     without changing the persisted conversation history.
     """
-    if not history:
+    if not history or analysis.intent == "greeting":
         return []
 
     turns: list[list[dict[str, str]]] = []

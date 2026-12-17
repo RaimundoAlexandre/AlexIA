@@ -109,6 +109,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_incremental_history.py -v
       - run: python -m unittest discover -s tests -p test_restore.py -v
       - run: python -m unittest discover -s tests -p test_bootstrap.py -v
+      - run: python -m unittest discover -s tests -p test_start_server.py -v
       - run: python -m unittest discover -s tests -p test_routes.py -k test_search -v
       - name: Prepare wheels and reinstall without the package index
         shell: cmd

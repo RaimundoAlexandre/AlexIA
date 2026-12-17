@@ -31,17 +31,29 @@ def check():
         raise RuntimeError("Exclusivo do Windows CI com servidor parado.")
     if Path("data/alexia.sqlite3").exists():
         raise RuntimeError("O ensaio exige uma pasta sem histórico.")
+    for attempt in range(3):
+        launch(attempt)
+
+
+def launch(attempt):
     started = time.perf_counter()
     subprocess.run(["cmd.exe", "/d", "/c", "Iniciar_AlexIA.bat", "--offline"], check=True,
                    timeout=75, env=dict(os.environ, ALEXIA_TEST_NO_BROWSER="1", PIP_NO_INDEX="1"))
     with urlopen(URL + "/", timeout=5) as page:
         if not PID.exists() or b"AlexIA" not in page.read():
             raise RuntimeError("Página inicial indisponível.")
-    print(f"BOOT_HTML_SECONDS={time.perf_counter()-started:.3f}", flush=True)
+    print(f"BOOT_HTML_SECONDS={time.perf_counter()-started:.3f} attempt={attempt+1}", flush=True)
+    if attempt == 0:
+        pid = PID.read_bytes()
+        subprocess.run(["cmd.exe", "/d", "/c", "Iniciar_AlexIA.bat", "--offline"], check=True,
+                       timeout=30, env=dict(os.environ, ALEXIA_TEST_NO_BROWSER="1", PIP_NO_INDEX="1"))
+        if pid != PID.read_bytes():
+            raise RuntimeError("A segunda abertura substituiu a instância ativa.")
     asyncio.run(close_test_session())
     for _ in range(100):
         if not PID.exists():
             print("SESSION_EXIT_OK")
+            time.sleep(.4)
             return
         time.sleep(.1)
     raise RuntimeError("Servidor não finalizou.")

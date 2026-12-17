@@ -20,7 +20,7 @@ if /i "%~1"=="--offline" (
 if errorlevel 1 goto erro
 if not exist "data" mkdir data
 if not exist "Logs" mkdir Logs
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_server.ps1"
+".venv\Scripts\python.exe" -I scripts\start_server.py
 if errorlevel 1 goto erro
 exit /b 0
 :erro

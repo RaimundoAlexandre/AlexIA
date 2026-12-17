@@ -18,6 +18,8 @@ class SystemResourceTests(unittest.TestCase):
         )
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
+        resources._system_identity.cache_clear()
+        self.addCleanup(resources._system_identity.cache_clear)
 
 
     def test_cache_ttl_is_shorter_than_dashboard_refresh_interval(self):
@@ -53,6 +55,21 @@ class SystemResourceTests(unittest.TestCase):
         self.assertIsNone(snapshot["gpu"])
         self.assertFalse(snapshot["monitoring"]["gpu"])
 
+
+    def test_static_identity_reused_but_dynamic_usage_refreshed(self):
+        memory = SimpleNamespace(total=16 * 1024**3, available=8 * 1024**3, percent=50.0)
+        with patch.object(resources.psutil, "virtual_memory", return_value=memory) as ram, \
+             patch.object(resources.psutil, "cpu_percent", side_effect=[12.0, 30.0]), \
+             patch.object(resources, "_read_gpu_metrics", return_value=None) as gpu, \
+             patch.object(resources, "_read_cpu_model", return_value="CPU") as identity:
+            first = resources.get_system_resources(force_refresh=True)
+            second = resources.get_system_resources(force_refresh=True)
+        self.assertEqual(first["cpu"]["usage_percent"], 12.0)
+        self.assertEqual(second["cpu"]["usage_percent"], 30.0)
+        self.assertEqual(first["system"], second["system"])
+        identity.assert_called_once_with()
+        self.assertEqual(ram.call_count, 2)
+        self.assertEqual(gpu.call_count, 2)
 
     def test_cpu_model_detection_uses_windows_registry_and_normalizes_name(self):
         import sys

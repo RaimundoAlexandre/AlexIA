@@ -1706,6 +1706,15 @@ def generate_reply(
                 "automaticamente se a resposta atingiu o limite de tokens."
             )
         _sync_research_source_visibility(research_metadata, messages_used)
+        if local_evidence:
+            # Diagnóstico da geração aceita, inclusive após uma tentativa de recuperação.
+            # Não registra o texto da evidência, da pergunta ou da resposta.
+            evidence_delivered = any(
+                item.get("role") == "user" and item.get("content") == local_evidence
+                for item in messages_used[:-1]
+            )
+            logger.info("SINAPSE: evidência na geração aceita=%s",
+                        "enviada" if evidence_delivered else "omitida")
         if feedback_delivery is not None:
             feedback_delivery.record(messages_used)
         return answer

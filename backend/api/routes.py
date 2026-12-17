@@ -682,8 +682,8 @@ def _search_text(value: str) -> str:
 
 
 def _original_offset(content: str, position: int) -> int:
-    # Casefold e acentos decompostos podem alterar o comprimento.
-    if len(_search_text(content[:position])) == position:
+    # Expansões Unicode e marcas removidas podem compensar seus comprimentos.
+    if content.isascii():
         return position
     for offset, char in enumerate(content):
         position -= len(_search_text(char))
@@ -693,27 +693,42 @@ def _original_offset(content: str, position: int) -> int:
 
 
 @router.get("/search")
-def search_messages(q: str = Query(min_length=2, max_length=200)):
-    """Pesquisa mensagens persistidas em todas as conversas locais."""
+def search_messages(q: str = Query(min_length=2, max_length=200),
+                    conversation_id: int | None = None, before_id: int | None = None):
+    """Pesquisa literal local, em páginas de até 50 mensagens."""
     term = q.strip()
     needle = _search_text(term)
     if len(needle) < 2 or len(term) < 2:
         raise HTTPException(status_code=422, detail="Digite pelo menos 2 caracteres")
+    if any(value is not None and value <= 0 for value in (conversation_id, before_id)):
+        raise HTTPException(status_code=422, detail="Identificador inválido")
+    conditions = []
+    params = []
+    if conversation_id is not None:
+        conditions.append("m.conversation_id=?")
+        params.append(conversation_id)
+    if before_id is not None:
+        conditions.append("m.id<?")
+        params.append(before_id)
+    conditions.append("instr(to_search(m.content), ?) > 0")
+    params.append(needle)
     with connect() as db:
         db.create_function("to_search", 1, _search_text, deterministic=True)
         rows = db.execute(
             "SELECT m.id,m.conversation_id,m.role,m.content,m.created_at,c.title AS conversation_title "
             "FROM messages m JOIN conversations c ON c.id=m.conversation_id "
-            "WHERE instr(to_search(m.content), ?) > 0 ORDER BY m.id DESC LIMIT 50",
-            (needle,),
+            "WHERE " + " AND ".join(conditions) + " ORDER BY m.id DESC LIMIT 50",
+            params,
         ).fetchall()
     results = []
     for row in rows:
         item = dict(row)
         content = item.pop("content")
-        position = _original_offset(content, _search_text(content).find(needle))
+        normalized_position = _search_text(content).find(needle)
+        position = _original_offset(content, normalized_position)
+        match_end = _original_offset(content, normalized_position + len(needle))
         start = max(0, position - 90)
-        end = min(len(content), position + len(term) + 110)
+        end = min(len(content), match_end + 110)
         snippet = content[start:end].replace("\n", " ")
         if start:
             snippet = "…" + snippet

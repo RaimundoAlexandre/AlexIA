@@ -495,6 +495,33 @@ class MessagePersistenceTests(unittest.TestCase):
             search.assert_not_called()
             model.assert_not_called()
 
+    def test_python_validation_respects_exhausted_generation_budget(self):
+        from backend.analysis.generation_budget import current_generation_budget
+
+        fence = chr(96) * 3
+        bad = f"{fence}python\nif True\n    print(1)\n{fence}\nO código funciona."
+
+        def exhausted_provider(*args, **kwargs):
+            budget = current_generation_budget()
+            for _ in range(3):
+                self.assertTrue(budget.consume())
+            self.assertEqual(budget.remaining, 0)
+            return bad
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=exhausted_provider) as model,
+        ):
+            result = routes.send_message(1, MessageInput(content="Crie um código Python que imprime 1."))
+        model.assert_called_once()
+        self.assertIn("Não foi possível validar", result["assistant_message"])
+        self.assertNotIn("O código funciona.", result["assistant_message"])
+        self.assertNotIn(bad, result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
     def test_python_validation_repairs_once_and_persists_revalidated_answer(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

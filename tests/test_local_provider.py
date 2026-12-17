@@ -33,6 +33,40 @@ from backend.providers.local import (
 
 
 class LocalProviderTests(unittest.TestCase):
+    def test_shared_generation_budget_caps_actual_http_completions(self):
+        from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
+
+        budget = GenerationBudget()
+        history = [{"role": "user", "content": "Explique um conceito.\n/no_think"}]
+        responses = [
+            ("Trecho parcial", "length"),
+            ("Resposta completa.", "stop"),
+            ("Outro trecho parcial", "length"),
+        ]
+        def response(content, reason):
+            return BytesIO(json.dumps({"choices": [{
+                "message": {"content": content}, "finish_reason": reason
+            }]}).encode())
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", return_value=500),
+            patch("backend.providers.local.urllib.request.urlopen",
+                  side_effect=[response(*item) for item in responses]) as post,
+            use_generation_budget(budget),
+        ):
+            self.assertEqual(generate_reply(history), "Resposta completa.")
+            self.assertEqual(budget.remaining, 1)
+            with self.assertRaisesRegex(LocalModelError, "interrompida"):
+                generate_reply(history)
+            self.assertEqual(post.call_count, 3)
+            self.assertEqual(budget.remaining, 0)
+            with self.assertRaisesRegex(LocalModelError, "Limite de gerações"):
+                generate_reply(history)
+            self.assertEqual(post.call_count, 3)
+
+
     def test_sinapse_delivery_log_tracks_actual_prompt_without_private_text(self):
         evidence = "SINAPSE referência local exclusiva do teste"
         question = "Como usar range em Python?\n/no_think"

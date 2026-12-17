@@ -110,6 +110,12 @@ A primeira alteração desta revisão registra no provedor local se o bloco de e
 
 Referências metodológicas: [Anthropic, engenharia de contexto](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [OpenAI, avaliações contínuas](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [Liu et al., Lost in the Middle, TACL 2024](https://aclanthology.org/2024.tacl-1.9/). Não dependem de integrar serviços pagos ou SDKs externos.
 
+### Ensaio integrado de qualidade (SINAPSE × avaliações)
+
+`scripts/validate_answers.py --integration` compara as quatro combinações ligado/desligado de SINAPSE e aprendizado pelo backend real, usando seis casos (24 respostas), uma semente solicitada por caso, conversas independentes, histórico fixo nos dois casos de continuidade, banco temporário e avaliações fictícias. Inclui cálculo direto, referências especializadas, continuidade após mudança de assunto e controle fora dos nichos. A ordem das condições é rotacionada para reduzir viés de cache. O relatório local contém critérios prévios, respostas e chave ao final; distingue evidência preparada, enviada/omitida na geração concluída e ausência de inferência. Quando houver mais de uma geração, não atribui automaticamente a última à resposta persistida. Não registra prompts integrais nem lê o histórico real. A duração inclui o fluxo de mensagem, não é benchmark isolado de inferência. Sem alteração do modelo, configuração real, dependências ou política de contexto.
+
+Teste de integração com HTTP do modelo simulado confere condições, sementes, histórico relevante, passagem de evidência e descarte forçado pelo orçamento; não comprova qualidade textual do Qwen. A comparação com o modelo instalado continua pendente. Usar os resultados para decidir se a seleção/prioridade das evidências precisa mudar, em vez de expandir automaticamente a janela. Referências: [NIST — Full factorial designs](https://itl.nist.gov/div898/handbook/pri/section3/pri333.htm), [Anthropic — Effective context engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents). Amostra exploratória, sem garantia de causalidade geral ou avaliação cega completa (respostas diretas podem expor a condição).
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

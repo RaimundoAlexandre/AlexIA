@@ -80,6 +80,43 @@ class SinapseTests(unittest.TestCase):
                 else:
                     self.assertEqual(value, "")
 
+    def test_physics_evidence_and_abstention(self):
+        cases = {
+            "Por que o espelho do banheiro embaça após um banho quente?": "fisica-condensacao",
+            "Por que aparecem gotículas de água no copo gelado?": "fisica-condensacao",
+            "Por que o metal parece mais frio que a madeira na mesma temperatura?": "fisica-conducao",
+            "Qual a diferença entre condução, convecção e radiação térmica?": "fisica-calor",
+            "Qual tem maior comprimento de onda, luz vermelha ou violeta?": "fisica-espectro",
+            "Por que o vento faz as folhas se moverem?": "fisica-vento",
+            "Por que polos iguais de dois ímãs se repelem?": "fisica-magnetismo",
+            "O que significa corrente elétrica?": "fisica-corrente",
+        }
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                refs = sn.retrieve(question, today=DAY)
+                self.assertEqual({ref.key for ref in refs}, {expected})
+                result = sn.consult(question, analyze_question(question))
+                self.assertIn(expected, result.context)
+                self.assertLessEqual(len(result.context), sn.MAX_CHARS)
+                self.assertIsNone(result.verified_answer)
+        for question in (
+            "O que é educação física?",
+            "Como instalar um espelho no banheiro?",
+            "Como pintar madeira e metal?",
+            "Qual o significado das cores vermelho e violeta na moda?",
+            "Como arquivar folhas de papel?",
+            "Como remover uma corrente de bicicleta?",
+            "Qual é a origem da palavra ímã?",
+            "Pesquise por que o vento faz as folhas se moverem.",
+            "Traduza: polos iguais de ímãs se repelem.",
+        ):
+            with self.subTest(question=question):
+                result = sn.consult(question, analyze_question(question))
+                self.assertEqual(result.context, "")
+                self.assertIsNone(result.verified_answer)
+        self.assertFalse(sn.retrieve("O que significa corrente elétrica?",
+                                     today=date(2027, 12, 17)))
+
     def test_windows_and_storage_references_are_local_and_bounded(self):
         cases = {
             "Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?": "windows-atalho",

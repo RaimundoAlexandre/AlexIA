@@ -7,6 +7,7 @@ on:
       - feature/sinapse
       - feature/alexia-performance-portability
       - feature/sinapse-windows-knowledge
+      - feature/sinapse-everyday-physics
       - fix/global-local-generation-control
       - feature/single-tab-app-lifecycle
       - fix/settings-panel-responsive-scroll
@@ -92,7 +93,7 @@ jobs:
           fi
 
   sinapse-windows:
-    if: contains(fromJSON('["feature/sinapse","feature/alexia-performance-portability","feature/sinapse-windows-knowledge"]'), github.head_ref || github.ref_name)
+    if: contains(fromJSON('["feature/sinapse","feature/alexia-performance-portability","feature/sinapse-windows-knowledge","feature/sinapse-everyday-physics"]'), github.head_ref || github.ref_name)
     name: SINAPSE Windows (SQLite and routing)
     runs-on: windows-latest
     timeout-minutes: 10

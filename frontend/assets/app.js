@@ -1310,6 +1310,7 @@ async function loadSettings() {
   selectedProvider = config.provider || "demo";
   $("provider-select").value = selectedProvider;
   $("learning-enabled").checked = config.feedback_learning_enabled !== "false";
+  $("sinapse-enabled").checked = config.sinapse_enabled === "true";
   $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
   await refreshLocalStatus();
   await refreshResearchStatus();
@@ -1431,7 +1432,8 @@ $("save-settings").addEventListener("click", async () => {
       body: JSON.stringify({
         mode: $("mode-select").value,
         provider: $("provider-select").value,
-        feedback_learning_enabled: $("learning-enabled").checked
+        feedback_learning_enabled: $("learning-enabled").checked,
+        sinapse_enabled: $("sinapse-enabled").checked
       })
     });
     selectedProvider = config.provider || "demo";

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-17",
+  "expires": "2027-12-17",
+  "records": [
+    {
+      "id": "pitagoras",
+      "state": "approved",
+      "keys": ["hipotenusa pitagoras", "cateto catetos triangulo calcular calcule formula teorema"],
+      "note": "No triângulo retângulo, com catetos a e b e hipotenusa c, vale c² = a² + b². O comprimento c é a raiz quadrada não negativa dessa soma.",
+      "source": "https://docs.python.org/pt-br/3/library/math.html#math.hypot"
+    },
+    {
+      "id": "mediana",
+      "state": "approved",
+      "keys": ["mediana", "dados numeros valores estatistica calcular calcule python"],
+      "note": "Na mediana usual de dados numéricos ordenados, toma-se o elemento central se a quantidade for ímpar ou a média aritmética dos dois centrais se for par.",
+      "source": "https://docs.python.org/pt-br/3/library/statistics.html#statistics.median"
+    },
+    {
+      "id": "raiz-inteira",
+      "state": "approved",
+      "keys": ["isqrt raiz", "inteira isqrt", "quadrada isqrt"],
+      "note": "Para inteiro n não negativo, a raiz quadrada inteira é o maior inteiro a com a² ≤ n. Em Python 3.8 ou posterior, math.isqrt(n) faz esse cálculo.",
+      "source": "https://docs.python.org/pt-br/3/library/math.html#math.isqrt"
+    }
+  ]
+}

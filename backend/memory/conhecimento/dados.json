@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-17",
+  "expires": "2027-12-17",
+  "records": [
+    {
+      "id": "sqlite-count",
+      "state": "approved",
+      "keys": ["count", "sqlite sqlite3"],
+      "note": "No SQLite, count(*) conta as linhas do grupo. count(coluna) considera só as linhas em que a expressão não é NULL.",
+      "source": "https://www.sqlite.org/lang_aggfunc.html"
+    },
+    {
+      "id": "sqlite-ordem",
+      "state": "approved",
+      "keys": ["ordem ordenar order ordenacao", "sqlite sqlite3", "resultados select consulta linhas by"],
+      "note": "No SQLite, a ordem das linhas de um SELECT sem ORDER BY é indefinida. Para desempate previsível, inclua uma chave única como último critério.",
+      "source": "https://www.sqlite.org/lang_select.html#orderby"
+    },
+    {
+      "id": "sqlite-bm25",
+      "state": "approved",
+      "keys": ["bm25", "sqlite sqlite3 fts5"],
+      "note": "Na função bm25 do SQLite FTS5, valores numericamente menores indicam melhor correspondência. A ordenação crescente prioriza esses resultados.",
+      "source": "https://www.sqlite.org/fts5.html#the_bm25_function"
+    }
+  ]
+}

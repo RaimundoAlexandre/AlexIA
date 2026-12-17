@@ -68,6 +68,73 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_sinapse_config_is_independent_opt_in(self):
+        with self.connect_test_db() as db:
+            db.executemany("INSERT INTO settings VALUES(?,?)", [("mode", "local"), ("provider", "local")])
+        with patch.object(routes, "connect", self.connect_test_db):
+            self.assertEqual(routes.get_config()["sinapse_enabled"], "false")
+            routes.update_config(ConfigInput(mode="local", provider="local", sinapse_enabled=True))
+            result = routes.update_config(ConfigInput(mode="local", provider="local", feedback_learning_enabled=False))
+            self.assertEqual(result["sinapse_enabled"], "true")
+            self.assertEqual(result["feedback_learning_enabled"], "false")
+            result = routes.update_config(ConfigInput(mode="local", provider="local", sinapse_enabled=False))
+            self.assertEqual(result["sinapse_enabled"], "false")
+            self.assertEqual(result["feedback_learning_enabled"], "false")
+
+    def test_sinapse_off_does_no_lookup(self):
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes.sinapse, "context_for") as lookup,
+            patch.object(routes, "generate_local_reply", return_value="Resposta.") as model,
+        ):
+            routes.send_message(1, MessageInput(content="Como usar range em Python?"))
+            lookup.assert_not_called()
+            self.assertNotIn("local_evidence", model.call_args.kwargs)
+
+    def test_sinapse_local_request_and_retry_no_external_lookup_or_extra_generation(self):
+        cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "true"}
+        question = "Como usar range em Python?"
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value=cfg),
+            patch.object(routes.sinapse, "context_for", return_value="dado-local-de-teste") as lookup,
+            patch.object(routes, "execute_research") as search,
+            patch.object(routes, "generate_local_reply",
+                         side_effect=[LocalModelError("Falha simulada"), "Resposta."]) as model,
+        ):
+            with self.assertRaises(HTTPException):
+                routes.send_message(1, MessageInput(content=question))
+            routes.retry_message(1, 1)
+            self.assertEqual(lookup.call_count, 2)
+            self.assertEqual(model.call_count, 2)
+            for call in model.call_args_list:
+                self.assertEqual(call.kwargs["local_evidence"], "dado-local-de-teste")
+                self.assertNotIn("dado-local-de-teste", call.kwargs["memory_context"])
+            search.assert_not_called()
+        with self.connect_test_db() as db:
+            self.assertEqual([m[0] for m in db.execute("SELECT content FROM messages ORDER BY id")],
+                             [question, "Resposta."])
+
+    def test_sinapse_skips_requested_search_and_literal_history(self):
+        cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "true"}
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value=cfg),
+            patch.object(routes.sinapse, "context_for") as lookup,
+            patch.object(routes, "generate_local_reply") as model,
+            patch.object(routes, "execute_research") as search,
+        ):
+            routes.send_message(1, MessageInput(content="Pesquise range em Python"))
+            result = routes.send_message(1, MessageInput(content=(
+                "Recupere a mensagem #1 diretamente do banco de dados desta conversa. "
+                "Apresente o conteúdo integral, o autor e o número de caracteres, sem resumir ou alterar."
+            )))
+            self.assertIn("Pesquise range em Python", result["assistant_message"])
+            lookup.assert_not_called()
+            search.assert_not_called()
+            model.assert_not_called()
+
     def test_python_validation_repairs_once_and_persists_revalidated_answer(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

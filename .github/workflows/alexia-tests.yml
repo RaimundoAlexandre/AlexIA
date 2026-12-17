@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - feature/sinapse
       - fix/global-local-generation-control
       - feature/single-tab-app-lifecycle
       - fix/settings-panel-responsive-scroll
@@ -40,7 +41,7 @@ jobs:
     name: Python tests and frontend syntax
     runs-on: ubuntu-24.04
     env:
-      PROJECT_DIR: ${{ (github.head_ref == 'fix/composer-focus-outline' || github.ref == 'refs/heads/fix/composer-focus-outline' || github.head_ref == 'feature/python-code-validation' || github.ref == 'refs/heads/feature/python-code-validation' || github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
+      PROJECT_DIR: ${{ (github.ref == 'refs/heads/feature/sinapse' || github.head_ref == 'fix/composer-focus-outline' || github.ref == 'refs/heads/fix/composer-focus-outline' || github.head_ref == 'feature/python-code-validation' || github.ref == 'refs/heads/feature/python-code-validation' || github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

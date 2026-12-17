@@ -899,6 +899,7 @@ def _fit_messages_to_context(
     safety_margin: int,
     token_counter: Callable[[list[dict[str, str]]], int],
     protected_context_message: str | None = None,
+    local_evidence: str = "",
 ) -> list[dict[str, str]]:
     """Fit the request while preserving the current user message and complete turns."""
     prompt_budget = context_size - max_tokens - safety_margin
@@ -947,6 +948,9 @@ def _fit_messages_to_context(
     )
     memory_header = memory_lines[:first_record]
     memory_records = memory_lines[first_record:]
+    # Conhecimento opcional nunca substitui referências, fonte externa nem histórico.
+    if protected_context_message or research_header or not history:
+        local_evidence = ""
     remaining_history = [dict(item) for item in history]
     research_snippet_limits = (3600, 2800, 2000, 1400, 800, 400, 0)
     research_compaction_level = 0
@@ -960,7 +964,11 @@ def _fit_messages_to_context(
         if selected_memory:
             system_content = system_content + "\n\n" + "\n".join(selected_memory)
         composed = [{"role": "system", "content": system_content}]
-        if protected_context_message and remaining_history:
+        if local_evidence:
+            composed.extend(remaining_history[:-1])
+            composed.append({"role": "user", "content": local_evidence})
+            composed.append(remaining_history[-1])
+        elif protected_context_message and remaining_history:
             # Keep archived text separate from system instructions and adjacent
             # to the current request, after the older conversation turns.
             composed.extend(remaining_history[:-1])
@@ -974,8 +982,10 @@ def _fit_messages_to_context(
 
     messages = compose()
     while token_counter(messages) > prompt_budget:
-        # Keep the newest user message intact; remove the oldest complete turn first.
-        if len(remaining_history) > 1:
+        # Remove the optional block before touching any conversation turn.
+        if local_evidence:
+            local_evidence = ""
+        elif len(remaining_history) > 1:
             if (
                 remaining_history[0].get("role") == "user"
                 and remaining_history[1].get("role") == "assistant"
@@ -1349,6 +1359,7 @@ def generate_reply(
     referenced_message_characters: int = 0,
     referenced_message_context: str | None = None,
     research_metadata: dict[str, Any] | None = None,
+    local_evidence: str = "",
 ) -> str:
     server_setup_started = time.perf_counter()
     config = load_local_config()
@@ -1415,6 +1426,7 @@ def generate_reply(
                     candidate, int(config["port"])
                 ),
                 protected_context_message=referenced_message_context,
+                local_evidence=local_evidence,
             )
         except _TokenizationUnavailable:
             # Older llama.cpp builds may lack these endpoints; use a conservative estimate.
@@ -1427,6 +1439,7 @@ def generate_reply(
                 safety_margin=safety_margin,
                 token_counter=_estimate_prompt_tokens,
                 protected_context_message=referenced_message_context,
+                local_evidence=local_evidence,
             )
 
     if reasoning_mode == "thinking":

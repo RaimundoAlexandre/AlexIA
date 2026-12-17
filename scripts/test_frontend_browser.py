@@ -155,6 +155,30 @@ def run():
                     assert state["scrollWidth"] <= state["clientWidth"] + 1, (label, state)
                     page.locator("#save-settings").click(trial=True, timeout=3000)
                     page.locator("#close-settings").click(trial=True, timeout=3000)
+                    if width in (1366, 390):
+                        page.evaluate("""async () => {
+                            window.testSettings = {provider: "local", mode: "local",
+                                feedback_learning_enabled: "false"};
+                            window.api = async (path, options = {}) => {
+                                if (path !== "/config") return {};
+                                if (options.method === "PUT") {
+                                    window.testSettings = Object.fromEntries(
+                                        Object.entries(JSON.parse(options.body)).map(
+                                            ([key, value]) => [key, String(value)]));
+                                }
+                                return window.testSettings;
+                            };
+                            await loadSettings();
+                        }""")
+                        toggle = page.locator("#sinapse-enabled")
+                        assert not toggle.is_checked()
+                        toggle.check()
+                        page.locator("#save-settings").click()
+                        page.wait_for_function("window.testSettings.sinapse_enabled === 'true'")
+                        toggle.uncheck()
+                        page.evaluate("loadSettings()")
+                        assert toggle.is_checked()
+                        assert not page.locator("#learning-enabled").is_checked()
                     print(f"PASS settings layout {label}: actions visible, content scrolls")
                 finally:
                     page.close()

@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.memory import sinapse
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -498,6 +499,7 @@ class ConfigInput(BaseModel):
     mode: str = Field(pattern="^(local|hybrid)$")
     provider: str = Field(pattern="^(demo|local)$")
     feedback_learning_enabled: bool | None = None
+    sinapse_enabled: bool | None = None
 
 
 @router.get("/health")
@@ -514,7 +516,9 @@ def health():
 def get_config():
     with connect() as db:
         rows = db.execute("SELECT key,value FROM settings").fetchall()
-    return {row["key"]: row["value"] for row in rows}
+    settings = {row["key"]: row["value"] for row in rows}
+    settings.setdefault("sinapse_enabled", "false")
+    return settings
 
 
 @router.put("/config")
@@ -527,6 +531,12 @@ def update_config(payload: ConfigInput):
                 "INSERT INTO settings(key,value) VALUES('feedback_learning_enabled',?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("true" if payload.feedback_learning_enabled else "false",),
+            )
+        if payload.sinapse_enabled is not None:
+            db.execute(
+                "INSERT INTO settings(key,value) VALUES('sinapse_enabled',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("true" if payload.sinapse_enabled else "false",),
             )
     return get_config()
 
@@ -790,6 +800,7 @@ def send_message(conversation_id: int, payload: MessageInput):
                 generation_lease=generation_lease,
                 feedback_learning_enabled=feedback_learning_enabled,
                 operation_mode=str(config.get("mode", "local")),
+                sinapse_enabled=str(config.get("sinapse_enabled", "false")).lower() == "true",
             )
         finally:
             if generation_lease is not None:
@@ -960,6 +971,7 @@ def _send_message(
     retry_message_id: int | None = None,
     feedback_learning_enabled: bool = True,
     operation_mode: str = "local",
+    sinapse_enabled: bool = False,
 ):
     pipeline_started = time.perf_counter()
     phase_started = pipeline_started
@@ -1300,6 +1312,13 @@ def _send_message(
                 if isinstance(research_metadata, dict) and model_source_ids
                 else {}
             )
+            if (sinapse_enabled and research_metadata is None
+                    and not referenced_message_context and not python_review_context):
+                started = time.perf_counter()
+                evidence = sinapse.context_for(content, question_analysis)
+                phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
+                if evidence:
+                    generation_options["local_evidence"] = evidence
             with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(
@@ -1563,6 +1582,7 @@ def retry_message(conversation_id: int, message_id: int):
                 retry_message_id=message_id,
                 feedback_learning_enabled=feedback_learning_enabled,
                 operation_mode=str(config.get("mode", "local")),
+                sinapse_enabled=str(config.get("sinapse_enabled", "false")).lower() == "true",
             )
         finally:
             if generation_lease is not None:

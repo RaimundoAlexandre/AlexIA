@@ -478,6 +478,23 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("poucos tópicos ou tabela curta", guidance)
         self.assertIn("sem ampliar o assunto", guidance)
 
+    def test_project_correction_and_self_queries_do_not_trigger_external_search(self):
+        cases = (
+            ("Corrigindo uma informação: o nome do projeto fictício agora é Prisma, não Farol.", "project_name_declaration"),
+            ("Quem criou você e qual é a diferença entre a AlexIA e o modelo Qwen?", "identity_question"),
+            ("Você consegue confirmar em qual tipo de dispositivo de armazenamento está instalada atualmente?", "runtime_information_request"),
+            ("Nas respostas anteriores, quais informações foram obtidas por pesquisa externa e quais vieram do seu conhecimento interno?", "research_audit"),
+        )
+        for question, intent in cases:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.intent, intent)
+                self.assertFalse(result.requires_web_search)
+                self.assertFalse(result.requires_current_information)
+        self.assertTrue(analyze_question("Pesquise a origem do nome Prisma.").requires_web_search)
+        self.assertTrue(analyze_question("Que horas são em Tóquio agora?").requires_web_search)
+        self.assertTrue(analyze_question("Qual é a cotação atual do dólar?").requires_web_search)
+
     def test_manual_regressions_conceptual_comparisons_and_local_environment(self):
         for question in (
             "Qual a diferença entre um arquivo, uma pasta e um atalho?",

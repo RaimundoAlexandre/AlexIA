@@ -233,13 +233,45 @@ function renderMarkdown(container, markdown) {
       const codeLines = [];
       i++;
       while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) codeLines.push(lines[i++]);
-      if (i < lines.length) i++;
+      const closed = i < lines.length;
+      if (closed) i++;
       const pre = document.createElement("pre");
       const code = document.createElement("code");
       if (fence[2]) code.className = "language-" + fence[2].replace(/[^\w+-]/g, "");
       code.textContent = codeLines.join("\n");
       pre.appendChild(code);
       container.appendChild(pre);
+      if (closed && /^(python|py)$/i.test(fence[2]) && code.textContent.length <= 16000) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "primary-button";
+        button.textContent = "Executar Python (experimental)";
+        button.hidden = true;
+        const output = document.createElement("pre");
+        output.hidden = true;
+        container.append(button, output);
+        api("/tools/python/status").then(status => {
+          button.hidden = !status.available;
+        }).catch(() => {});
+        button.addEventListener("click", async () => {
+          if (!window.confirm("Executar este código no ambiente WASI experimental?")) return;
+          button.disabled = true;
+          output.hidden = false;
+          output.textContent = "Executando...";
+          try {
+            const data = await api("/tools/python/run", {
+              method: "POST", body: JSON.stringify({code: code.textContent})
+            });
+            output.textContent = [data.stdout, data.stderr,
+              data.trapped ? "Interrompido: " + data.trapped : "Código de saída: " + data.exit_code,
+              data.truncated ? "Saída limitada." : ""].filter(Boolean).join("\n");
+          } catch (error) {
+            output.textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        });
+      }
       continue;
     }
 

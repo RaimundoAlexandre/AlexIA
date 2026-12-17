@@ -681,6 +681,17 @@ class LocalProviderTests(unittest.TestCase):
             }])
         )
 
+    def test_runtime_context_for_identity_and_physical_storage_questions(self):
+        for question in (
+            "Quem criou você e qual é a diferença entre a AlexIA e o modelo Qwen?",
+            "Você consegue confirmar em qual tipo de dispositivo de armazenamento está instalada atualmente?",
+        ):
+            history = [{"role": "user", "content": question + "\n/no_think"}]
+            with self.subTest(question=question):
+                self.assertTrue(_needs_runtime_context(history))
+                self.assertFalse(_needs_hardware_context(history))
+        self.assertFalse(_needs_runtime_context([{"role": "user", "content": "Como funciona um SSD?"}]))
+
     def test_runtime_context_for_self_model_and_available_memory(self):
         model_question = [{"role": "user", "content":
                            "Quaal modelo de IA vc está utilizando atualmente?\n/no_think"}]

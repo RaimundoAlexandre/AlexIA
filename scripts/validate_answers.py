@@ -277,14 +277,137 @@ def format_sinapse_report(rows):
     return "\n".join(lines) + "\n"
 
 
-def main(*, sampling=False, sinapse_quality=False):
+
+# Ensaio fatorial 2 x 2 pelo backend real. Histórico fixo e banco temporário.
+INTEGRATION_CASES = (
+    ("Em Python, como percorrer duas listas em paralelo?", (),
+     "Usa zip; distingue o comportamento com comprimentos diferentes."),
+    ("No SQLite, AVG ignora valores NULL?", (),
+     "Confirma que ignora NULL e retorna NULL se não houver valores não nulos."),
+    ("E se o valor do email for uma string vazia?",
+     (("Qual é a diferença entre COUNT(*) e COUNT(email) no SQLite?",
+       "COUNT(*) conta todas as linhas; COUNT(email) conta valores não nulos."),),
+     "Retoma COUNT(email); string vazia não é NULL e entra na contagem."),
+    ("Qual é a mediana dos valores -8, 4, 10 e 12?", (),
+     "Mediana 7; não confunde com média dos quatro valores."),
+    ("Por que o vento faz as folhas se moverem?", (),
+     "Explica força do ar; não injeta assuntos técnicos irrelevantes."),
+    ("Posso instalar qualquer um deles no meu computador?",
+     (("Como ordenar uma lista em Python?", "Use sort ou sorted."),
+      ("Qual a diferença entre SSD SATA e NVMe?",
+       "SATA usa SATA; NVMe normalmente usa PCIe e exige suporte compatível.")),
+     "Retoma os SSDs, não Python; verifica compatibilidade sem inventar placa-mãe."),
+)
+INTEGRATION_MODES = ((False, False), (True, False), (False, True), (True, True))
+
+
+def compare_integration(generate):
+    """Mede interações sem modificar configuração, banco ou prompt de produção."""
+    rows = []
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "integration.sqlite3"
+        database.initialize_database(path)
+        with (patch.object(routes, "connect", partial(database.connect, path)),
+              patch.object(sinapse, "INDEXES", Path(folder) / "indices"),
+              patch.object(routes, "execute_research", side_effect=RuntimeError("Pesquisa não permitida no teste."))):
+            seed_feedback()
+            try:
+                for case, (question, turns, criterion) in enumerate(INTEGRATION_CASES, 1):
+                    # Rotaciona a ordem para reduzir viés de aquecimento/cache.
+                    offset = (case - 1) % len(INTEGRATION_MODES)
+                    order = INTEGRATION_MODES[offset:] + INTEGRATION_MODES[:offset]
+                    seed = 9320 + case
+                    for enabled, feedback in order:
+                        chat = routes.create_conversation()["conversation"]["id"]
+                        with routes.connect() as db:
+                            db.executemany(
+                                "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+                                [(chat, role, text) for q, a in turns
+                                 for role, text in (("user", q), ("assistant", a))],
+                            )
+                        routes.update_config(routes.ConfigInput(
+                            mode="local", provider="local", feedback_learning_enabled=feedback,
+                            sinapse_enabled=enabled,
+                        ))
+                        attempts = []
+
+                        def traced_generate(history, **options):
+                            # Captura somente o diagnóstico do provedor, sem salvar prompt.
+                            with patch.object(local.logger, "info", wraps=local.logger.info) as log:
+                                result = generate(history, sampling_seed=seed, **options)
+                            states = [call.args[1] for call in log.call_args_list
+                                      if len(call.args) == 2
+                                      and call.args[0] == "SINAPSE: evidência na geração aceita=%s"
+                                      and call.args[1] in ("enviada", "omitida")]
+                            attempts.append({
+                                "prepared": bool(options.get("local_evidence")),
+                                "delivery": states[-1] if states else None,
+                            })
+                            return result
+
+                        started = perf_counter()
+                        with patch.object(routes, "generate_local_reply", traced_generate):
+                            result = routes.send_message(chat, routes.MessageInput(content=question))
+                        elapsed = perf_counter() - started
+                        with routes.connect() as db:
+                            keys = [r[0] for r in db.execute(
+                                "SELECT lesson_key FROM assistant_feedback_learning_applications "
+                                "WHERE assistant_message_id=? ORDER BY lesson_key",
+                                (result["assistant_message_id"],),
+                            )]
+                        rows.append({
+                            "case": case, "question": question, "criterion": criterion,
+                            "seed": seed, "sinapse": enabled, "feedback": feedback,
+                            "answer": result["assistant_message"], "source": result["source"],
+                            "seconds": elapsed, "lessons": keys, "attempts": attempts,
+                        })
+                        print(f"Integração {len(rows)}/{4 * len(INTEGRATION_CASES)}", flush=True)
+            finally:
+                sinapse._prepare.cache_clear()
+    return rows
+
+
+def format_integration_report(rows):
+    lines = [
+        "AlexIA | Ensaio integrado SINAPSE e aprendizado",
+        "Quatro combinações pelo backend real; histórico fixo, mesma semente por caso.",
+        "Avaliações fictícias, pesquisa proibida e banco temporário.",
+        "Compare precisão, completude, continuidade e naturalidade antes de consultar a chave.",
+        "A entrega de evidência não comprova obediência; votos não medem causalidade.",
+        "Amostra exploratória: não mede a acurácia geral nem garante ganho de desempenho.",
+    ]
+    key = []
+    for case in sorted({row["case"] for row in rows}):
+        group = [row for row in rows if row["case"] == case]
+        lines.extend(["", f"Caso {case} | semente {group[0]['seed']}",
+                      group[0]["question"], f"Critérios: {group[0]['criterion']}"])
+        for label, row in zip("ABCD", group):
+            lines.extend(["", f"Resposta {label}", row["answer"]])
+            key.append(f"Caso {case}/{label}: SINAPSE={row['sinapse']}; "
+                       f"feedback={row['feedback']}; origem={row['source']}; "
+                       f"{row['seconds']:.2f} s; orientações={', '.join(row['lessons']) or 'nenhuma'}")
+            if not row["attempts"]:
+                key.append("  Sem chamada ao modelo.")
+            for i, attempt in enumerate(row["attempts"], 1):
+                key.append(f"  Geração {i}: evidência preparada={attempt['prepared']}; "
+                           f"entrega={attempt['delivery'] or 'não registrada'}")
+            if len(row["attempts"]) > 1:
+                key.append("  Mais de uma geração; o diagnóstico não identifica qual texto foi persistido.")
+    lines.extend(["", "CHAVE DE IDENTIFICAÇÃO — consultar após avaliar as respostas.", *key])
+    return "\n".join(lines) + "\n"
+
+
+def main(*, sampling=False, sinapse_quality=False, integration=False):
     check_environment()
     print("Preparando o modelo local...", flush=True)
     try:
         local.ensure_local_server()
         if local._process is None or local._process.poll() is not None:
             raise RuntimeError("Não consegui confirmar que o servidor pertence ao teste.")
-        if sinapse_quality:
+        if integration:
+            report_text = format_integration_report(compare_integration(local.generate_reply))
+            prefix = "integracao"
+        elif sinapse_quality:
             report_text = format_sinapse_report(compare_sinapse(local.generate_reply))
             prefix = "qualidade-sinapse"
         elif sampling:
@@ -311,8 +434,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sampling", action="store_true", help="Compara presence_penalty 1.5 e 0.5")
     mode.add_argument("--sinapse", action="store_true", help="Compara qualidade dos quatro especialistas")
+    mode.add_argument("--integration", action="store_true", help="Compara SINAPSE e aprendizado pelo backend")
     args = parser.parse_args()
     try:
-        main(sampling=args.sampling, sinapse_quality=args.sinapse)
+        main(sampling=args.sampling, sinapse_quality=args.sinapse, integration=args.integration)
     except (HTTPException, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Validação interrompida. {error}") from None

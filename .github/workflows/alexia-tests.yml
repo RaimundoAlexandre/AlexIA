@@ -4,23 +4,10 @@ on:
   push:
     branches:
       - master
-      - feature/sinapse
-      - feature/alexia-performance-portability
-      - feature/sinapse-windows-knowledge
-      - feature/sinapse-everyday-physics
-      - fix/global-local-generation-control
-      - feature/single-tab-app-lifecycle
-      - fix/settings-panel-responsive-scroll
-      - feature/python-code-validation
-      - fix/composer-focus-outline
-      - refactor/stable-alexia-install-root
-  pull_request:
-    branches:
-      - master
-      - fix/settings-panel-responsive-scroll
-      - feature/python-code-validation
+      - 'feature/**'
+      - 'fix/**'
+      - 'refactor/**'
     paths:
-      - "AlexIA_0.3/**"
       - "backend/**"
       - "frontend/**"
       - "scripts/**"
@@ -29,23 +16,47 @@ on:
       - "Modelos/**"
       - "Aplicativo/**"
       - "data/**"
+      - "Update/**"
       - "*.bat"
       - "*.toml"
       - "*.txt"
-      - "README.md"
       - ".gitignore"
       - ".github/workflows/alexia-tests.yml"
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run Windows, browser and benchmark checks'
+        type: boolean
+        default: false
+      wasi:
+        description: 'Run optional WASI preparation checks'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
 jobs:
   tests:
     name: Python tests and frontend syntax
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Find application in the current or legacy layout
         run: |
@@ -65,7 +76,9 @@ jobs:
 
       - name: Install project dependencies
         working-directory: ${{ env.PROJECT_DIR }}
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
 
       - name: Compile Python modules
         working-directory: ${{ env.PROJECT_DIR }}
@@ -76,6 +89,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Benchmark deterministic pipeline (1,000 iterations per stage)
+        if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: python scripts/benchmark_pipeline.py --iterations 1000
 
@@ -84,6 +98,7 @@ jobs:
         run: node --check frontend/assets/app.js
 
       - name: Test responsive settings in Chromium
+        if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ -f scripts/test_frontend_browser.py ]; then
@@ -93,26 +108,21 @@ jobs:
           fi
 
   sinapse-windows:
-    if: contains(fromJSON('["feature/sinapse","feature/alexia-performance-portability","feature/sinapse-windows-knowledge","feature/sinapse-everyday-physics"]'), github.head_ref || github.ref_name)
+    if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
     name: SINAPSE Windows (SQLite and routing)
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -p test_sinapse.py -v
-      - run: python -m unittest discover -s tests -p test_routes.py -k sinapse -v
+      - run: python -m unittest discover -s tests -v
       - run: python scripts/benchmark_sinapse.py
       - run: python scripts/benchmark_incremental.py
-      - run: python -m unittest discover -s tests -p test_sinapse_hardware.py -v
-      - run: python -m unittest discover -s tests -p test_incremental_history.py -v
-      - run: python -m unittest discover -s tests -p test_restore.py -v
-      - run: python -m unittest discover -s tests -p test_bootstrap.py -v
-      - run: python -m unittest discover -s tests -p test_start_server.py -v
-      - run: python -m unittest discover -s tests -p test_routes.py -k test_search -v
       - name: Prepare wheels and reinstall without the package index
         shell: cmd
         run: |
@@ -126,14 +136,19 @@ jobs:
         run: python scripts/test_windows_startup.py
 
   prepare-wasi:
-    if: github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')) || (github.event_name == 'workflow_dispatch' && inputs.wasi) }}
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.15"
       - name: Prepare isolated optional interpreter and verify three launches
         shell: cmd
         run: call Preparar_Executor_Python.bat
+      - name: Run WASI isolation laboratory
+        shell: cmd
+        run: .venv-wasi\Scripts\python.exe -I scripts\test_wasi_execution_lab.py

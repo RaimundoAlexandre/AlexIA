@@ -317,6 +317,7 @@ def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
     normalized_question = _latest_user_question(history)
     return (
         any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
+        or ("alexia" in normalized_question and bool(re.search(r"\bquaal\s+(?:é\s+)?(?:o\s+)?modelo\b", normalized_question)))
         or _needs_hardware_context(history)
     )
 

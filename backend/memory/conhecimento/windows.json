@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-17",
+  "expires": "2027-12-17",
+  "records": [
+    {
+      "id": "windows-atalho",
+      "state": "approved",
+      "keys": [
+        "windows_atalho",
+        "atalho atalhos lnk"
+      ],
+      "note": "Um atalho .lnk do Windows é um arquivo separado que aponta para outro objeto. Excluir somente esse atalho não exclui o destino. Isso não vale para excluir o próprio arquivo original.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/shell/links",
+      "claim": "windows.shortcut.target",
+      "value": "separate"
+    },
+    {
+      "id": "windows-extensao",
+      "state": "approved",
+      "keys": [
+        "windows_extensao",
+        "extensao extensoes"
+      ],
+      "note": "Alterar apenas a extensão de um arquivo não converte seu conteúdo para outro formato. No Windows 11, o Explorador permite exibir extensões em Exibir > Mostrar > Extensões de nomes de arquivos.",
+      "source": "https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/common-file-name-extensions-in-windows",
+      "claim": "windows.extension.conversion",
+      "value": "rename-not-conversion"
+    },
+    {
+      "id": "windows-fat32",
+      "state": "approved",
+      "keys": [
+        "windows_fat32",
+        "fat32 exfat ntfs"
+      ],
+      "note": "FAT32 limita cada arquivo a 4 GiB menos 1 byte. NTFS e exFAT suportam arquivos maiores; a compatibilidade depende do dispositivo. Formatar uma unidade pode apagar seus dados: faça backup antes.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/fileio/filesystem-functionality-comparison",
+      "claim": "storage.fat32.filelimit",
+      "value": "4294967295"
+    },
+    {
+      "id": "windows-ejecao",
+      "state": "approved",
+      "keys": [
+        "windows_ejecao",
+        "pendrive usb externo externa"
+      ],
+      "note": "Antes de desconectar um pendrive ou disco externo, conclua gravações e use a remoção segura do Windows. Se o dispositivo estiver ocupado, feche os arquivos e aplicativos que o utilizam.",
+      "source": "https://support.microsoft.com/en-us/windows/hardware/safely-remove-hardware-in-windows",
+      "claim": "windows.removal.safety",
+      "value": "eject-first"
+    },
+    {
+      "id": "windows-reinicio",
+      "state": "approved",
+      "keys": [
+        "windows_reinicio",
+        "reiniciar reinicio desligar desligamento"
+      ],
+      "note": "Com a Inicialização Rápida habilitada, desligar pode salvar o estado do kernel em disco; reiniciar realiza um ciclo completo de inicialização. O comportamento depende da configuração do Windows.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/power/system-power-states",
+      "claim": "windows.faststartup.restart",
+      "value": "full-boot"
+    },
+    {
+      "id": "windows-paginacao",
+      "state": "approved",
+      "keys": [
+        "windows_paginacao",
+        "paginacao pagefile virtual"
+      ],
+      "note": "O arquivo de paginação estende o limite de memória comprometida e pode apoiar despejos de memória. Não aumenta a RAM física; acessar dados paginados no armazenamento pode ser mais lento.",
+      "source": "https://learn.microsoft.com/en-us/windows/client-management/introduction-page-file",
+      "claim": "windows.pagefile.role",
+      "value": "commit-not-ram"
+    },
+    {
+      "id": "windows-otimizacao",
+      "state": "approved",
+      "keys": [
+        "windows_otimizacao",
+        "ssd hdd hd trim desfragmentar desfragmentacao"
+      ],
+      "note": "O Windows escolhe a otimização de acordo com o tipo de volume: em SSD com TRIM usa retrim por padrão, enquanto HDD pode receber desfragmentação. Não force a mesma operação em todo dispositivo.",
+      "source": "https://learn.microsoft.com/en-us/powershell/module/storage/optimize-volume",
+      "claim": "windows.storage.optimization",
+      "value": "media-dependent"
+    }
+  ]
+}

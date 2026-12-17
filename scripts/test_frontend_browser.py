@@ -71,6 +71,18 @@ def run():
                         page.locator("#mobile-menu").click()
                         page.locator("#close-sidebar").click()
                         assert page.locator("#mobile-menu").get_attribute("aria-expanded") == "false"
+                    # Keep the text field focus visible on the rounded outer composer.
+                    textarea = page.locator("#composer textarea")
+                    textarea.click()
+                    assert textarea.evaluate("el => document.activeElement === el")
+                    assert textarea.evaluate("el => getComputedStyle(el).outlineStyle") == "none"
+                    page.keyboard.press("Shift+Tab")
+                    page.keyboard.press("Tab")
+                    assert textarea.evaluate("el => document.activeElement === el && el.matches(':focus-visible')")
+                    assert textarea.evaluate("el => getComputedStyle(el).outlineStyle") == "none"
+                    assert page.locator("#composer").evaluate(
+                        "el => getComputedStyle(el).outlineStyle === 'solid' && getComputedStyle(el).outlineWidth === '2px'"
+                    )
                     page.evaluate("showWelcome(false)")
                     assert page.locator("#welcome").is_hidden()
                     assert page.locator("#messages").is_visible()

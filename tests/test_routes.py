@@ -67,6 +67,42 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_local_clock_uses_system_time_without_model_or_web(self):
+        from datetime import datetime, timezone, timedelta
+        fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))
+        for mode in ("local", "hybrid"):
+            with self.subTest(mode=mode), (
+                patch.object(routes, "connect", self.connect_test_db),
+                patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode}),
+                patch.object(routes, "datetime") as clock,
+                patch.object(routes, "execute_research") as search,
+                patch.object(routes, "generate_local_reply") as model,
+            ):
+                clock.now.return_value.astimezone.return_value = fixed
+                for question, expected in (("que dia é hoje?", "17/12/2026"),
+                                           ("que horas são?", "14:35")):
+                    result = routes.send_message(1, MessageInput(content=question))
+                    self.assertIn(expected, result["assistant_message"])
+                    self.assertEqual(result["source"], "application")
+                    self.assertIsNone(result["research_metadata"])
+                model.assert_not_called()
+                search.assert_not_called()
+
+    def test_followup_choice_uses_latest_ssd_question_not_old_python(self):
+        cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "generate_local_reply", return_value="Resposta.") as model):
+            for question in ("E se eu utilizar sorted(numeros) em vez de sort()?",
+                             "Qual é a diferença entre um SSD SATA e um SSD NVMe?",
+                             "Posso instalar qualquer um deles no meu computador?"):
+                routes.send_message(1, MessageInput(content=question))
+            history = model.call_args.args[0]
+            self.assertIn("Qual é a diferença entre um SSD SATA e um SSD NVMe?",
+                          [m["content"] for m in history])
+            self.assertNotIn("sorted(numeros)", str(history))
+            self.assertIn("Posso instalar qualquer um deles", history[-1]["content"])
+
     def test_greeting_in_existing_chat_isolates_previous_history_and_memory(self):
         cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true",
                "feedback_learning_enabled": "true"}

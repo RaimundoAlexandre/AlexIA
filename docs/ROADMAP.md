@@ -92,6 +92,24 @@ O corpus `scripts/quality_cases.py` estabelece dez conversas com dez mensagens �
 
 A suíte `tests/test_quality_corpus.py` exercita a rota de mensagens, SQLite temporário, memória incremental, feedback fictício, SINAPSE real, encaminhamento e ausência de pesquisa no modo local. Confere origem esperada, persistência, continuidade, isolamento de saudações e doze respostas determinísticas. Para o provedor neural, usa resposta simulada: não mede a precisão do Qwen, nem a qualidade das explicações, nem prova a eficácia do aprendizado. A primeira rodada percorreu 100 casos; a única falha foi uma asserção que exigia `**3**` em vez de `**3 linhas**` e foi ajustada sem alterar o resultado esperado. A confirmação semântica será feita em 30 perguntas manuais com o modelo instalado, em conversa separada. Não adicionar dependências nem baixar modelos na CI. Referência: [OpenAI — Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
 
+## Revisão integrada e prevenção de regressões (17/12/2026)
+
+A AlexIA deve evoluir como um único assistente. Os recursos são complementares e acionados apenas quando úteis; não criar um segundo modelo, uma segunda inferência obrigatória ou uma regra fixa para cada erro. Preservar os 40 GB totais, 18 GB de margem e a reserva flexível de 20%, sem ampliar a janela ou trocar o modelo por hipótese.
+
+| Prioridade | Etapa | Critério de aceitação |
+| --- | --- | --- |
+| 1 | Integração SINAPSE, Qwen, memória e avaliações | Distinguir evidência preparada, efetivamente enviada e utilizada corretamente; medir omissões, continuidades, conflitos e latência. |
+| 2 | Revalidar correções das 32 mensagens e qualidade geral | Reutilizar a regressão de 100 mensagens e avaliar casos inéditos com o Qwen real. Preservar saudações, relógio local, contexto, cálculos, privacidade e persistência. |
+| 3 | Implementações já planejadas | Manter os nichos Windows/informática e física, pesquisa/histórico, executor Python seguro e demais itens no escopo existente; não antecipar por conveniência. |
+| 4 | Atualizações incrementais em Update | Verificar pacote, versão, integridade, aprovação, backup, aplicação e rollback; preservar dados, modelo, runtime e preferências. Não executar pacotes não autenticados. |
+| 5 | Iniciador executável Windows com identidade AlexIA | Substituir os BAT de uso cotidiano somente após reproduzir instalação/migração, modo offline, reutilização de processos, abertura, encerramento e erros; sem caminhos absolutos, privilégios desnecessários ou perda de portabilidade. Manter scripts internos úteis e fallback até aprovação. |
+| 6 | Viabilidade de QLoRA e eventual treinamento | Após correções e implementações já planejadas; comparar modelo original e adaptado; não substituir o original nem iniciar treinamento nesta fase. |
+| 7 | Otimização global | Medir tempo frio/quente, RAM, VRAM, armazenamento e portabilidade no hardware de referência. Toda etapa anterior também deve evitar regressões relevantes. |
+
+A primeira alteração desta revisão registra no provedor local se o bloco de evidências SINAPSE chegou ao prompt da geração aceita, inclusive após recuperação, sem registrar seu texto nem o das mensagens. O teste cobre entrega e descarte por orçamento. O registro demonstra passagem de dados, não comprova que o modelo seguiu a evidência. A consulta em continuidades e a prioridade de descarte continuam inalteradas até comparação controlada. Avaliar isoladamente os componentes (inclusive SINAPSE/feedback em quatro combinações) e o fluxo completo com os dois ligados. Não usar os testes simulados como medida de acurácia do Qwen.
+
+Referências metodológicas: [Anthropic, engenharia de contexto](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [OpenAI, avaliações contínuas](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [Liu et al., Lost in the Middle, TACL 2024](https://aclanthology.org/2024.tacl-1.9/). Não dependem de integrar serviços pagos ou SDKs externos.
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

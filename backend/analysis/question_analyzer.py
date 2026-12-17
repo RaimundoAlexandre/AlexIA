@@ -137,7 +137,9 @@ def is_research_audit_question(question: str) -> bool:
     text = " ".join(_normalize(question).split()).strip(" ?!.")
     return bool(
         re.search(r"\b(?:respostas? anteriores?|perguntas? anteriores?|nesta conversa)\b", text)
-        and re.search(r"\b(?:pesquisa externa|pesquisas externas|fontes|pesquisa na internet)\b", text)
+        and re.search(r"\b(?:pesquisa externa|pesquisas externas|pesquisa na internet|"
+                      r"fontes (?:realmente )?(?:consultadas|utilizadas)|"
+                      r"consultou (?:as |essas )?fontes)\b", text)
         and re.search(r"\b(?:quais|qual|realmente|foram obtidas|consultou|vieram)\b", text)
         and not re.search(r"\b(?:pesquise|busque|procure|consulte agora)\b", text)
     )

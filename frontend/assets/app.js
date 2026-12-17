@@ -316,166 +316,69 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-function attachMessageFeedback(
-  wrapper,
-  messageId,
-  currentRating = null,
-  currentComment = "",
-  currentCategory = "other"
-) {
+function attachMessageFeedback(wrapper, messageId, currentRating = null) {
   const actions = document.createElement("div");
   actions.className = "message-feedback-actions";
-
-  const helpful = document.createElement("button");
-  helpful.type = "button";
-  helpful.className = "message-feedback-button";
-  helpful.textContent = "Útil";
-  helpful.setAttribute("aria-label", "Avaliar resposta como útil");
-
-  const notHelpful = document.createElement("button");
-  notHelpful.type = "button";
-  notHelpful.className = "message-feedback-button";
-  notHelpful.textContent = "Não útil";
-  notHelpful.setAttribute("aria-label", "Avaliar resposta como não útil");
-
   const status = document.createElement("span");
   status.className = "message-feedback-status";
   status.setAttribute("aria-live", "polite");
+  const buttons = new Map();
+  let saving = false;
 
-  const details = document.createElement("div");
-  details.className = "message-feedback-details";
-  details.hidden = true;
-
-  const category = document.createElement("select");
-  category.className = "message-feedback-category";
-  category.setAttribute("aria-label", "Categoria do problema");
-  [
-    ["other", "Outro motivo"],
-    ["factual_accuracy", "Informação incorreta"],
-    ["unverified_source", "Fonte ou link não verificado"],
-    ["wrong_youtube_channel", "Canal ou vídeo errado"],
-    ["off_topic", "Resposta fora do assunto"],
-    ["too_long", "Resposta longa demais"],
-    ["repetitive", "Resposta repetitiva"]
-  ].forEach(([value, label]) => {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
-    category.appendChild(option);
-  });
-
-  const validCategories = new Set(Array.from(category.options, (option) => option.value));
-
-  const explanation = document.createElement("textarea");
-  explanation.rows = 2;
-  explanation.maxLength = 1000;
-  explanation.placeholder = "O que ficou incorreto ou precisa melhorar? (opcional)";
-  explanation.setAttribute("aria-label", "Explique o motivo da avaliação negativa");
-  explanation.value = String(currentComment || "");
-
-  category.value = validCategories.has(currentCategory) ? currentCategory : "other";
-
-  let hasSubmittedCorrection =
-    currentRating === -1 &&
-    (explanation.value.trim().length > 0 || category.value !== "other");
-
-  const sendCorrection = document.createElement("button");
-  sendCorrection.type = "button";
-  sendCorrection.className = "message-feedback-submit";
-  sendCorrection.textContent = hasSubmittedCorrection ? "Atualizar correção" : "Enviar correção";
-
-  const buttons = new Map([[1, helpful], [-1, notHelpful]]);
-  const renderRating = (rating) => {
+  function renderRating() {
     buttons.forEach((button, value) => {
-      const selected = value === rating;
-      button.classList.toggle("selected", selected);
-      button.setAttribute("aria-pressed", selected ? "true" : "false");
+      button.classList.toggle("selected", value === currentRating);
+      button.setAttribute("aria-pressed", String(value === currentRating));
     });
-    status.textContent = rating === 1
-      ? "Avaliação positiva registrada."
-      : rating === -1
-        ? (hasSubmittedCorrection ? "Correção enviada." : "Avaliação negativa registrada.")
-        : "";
-  };
+  }
 
-  async function saveRating(rating, comment = "", selectedCategory = "other") {
-    buttons.forEach((button) => { button.disabled = true; });
-    sendCorrection.disabled = true;
-    status.textContent = "Registrando avaliação...";
+  async function saveRating(rating) {
+    if (saving || rating === currentRating) return;
+    saving = true;
+    buttons.forEach(button => { button.disabled = true; });
+    status.textContent = "Registrando...";
     try {
-      const result = await api("/messages/" + messageId + "/feedback", {
+      await api("/messages/" + messageId + "/feedback", {
         method: "POST",
-        body: JSON.stringify({ rating, comment, category: selectedCategory })
+        body: JSON.stringify({ rating })
       });
-      renderRating(rating);
-      if (rating === 1) {
-        hasSubmittedCorrection = false;
-        sendCorrection.textContent = "Enviar correção";
-        status.textContent = "Avaliação positiva registrada.";
-      } else if (comment.trim() || selectedCategory !== "other") {
-        hasSubmittedCorrection = true;
-        sendCorrection.textContent = "Atualizar correção";
-        status.textContent = result.learning?.lesson_count
-          ? "Correção registrada para orientar respostas futuras."
-          : "Comentário salvo; ainda não foi identificada uma orientação específica.";
-      } else {
-        hasSubmittedCorrection = false;
-        sendCorrection.textContent = "Enviar correção";
-        status.textContent = "Avaliação negativa registrada. Explique o motivo (opcional).";
-      }
-      return true;
+      currentRating = rating;
+      renderRating();
+      status.textContent = "";
     } catch (error) {
       status.textContent = "Não foi possível registrar: " + error.message;
-      return false;
     } finally {
-      buttons.forEach((button) => { button.disabled = false; });
-      sendCorrection.disabled = false;
+      saving = false;
+      buttons.forEach(button => { button.disabled = false; });
     }
   }
 
-  helpful.addEventListener("click", async () => {
-    if (await saveRating(1)) {
-      currentRating = 1;
-      currentComment = "";
-      currentCategory = "other";
-      explanation.value = "";
-      category.value = "other";
-      details.hidden = true;
-    }
-  });
-  notHelpful.addEventListener("click", async () => {
-    if (currentRating !== -1 && !(await saveRating(-1))) return;
-    currentRating = -1;
-    details.hidden = false;
-    status.textContent = hasSubmittedCorrection
-      ? "Correção já enviada. Revise os detalhes e clique em “Atualizar correção” para alterá-la."
-      : "Avaliação negativa registrada. Explique o motivo (opcional).";
-    explanation.focus();
-  });
-  sendCorrection.addEventListener("click", async () => {
-    const comment = explanation.value.trim();
-    const selectedCategory = category.value;
-    if (!comment && selectedCategory === "other") {
-      status.textContent = "Escolha uma categoria ou escreva uma explicação.";
-      category.focus();
-      return;
-    }
-    if (await saveRating(-1, comment, selectedCategory)) {
-      currentRating = -1;
-      currentComment = comment;
-      currentCategory = selectedCategory;
-      details.hidden = true;
-    }
-  });
-
-  details.append(category, explanation, sendCorrection);
-  actions.append(helpful, notHelpful, status);
-  wrapper.append(actions, details);
-  renderRating(currentRating === 1 || currentRating === -1 ? currentRating : null);
-  if (hasSubmittedCorrection) {
-    status.textContent = "Correção enviada. Clique em “Não útil” para editar.";
+  for (const [rating, label] of [[1, "Útil"], [-1, "Não útil"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "message-feedback-button";
+    button.title = label;
+    button.setAttribute("aria-label", "Avaliar resposta como " + label.toLowerCase());
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M7 10v11H3V10h4Zm0 10h11a2 2 0 0 0 2-1.7l1.5-8A2 2 0 0 0 19.5 8H14l1-5a2 2 0 0 0-3-1L7 10");
+    if (rating === -1) path.setAttribute("transform", "rotate(180 12 12)");
+    svg.append(path);
+    button.append(svg);
+    button.addEventListener("click", () => saveRating(rating));
+    buttons.set(rating, button);
+    actions.append(button);
   }
-  details.hidden = currentRating !== -1 || hasSubmittedCorrection;
+  actions.append(status);
+  wrapper.append(actions);
+  renderRating();
 }
 
 function parseResearchMetadata(value) {
@@ -687,9 +590,7 @@ function addMessage(
     attachMessageFeedback(
       wrapper,
       messageId,
-      feedbackRating,
-      feedbackComment,
-      feedbackCategory
+      feedbackRating
     );
   }
 
@@ -1282,38 +1183,29 @@ async function refreshFeedbackLearningStatus() {
   const status = await api("/feedback/learning");
   $("learning-enabled").checked = status.enabled !== false;
   const feedback = status.feedback || {};
-  const lessons = Array.isArray(status.lessons) ? status.lessons : [];
+  const style = status.style || {};
+  const patterns = Array.isArray(style.patterns) ? style.patterns : [];
   const total = Number(feedback.total || 0);
   const positive = Number(feedback.positive || 0);
   const negative = Number(feedback.negative || 0);
-  const applications = status.applications || {};
-  const applicationTotal = Number(applications.total || 0);
-  const applicationPositive = Number(applications.positive || 0);
-  const applicationNegative = Number(applications.negative || 0);
-  $("learning-status").textContent = status.enabled
-    ? `${lessons.length} orientações · ${total} avaliações · ${applicationTotal} aplicações (${applicationPositive} úteis / ${applicationNegative} não úteis).`
+  const samples = Number(style.samples || 0);
+  $( "learning-status").textContent = status.enabled
+    ? `${total} avaliações (${positive} úteis / ${negative} não úteis) · ${samples} exemplos de estilo · ${patterns.length} preferência(s) provisória(s).`
     : `Desativado · ${total} avaliações preservadas.`;
-
-  const labels = {
-    "global.fact_verification": "Verificar fatos e fontes",
-    "youtube.channel_identity": "Confirmar a identidade de canais e vídeos",
-    "global.correction_reconciliation": "Substituir informações quando houver correção",
-    "global.concise_answers": "Manter respostas proporcionais à pergunta",
-    "global.avoid_repetition": "Evitar repetições sem perder detalhes úteis",
-    "global.answer_relevance": "Responder ao assunto solicitado"
-  };
   const list = $("learning-lessons");
   list.replaceChildren();
-  for (const lesson of lessons) {
+  const labels = {cause: "Causas", mechanism: "Funcionamento", definition: "Definições", consequence: "Consequências"};
+  for (const pattern of patterns) {
     const item = document.createElement("li");
     const title = document.createElement("span");
-    title.textContent = labels[lesson.lesson_key] || lesson.lesson_key;
+    const kind = String(pattern.scope).split(":").pop();
+    title.textContent = (labels[kind] || kind) + ": " + (pattern.band === "concise" ? "mais concisa" : "mais desenvolvida");
     const count = document.createElement("small");
-    count.textContent = `${Number(lesson.evidence_count || 0)} evidência(s) · ${Number(lesson.conversation_count || 0)} conversa(s) · ${Number(lesson.application_count || 0)} aplicação(ões) · ${Number(lesson.positive_outcomes || 0)} úteis / ${Number(lesson.negative_outcomes || 0)} não úteis`;
+    count.textContent = `${pattern.samples} exemplos · associação de satisfação, não certeza.`;
     item.append(title, count);
     list.appendChild(item);
   }
-  list.hidden = lessons.length === 0;
+  list.hidden = patterns.length === 0;
 }
 
 function updateProviderBadge(config) {
@@ -1471,7 +1363,7 @@ $("save-settings").addEventListener("click", async () => {
 });
 $("reset-learning").addEventListener("click", async () => {
   const confirmed = window.confirm(
-    "Reiniciar as orientações aprendidas? O histórico de avaliações será preservado."
+    "Reiniciar as preferências aprendidas? O histórico de avaliações será preservado."
   );
   if (!confirmed) return;
   const button = $("reset-learning");
@@ -1479,7 +1371,7 @@ $("reset-learning").addEventListener("click", async () => {
   try {
     await api("/feedback/learning", { method: "DELETE" });
     await refreshFeedbackLearningStatus();
-    $("settings-feedback").textContent = "Orientações aprendidas reiniciadas. As avaliações originais foram preservadas.";
+    $("settings-feedback").textContent = "Aprendizado reiniciado. As avaliações originais foram preservadas.";
   } catch (error) {
     $("settings-feedback").textContent = "Não foi possível reiniciar o aprendizado: " + error.message;
   } finally {

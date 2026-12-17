@@ -49,6 +49,31 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(len({row["seed"] for row in rows}), 10)
         self.assertNotEqual(rows[0]["enabled"], rows[10]["enabled"])
 
+    def test_independent_sinapse_quality_suite_reports_selection_not_semantic_score(self):
+        calls = []
+        def fake(history, **kwargs):
+            calls.append((history, kwargs))
+            return "Resposta simulada."
+        with (redirect_stdout(io.StringIO()),
+              patch.object(hw.sinapse, "date", wraps=date) as clock):
+            clock.today.return_value = date(2026, 12, 17)
+            rows = validation.compare_sinapse(fake)
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(sum(r["direct"] for r in rows), 4)
+        self.assertEqual(len(calls), 20)
+        for i in range(0, len(rows), 2):
+            first, second = rows[i:i+2]
+            self.assertEqual(first["question"], second["question"])
+            self.assertEqual(first["seed"], second["seed"])
+            self.assertNotEqual(first["enabled"], second["enabled"])
+            off = first if not first["enabled"] else second
+            self.assertFalse(off["prepared_evidence"])
+            self.assertFalse(off["direct"])
+        report = validation.format_sinapse_report(rows)
+        self.assertIn("Correspondência de seleção e modo: 12/12 casos.", report)
+        self.assertIn("não mede a precisão semântica", report)
+        self.assertEqual(len({r["question"] for r in rows}), 12)
+
     def test_reserve_preserves_unknowns_and_reports_pressure(self):
         rows = [{"min_host_available_mib": 3000, "min_gpu_free_mib": None}]
         result = hw.reserve(rows, 16000, 8000)

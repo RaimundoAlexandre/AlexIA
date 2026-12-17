@@ -126,6 +126,7 @@ def run_case(q, enabled, generate, *, sampling_seed=None):
         raise ValueError("Resposta vazia")
     return {"question": q, "answer": answer, "seed": sampling_seed,
             "enabled": enabled, "direct": bool(advice.verified_answer),
+            "prepared_evidence": advice.context,
             "lookup_ms": lookup_ms, "chars": len(answer),
             "seconds": round(time.perf_counter() - started, 4)}
 

@@ -54,6 +54,7 @@ from backend.memory.message_retrieval import (
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.system.resources import get_system_resources
 from backend.providers.local import (
+    FeedbackDelivery,
     LocalModelError,
     generate_reply as generate_local_reply,
     get_local_status,
@@ -996,7 +997,7 @@ def _send_message(
     phase_started = pipeline_started
     phase_durations: dict[str, float] = {}
     content = payload.content.strip()
-    applied_feedback_lesson_keys: list[str] = []
+    feedback_delivery: FeedbackDelivery | None = None
     preference_persisted = False
     research_metadata: dict | None = None
     youtube_research_reply: str | None = None
@@ -1146,9 +1147,10 @@ def _send_message(
                     and learning_capability_reply is None
                 else []
             )
-            applied_feedback_lesson_keys = [
-                row["lesson_key"] for row in applicable_feedback_lessons
-            ]
+            if applicable_feedback_lessons:
+                feedback_delivery = FeedbackDelivery({
+                    row["lesson_key"]: row["instruction"] for row in applicable_feedback_lessons
+                })
             feedback_context = (
                 build_feedback_context(
                     db, content, applicable_feedback_lessons,
@@ -1355,6 +1357,8 @@ def _send_message(
                 generation_options["local_evidence"] = consultation.context
             elif standalone_explanation and research_metadata is None and not python_review_context:
                 generation_options["standalone_explanation"] = True
+            if feedback_delivery is not None:
+                generation_options["feedback_delivery"] = feedback_delivery
             with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(
@@ -1408,6 +1412,10 @@ def _send_message(
                     f"Diagnósticos locais:\n{diagnostic_text(report)}\n/no_think"
                 )
                 try:
+                    repair_delivery = (FeedbackDelivery(feedback_delivery.instructions)
+                                       if feedback_delivery is not None else None)
+                    repair_options = ({"feedback_delivery": repair_delivery}
+                                      if repair_delivery is not None else {})
                     with local_generation_gate.acquire(generation_lease):
                         candidate = generate_local_reply(
                             model_history + [
@@ -1415,6 +1423,7 @@ def _send_message(
                                 {"role": "user", "content": repair_instruction},
                             ],
                             memory_context=memory_context,
+                            **repair_options,
                         )
                     candidate_report = validate_python_answer(candidate, content)
                     if candidate_report.passed and (
@@ -1422,6 +1431,7 @@ def _send_message(
                         or candidate_report.context_blocks == tuple(range(1, candidate_report.blocks))
                     ):
                         answer, report, repaired = candidate, candidate_report, True
+                        feedback_delivery = repair_delivery
                 except Exception as exc:
                     logger.warning("Revisão estática não concluída: %s", type(exc).__name__)
             if report.blocks:
@@ -1433,6 +1443,7 @@ def _send_message(
                 # must not be stored or delivered as if it worked.
                 if must_withhold_python_solution(content, report):
                     answer = failed_python_solution(report)
+                    feedback_delivery = None
                 else:
                     answer = annotate_python_answer(answer, report, repaired=repaired)
         phase_durations["python_validation_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
@@ -1468,11 +1479,11 @@ def _send_message(
                 ),
             )
             assistant_message_id = assistant_cursor.lastrowid
-            if provider == "local" and literal_message_reply is None and local_model_used:
+            if local_model_used and feedback_delivery is not None:
                 record_feedback_learning_application(
                     db,
                     assistant_message_id,
-                    applied_feedback_lesson_keys,
+                    feedback_delivery.sent,
                 )
 
             persist_memory_from_history(

@@ -136,7 +136,8 @@ class MessagePersistenceTests(unittest.TestCase):
         for mode in ("local", "hybrid"):
             with (self.subTest(mode=mode),
                 patch.object(routes, "connect", self.connect_test_db),
-                patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode}),
+                patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode, "sinapse_enabled": "true"}),
+                patch.object(routes.sinapse, "consult") as consult,
                 patch.object(routes, "datetime") as clock,
                 patch.object(routes, "execute_research") as search,
                 patch.object(routes, "generate_local_reply") as model,
@@ -150,6 +151,7 @@ class MessagePersistenceTests(unittest.TestCase):
                     self.assertIsNone(result["research_metadata"])
                 model.assert_not_called()
                 search.assert_not_called()
+                consult.assert_not_called()
 
     def test_followup_choice_uses_latest_ssd_question_not_old_python(self):
         cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}

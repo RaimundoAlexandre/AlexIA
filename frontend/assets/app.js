@@ -706,8 +706,30 @@ function addMessage(
 }
 
 function showWelcome(show) {
-  $("welcome").style.display = show ? "block" : "none";
-  $("messages").style.display = show ? "none" : "flex";
+  $("welcome").hidden = !show;
+  $("messages").hidden = show;
+  document.querySelector("main.main").classList.toggle("is-welcome", show);
+}
+
+function updateProviderNotice(status = null, failed = false) {
+  const notice = $("provider-notice");
+  let message = "";
+  if (selectedProvider === "demo") {
+    message = "Modo demonstração: selecione o modelo local nas Configurações para usar a IA.";
+  } else if (failed) {
+    message = "Não foi possível verificar o modelo local. Consulte as Configurações.";
+  } else if (status && (!status.runtime_installed || !status.model_installed)) {
+    message = "Modelo local incompleto. Use o instalador incluído e consulte as Configurações.";
+  } else if (status && ["model_mismatch", "identity_unverified", "incompatible", "configuration_error", "error"].includes(status.server_state)) {
+    message = "Verifique o estado do modelo local nas Configurações.";
+  }
+  notice.textContent = message;
+  notice.hidden = !message;
+}
+
+function setSidebarOpen(open) {
+  $("sidebar").classList.toggle("open", open);
+  $("mobile-menu").setAttribute("aria-expanded", String(open));
 }
 
 async function loadConversations() {
@@ -748,7 +770,7 @@ async function openConversation(id) {
     );
   });
   await loadConversations();
-  $("sidebar").classList.remove("open");
+  setSidebarOpen(false);
 }
 
 async function newConversation() {
@@ -1237,7 +1259,9 @@ async function refreshLocalStatus() {
     }
 
     $("local-status").textContent = parts.join(" · ");
+    updateProviderNotice(status);
   } catch (error) {
+    updateProviderNotice(null, true);
     $("local-status").textContent =
       "Não foi possível verificar o modelo local: " + error.message;
   }
@@ -1337,7 +1361,7 @@ $("message-input").addEventListener("keydown", (event) => {
 });
 $("message-input").addEventListener("input", (event) => {
   event.target.style.height = "auto";
-  event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
+  event.target.style.height = `${Math.min(event.target.scrollHeight, 180, window.innerHeight * .3)}px`;
 });
 $("delete-chat").addEventListener("click", async () => {
   if (busy || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
@@ -1438,7 +1462,14 @@ $("reset-learning").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-$("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+$("mobile-menu").addEventListener("click", () => {
+  setSidebarOpen(!$("sidebar").classList.contains("open"));
+  if ($("sidebar").classList.contains("open")) $("close-sidebar").focus();
+});
+$("close-sidebar").addEventListener("click", () => {
+  setSidebarOpen(false);
+  $("mobile-menu").focus();
+});
 
 async function initializeApplication() {
   try {

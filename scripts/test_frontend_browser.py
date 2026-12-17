@@ -9,8 +9,8 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
-VIEWPORTS = ((1366, 768), (1280, 600), (1024, 400),
-             (390, 844), (360, 480), (320, 360))
+VIEWPORTS = ((1920, 1080), (1366, 768), (1280, 600), (1024, 400),
+             (768, 600), (701, 600), (390, 844), (360, 480), (320, 360))
 
 
 def run():
@@ -29,8 +29,11 @@ def run():
                             route.fulfill(path=str(FRONTEND / "assets" / "alexia-logo.svg"),
                                           content_type="image/svg+xml")
                         elif url.endswith("/assets/app.js"):
-                            # This is a layout test, not an API/session integration test.
-                            route.fulfill(body="", content_type="application/javascript")
+                            # Use real frontend logic, but do not connect a live local session.
+                            source = (FRONTEND / "assets" / "app.js").read_text(encoding="utf-8")
+                            source = source.replace("\nconnectApplicationSession();\n",
+                                                    "\n// Session disabled for layout test.\n", 1)
+                            route.fulfill(body=source, content_type="application/javascript; charset=utf-8")
                         elif url == "http://alexia.test/":
                             route.fulfill(path=str(FRONTEND / "index.html"),
                                           content_type="text/html; charset=utf-8")
@@ -39,6 +42,40 @@ def run():
 
                     page.route("**/*", serve)
                     page.goto("http://alexia.test/")
+                    page.evaluate("""() => {
+                        document.getElementById('session-overlay').classList.add('hidden');
+                        selectedProvider = 'local';
+                        updateProviderNotice({runtime_installed:true, model_installed:true, server_state:'unreachable'});
+                        showWelcome(true);
+                    }""")
+                    assert page.locator("#provider-notice").is_hidden()
+                    page.evaluate("updateProviderNotice({runtime_installed:false, model_installed:false})")
+                    assert page.locator("#provider-notice").is_visible()
+                    page.evaluate("updateProviderNotice({runtime_installed:true, model_installed:true, server_state:'ready'})")
+                    assert page.locator("#provider-notice").is_hidden()
+                    assert page.locator("#messages").is_hidden()
+                    assert page.locator("#welcome").is_visible()
+                    welcome_box = page.locator("#welcome").bounding_box()
+                    composer_box = page.locator("#composer").bounding_box()
+                    assert composer_box["height"] <= 64, (width, height, composer_box)
+                    assert 0 <= composer_box["y"] - (welcome_box["y"] + welcome_box["height"]) <= 24
+                    for selector in (".system-telemetry .telemetry-item", ".top-actions .icon-button", "#composer", "#send-button"):
+                        for element in page.locator(selector).all():
+                            rect = element.bounding_box()
+                            assert rect and rect["x"] >= -1 and rect["x"] + rect["width"] <= width + 1, (width, height, selector, rect)
+                            assert rect["y"] >= -1 and rect["y"] + rect["height"] <= height + 1, (width, height, selector, rect)
+                    assert page.locator(".system-telemetry .telemetry-item").count() == 4
+                    if width <= 700:
+                        page.locator("#mobile-menu").click()
+                        page.locator("#close-sidebar").click()
+                        assert page.locator("#mobile-menu").get_attribute("aria-expanded") == "false"
+                    page.evaluate("showWelcome(false)")
+                    assert page.locator("#welcome").is_hidden()
+                    assert page.locator("#messages").is_visible()
+                    chat_box = page.locator("#composer").bounding_box()
+                    assert chat_box["y"] + chat_box["height"] <= height + 1
+                    assert height - (chat_box["y"] + chat_box["height"]) <= 45
+                    page.evaluate("showWelcome(true)")
                     assert page.locator(".logo img, .welcome-mark img").count() == 2
                     page.wait_for_function("""() =>
                         [...document.querySelectorAll('.logo img, .welcome-mark img')]

@@ -732,3 +732,90 @@ body {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Refinamento da interface principal: mantém a paleta e os painéis existentes. */
+.ui-icon { width:18px; height:18px; flex:0 0 auto; display:block; }
+.new-chat-icon .ui-icon { width:16px; height:16px; }
+.brand { padding-bottom:22px; }
+.sidebar-close { display:none; margin-left:auto; }
+.side-label { font-size:10px; margin-top:24px; }
+.conversation { position:relative; padding-left:34px; font-size:14px; }
+.conversation::before {
+  content:""; position:absolute; left:11px; top:50%; transform:translateY(-50%);
+  width:15px; height:15px; background:currentColor; opacity:.7;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5h16v12H9l-5 4z' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.settings-button, .shutdown-button { display:flex; align-items:center; gap:9px; }
+.shutdown-button { font-size:14px; }
+.shutdown-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.status { font-size:12px; }
+.sidebar-bottom > small { font-size:11px; }
+.topbar { gap:10px; padding-inline:20px; }
+.top-left, .topbar-heading { min-width:0; }
+.top-actions { flex-shrink:0; }
+.system-telemetry { gap:4px; padding-right:8px; margin-right:0; }
+.telemetry-item { min-width:0; padding:5px 4px; gap:4px; }
+.telemetry-item span { font-size:10px; }
+.telemetry-item strong { font-size:11px; }
+.top-actions .icon-button { padding:7px 8px; }
+.top-actions .icon-button .ui-icon { width:17px; height:17px; }
+#delete-chat { display:inline-flex; }
+.main.is-welcome .welcome {
+  flex:0 1 auto; margin:auto auto 0; width:min(660px, 100%);
+  padding:16px 16px 0; overflow-y:auto; overscroll-behavior:contain;
+}
+.welcome h1 { font-size:clamp(23px, 3vw, 30px); }
+.welcome p { margin-bottom:12px; }
+.welcome-mark { margin-bottom:14px; }
+#provider-notice { margin:12px auto 0; max-width:500px; }
+#provider-notice[hidden], #welcome[hidden], #messages[hidden] { display:none; }
+.composer {
+  display:flex; align-items:flex-end; gap:8px;
+  width:min(880px, calc(100% - 48px)); padding:7px 8px 7px 12px; border-radius:16px;
+}
+.main.is-welcome .composer { width:min(680px, calc(100% - 48px)); margin:14px auto auto; }
+.composer textarea {
+  flex:1 1 auto; width:0; min-width:0; min-height:36px;
+  max-height:min(180px, 30vh); padding:6px 0; line-height:24px; overflow-y:auto;
+}
+.composer-footer { flex:0 0 auto; padding:0; }
+.composer-footer button { display:grid; place-items:center; width:36px; height:36px; padding:0; border-radius:50%; }
+.fine-print { padding-block:8px 10px; }
+@media (max-width:1200px) {
+  .top-actions .icon-button > span { display:none; }
+  .top-actions .icon-button { min-width:32px; }
+}
+@media (max-width:1050px) and (min-width:701px) {
+  .topbar { flex:0 0 auto; height:auto; min-height:62px; flex-wrap:wrap; padding:8px 14px; }
+  .top-actions { flex:0 1 auto; }
+}
+@media (max-width:700px) {
+  .sidebar { width:min(276px, 90vw); left:0; transform:translateX(-100%); visibility:hidden; transition:transform .2s, visibility .2s; }
+  .sidebar.open { transform:translateX(0); visibility:visible; }
+  .sidebar-close { display:inline-flex; }
+  .topbar { flex:0 0 auto; height:auto; min-height:74px; flex-direction:column; align-items:stretch; padding:6px 10px; gap:4px; }
+  .top-left { gap:8px; }
+  .mobile-menu { display:grid; place-items:center; padding:5px; }
+  .top-actions { flex:0 1 auto; justify-content:space-between; gap:2px; }
+  .system-telemetry { flex:1 1 auto; justify-content:space-between; gap:2px; padding-right:4px; }
+  .telemetry-item { flex-direction:row; padding:4px 2px; gap:3px; }
+  .telemetry-item span { font-size:9px; }
+  .telemetry-item strong { font-size:10px; }
+  .top-actions .icon-button { padding:6px 4px; min-width:28px; }
+  .messages, .composer, .main.is-welcome .composer { width:calc(100% - 24px); }
+  .welcome p { font-size:14px; }
+}
+@media (max-width:390px) {
+  .telemetry-item { flex-direction:column; gap:0; padding:2px; }
+  .top-actions .icon-button { min-width:26px; padding:4px; }
+}
+@media (max-height:520px) {
+  .main.is-welcome .welcome { padding-top:8px; }
+  .welcome-mark { width:44px; height:44px; margin-bottom:6px; }
+  .welcome p { margin-bottom:6px; }
+  .main.is-welcome .composer { margin-top:8px; }
+  .sidebar { padding-block:10px; overflow-y:auto; }
+  .sidebar-bottom { gap:6px; padding-top:6px; }
+  .brand { padding-bottom:8px; }
+  .side-label { margin-top:10px; }
+}

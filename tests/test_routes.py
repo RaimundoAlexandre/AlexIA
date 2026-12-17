@@ -258,6 +258,13 @@ class MessagePersistenceTests(unittest.TestCase):
             search.assert_not_called()
 
     def test_natural_explanations_are_guided_in_one_call_without_truncation(self):
+        self.check_explanations_with_references(False)
+
+    def test_natural_explanations_use_local_references_when_available(self):
+        self.check_explanations_with_references(True)
+
+    def check_explanations_with_references(self, enabled):
+        from datetime import date
         examples = [
             ("Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?",
              "consequência", "Não. O atalho aponta para o arquivo, que continua onde foi salvo."),
@@ -265,18 +272,29 @@ class MessagePersistenceTests(unittest.TestCase):
              "causa", "O ar úmido esfria perto do vidro. Parte do vapor vira gotinhas. "
                       "Elas embaçam o espelho. O mesmo acontece num copo gelado."),
         ]
-        cfg = {"mode": "hybrid", "provider": "local", "sinapse_enabled": "true"}
+        cfg = {"mode": "hybrid", "provider": "local", "sinapse_enabled": str(enabled).lower()}
         with (patch.object(routes, "connect", self.connect_test_db),
               patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes.sinapse, "date", wraps=date) as clock,
+              patch.object(routes.sinapse, "INDEXES", self.db_path.parent / "indices"),
               patch.object(routes, "execute_research") as search,
               patch.object(routes, "generate_local_reply") as model):
+            self.addCleanup(routes.sinapse._prepare.cache_clear)
+            clock.today.return_value = date(2026, 12, 17)
             for i, (question, expected, output) in enumerate(examples, 1):
                 model.return_value = output
                 result = routes.send_message(1, MessageInput(content=question))
                 self.assertEqual(model.call_count, i)
                 self.assertIn(expected, model.call_args.kwargs["memory_context"])
                 self.assertNotIn("duas ou três frases", model.call_args.kwargs["memory_context"])
-                self.assertTrue(model.call_args.kwargs["standalone_explanation"])
+                options = model.call_args.kwargs
+                if enabled:
+                    key = ("windows-atalho", "fisica-condensacao")[i - 1]
+                    self.assertIn(key, options["local_evidence"])
+                    self.assertFalse(options.get("standalone_explanation"))
+                else:
+                    self.assertTrue(options["standalone_explanation"])
+                    self.assertFalse(options.get("local_evidence"))
                 self.assertEqual(len(model.call_args.args[0]), 1)
                 self.assertEqual(result["assistant_message"], output)
                 self.assertEqual(result["source"], "local")

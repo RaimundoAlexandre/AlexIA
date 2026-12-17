@@ -543,6 +543,12 @@ body {
 .message-research-domain{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .message-research-external{font-size:15px;color:var(--muted);line-height:1}
 .message-research-snippet{display:block;margin:4px 10px 2px;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+/* Links apresentados pelo modelo, distintos de fontes consultadas. */
+.message-suggested-links{margin:12px 0;min-width:0;line-height:1.5}
+.message-body .message-suggested-links-list{padding:0;margin:0;list-style:none}
+.message-body .message-suggested-links-list li{padding:0;margin:0;min-width:0}
+.message-body .message-suggested-links-list .message-research-card{color:var(--text);text-decoration:none}
+.message-body .message-suggested-links-list .message-research-card:hover .message-research-title{color:var(--accent)}
 .message-research-notice{
   margin-top:9px;padding:8px 10px;border:1px solid #66533c;border-radius:8px;
   color:#e3c9a5;background:rgba(150,110,50,.09);font-size:11px;line-height:1.5;

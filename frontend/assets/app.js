@@ -221,6 +221,66 @@ function appendInline(parent, source) {
   if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
 }
 
+// Transform only standalone lists of external HTTPS links. Ordinary links,
+// mixed instructions, code blocks and internal conversation navigation stay intact.
+// These links originate in the answer, not necessarily in a verified web search.
+function formatSuggestedLinks(list) {
+  const items = Array.from(list.children);
+  if (!items.length) return list;
+  const links = items.map(item => {
+    const nodes = Array.from(item.childNodes).filter(node =>
+      node.nodeType !== 3 || node.textContent.trim()
+    );
+    if (nodes.length !== 1 || nodes[0].tagName !== "A") return null;
+    const link = nodes[0];
+    let url;
+    try { url = new URL(link.href); } catch { return null; }
+    if (url.protocol !== "https:" || url.origin === window.location.origin ||
+        link.target !== "_blank" || !link.textContent.trim()) return null;
+    return { link, url };
+  });
+  if (links.some(item => !item)) return list;
+
+  const section = document.createElement("section");
+  section.className = "message-suggested-links";
+  const header = document.createElement("div");
+  header.className = "message-research-header";
+  const heading = document.createElement("strong");
+  heading.className = "message-research-heading";
+  heading.textContent = "Links sugeridos";
+  const note = document.createElement("span");
+  note.className = "message-research-count";
+  note.textContent = "Verificação não confirmada";
+  header.append(heading, note);
+  list.className = "message-research-sources message-suggested-links-list";
+  links.forEach(({ link, url }, index) => {
+    const label = link.textContent;
+    link.className = "message-research-card";
+    link.textContent = "";
+    const number = document.createElement("span");
+    number.className = "message-research-number";
+    number.textContent = String(index + 1);
+    number.setAttribute("aria-hidden", "true");
+    const details = document.createElement("span");
+    details.className = "message-research-details";
+    const title = document.createElement("span");
+    title.className = "message-research-title";
+    title.textContent = label;
+    const domain = document.createElement("span");
+    domain.className = "message-research-domain";
+    domain.textContent = url.hostname;
+    details.append(title, domain);
+    const arrow = document.createElement("span");
+    arrow.className = "message-research-external";
+    arrow.textContent = "↗";
+    arrow.setAttribute("aria-hidden", "true");
+    link.append(number, details, arrow);
+    link.setAttribute("aria-label", label + " — " + url.hostname + " (abre em nova aba)");
+  });
+  section.append(header, list);
+  return section;
+}
+
 function renderMarkdown(container, markdown) {
   const lines = String(markdown ?? "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -315,7 +375,7 @@ function renderMarkdown(container, markdown) {
         list.appendChild(li);
         i++;
       }
-      container.appendChild(list);
+      container.appendChild(formatSuggestedLinks(list));
       continue;
     }
 

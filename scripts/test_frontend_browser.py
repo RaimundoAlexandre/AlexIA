@@ -119,6 +119,40 @@ def run():
                     assert sources.locator("img").count() == 0
                     for card in cards.all():
                         assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    # Qwen may emit a Markdown list rather than research metadata.
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'suggested-links-test';
+                        wrapper.className = 'message-body';
+                        document.getElementById('messages').append(wrapper);
+                        renderMarkdown(wrapper, [
+                            'Aqui estão dois links de referência:',
+                            '',
+                            '1. [Python.org – Oficial](https://www.python.org/)',
+                            '2. [Real Python – Tutoriais e artigos](https://realpython.com/)',
+                            '',
+                            '1. Abra [Python](https://python.org/) e instale o programa.',
+                            '2. Continue com o próximo passo.',
+                            '',
+                            'Veja [um link inline](https://python.org/).',
+                            '',
+                            '- [Mensagem antiga](http://alexia.test/#123)',
+                            '',
+                            '- [Link HTTP](http://example.org/)'
+                        ].join('\\n'));
+                    }""")
+                    suggested = page.locator("#suggested-links-test .message-suggested-links")
+                    assert suggested.count() == 1
+                    assert suggested.locator(".message-research-card").count() == 2
+                    assert suggested.locator(".message-research-heading").inner_text() == "Links sugeridos"
+                    assert suggested.locator(".message-research-count").inner_text() == "Verificação não confirmada"
+                    assert suggested.locator(".message-research-domain").first.inner_text() == "www.python.org"
+                    assert page.locator("#suggested-links-test > ol").count() == 1
+                    assert page.locator("#suggested-links-test > ul").count() == 2
+                    assert page.locator("#suggested-links-test > p a").count() == 1
+                    for card in suggested.locator(".message-research-card").all():
+                        assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("document.getElementById('suggested-links-test').remove()")
                     page.evaluate("document.getElementById('research-test').remove()")
                     chat_box = page.locator("#composer").bounding_box()
                     assert chat_box["y"] + chat_box["height"] <= height + 1

@@ -10,6 +10,7 @@ on:
     paths:
       - "scripts/test_execution_lab.py"
       - "scripts/benchmark_execution_lab.py"
+      - "scripts/test_windows_job_lab.py"
       - "requirements-execution-lab.txt"
       - ".github/workflows/execution-lab.yml"
 
@@ -50,6 +51,8 @@ jobs:
         run: python scripts/test_execution_lab.py
       - name: Measure fixed execution latency, sampled memory and worker cleanup
         run: python scripts/benchmark_execution_lab.py
+      - name: Verify Windows Job Object resource and process lifetime limits
+        run: python scripts/test_windows_job_lab.py
 
   windows315:
     name: Monty lab Windows Python 3.15
@@ -67,3 +70,5 @@ jobs:
         run: python scripts/test_execution_lab.py
       - name: Measure fixed execution latency, sampled memory and worker cleanup
         run: python scripts/benchmark_execution_lab.py
+      - name: Verify Windows Job Object resource and process lifetime limits
+        run: python scripts/test_windows_job_lab.py

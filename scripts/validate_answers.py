@@ -122,21 +122,96 @@ def format_report(rows):
     return "\n".join(lines) + "\n"
 
 
-def main():
+# Novos casos, separados dos quatro usados para desenvolver as instruções.
+SAMPLING_CASES = (
+    ("Se eu arquivar um e-mail, ele será excluído?",
+     "Distingue arquivar de excluir; ressalva que o funcionamento depende do serviço."),
+    ("Por que o metal parece mais frio que a madeira na mesma temperatura?",
+     "Relaciona sensação à transferência de calor da mão e à condutividade; não atribui temperatura diferente."),
+    ("Como funciona a marcha de uma bicicleta?",
+     "Relaciona relação de engrenagens, esforço e distância por pedalada; não afirma criação de energia."),
+    ("Por que a Lua apresenta fases?",
+     "Explica a geometria Sol-Terra-Lua e a porção iluminada visível; não confunde com sombra da Terra."),
+)
+SAMPLING_SEEDS = (2341, 4703, 7919)
+SAMPLING_PENALTIES = (1.5, 0.5)
+
+
+def compare_sampling(generate, *, seeds=SAMPLING_SEEDS):
+    """Altera somente presence_penalty em cada par; não escreve a configuração real."""
+    config = local.load_local_config()
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "sampling.sqlite3"
+        database.initialize_database(path)
+        with (patch.object(routes, "connect", partial(database.connect, path)),
+              patch.object(sinapse, "INDEXES", Path(folder) / "indices"),
+              patch.object(routes, "execute_research", side_effect=RuntimeError("Pesquisa não permitida no teste."))):
+            routes.update_config(routes.ConfigInput(
+                mode="local", provider="local", feedback_learning_enabled=False, sinapse_enabled=False
+            ))
+            rows = []
+            for case, (question, criterion) in enumerate(SAMPLING_CASES, 1):
+                for repeat, seed in enumerate(seeds):
+                    order = SAMPLING_PENALTIES if (case + repeat) % 2 else SAMPLING_PENALTIES[::-1]
+                    for penalty in order:
+                        chat = routes.create_conversation()["conversation"]["id"]
+                        override = dict(config, presence_penalty=penalty)
+                        started = perf_counter()
+                        with (patch.object(local, "load_local_config", return_value=override),
+                              patch.object(routes, "generate_local_reply", partial(generate, sampling_seed=seed))):
+                            result = routes.send_message(chat, routes.MessageInput(content=question))
+                        if result["source"] != "local":
+                            raise RuntimeError("Caso de amostragem não utilizou o provedor local.")
+                        rows.append({
+                            "case": case, "question": question, "criterion": criterion,
+                            "seed": seed, "penalty": penalty, "answer": result["assistant_message"],
+                            "seconds": perf_counter() - started,
+                        })
+                        print(f"Amostragem {len(rows)}/{2 * len(SAMPLING_CASES) * len(seeds)}", flush=True)
+            return rows
+
+
+def format_sampling_report(rows):
+    lines = [
+        "AlexIA | Ensaio A/B de presence_penalty",
+        "Aprendizado, SINAPSE e pesquisa desligados nas duas condições.",
+        "Cada par usa a mesma pergunta e semente; apenas presence_penalty varia.",
+        "Avalie A e B antes de consultar a chave final: precisão, linguagem, redundância.",
+        "Registre empate quando não houver diferença relevante. Não premie a extensão.",
+        "Amostra exploratória; não comprova melhoria geral nem determina o melhor valor.",
+    ]
+    key = []
+    for index in range(0, len(rows), 2):
+        first, second = rows[index:index + 2]
+        pair = index // 2 + 1
+        lines.extend(["", f"Par {pair} | semente {first['seed']}",
+                      first["question"], f"Critérios: {first['criterion']}"])
+        for label, row in zip(("A", "B"), (first, second)):
+            lines.extend(["", f"Resposta {label}", row["answer"]])
+            key.append(f"Par {pair} / {label}: presence_penalty={row['penalty']} | {row['seconds']:.2f} s")
+    lines.extend(["", "CHAVE DE IDENTIFICAÇÃO — consultar somente após avaliar os pares.", *key])
+    return "\n".join(lines) + "\n"
+
+
+def main(*, sampling=False):
     check_environment()
     print("Preparando o modelo local...", flush=True)
     try:
         local.ensure_local_server()
         if local._process is None or local._process.poll() is not None:
             raise RuntimeError("Não consegui confirmar que o servidor pertence ao teste.")
-        rows = compare_answers(local.generate_reply)
-        controlled_rows = compare_answers(local.generate_reply, controlled=True)
+        if sampling:
+            report_text = format_sampling_report(compare_sampling(local.generate_reply))
+            prefix = "amostragem"
+        else:
+            rows = compare_answers(local.generate_reply)
+            controlled_rows = compare_answers(local.generate_reply, controlled=True)
+            report_text = format_report(rows) + "\n" + "=" * 72 + "\n\n" + format_report(controlled_rows)
+            prefix = "respostas"
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        path = LOGS_DIR / datetime.now().strftime("respostas-%Y%m%d-%H%M%S.txt")
+        path = LOGS_DIR / datetime.now().strftime(f"{prefix}-%Y%m%d-%H%M%S.txt")
         with path.open("x", encoding="utf-8-sig") as report:
-            report.write(format_report(rows))
-            report.write("\n" + "=" * 72 + "\n\n")
-            report.write(format_report(controlled_rows))
+            report.write(report_text)
         print("Relatório salvo em", path)
     finally:
         if local._process is not None and local._process.poll() is None:
@@ -144,7 +219,11 @@ def main():
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Validação local de qualidade da AlexIA")
+    parser.add_argument("--sampling", action="store_true", help="Compara presence_penalty 1.5 e 0.5")
+    args = parser.parse_args()
     try:
-        main()
+        main(sampling=args.sampling)
     except (HTTPException, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Validação interrompida. {error}") from None

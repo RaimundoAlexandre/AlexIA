@@ -1346,8 +1346,8 @@ class LocalProviderTests(unittest.TestCase):
             patch("backend.providers.local.urllib.request.urlopen", side_effect=completion),
         ):
             answer = generate_reply(
-                [{"role": "user", "content": f"Pergunta.\\n- {removed}"}],
-                memory_context=f"- {kept}\\n- [registro opcional]\\n- {removed}",
+                [{"role": "user", "content": f"Pergunta.\n- {removed}"}],
+                memory_context=f"- {kept}\n- [registro opcional]\n- {removed}",
                 feedback_delivery=trace,
             )
 

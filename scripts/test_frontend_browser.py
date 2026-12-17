@@ -25,6 +25,9 @@ def run():
                         if url.endswith("/assets/style.css"):
                             route.fulfill(path=str(FRONTEND / "assets" / "style.css"),
                                           content_type="text/css; charset=utf-8")
+                        elif url.endswith("/assets/alexia-logo.svg"):
+                            route.fulfill(path=str(FRONTEND / "assets" / "alexia-logo.svg"),
+                                          content_type="image/svg+xml")
                         elif url.endswith("/assets/app.js"):
                             # This is a layout test, not an API/session integration test.
                             route.fulfill(body="", content_type="application/javascript")
@@ -36,6 +39,30 @@ def run():
 
                     page.route("**/*", serve)
                     page.goto("http://alexia.test/")
+                    assert page.locator(".logo img, .welcome-mark img").count() == 2
+                    page.wait_for_function("""() =>
+                        [...document.querySelectorAll('.logo img, .welcome-mark img')]
+                            .every(img => img.complete && img.naturalWidth > 0)
+                    """)
+                    assert page.locator('link[rel="icon"]').get_attribute("href") == "/assets/alexia-logo.svg"
+                    page.evaluate("""() => {
+                        const activity = document.createElement('div');
+                        activity.className = 'activity-indicator';
+                        const mark = document.createElement('span');
+                        mark.className = 'activity-spinner';
+                        activity.append(mark);
+                        document.body.append(activity);
+                    }""")
+                    assert page.locator(".activity-spinner").evaluate(
+                        "el => getComputedStyle(el).animationName") == "none"
+                    page.locator(".activity-indicator").evaluate(
+                        "el => el.classList.add('is-visible')")
+                    assert page.locator(".activity-spinner").evaluate(
+                        "el => getComputedStyle(el).animationName") == "alexia-brand-breathe"
+                    page.emulate_media(reduced_motion="reduce")
+                    assert page.locator(".activity-spinner").evaluate(
+                        "el => getComputedStyle(el).animationName") == "none"
+                    page.locator(".activity-indicator").evaluate("el => el.remove()")
                     page.evaluate("""() => {
                         document.getElementById('session-overlay').classList.add('hidden');
                         document.getElementById('settings-panel').classList.remove('hidden');

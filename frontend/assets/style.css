@@ -2,7 +2,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,Segoe UI,Arial,sans-serif}button,textarea,select{font:inherit}.app{display:flex;min-height:100vh}
 .sidebar{width:270px;background:var(--panel);padding:20px 14px;display:flex;flex-direction:column;border-right:1px solid #303030;flex-shrink:0}
 .brand{display:flex;align-items:center;gap:11px;padding:2px 8px 24px}.brand strong{display:block;font-size:18px}.brand small{color:var(--muted);font-size:11px}
-.logo,.welcome-mark{display:grid;place-items:center;background:#e7e7e7;color:#171717;font-weight:800;border-radius:12px}.logo{width:36px;height:36px;font-size:20px}
+.logo,.welcome-mark{display:grid;place-items:center;flex-shrink:0}.logo{width:36px;height:36px}.logo img,.welcome-mark img{display:block;width:100%;height:100%;object-fit:contain}
 .new-chat,.settings-button{border:1px solid #454545;background:transparent;color:var(--text);border-radius:9px;padding:11px;text-align:left;cursor:pointer}.new-chat:hover,.settings-button:hover,.conversation:hover{background:var(--hover)}
 .side-label{font-size:10px;letter-spacing:1.4px;color:#777;margin:27px 9px 9px}.conversation-list{overflow:auto;flex:1}
 .conversation{width:100%;display:block;text-align:left;padding:10px;border:0;border-radius:8px;background:transparent;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;margin:2px 0}.conversation.active{background:#303030}
@@ -115,13 +115,9 @@ body{
 .brand{gap:12px;padding:2px 8px 27px}
 .brand-copy strong{font-size:19px;letter-spacing:-.45px;font-weight:680}
 .brand-copy small{display:block;color:#8292a6;font-size:9px;letter-spacing:1.15px;margin-top:1px}
-.logo,.welcome-mark{
-  position:relative;isolation:isolate;background:linear-gradient(140deg,#b8e0ff 0%,#86bafa 48%,#a99cff 100%);
-  color:#101925;border:1px solid rgba(255,255,255,.22);box-shadow:0 5px 20px rgba(75,142,218,.19),inset 0 1px 0 rgba(255,255,255,.4);
-}
-.logo{width:39px;height:39px;border-radius:13px;font-size:22px;letter-spacing:-2px}
-.welcome-mark{width:66px;height:66px;border-radius:21px;font-size:35px;letter-spacing:-3px;margin-bottom:22px}
-.logo::after,.welcome-mark::after{content:"";position:absolute;inset:4px;border:1px solid rgba(255,255,255,.28);border-radius:inherit;pointer-events:none}
+.logo{width:39px;height:39px}
+.welcome-mark{width:66px;height:66px;margin-bottom:22px}
+.logo img,.welcome-mark img{user-select:none;pointer-events:none}
 .new-chat{
   display:flex;align-items:center;gap:10px;padding:10px 12px;border-color:#34465b;
   background:linear-gradient(110deg,rgba(83,145,210,.16),rgba(89,123,176,.08));color:#dcecff;
@@ -327,20 +323,23 @@ body {
   transform: translateY(0);
 }
 .activity-spinner {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 12px;
-  border: 1.5px solid rgba(147,163,183,.28);
-  border-top-color: #8ebce8;
-  border-radius: 50%;
-  animation: alexia-activity-spin .9s linear infinite;
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  background: url("/assets/alexia-logo.svg") center / contain no-repeat;
+  opacity: .9;
 }
-@keyframes alexia-activity-spin {
-  to { transform: rotate(360deg); }
+/* Animate only while the real activity indicator is visible. */
+.activity-indicator.is-visible .activity-spinner {
+  animation: alexia-brand-breathe 1.8s ease-in-out infinite;
+}
+@keyframes alexia-brand-breathe {
+  0%, 100% { transform: scale(.92); opacity: .65; }
+  50% { transform: scale(1.06); opacity: 1; }
 }
 @media(prefers-reduced-motion:reduce) {
   .activity-indicator { transition: none; }
-  .activity-spinner { animation: none; border-top-color: #8ebce8; }
+  .activity-indicator.is-visible .activity-spinner { animation: none; opacity: 1; }
 }
 
 

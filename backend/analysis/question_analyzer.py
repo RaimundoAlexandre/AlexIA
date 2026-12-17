@@ -20,6 +20,7 @@ class QuestionAnalysis:
     reasoning_mode: str
     guidance: tuple[str, ...]
     standalone_explanation: bool = False
+    external_search_prohibited: bool = False
 
 
 def _normalize(value: str) -> str:
@@ -251,6 +252,13 @@ def analyze_question(
         r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa\b",
         text,
     )
+    # Uma proibição explícita tem precedência sobre busca automática e comandos mistos.
+    # Padrões conservadores em português; não é uma interpretação semântica universal.
+    external_search_prohibited = bool(re.search(
+        r"\b(?:nao\s+(?:pesquise|pesquisar|procure|busque|consulte|acesse|use\s+a\s+internet)|"
+        r"sem\s+(?:pesquisar|pesquisa\s+(?:externa|online|na\s+internet)|consultar\s+a\s+internet|internet)|"
+        r"(?:apenas|somente)\s+(?:conhecimento\s+(?:local|interno)|fontes\s+locais))\b", text
+    ))
     is_explicit_search = (
         text.startswith("autorizo pesquisa externa")
         or bool(search_command or search_request)
@@ -477,12 +485,18 @@ def analyze_question(
     )
     requires_web_search = (
         not is_learning_capability_question
+        and not external_search_prohibited
         and (is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
     )
 
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
+    if external_search_prohibited:
+        guidance.append(
+            "O usuário proibiu pesquisa externa. Responda somente com informações locais; "
+            "se não for possível confirmar um dado atualizado, declare a limitação. Não invente fontes."
+        )
     if topic == "learning_capabilities":
         guidance.append(
             "Descreva somente o mecanismo realmente implementado: avaliações negativas "
@@ -618,11 +632,12 @@ def analyze_question(
         requires_conversation_context=is_continuity,
         requires_current_information=is_current and not is_learning_capability_question,
         requires_web_search=requires_web_search,
-        explicit_search_requested=is_explicit_search and not is_learning_capability_question,
+        explicit_search_requested=is_explicit_search and not is_learning_capability_question and not external_search_prohibited,
         preference_scope=preference_scope,
         reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),
         standalone_explanation=bool(explanation) and intent == "general_question",
+        external_search_prohibited=external_search_prohibited,
     )
 
 
@@ -731,7 +746,8 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
         "INFORMAÇÃO ATUALIZADA="
         + ("NECESSÁRIA" if analysis.requires_current_information else "NÃO EXIGIDA PELO CLASSIFICADOR"),
         "PESQUISA EXTERNA="
-        + ("NECESSÁRIA QUANDO O MODO HÍBRIDO ESTIVER ATIVO" if analysis.requires_web_search else "NÃO NECESSÁRIA"),
+        + ("PROIBIDA PELO USUÁRIO" if analysis.external_search_prohibited else
+           "NECESSÁRIA QUANDO O MODO HÍBRIDO ESTIVER ATIVO" if analysis.requires_web_search else "NÃO NECESSÁRIA"),
         "DIRETRIZES:",
     ]
     lines.extend(f"- {item}" for item in analysis.guidance)

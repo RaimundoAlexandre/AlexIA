@@ -26,6 +26,12 @@ A interface aguarda no mínimo um segundo entre o envio e a apresentação de um
 
 A API indica `source=sinapse` nas respostas diretas. As referências são endereços da documentação guardados no pacote. Não houve consulta à internet durante a verificação. Desmarcar e salvar interrompe o uso do SINAPSE sem apagar histórico ou preferências.
 
+## Como os especialistas respondem
+
+O SINAPSE usa os valores da pergunta para explicar o resultado em poucas frases. Por exemplo, ao calcular `list(range(10, 1, -3))`, mostra a lista e explica por que o 1 fica de fora. Para uma comparação entre `COUNT(*)` e `COUNT(preco)`, usa o exemplo de um produto sem preço e explica por que o preço zero entra na contagem. Os exemplos de SQL usam dados fictícios.
+
+Cada verificador prepara a explicação a partir do próprio cálculo, sem outra chamada ao modelo. A AlexIA mantém as referências disponíveis no fim. Nas perguntas abertas, a orientação ao Qwen favorece um tom de conversa e exemplos breves quando forem úteis. Os pedidos de transcrição literal preservam o texto original.
+
 ## Decisões de arquitetura
 
 1. **Três funções centrais.** Identidade e diretrizes continuam sob controle da aplicação. A memória privada fica em `data/alexia.sqlite3`. Evitamos copiar as regras em vários arquivos editáveis e criar divergências.

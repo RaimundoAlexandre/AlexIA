@@ -32,21 +32,22 @@ class FaviconTests(unittest.TestCase):
     @patch("backend.research.favicons._fetch")
     @patch("backend.research.favicons._public_address", return_value="93.184.216.34")
     def test_icon_then_cache(self, resolve, fetch):
-        fetch.return_value = b"\x89PNG\r\n\x1a\n"
+        fetch.side_effect = [b"", b"\x89PNG\r\n\x1a\n"]
         self.assertTrue(favicons.fetch_favicon("example.com").startswith("data:image/png;base64,"))
         favicons.fetch_favicon("example.com")
-        fetch.assert_called_once_with("example.com", "93.184.216.34", "/favicon.ico", favicons.MAX_ICON)
+        self.assertEqual(fetch.call_count, 2)
+        fetch.assert_called_with("example.com", "93.184.216.34", "/favicon.ico", favicons.MAX_ICON)
 
     @patch("backend.research.favicons._fetch")
     @patch("backend.research.favicons._public_address", return_value="93.184.216.34")
     def test_discover_same_site_icon(self, resolve, fetch):
-        fetch.side_effect = [b"", b'<link rel="icon" href="/assets/logo.png">', b"\x89PNG\r\n\x1a\n"]
+        fetch.side_effect = [b'<link rel="icon" href="/assets/logo.png">', b"\x89PNG\r\n\x1a\n"]
         self.assertIsNotNone(favicons.fetch_favicon("example.com"))
         self.assertEqual(fetch.call_args.args[2], "/assets/logo.png")
 
     @patch("backend.research.favicons._fetch")
     @patch("backend.research.favicons._public_address", return_value="93.184.216.34")
     def test_svg_and_cross_site_icons_fall_back(self, resolve, fetch):
-        fetch.side_effect = [b"<svg/>", b'<link rel="icon" href="https://other.com/favicon.png">']
+        fetch.side_effect = [b'<link rel="icon" href="https://other.com/favicon.png">', b"<svg/>"]
         self.assertIsNone(favicons.fetch_favicon("example.com"))
         self.assertEqual(fetch.call_count, 2)

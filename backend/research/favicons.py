@@ -66,7 +66,7 @@ def _same_site_path(host, href, base="/"):
         return None
 
 
-def _fetch(host, ip, path, limit):
+def _fetch(host, ip, path, limit, *, partial=False):
     # Only a bounded same-host redirect; never resolve a second destination.
     for _ in range(2):
         connection = _PinnedHTTPS(host, ip)
@@ -84,6 +84,9 @@ def _fetch(host, ip, path, limit):
             if response.status != 200:
                 return b""
             length = response.getheader("Content-Length")
+            if partial:
+                # The favicon declaration is usually in the head, even on a large blog.
+                return response.read(limit)
             if length is not None and int(length) > limit:
                 return b""
             data = response.read(limit + 1)
@@ -128,15 +131,13 @@ def fetch_favicon(host):
         return None
     try:
         ip = _public_address(host)
-        data = _fetch(host, ip, "/favicon.ico", MAX_ICON)
+        parser = _IconLinks()
+        parser.feed(_fetch(host, ip, "/", MAX_HTML, partial=True).decode("utf-8", errors="replace"))
+        path = _same_site_path(host, parser.href)
+        data = _fetch(host, ip, path or "/favicon.ico", MAX_ICON)
         kind = _image_type(data)
-        if not kind:
-            parser = _IconLinks()
-            parser.feed(_fetch(host, ip, "/", MAX_HTML).decode("utf-8", errors="replace"))
-            path = _same_site_path(host, parser.href)
-            if not path or path == "/favicon.ico":
-                return None
-            data = _fetch(host, ip, path, MAX_ICON)
+        if not kind and path and path != "/favicon.ico":
+            data = _fetch(host, ip, "/favicon.ico", MAX_ICON)
             kind = _image_type(data)
         if kind:
             return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")

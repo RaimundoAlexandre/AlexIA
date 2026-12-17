@@ -322,7 +322,7 @@ def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
         any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
         or ("alexia" in normalized_question and bool(re.search(r"\bquaal\s+(?:é\s+)?(?:o\s+)?modelo\b", normalized_question)))
         or _needs_hardware_context(history)
-        or analyze_question(re.sub(r"\s*/(?:no_think|think)$", "", normalized_question)).topic == "identity"
+        or analyze_question(re.sub(r"\s*/(?:no_think|think)$", "", normalized_question)).topic in {"identity", "runtime_environment"}
     )
 
 

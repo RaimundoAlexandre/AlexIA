@@ -1108,6 +1108,19 @@ def _send_message(
                 referenced_message_context, referenced_message_characters = "", 0
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
+            # A seleção temática pode conter lacunas. A herança de domínio
+            # só usa perguntas realmente adjacentes à mensagem atual.
+            sinapse_history = []
+            if (sinapse_enabled and provider == "local" and history
+                    and not question_analysis.requires_web_search
+                    and not question_analysis.requires_current_information
+                    and sinapse.contextual_candidate(content)):
+                recent = db.execute(
+                    "SELECT role,content FROM messages WHERE conversation_id=? "
+                    "AND role='user' AND id<? ORDER BY id DESC LIMIT 2",
+                    (conversation_id, user_message_id),
+                ).fetchall()
+                sinapse_history = [dict(row) for row in reversed(recent)]
             is_greeting = question_analysis.intent == "greeting"
             local_clock_reply = None
             if question_analysis.topic == "local_clock":
@@ -1338,7 +1351,7 @@ def _send_message(
                 and not referenced_message_context and not python_review_context
                 and documented_migration is None):
             started = time.perf_counter()
-            consultation = sinapse.consult(content, question_analysis, history=history)
+            consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.

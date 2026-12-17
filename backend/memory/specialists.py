@@ -154,10 +154,32 @@ def _programming(text: str, keys: set[str]) -> str | None:
             f"O próximo número seria `{following}`, {reason}.")
 
 
+# Lista conservadora de palavras-chave SQLite (lang_keywords.html); não
+# afirmar que todas são inválidas como identificadores em qualquer contexto.
+_SQL_SPECIAL_IDENTIFIERS = frozenset("""
+abort action add after all alter always analyze and as asc attach autoincrement
+before begin between by cascade case cast check collate column commit conflict
+constraint create cross current current_date current_time current_timestamp
+database default deferrable deferred delete desc detach distinct do drop each
+else end escape except exclude exclusive exists explain fail filter first
+following for foreign from full generated glob group groups having if ignore
+immediate in index indexed initially inner insert instead intersect into is
+isnull join key last left like limit match materialized natural no not nothing
+notnull null nulls of offset on or order others outer over partition plan pragma
+preceding primary query raise range recursive references regexp reindex release
+rename replace restrict returning right rollback row rows savepoint select set
+table temp temporary then ties to transaction trigger unbounded union unique
+update using vacuum values view virtual when where window with without
+true false rowid oid _rowid_
+""".split())
+
+
 def _database(text: str, keys: set[str]) -> str | None:
     if "sqlite-count" not in keys or not (m := _COUNT.fullmatch(text)):
         return None
-    if m[1] in {"true", "false", "current_date", "current_time", "current_timestamp"}:
+    # O exemplo sintético não pode pressupor o significado de uma palavra-chave,
+    # constante ou alias implícito de ROWID. NULL é tratado separadamente.
+    if m[1] != "null" and m[1] in _SQL_SPECIAL_IDENTIFIERS:
         return None
     # Consulta fixa com valores sintéticos. O identificador nunca entra no SQL.
     with closing(sqlite3.connect(":memory:")) as db:
@@ -252,6 +274,12 @@ def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> s
         # Um ponto de exclamação junto a um número pode ser fatorial, e não
         # pontuação. Não transforme a expressão em um inteiro diferente.
         return None
+    if "sqlite-count" in keys and (match := _COUNT.fullmatch(text)):
+        # A busca pode remover acentos; a expressão SQL nunca deve fazê-lo.
+        raw = re.search(r"count\(([^()]*)\)(?: no sqlite)?$",
+                        _plain_question(original), re.IGNORECASE | re.ASCII)
+        if raw is None or not raw[1].isascii() or raw[1].lower() != match[1]:
+            return None
     results = {result for area, check in _CHECKS.items() if area in areas
                and (result := check(text, keys))}
     if len(results) > 1:

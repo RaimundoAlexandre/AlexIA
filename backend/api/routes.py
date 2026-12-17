@@ -5,6 +5,7 @@ import threading
 import unicodedata
 import time
 from contextlib import contextmanager
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -1108,6 +1109,14 @@ def _send_message(
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
             is_greeting = question_analysis.intent == "greeting"
+            local_clock_reply = None
+            if question_analysis.topic == "local_clock":
+                now = datetime.now().astimezone()
+                if question_analysis.intent == "local_date_request":
+                    local_clock_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
+                else:
+                    local_clock_reply = f"Agora são {now:%H:%M} (horário local do computador)."
+            context_free = is_greeting or local_clock_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
                 if literal_message_reply is None
@@ -1131,7 +1140,7 @@ def _send_message(
             # Saudações não precisam de fatos, propostas ou trechos anteriores.
             # A persistência da memória e do histórico continua normal.
             memory_context = (
-                "" if is_greeting else build_memory_context(
+                "" if context_free else build_memory_context(
                     db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
                 )
             )
@@ -1140,7 +1149,7 @@ def _send_message(
                 or referenced_message_context or literal_message_reply is not None
             )
             analysis_context = (
-                "\n".join(question_analysis.guidance) if standalone_explanation or is_greeting
+                "\n".join(question_analysis.guidance) if standalone_explanation or context_free
                 else build_question_analysis_context(question_analysis)
             )
             applicable_feedback_lessons = (
@@ -1148,7 +1157,7 @@ def _send_message(
                     db, content, standalone_explanation=standalone_explanation
                 )
                 if feedback_learning_enabled and provider == "local"
-                    and not is_greeting
+                    and not context_free
                     and literal_message_reply is None
                     and learning_capability_reply is None
                 else []
@@ -1163,7 +1172,7 @@ def _send_message(
                     standalone_explanation=standalone_explanation,
                 )
                 if feedback_learning_enabled and provider == "local"
-                    and not is_greeting
+                    and not context_free
                     and literal_message_reply is None
                     and learning_capability_reply is None
                 else ""
@@ -1336,6 +1345,8 @@ def _send_message(
         use_verified_answer = consultation.verified_answer is not None
         if literal_message_reply is not None:
             answer = literal_message_reply
+        elif local_clock_reply is not None:
+            answer = local_clock_reply
         elif learning_capability_reply is not None:
             answer = learning_capability_reply
         elif youtube_research_reply is not None:
@@ -1594,7 +1605,7 @@ def _send_message(
         "source": (
             "sinapse" if use_verified_answer else
             "application"
-            if learning_capability_reply is not None
+            if learning_capability_reply is not None or local_clock_reply is not None
             else "sqlite" if literal_message_reply is not None
             else provider
         ),

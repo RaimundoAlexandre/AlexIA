@@ -281,7 +281,8 @@ def _bit_byte_conversion(original: str, keys: set[str]) -> str | None:
     with localcontext() as ctx:
         ctx.prec = 48
         value = format(Decimal(result.numerator) / result.denominator, "f").replace(".", ",")
-    return (f"{n} {source} equivalem a **{value} {target}**. "
+    verb = "equivale" if n == "1" else "equivalem"
+    return (f"{n} {source} {verb} a **{value} {target}**. "
             "O b minúsculo representa bit; B maiúsculo representa byte. "
             "Cada byte contém 8 bits. Prefixos decimais usam potências de 1.000 "
             "e prefixos binários, quando presentes, usam potências de 1.024.")

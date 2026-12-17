@@ -1181,19 +1181,18 @@ async function refreshResearchStatus() {
   try {
     const status = await api("/research/status");
     const tavily = status.tavily_search_configured
-      ? "Pesquisa na internet configurada"
-      : "Pesquisa na internet sem chave (Tavily)";
+      ? "Tavily configurado"
+      : "Tavily sem chave";
     const google = status.google_search_enabled
       ? (status.google_search_configured
           ? "Google Search habilitado (pode gerar custos)"
           : "Google Search habilitado, mas sem chave")
-      : "Google Search desativado por padrão";
+      : "Google Search desativado";
     const youtube = status.youtube_api_configured
       ? "YouTube Data API configurada"
       : "YouTube Data API sem chave";
     $("research-status").textContent =
-      tavily + " · " + youtube + " · " + google +
-      " · Pesquisa executada somente no modo Híbrido com o modelo local.";
+      tavily + " · " + youtube + " · " + google;
   } catch (error) {
     $("research-status").textContent =
       "Não foi possível verificar a pesquisa externa: " + error.message;
@@ -1257,8 +1256,8 @@ async function refreshFeedbackLearningStatus() {
   const applicationPositive = Number(applications.positive || 0);
   const applicationNegative = Number(applications.negative || 0);
   $("learning-status").textContent = status.enabled
-    ? `Ativo · ${lessons.length} orientações aprendidas · ${total} avaliações · ${applicationTotal} aplicações (${applicationPositive} úteis / ${applicationNegative} não úteis).`
-    : `Desativado · ${total} avaliações preservadas; novas correções não serão aplicadas.`;
+    ? `${lessons.length} orientações · ${total} avaliações · ${applicationTotal} aplicações (${applicationPositive} úteis / ${applicationNegative} não úteis).`
+    : `Desativado · ${total} avaliações preservadas.`;
 
   const labels = {
     "global.fact_verification": "Verificar fatos e fontes",

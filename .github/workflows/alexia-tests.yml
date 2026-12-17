@@ -34,7 +34,7 @@ permissions:
 jobs:
   tests:
     name: Python tests and frontend syntax
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       PROJECT_DIR: ${{ (github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
     steps:

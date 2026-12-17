@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#171717"><title>AlexIA</title>
-<link rel="stylesheet" href="/assets/style.css?v=20261216-settings-scroll2">
+<link rel="stylesheet" href="/assets/style.css?v=20261216-settings-scroll3">
 </head>
 <body>
 <div class="app">
@@ -95,29 +95,32 @@
       <label>Provedor preferencial<select id="provider-select">
         <option value="demo">Demonstração</option><option value="local">Modelo local (llama.cpp)</option>
       </select></label>
-      <div class="local-status" id="local-status">Verificando instalação do modelo local...</div>
+      <div class="local-status" id="local-status">Verificando modelo local...</div>
       <div class="local-status research-status" id="research-status">
-        Verificando as credenciais opcionais de pesquisa externa...
+        Verificando pesquisa externa...
       </div>
       <section class="learning-settings" aria-labelledby="learning-settings-title">
         <div class="learning-settings-heading">
           <strong id="learning-settings-title">Aprendizado com avaliações</strong>
           <label class="learning-toggle"><input id="learning-enabled" type="checkbox" checked><span>Ativado</span></label>
         </div>
-        <p id="learning-status" class="settings-note">As avaliações e correções podem orientar respostas futuras em outras conversas.</p>
-        <ul id="learning-lessons" class="learning-lessons" aria-label="Orientações aprendidas"></ul>
-        <button id="reset-learning" class="secondary-button" type="button">Reiniciar orientações aprendidas</button>
+        <p id="learning-status" class="settings-note">Avaliações ajudam a orientar respostas futuras.</p>
+        <details class="settings-details">
+          <summary>Orientações aprendidas</summary>
+          <ul id="learning-lessons" class="learning-lessons" aria-label="Orientações aprendidas"></ul>
+          <button id="reset-learning" class="secondary-button" type="button">Reiniciar orientações</button>
+        </details>
       </section>
-      <p class="settings-note">
-        No modo Híbrido, a AlexIA pode consultar o Google Search (Gemini Grounding) e a YouTube Data API
-        para perguntas públicas. Configure as chaves em <code>.env</code> usando o arquivo
-        <code>.env.example</code>. O Google Search fica desativado por padrão: para habilitá-lo, defina
-        <code>GEMINI_SEARCH_ENABLED=true</code> e aceite as regras de billing/cobrança do Google.
-        A YouTube Data API funciona separadamente. Perguntas que aparentem conter dados pessoais são
-        bloqueadas antes do envio; para autorizar uma consulta específica, comece a mensagem com
-        <code>AUTORIZO PESQUISA EXTERNA:</code>.
-        OpenAI e Claude ainda não estão integrados.
-      </p>
+      <p class="settings-note">Pesquisa externa somente no modo Híbrido com modelo local. Dados pessoais exigem autorização.</p>
+      <details class="settings-details">
+        <summary>Pesquisa, privacidade e configuração</summary>
+        <p class="settings-note">Configure as chaves em <code>.env</code> conforme <code>.env.example</code>.
+        Google Search fica desativado por padrão; habilite com <code>GEMINI_SEARCH_ENABLED=true</code>
+        somente após aceitar as regras de cobrança. YouTube Data API funciona separadamente.</p>
+        <p class="settings-note">Consultas com possíveis dados pessoais são bloqueadas antes do envio.
+        Para autorizar uma consulta específica, inicie a mensagem com
+        <code>AUTORIZO PESQUISA EXTERNA:</code>. OpenAI e Claude ainda não estão integrados.</p>
+      </details>
       </div>
       <div id="settings-footer" class="settings-footer">
         <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
@@ -134,5 +137,5 @@
     <small id="session-detail"></small>
   </div>
 </div>
-<script src="/assets/app.js?v=20261216-app-lifecycle2"></script>
+<script src="/assets/app.js?v=20261216-settings-copy1"></script>
 </body></html>

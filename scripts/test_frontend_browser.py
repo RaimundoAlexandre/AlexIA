@@ -39,6 +39,7 @@ def run():
                     page.evaluate("""() => {
                         document.getElementById('session-overlay').classList.add('hidden');
                         document.getElementById('settings-panel').classList.remove('hidden');
+                        document.querySelectorAll('#settings-content details').forEach(d => d.open = true);
                         const list = document.getElementById('learning-lessons');
                         for (let i = 0; i < 20; i++) {
                             const item = document.createElement('li');

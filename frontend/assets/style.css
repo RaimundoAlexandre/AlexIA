@@ -709,3 +709,27 @@ body {
     --settings-inset: 6px;
   }
 }
+
+/* Informações complementares sob demanda, sem alterar a paleta. */
+#settings-panel .settings-details {
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+#settings-panel .settings-details > summary {
+  color: var(--text);
+  cursor: pointer;
+  padding: 3px 0;
+}
+
+#settings-panel .learning-lessons li {
+  flex-wrap: wrap;
+}
+
+#settings-panel .learning-lessons small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

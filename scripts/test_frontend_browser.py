@@ -89,6 +89,37 @@ def run():
                     page.evaluate("showWelcome(false)")
                     assert page.locator("#welcome").is_hidden()
                     assert page.locator("#messages").is_visible()
+                    # Render real research metadata without network, model or database.
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'research-test';
+                        document.getElementById('messages').append(wrapper);
+                        appendResearchMetadata(wrapper, {
+                            status: 'ok', provider: 'tavily', sources: [
+                                {url:'https://python.org/',title:'Python',citation_number:2,source_role:'official_entity_domain'},
+                                {url:'https://docs.python.org/3/',title:'Documentação ' + 'x'.repeat(120),citation_number:7},
+                                {url:'https://example.org/hidden',shown_to_model:false}
+                            ]
+                        });
+                        appendResearchMetadata(wrapper, {
+                            status:'ok', provider:'google', sources:[{url:'http://example.org/'}]
+                        });
+                    }""")
+                    sources = page.locator("#research-test .message-research")
+                    assert sources.count() == 1
+                    cards = sources.locator(".message-research-card")
+                    assert cards.count() == 2
+                    assert sources.locator(".message-research-count").inner_text() == "2 referências"
+                    assert cards.nth(0).get_attribute("href") == "https://python.org/"
+                    assert cards.nth(0).get_attribute("rel") == "noopener noreferrer"
+                    assert cards.nth(0).get_attribute("target") == "_blank"
+                    assert cards.nth(0).locator(".message-research-number").inner_text() == "2"
+                    assert cards.nth(1).locator(".message-research-number").inner_text() == "7"
+                    assert cards.nth(0).locator(".message-research-domain").inner_text() == "python.org · Fonte oficial"
+                    assert sources.locator("img").count() == 0
+                    for card in cards.all():
+                        assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("document.getElementById('research-test').remove()")
                     chat_box = page.locator("#composer").bounding_box()
                     assert chat_box["y"] + chat_box["height"] <= height + 1
                     assert height - (chat_box["y"] + chat_box["height"]) <= 45

@@ -540,8 +540,17 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
   const visibleSourceLimit = isYouTubeResearch ? 4 : 2;
   const visibleSources = sources
-    .filter(source => source && source.shown_to_model !== false)
-    .slice(0, visibleSourceLimit);
+    .filter(source => source && typeof source === "object" && source.shown_to_model !== false)
+    .slice(0, visibleSourceLimit)
+    .map((source, index) => {
+      let url;
+      try { url = new URL(String(source.url || "")); } catch { return null; }
+      if (url.protocol !== "https:") return null;
+      const displayNumber = Number.isInteger(source.citation_number) && source.citation_number > 0
+        ? source.citation_number : index + 1;
+      return { source, url, displayNumber };
+    })
+    .filter(Boolean);
   const section = document.createElement("section");
   section.className = "message-research";
   const heading = document.createElement("strong");
@@ -559,7 +568,16 @@ function appendResearchMetadata(wrapper, rawMetadata) {
           : metadata.provider
             ? "Fontes consultadas · " + metadata.provider
             : "Fontes consultadas";
-  section.appendChild(heading);
+  const header = document.createElement("div");
+  header.className = "message-research-header";
+  header.appendChild(heading);
+  if (visibleSources.length) {
+    const count = document.createElement("span");
+    count.className = "message-research-count";
+    count.textContent = visibleSources.length + (visibleSources.length === 1 ? " referência" : " referências");
+    header.appendChild(count);
+  }
+  section.appendChild(header);
 
   // A resposta principal já contém a síntese. O painel fica reservado aos links.
   if (metadata.summary && !isYouTubeResearch && !isCompactWebResearch) {
@@ -578,18 +596,10 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const list = document.createElement("ul");
   list.className = "message-research-sources";
-  for (const [index, source] of visibleSources.entries()) {
-    if (!source || typeof source !== "object") continue;
-    let url;
-    try { url = new URL(String(source.url || "")); } catch { continue; }
-    if (url.protocol !== "https:") continue;
-
-    const displayNumber =
-      Number.isInteger(source.citation_number) && source.citation_number > 0
-        ? source.citation_number
-        : index + 1;
+  for (const { source, url, displayNumber } of visibleSources) {
     const item = document.createElement("li");
     const link = document.createElement("a");
+    link.className = "message-research-card";
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -600,23 +610,43 @@ function appendResearchMetadata(wrapper, rawMetadata) {
       trusted_independent: "Fonte independente"
     }[String(source.source_role || "")] || "";
     const sourceTitle = String(source.title || source.domain || url.hostname);
-    const sourceLabel = sourceRoleLabel
-      ? sourceRoleLabel + " — " + sourceTitle
-      : sourceTitle;
-    link.textContent = visibleSources.length === 1
-      ? sourceLabel
-      : "[" + displayNumber + "] " + sourceLabel;
+
+    const number = document.createElement("span");
+    number.className = "message-research-number";
+    number.textContent = String(displayNumber);
+    number.setAttribute("aria-hidden", "true");
+    const details = document.createElement("span");
+    details.className = "message-research-details";
+    const title = document.createElement("span");
+    title.className = "message-research-title";
+    title.textContent = sourceTitle;
+    const domain = document.createElement("span");
+    domain.className = "message-research-domain";
+    domain.textContent = url.hostname + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
+    details.append(title, domain);
+    const arrow = document.createElement("span");
+    arrow.className = "message-research-external";
+    arrow.textContent = "↗";
+    arrow.setAttribute("aria-hidden", "true");
+    link.append(number, details, arrow);
+    link.setAttribute("aria-label", "Fonte " + displayNumber + ": " + sourceTitle + " — " + domain.textContent + " (abre em nova aba)");
     item.appendChild(link);
 
     if (source.snippet && !isYouTubeResearch && !isCompactWebResearch) {
       const snippet = document.createElement("span");
+      snippet.className = "message-research-snippet";
       snippet.textContent = String(source.snippet);
       item.appendChild(snippet);
     }
     list.appendChild(item);
   }
   if (list.children.length) section.appendChild(list);
-  wrapper.appendChild(section);
+  // Não exibir um painel vazio quando todas as URLs forem rejeitadas.
+  if (list.children.length || metadata.citation_notice ||
+      (!isYouTubeResearch && typeof metadata.search_suggestions_html === "string" &&
+        metadata.search_suggestions_html.trim())) {
+    wrapper.appendChild(section);
+  }
 
   // O HTML é fornecido pelo Google Search Grounding. Ele fica isolado em
   // iframe sandbox, sem acesso à origem da AlexIA ou ao DOM da conversa.

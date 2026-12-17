@@ -265,19 +265,15 @@ def analyze_question(
             "unidade externa", "drive letter",
         )
     )
-    is_logic = any(
-        term in text
-        for term in (
-            "todas as etiquetas estao erradas",
-            "tres caixas",
-            "raciocinio logico",
-            "resolva passo a passo",
-            "deduza",
-            "problema de logica",
-            "moeda falsa",
-            "balanca de dois pratos",
-            "todos os casos possiveis",
-        )
+    # Pedir passos ou mencionar objetos não basta para classificar um problema
+    # como lógica. O modo de raciocínio é escolhido separadamente abaixo.
+    is_logic = bool(re.search(
+        r"\b(?:todas as etiquetas estao erradas|raciocinio logico|"
+        r"deduza|problema de logica|moeda falsa|balanca de dois pratos|"
+        r"todos os casos possiveis)\b", text
+    )) or (
+        bool(re.search(r"\b(?:problema|enigma|desafio)\b", text))
+        and bool(re.search(r"\btres caixas\b", text))
     )
     is_sql_query = bool(
         re.search(r"\b(?:sqlite3?|fts5)\b", text)
@@ -547,7 +543,9 @@ def analyze_question(
         )
     elif topic == "logic":
         guidance.append(
-            "Resolva a questão a partir das premissas. Verifique cada dedução contra todas as condições e confira se a conclusão atribui um conteúdo distinto a cada caixa antes de responder."
+            "Resolva a questão a partir das premissas efetivamente dadas. Verifique cada dedução contra todas as condições; "
+            "não acrescente restrições de problemas parecidos. Se faltarem dados essenciais, indique quais; "
+            "se houver mais de uma solução compatível, não invente uma solução única."
         )
     elif topic == "technical_advice":
         if re.search(r"\b(?:usb|conector|conectores|thunderbolt|interface de conexao)\b", text):

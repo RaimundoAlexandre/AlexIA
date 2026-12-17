@@ -70,6 +70,7 @@ from backend.providers.generation_guard import (
     local_generation_gate,
 )
 from backend.research.providers import execute_research, get_research_status
+from backend.research.favicons import fetch_favicon, public_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -506,6 +507,7 @@ class ConfigInput(BaseModel):
     provider: str = Field(pattern="^(demo|local)$")
     feedback_learning_enabled: bool | None = None
     sinapse_enabled: bool | None = None
+    source_icons_enabled: bool | None = None
 
 
 class PythonExecutionInput(BaseModel):
@@ -569,6 +571,7 @@ def get_config():
         rows = db.execute("SELECT key,value FROM settings").fetchall()
     settings = {row["key"]: row["value"] for row in rows}
     settings.setdefault("sinapse_enabled", "false")
+    settings.setdefault("source_icons_enabled", "false")
     return settings
 
 
@@ -589,7 +592,32 @@ def update_config(payload: ConfigInput):
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("true" if payload.sinapse_enabled else "false",),
             )
+        if payload.source_icons_enabled is not None:
+            db.execute(
+                "INSERT INTO settings(key,value) VALUES('source_icons_enabled',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("true" if payload.source_icons_enabled else "false",),
+            )
     return get_config()
+
+
+class FaviconInput(BaseModel):
+    hostname: str = Field(min_length=1, max_length=253)
+
+
+@router.post("/research/favicon")
+def research_favicon(payload: FaviconInput, request: Request):
+    if not tab_sessions.is_active_token(request.headers.get("x-alexia-session")):
+        raise HTTPException(423, "Aba ativa necessária.")
+    config = get_config()
+    if (config.get("mode") != "hybrid" or config.get("provider") != "local"
+            or config.get("source_icons_enabled") != "true"):
+        raise HTTPException(403, "Ícones externos desativados.")
+    try:
+        host = public_hostname(payload.hostname)
+    except ValueError:
+        return {"icon": None}
+    return {"icon": fetch_favicon(host)}
 
 
 @router.get("/local/status")

@@ -113,8 +113,9 @@ def run():
                     assert cards.nth(0).get_attribute("href") == "https://python.org/"
                     assert cards.nth(0).get_attribute("rel") == "noopener noreferrer"
                     assert cards.nth(0).get_attribute("target") == "_blank"
-                    assert cards.nth(0).locator(".message-research-number").inner_text() == "2"
-                    assert cards.nth(1).locator(".message-research-number").inner_text() == "7"
+                    assert cards.nth(0).locator(".message-research-title").inner_text() == "[2] Python"
+                    assert cards.nth(1).locator(".message-research-title").inner_text().startswith("[7]")
+                    assert sources.locator(".message-source-icon svg").count() == 2
                     assert cards.nth(0).locator(".message-research-domain").inner_text() == "python.org · Fonte oficial"
                     assert sources.locator("img").count() == 0
                     for card in cards.all():
@@ -144,6 +145,8 @@ def run():
                     suggested = page.locator("#suggested-links-test .message-suggested-links")
                     assert suggested.count() == 1
                     assert suggested.locator(".message-research-card").count() == 2
+                    assert suggested.locator(".message-source-icon svg").count() == 2
+                    assert suggested.locator(".message-source-icon img").count() == 0
                     assert suggested.locator(".message-research-heading").inner_text() == "Links sugeridos"
                     assert suggested.locator(".message-research-count").inner_text() == "Verificação não confirmada"
                     assert suggested.locator(".message-research-domain").first.inner_text() == "www.python.org"

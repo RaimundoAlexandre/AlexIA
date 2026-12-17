@@ -6,6 +6,70 @@ let searchRequest = 0;
 let resourceTimer = null;
 let resourcesLoading = false;
 let selectedProvider = "demo";
+let sourceIconsEnabled = false;
+let sourceIconMode = "local";
+const sourceIconRequests = new Map();
+
+function createSourceIcon(url) {
+  const icon = document.createElement("span");
+  icon.className = "message-source-icon";
+  icon.dataset.hostname = url.protocol === "https:" && !url.port ? url.hostname : "";
+  icon.setAttribute("aria-hidden", "true");
+  const globe = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  globe.setAttribute("viewBox", "0 0 24 24");
+  globe.setAttribute("fill", "none");
+  globe.setAttribute("stroke", "currentColor");
+  globe.setAttribute("stroke-width", "1.6");
+  const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  circle.setAttribute("cx", "12"); circle.setAttribute("cy", "12"); circle.setAttribute("r", "9");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18");
+  globe.append(circle, path);
+  icon.appendChild(globe);
+  loadSourceIcon(icon);
+  return icon;
+}
+
+function loadSourceIcon(icon) {
+  const host = icon.dataset.hostname;
+  if (!sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" ||
+      !host || icon.querySelector("img")) return;
+  if (!sourceIconRequests.has(host)) {
+    if (sourceIconRequests.size >= 64) return;
+    sourceIconRequests.set(host, api("/research/favicon", {
+      method: "POST", body: JSON.stringify({hostname: host})
+    }).then(result => result.icon || null).catch(() => null));
+  }
+  sourceIconRequests.get(host).then(data => {
+    if (!data || !sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" ||
+        !icon.isConnected || icon.querySelector("img") ||
+        !/^data:image\/(?:x-icon|png|gif|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.width = 20; img.height = 20;
+    img.addEventListener("load", () => {
+      if (img.isConnected && sourceIconsEnabled && sourceIconMode === "hybrid") icon.classList.add("has-favicon");
+    }, {once: true});
+    img.addEventListener("error", () => img.remove(), {once: true});
+    icon.appendChild(img);
+    img.src = data;
+  });
+}
+
+function updateSourceIconSettings(config) {
+  sourceIconMode = config.mode || "local";
+  sourceIconsEnabled = config.source_icons_enabled === "true";
+  $("source-icons-enabled").checked = sourceIconsEnabled;
+  for (const icon of document.querySelectorAll(".message-source-icon")) {
+    if (sourceIconsEnabled && sourceIconMode === "hybrid" && selectedProvider === "local") {
+      loadSourceIcon(icon);
+    } else {
+      icon.querySelector("img")?.remove();
+      icon.classList.remove("has-favicon");
+    }
+  }
+  if (!sourceIconsEnabled || sourceIconMode !== "hybrid") sourceIconRequests.clear();
+}
 let activityStatusTimer = null;
 let activityStatusLoading = false;
 let activityRevealTimer = null;
@@ -253,14 +317,11 @@ function formatSuggestedLinks(list) {
   note.textContent = "Verificação não confirmada";
   header.append(heading, note);
   list.className = "message-research-sources message-suggested-links-list";
-  links.forEach(({ link, url }, index) => {
+  links.forEach(({ link, url }) => {
     const label = link.textContent;
     link.className = "message-research-card";
     link.textContent = "";
-    const number = document.createElement("span");
-    number.className = "message-research-number";
-    number.textContent = String(index + 1);
-    number.setAttribute("aria-hidden", "true");
+    const icon = createSourceIcon(url);
     const details = document.createElement("span");
     details.className = "message-research-details";
     const title = document.createElement("span");
@@ -274,7 +335,7 @@ function formatSuggestedLinks(list) {
     arrow.className = "message-research-external";
     arrow.textContent = "↗";
     arrow.setAttribute("aria-hidden", "true");
-    link.append(number, details, arrow);
+    link.append(icon, details, arrow);
     link.setAttribute("aria-label", label + " — " + url.hostname + " (abre em nova aba)");
   });
   section.append(header, list);
@@ -671,15 +732,12 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     }[String(source.source_role || "")] || "";
     const sourceTitle = String(source.title || source.domain || url.hostname);
 
-    const number = document.createElement("span");
-    number.className = "message-research-number";
-    number.textContent = String(displayNumber);
-    number.setAttribute("aria-hidden", "true");
+    const icon = createSourceIcon(url);
     const details = document.createElement("span");
     details.className = "message-research-details";
     const title = document.createElement("span");
     title.className = "message-research-title";
-    title.textContent = sourceTitle;
+    title.textContent = visibleSources.length > 1 ? "[" + displayNumber + "] " + sourceTitle : sourceTitle;
     const domain = document.createElement("span");
     domain.className = "message-research-domain";
     domain.textContent = url.hostname + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
@@ -688,7 +746,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     arrow.className = "message-research-external";
     arrow.textContent = "↗";
     arrow.setAttribute("aria-hidden", "true");
-    link.append(number, details, arrow);
+    link.append(icon, details, arrow);
     link.setAttribute("aria-label", "Fonte " + displayNumber + ": " + sourceTitle + " — " + domain.textContent + " (abre em nova aba)");
     item.appendChild(link);
 
@@ -1460,6 +1518,7 @@ async function loadSettings() {
   $("mode-select").value = config.mode || "hybrid";
   selectedProvider = config.provider || "demo";
   $("provider-select").value = selectedProvider;
+  updateSourceIconSettings(config);
   $("learning-enabled").checked = config.feedback_learning_enabled !== "false";
   $("sinapse-enabled").checked = config.sinapse_enabled === "true";
   updateProviderBadge(config);
@@ -1585,11 +1644,13 @@ $("save-settings").addEventListener("click", async () => {
         mode: $("mode-select").value,
         provider: $("provider-select").value,
         feedback_learning_enabled: $("learning-enabled").checked,
-        sinapse_enabled: $("sinapse-enabled").checked
+        sinapse_enabled: $("sinapse-enabled").checked,
+        source_icons_enabled: $("source-icons-enabled").checked
       })
     });
     window.pythonConsole?.stop();
     selectedProvider = config.provider || "demo";
+    updateSourceIconSettings(config);
     updateProviderBadge(config);
     $("settings-feedback").textContent = selectedProvider === "local"
       ? (config.sinapse_enabled === "true" ? "Preferências salvas. SINAPSE ativado." : "Preferências salvas. SINAPSE desativado.")

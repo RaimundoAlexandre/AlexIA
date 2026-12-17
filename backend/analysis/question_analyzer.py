@@ -701,6 +701,11 @@ def _different_subjects(previous: str, current: str) -> bool:
 
 def _refers_to_latest_explanation(question: str) -> bool:
     text = _normalize(question).strip()
+    if re.fullmatch(
+        r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
+        r"por que isso|sobre isso|essa parte|e depois|e nesse caso)\s*[?!.]*", text
+    ):
+        return True
     return (
         text.startswith(("e se ", "por que isso ", "como isso ", "nesse caso", "o que significa isso"))
         and not re.search(r"\b(?:amb[ao]s|dois|duas|compar\w*|primeir[oa]|anteriores|entre el[ae]s)\b", text)
@@ -740,6 +745,22 @@ def select_relevant_history(
 
     if current_turn:
         turns.append(current_turn)
+
+    # Uma retomada sem assunto explícito depende da última resposta, e não
+    # da categoria genérica atribuída à frase curta pelo classificador.
+    # Se a última pergunta também era uma retomada, preserve sua âncora
+    # dentro do limite existente. Não aplique a comparações ou retornos
+    # explícitos a outro assunto, que seguem a seleção temática abaixo.
+    if (turns and analysis.requires_conversation_context and analysis.topic == "general"
+            and _refers_to_latest_explanation(current_question)):
+        selected = [turns[-1]]
+        for prior in reversed(turns[:-1]):
+            if len(selected) >= max(1, max_turns):
+                break
+            if not _refers_to_latest_explanation(selected[-1][0]["content"]):
+                break
+            selected.append(prior)
+        return [message for turn in reversed(selected) for message in turn]
 
     # A pergunta independente só usa a última mensagem compatível. Caminhar
     # de trás para frente evita reclassificar todo o histórico na primeira leitura.

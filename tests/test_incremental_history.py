@@ -62,6 +62,23 @@ class IncrementalTests(unittest.TestCase):
             self.assertEqual(select_relevant_history(window.selected, analysis),
                              select_relevant_history(past, analysis))
 
+    def test_reference_chain_uses_adjacent_turns_not_old_general_topic(self):
+        self.turn("Por que o céu é azul?", "Explicação sobre o céu.")
+        self.turn("Qual a diferença entre SSD SATA e NVMe?", "Explicação sobre SSDs.")
+        self.turn("Pode explicar melhor?", "Detalhes sobre SSDs.")
+        question = "Como assim?"
+        window = turn_index.load_history(self.db, 1, question)
+        chosen = select_relevant_history(
+            window.selected, analyze_question(question, window.selected),
+            current_question=question,
+        )
+        self.assertEqual([item["content"] for item in chosen], [
+            "Qual a diferença entre SSD SATA e NVMe?", "Explicação sobre SSDs.",
+            "Pode explicar melhor?", "Detalhes sobre SSDs.",
+        ])
+        self.assertEqual(len(window.selected), 4)
+        self.assertNotIn("céu", str(window.selected))
+
     def test_rollback_retry_and_rebuild_after_edit(self):
         self.turn("Oi")
         self.db.commit()

@@ -178,45 +178,52 @@ class ConflictingSources(ValueError):
     """Dois valores incompatíveis para a mesma propriedade no mesmo escopo."""
 
 
-def _contextual_domain(question: str, history: list[dict] | None) -> str | None:
-    """Use only an explicit nearby user domain and an operation in the current request.
+_CONTEXT_OPERATIONS = {
+    "python": {"append", "extend", "sort", "sorted", "enumerate", "range", "zip"},
+    "javascript": {"map", "filter", "push"},
+    "sqlite": {"count", "avg", "rowid"},
+}
+_CONTEXT_ALIASES = {"python": {"python", "py"}, "javascript": {"javascript", "js"},
+                    "sqlite": {"sqlite", "sqlite3"}}
+_OTHER_LANGUAGES = {"git", "github", "java", "ruby", "php", "csharp", "kotlin", "rust", "sql"}
 
-    Never copy previous arguments, code, assistant claims or numbers into lookup.
-    Stop at a topic change; only one intermediate method question may be crossed.
-    """
-    if not history or len(question) > 1500 or "```" in question:
+
+def _terms(value: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_]+", _normalize(value)))
+
+
+def _other_language(value: str, words: set[str]) -> bool:
+    return bool(words & _OTHER_LANGUAGES or re.search(r"(?<!\w)c(?:\+\+|#)(?!\w)", value.casefold()))
+
+
+def contextual_candidate(question: str) -> str | None:
+    """Only an operation without an explicit language may inherit a domain."""
+    if len(question) > 1500 or "```" in question:
         return None
-    families = {
-        "python": {"append", "extend", "sort", "sorted", "enumerate", "range", "zip"},
-        "javascript": {"map", "filter", "push"},
-        "sqlite": {"count", "avg", "rowid"},
-    }
-    aliases = {"python": {"python", "py"}, "javascript": {"javascript", "js"},
-               "sqlite": {"sqlite", "sqlite3"}}
-    def terms(value):
-        return set(re.findall(r"[a-z0-9_]+", _normalize(value)))
-    words = terms(question)
-    # Explicit language in the current question always wins, including another
-    # language not covered by these packs.
-    if words & (set.union(*aliases.values()) | {"git", "github", "java", "ruby",
-                                                  "php", "csharp", "kotlin", "rust", "sql"}):
+    words = _terms(question)
+    if words & set.union(*_CONTEXT_ALIASES.values()) or _other_language(question, words):
         return None
-    if re.search(r"\b(?:c\+\+|c#)\b", question.casefold()):
+    candidates = [domain for domain, operations in _CONTEXT_OPERATIONS.items() if words & operations]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _contextual_domain(question: str, history: list[dict] | None) -> str | None:
+    """Only use adjacent user turns, never assistant assertions or old operands."""
+    domain = contextual_candidate(question)
+    if not history or not domain:
         return None
-    candidates = [domain for domain, operations in families.items() if words & operations]
-    if len(candidates) != 1:
-        return None
-    domain = candidates[0]
     users = [item.get("content", "") for item in reversed(history)
              if item.get("role") == "user"][:2]
     for previous in users:
         if not isinstance(previous, str) or len(previous) > 1500 or "```" in previous:
             break
-        prior = terms(previous)
-        named = {name for name, markers in aliases.items() if prior & markers}
+        prior = _terms(previous)
+        if _other_language(previous, prior):
+            break
+        named = {name for name, markers in _CONTEXT_ALIASES.items() if prior & markers}
         if named:
             return domain if named == {domain} else None
-        if not prior & families[domain]:
+        if not prior & _CONTEXT_OPERATIONS[domain]:
             break
     return None
 

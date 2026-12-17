@@ -7,11 +7,13 @@ import socket
 import ssl
 from functools import lru_cache
 from html.parser import HTMLParser
+from threading import BoundedSemaphore
 from urllib.parse import urljoin, urlsplit
 
 MAX_ICON = 64 * 1024
 MAX_HTML = 64 * 1024
 TIMEOUT = 2.5
+_NETWORK_SLOTS = BoundedSemaphore(2)
 
 
 def public_hostname(host):
@@ -122,6 +124,8 @@ class _IconLinks(HTMLParser):
 def fetch_favicon(host):
     """A small bounded cache; return None when no safe raster icon is available."""
     host = public_hostname(host)
+    if not _NETWORK_SLOTS.acquire(blocking=False):
+        return None
     try:
         ip = _public_address(host)
         data = _fetch(host, ip, "/favicon.ico", MAX_ICON)
@@ -138,4 +142,6 @@ def fetch_favicon(host):
             return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
     except (OSError, ValueError, http.client.HTTPException):
         pass
+    finally:
+        _NETWORK_SLOTS.release()
     return None

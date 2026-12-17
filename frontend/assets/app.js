@@ -9,6 +9,7 @@ let selectedProvider = "demo";
 let sourceIconsEnabled = false;
 let sourceIconMode = "local";
 const sourceIconRequests = new Map();
+let sourceIconQueue = Promise.resolve();
 
 function createSourceIcon(url) {
   const icon = document.createElement("span");
@@ -24,7 +25,17 @@ function createSourceIcon(url) {
   circle.setAttribute("cx", "12"); circle.setAttribute("cy", "12"); circle.setAttribute("r", "9");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", "M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18");
-  globe.append(circle, path);
+  const isVideo = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].includes(url.hostname);
+  if (isVideo) {
+    const screen = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    screen.setAttribute("x", "3"); screen.setAttribute("y", "5");
+    screen.setAttribute("width", "18"); screen.setAttribute("height", "14");
+    screen.setAttribute("rx", "4");
+    path.setAttribute("d", "M10 9l5 3-5 3z");
+    globe.append(screen, path);
+  } else {
+    globe.append(circle, path);
+  }
   icon.appendChild(globe);
   loadSourceIcon(icon);
   return icon;
@@ -36,9 +47,15 @@ function loadSourceIcon(icon) {
       !host || icon.querySelector("img")) return;
   if (!sourceIconRequests.has(host)) {
     if (sourceIconRequests.size >= 64) return;
-    sourceIconRequests.set(host, api("/research/favicon", {
-      method: "POST", body: JSON.stringify({hostname: host})
-    }).then(result => result.icon || null).catch(() => null));
+    const request = sourceIconQueue.then(async () => {
+      if (!sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" || !sessionIsActive) return null;
+      const result = await api("/research/favicon", {
+        method: "POST", body: JSON.stringify({hostname: host})
+      });
+      return result.icon || null;
+    }).catch(() => null);
+    sourceIconQueue = request;
+    sourceIconRequests.set(host, request);
   }
   sourceIconRequests.get(host).then(data => {
     if (!data || !sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" ||

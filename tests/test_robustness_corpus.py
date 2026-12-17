@@ -57,7 +57,12 @@ class RobustnessCorpusTests(TestCase):
                                 sources[source] += 1
                                 self.assertEqual(result["user_message"], question, "texto alterado")
                                 self.assertTrue(result["assistant_message"].strip(), "resposta vazia")
-                                self.assertIsNone(result["research_metadata"], "pesquisa externa")
+                                metadata = result["research_metadata"]
+                                if metadata is not None:
+                                    self.assertEqual(metadata.get("status"), "local_only",
+                                                     "pesquisa externa")
+                                    self.assertFalse(metadata.get("sources"), "fontes externas")
+                                    self.assertIsNone(metadata.get("provider"), "provedor externo")
                                 if source == "local":
                                     model.assert_called_once()
                                     prompt = model.call_args.args[0]

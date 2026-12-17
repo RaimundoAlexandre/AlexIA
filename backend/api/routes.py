@@ -1189,6 +1189,7 @@ def _send_message(
         if (
             provider == "local"
             and operation_mode != "hybrid"
+            and not question_analysis.external_search_prohibited
             and (
                 question_analysis.explicit_search_requested
                 or question_analysis.requires_current_information
@@ -1217,6 +1218,7 @@ def _send_message(
         elif (
             provider == "local"
             and operation_mode == "hybrid"
+            and question_analysis.requires_web_search
             and question_analysis.topic == "youtube_channel"
             and literal_message_reply is None
         ):

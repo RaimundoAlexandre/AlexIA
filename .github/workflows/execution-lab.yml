@@ -9,6 +9,7 @@ on:
       - fix/composer-focus-outline
     paths:
       - "scripts/test_execution_lab.py"
+      - "scripts/benchmark_execution_lab.py"
       - "requirements-execution-lab.txt"
       - ".github/workflows/execution-lab.yml"
 
@@ -30,6 +31,8 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements-execution-lab.txt
       - name: Run fixed isolation and resource-limit checks
         run: python scripts/test_execution_lab.py
+      - name: Measure fixed execution latency, sampled memory and worker cleanup
+        run: python scripts/benchmark_execution_lab.py
 
   windows:
     name: Monty lab Windows Python 3.11
@@ -45,6 +48,8 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements-execution-lab.txt
       - name: Run fixed isolation and resource-limit checks
         run: python scripts/test_execution_lab.py
+      - name: Measure fixed execution latency, sampled memory and worker cleanup
+        run: python scripts/benchmark_execution_lab.py
 
   windows315:
     name: Monty lab Windows Python 3.15
@@ -60,3 +65,5 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements-execution-lab.txt
       - name: Run fixed isolation and resource-limit checks
         run: python scripts/test_execution_lab.py
+      - name: Measure fixed execution latency, sampled memory and worker cleanup
+        run: python scripts/benchmark_execution_lab.py

@@ -118,6 +118,45 @@ class MeasurementTests(unittest.TestCase):
                 self.assertIn(previous_answers[row["enabled"]], str(payload))
                 self.assertNotIn(previous_answers[not row["enabled"]], str(payload))
 
+    def test_controlled_quality_pairs_keep_identical_model_history(self):
+        packets = []
+
+        def completion(request, timeout):
+            self.assertTrue(request.full_url.endswith("/v1/chat/completions"))
+            packets.append(json.loads(request.data))
+            return io.BytesIO(json.dumps({"choices": [{
+                "message": {"content": f"Resposta simulada {len(packets)}."},
+                "finish_reason": "stop",
+            }]}).encode())
+
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+              patch.object(validation.database, "DB_PATH", Path(folder) / "real.sqlite3"),
+              patch.object(hw.local, "ensure_local_server"),
+              patch.object(hw.local, "load_local_config", return_value=dict(hw.local._DEFAULTS)),
+              patch.object(hw.local, "_count_prompt_tokens", return_value=800),
+              patch.object(hw.local.urllib.request, "urlopen", side_effect=completion)):
+            rows = validation.compare_answers(hw.local.generate_reply, controlled=True)
+            self.assertFalse(validation.database.DB_PATH.exists())
+
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(packets), 8)
+        for i in range(0, 8, 2):
+            first, second = packets[i:i+2]
+            self.assertEqual(first["seed"], second["seed"])
+            history = lambda p: [m for m in p["messages"] if m["role"] != "system"]
+            self.assertEqual(history(first), history(second))
+            for row in rows[i:i+2]:
+                self.assertTrue(row["controlled"])
+                self.assertEqual("global.fact_verification" in row["lessons"], row["enabled"])
+            if i == 6:
+                self.assertIn(validation.FIXED_THERMOS_ANSWER, str(history(first)))
+            else:
+                self.assertNotIn("Resposta simulada", str(history(first)))
+        report = validation.format_report(rows)
+        self.assertIn("histórico idêntico", report)
+        for criterion in validation.CRITERIA:
+            self.assertIn(criterion, report)
+
     def test_validation_closes_its_server_on_generation_failure(self):
         with (patch.object(validation, "check_environment"),
               patch.object(hw.local, "ensure_local_server"),

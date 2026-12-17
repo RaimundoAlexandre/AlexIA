@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-17",
+  "expires": "2027-12-17",
+  "records": [
+    {
+      "id": "fisica-condensacao",
+      "state": "approved",
+      "keys": [
+        "fisica_condensacao",
+        "espelho vidro copo oculos janela condensacao goticulas"
+      ],
+      "note": "O vapor de água do ar pode condensar em gotículas quando encontra uma superfície abaixo do ponto de orvalho. No espelho após o banho, as gotículas espalham a luz e embaçam a imagem; a água não atravessa o vidro.",
+      "source": "https://www.usgs.gov/water-science-school/science/condensation-and-water-cycle",
+      "claim": "physics.condensation.surface",
+      "value": "dew-point"
+    },
+    {
+      "id": "fisica-conducao",
+      "state": "approved",
+      "keys": [
+        "fisica_conducao",
+        "metal madeira condutividade conducao"
+      ],
+      "note": "Se metal e madeira estão à mesma temperatura, abaixo da temperatura da mão, o metal geralmente retira calor da pele mais rapidamente por suas propriedades térmicas. Parece mais frio sem necessariamente estar mais frio.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/14-5-conduction",
+      "claim": "physics.touch.heatflow",
+      "value": "material-dependent"
+    },
+    {
+      "id": "fisica-calor",
+      "state": "approved",
+      "keys": [
+        "fisica_calor",
+        "conducao conveccao radiacao calor termica"
+      ],
+      "note": "Calor é transferência de energia motivada por diferença de temperatura. Condução ocorre por interações locais; convecção envolve movimento de fluidos; radiação térmica envolve ondas eletromagnéticas e pode ocorrer no vácuo.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/14-4-heat-transfer-methods",
+      "claim": "physics.heat.modes",
+      "value": "conduction-convection-radiation"
+    },
+    {
+      "id": "fisica-espectro",
+      "state": "approved",
+      "keys": [
+        "fisica_espectro",
+        "vermelho vermelha violeta luz espectro"
+      ],
+      "note": "No espectro visível, vermelho tem menor frequência e maior comprimento de onda que violeta, comparados no mesmo meio. No vácuo, ambos propagam-se com a mesma velocidade da luz.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/24-3-the-electromagnetic-spectrum",
+      "claim": "physics.visible.wavelength",
+      "value": "red-longer-violet-shorter"
+    },
+    {
+      "id": "fisica-vento",
+      "state": "approved",
+      "keys": [
+        "fisica_vento",
+        "vento ar folhas folha arrasto"
+      ],
+      "note": "O ar em movimento exerce força sobre as folhas por diferenças de pressão e atrito com o ar. A força pode deformar e deslocar as folhas; sua resposta depende também da rigidez do galho, da forma e da velocidade relativa.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/5-2-drag-forces",
+      "claim": "physics.wind.leaves",
+      "value": "aerodynamic-force"
+    },
+    {
+      "id": "fisica-magnetismo",
+      "state": "approved",
+      "keys": [
+        "fisica_magnetismo",
+        "ima imas magneto magnetos magnetico magneticos polos"
+      ],
+      "note": "Polos magnéticos de mesmo tipo se repelem; polos opostos se atraem. Isso se refere à interação de polos magnéticos, não a cargas elétricas. Ímãs comuns têm dois polos.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/22-1-magnets",
+      "claim": "physics.magnet.poles",
+      "value": "like-repel-opposite-attract"
+    },
+    {
+      "id": "fisica-corrente",
+      "state": "approved",
+      "keys": [
+        "fisica_corrente",
+        "corrente eletrica eletrico eletricidade amperes ampere"
+      ],
+      "note": "Corrente elétrica é a taxa de passagem de carga elétrica por uma seção. Um ampere equivale a um coulomb por segundo. O sentido convencional é o do movimento de cargas positivas, oposto ao dos elétrons nos metais.",
+      "source": "https://openstax.org/books/college-physics-2e/pages/20-1-current",
+      "claim": "physics.current.definition",
+      "value": "charge-per-time"
+    }
+  ]
+}

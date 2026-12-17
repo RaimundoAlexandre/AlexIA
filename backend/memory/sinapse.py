@@ -307,7 +307,15 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         return Consultation()
     domain = _contextual_domain(question, history)
     if not ordinary and not domain:
-        return Consultation()
+        # Uma continuação pode nomear explicitamente a linguagem e a operação.
+        # Nesse caso não é necessário herdar o domínio do histórico.
+        words = _terms(question)
+        named = {name for name, aliases in _CONTEXT_ALIASES.items() if words & aliases}
+        if (len(named) == 1 and not _other_language(question, words)
+                and words & _CONTEXT_OPERATIONS[next(iter(named))]):
+            domain = next(iter(named))
+        else:
+            return Consultation()
     try:
         refs = retrieve(question, domain_hint=domain)
     except ConflictingSources:

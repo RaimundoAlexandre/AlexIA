@@ -23,7 +23,8 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 result = analyze_question(question)
                 guidance = " ".join(result.guidance)
                 self.assertIn(intent, guidance)
-                self.assertIn("duas ou três frases", guidance)
+                self.assertNotIn("duas ou três frases", guidance)
+                self.assertIn("Preserve os detalhes úteis", guidance)
                 self.assertIn("sem repetir", guidance)
                 self.assertEqual(result.reasoning_mode, "fast")
                 self.assertFalse(result.requires_web_search)
@@ -46,8 +47,23 @@ class QuestionAnalyzerTests(unittest.TestCase):
             "Por que o céu é azul e por que o pôr do sol é vermelho?",
         ):
             with self.subTest(question=question):
-                guidance = " ".join(analyze_question(question).guidance)
-                self.assertNotIn("duas ou três frases", guidance)
+                result = analyze_question(question)
+                self.assertFalse(result.standalone_explanation)
+                self.assertNotIn("Preserve os detalhes úteis", " ".join(result.guidance))
+
+    def test_general_topic_does_not_imply_identical_subjects(self):
+        history = [{"role": "user", "content": "Por que o gelo flutua?"},
+                   {"role": "assistant", "content": "O gelo é menos denso que a água."}]
+        for question, expected in (
+            ("Como funciona um termômetro?", []),
+            ("Por que o gelo derrete?", history[:1]),
+            ("Por que isso acontece?", history),
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history)
+                self.assertEqual(
+                    select_relevant_history(history, analysis, current_question=question), expected
+                )
 
     def test_windows_question_has_no_unrelated_usb_advice(self):
         question = "Se eu apagar um atalho no Windows, perco o arquivo?"

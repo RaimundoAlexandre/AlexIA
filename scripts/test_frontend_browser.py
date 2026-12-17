@@ -184,6 +184,34 @@ def run():
                         assert page.locator("#provider-pill").inner_text() == "SINAPSE · LOCAL"
                         assert "SINAPSE ativado" in page.locator("#settings-feedback").inner_text()
                         assert not page.locator("#learning-enabled").is_checked()
+                        feedback = page.evaluate("""async () => {
+                            const wrapper = document.createElement('div');
+                            const saved = [];
+                            const previousApi = window.api;
+                            window.api = async (path, request) => {
+                                saved.push(JSON.parse(request.body));
+                                return {learning: {lesson_count: 0}};
+                            };
+                            try {
+                                attachMessageFeedback(wrapper, 42, -1);
+                                const select = wrapper.querySelector("select");
+                                const labels = [...select.options].map(option => option.textContent);
+                                select.value = "repetitive";
+                                wrapper.querySelector(".message-feedback-submit").click();
+                                await Promise.resolve();
+                                await Promise.resolve();
+                                const restored = document.createElement("div");
+                                attachMessageFeedback(restored, 42, -1, "", saved[0].category);
+                                return {labels, saved, restored: restored.querySelector("select").value};
+                            } finally {
+                                window.api = previousApi;
+                            }
+                        }""")
+                        assert "Resposta repetitiva" in feedback["labels"]
+                        assert "Resposta longa demais" in feedback["labels"]
+                        assert feedback["saved"] == [{"rating": -1, "comment": "", "category": "repetitive"}]
+                        assert feedback["restored"] == "repetitive"
+                        print("PASS feedback categories", label)
                     if width == 1366:
                         times = page.evaluate("""async () => {
                             const results = {};

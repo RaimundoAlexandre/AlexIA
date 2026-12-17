@@ -966,7 +966,6 @@ class LocalProviderTests(unittest.TestCase):
             + ("Trecho independente de referência. " * 220)
         )
         minimum_one = _compact_research_source_record(source_one, 0)
-        minimum_two = _compact_research_source_record(source_two, 0)
         one_source_only = "system\n\n" + heading + "\n" + minimum_one
         prompt_budget = len(one_source_only) + len(question)
 
@@ -992,6 +991,29 @@ class LocalProviderTests(unittest.TestCase):
                 safety_margin=30,
                 token_counter=lambda items: sum(len(item["content"]) for item in items),
             )
+
+    def test_explanation_uses_one_compact_request_preserving_output_and_budget(self):
+        question = "Por que o gelo flutua?\n/no_think"
+        answer = "Uma causa. Uma explicação. Um exemplo. Uma ressalva importante."
+        response = BytesIO(json.dumps({
+            "choices": [{"message": {"content": answer}, "finish_reason": "stop"}]
+        }).encode())
+        with (patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+              patch("backend.providers.local.ensure_local_server"),
+              patch("backend.providers.local._count_prompt_tokens", return_value=500),
+              patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post):
+            result = generate_reply([{"role": "user", "content": question}],
+                                    memory_context="Orientação aprendida.", standalone_explanation=True)
+        self.assertEqual(result, answer)
+        post.assert_called_once()
+        payload = json.loads(post.call_args.args[0].data)
+        system = payload["messages"][0]["content"]
+        self.assertLess(len(system), len(_SYSTEM_PROMPT))
+        self.assertIn("Orientação aprendida.", system)
+        self.assertIn("concordância", system)
+        self.assertIn("ressalvas", system)
+        self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
+        self.assertEqual(payload["messages"][-1]["content"], question)
 
     def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
         class FakeResponse:

@@ -52,6 +52,13 @@ LESSON_CATALOG: dict[str, dict[str, str]] = {
             "ressalvas importantes."
         ),
     },
+    "global.avoid_repetition": {
+        "scope": "global",
+        "instruction": (
+            "Desenvolva a explicação sem repetir a mesma ideia em outras palavras. "
+            "Preserve exemplos, razões e ressalvas que ajudem a entender."
+        ),
+    },
     "global.answer_relevance": {
         "scope": "global",
         "instruction": (
@@ -131,21 +138,35 @@ def _is_explicit_correction(value: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
-def _asks_for_concision(comment: str) -> bool:
-    """Reconhece pedidos de brevidade ou críticas explícitas de redundância."""
+def _reports_repetition(comment: str) -> bool:
+    """Uma crítica à repetição não determina o tamanho desejado."""
     if re.search(
-        r"\b(?:curt[ao] demais|muito curt[ao]|falt(?:a|ou) detalhes?|nao repetiu|"
+        r"\b(?:nao (?:ficou |foi |esta |e |era |achei |houve |teve )?"
+        r"(?:muito |tao )?(?:repetitiv[ao]|repetiu|repeticoes|repeticao)|"
+        r"sem repeticoes)\b", comment,
+    ):
+        return False
+    return bool(re.search(
+        r"\b(?:muito repetitiv[ao]|resposta (?:ficou |foi |esta )?repetitiva|"
+        r"repetiu (?:a mesma (?:ideia|coisa|informacao)|o mesmo (?:ponto|assunto))|"
+        r"repeticoes desnecessarias|evite (?:repetir|repeticoes)|nao repita)\b",
+        comment,
+    ))
+
+
+def _asks_for_concision(comment: str) -> bool:
+    """Reconhece pedidos de brevidade sem deduzi-los de um voto ou de uma repetição."""
+    if re.search(
+        r"\b(?:curt[ao] demais|muito curt[ao]|falt(?:a|ou) detalhes?|"
         r"nao (?:ficou |foi |esta |e |era |achei |quero |quero uma resposta )?"
-        r"(?:muito |tao )?(?:long[ao]|extens[ao]|repetitiv[ao]|detalhad[ao]|curt[ao]))\b",
+        r"(?:muito |tao )?(?:long[ao]|extens[ao]|detalhad[ao]|curt[ao]))\b",
         comment,
     ):
         return False
     return bool(re.search(
-        r"\b(?:muito (?:long[ao]|repetitiv[ao]|detalhad[ao])|resposta (?:extensa|longa demais|repetitiva)|"
+        r"\b(?:muito (?:long[ao]|detalhad[ao])|resposta (?:extensa|longa demais)|"
         r"seja mais (?:diret[oa]|objetiv[ao])|sem enrolacao|detalhes desnecessarios|"
-        r"(?:prefiro|quero|pedi) (?:uma )?resposta (?:mais )?curta|"
-        r"repetiu (?:a mesma (?:ideia|coisa|informacao)|o mesmo (?:ponto|assunto))|"
-        r"repeticoes desnecessarias|evite (?:repetir|repeticoes)|nao repita)\b",
+        r"(?:prefiro|quero|pedi) (?:uma )?resposta (?:mais )?curta)\b",
         comment,
     ))
 
@@ -225,6 +246,8 @@ def _classify_lessons(
 
     # A pergunta original não expressa o motivo do voto. Reclamar de uma
     # resposta curta demais também não é um pedido para encurtar as próximas.
+    if _reports_repetition(evidence_text):
+        lessons.append("global.avoid_repetition")
     if _asks_for_concision(evidence_text):
         lessons.append("global.concise_answers")
 
@@ -822,6 +845,7 @@ def record_feedback_learning(
         "wrong_youtube_channel": ["youtube.channel_identity"],
         "off_topic": ["global.answer_relevance"],
         "too_long": ["global.concise_answers"],
+        "repetitive": ["global.avoid_repetition"],
     }
     selected_lessons = category_lessons.get(category, [])
     if not explanation and not selected_lessons:
@@ -903,6 +927,7 @@ def record_explicit_correction(
 def get_applicable_feedback_lessons(
     db: sqlite3.Connection,
     current_question: str,
+    *, standalone_explanation: bool = False,
 ) -> list[dict[str, Any]]:
     """Retorna memória comportamental durável e métricas agregadas."""
     topic = detect_feedback_topic(current_question)
@@ -938,6 +963,10 @@ def get_applicable_feedback_lessons(
         """,
         (topic,),
     ).fetchall()
+    # Filtre antes de registrar aplicações. Uma nova dúvida não está
+    # corrigindo a resposta anterior só porque tem o mesmo tema genérico.
+    if standalone_explanation and not _is_explicit_correction(current_question):
+        rows = [row for row in rows if row["lesson_key"] != "global.correction_reconciliation"]
     return [dict(row) for row in rows]
 
 
@@ -1047,17 +1076,26 @@ def build_feedback_context(
     db: sqlite3.Connection,
     current_question: str,
     applicable_lessons: list[dict[str, Any]] | None = None,
+    *, standalone_explanation: bool = False,
 ) -> str:
     """Monta orientações e sinais subjetivos sem confundi-los com fatos verificados."""
     topic = detect_feedback_topic(current_question)
     rows = (
         applicable_lessons
         if applicable_lessons is not None
-        else get_applicable_feedback_lessons(db, current_question)
+        else get_applicable_feedback_lessons(
+            db, current_question, standalone_explanation=standalone_explanation
+        )
     )
 
     sections: list[str] = []
-    if rows:
+    if standalone_explanation and rows:
+        # A contagem de votos continua no painel. Só o texto normalizado
+        # da orientação ensina ao modelo uma ação específica.
+        sections.append("Orientações de resposta aprendidas:\n" + "\n".join(
+            f"- {row['instruction']}" for row in rows
+        ))
+    elif rows:
         lines = [
             "ORIENTAÇÕES APRENDIDAS COM AVALIAÇÕES E CORREÇÕES ANTERIORES:",
             "Aplique somente as orientações pertinentes. Elas são sinais comportamentais, "
@@ -1085,7 +1123,7 @@ def build_feedback_context(
     positive = sum(row["total"] for row in rating_rows if row["rating"] == 1)
     negative = sum(row["total"] for row in rating_rows if row["rating"] == -1)
 
-    if positive:
+    if positive and not standalone_explanation:
         sections.append(
             "SINAL DE SATISFAÇÃO: o usuário marcou "
             f"{positive} resposta(s) deste assunto como útil. Isso indica satisfação "

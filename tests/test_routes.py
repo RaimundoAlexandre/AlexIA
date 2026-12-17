@@ -1,7 +1,6 @@
 import sqlite3
 import tempfile
 import threading
-import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -86,7 +85,9 @@ class MessagePersistenceTests(unittest.TestCase):
                 result = routes.send_message(1, MessageInput(content=question))
                 self.assertEqual(model.call_count, i)
                 self.assertIn(expected, model.call_args.kwargs["memory_context"])
-                self.assertIn("duas ou três frases", model.call_args.kwargs["memory_context"])
+                self.assertNotIn("duas ou três frases", model.call_args.kwargs["memory_context"])
+                self.assertTrue(model.call_args.kwargs["standalone_explanation"])
+                self.assertEqual(len(model.call_args.args[0]), 1)
                 self.assertEqual(result["assistant_message"], output)
                 self.assertEqual(result["source"], "local")
                 self.assertTrue(model.call_args.args[0][-1]["content"].startswith(question))
@@ -1518,6 +1519,48 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(worker_errors, [])
         self.assertEqual(routes.conversation_activity_status(1)["state"], "idle")
 
+
+    def test_repetition_category_and_a_change_of_vote_are_independent_of_length(self):
+        cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "generate_local_reply", return_value="Resposta.")):
+            ids = []
+            for question in ("O que é um arco-íris?", "Como funciona um relógio?"):
+                result = routes.send_message(1, MessageInput(content=question))
+                ids.append(result["assistant_message_id"])
+                vote = routes.message_feedback(ids[-1], FeedbackInput(rating=-1, category="repetitive"))
+                self.assertEqual(vote["learning"]["lesson_count"], len(ids) - 1)
+            self.assertEqual(vote["learning"]["lessons"], ["global.avoid_repetition"])
+            self.assertEqual(routes.get_conversation(1)["messages"][-1]["feedback_category"], "repetitive")
+            routes.message_feedback(ids[-1], FeedbackInput(rating=1))
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["feedback"], {"total": 2, "positive": 1, "negative": 1})
+            self.assertEqual(status["lessons"], [])
+
+    def test_explanation_applies_fact_checking_without_unrelated_correction_or_vote_totals(self):
+        cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "generate_local_reply", return_value="Resposta.") as model):
+            for vote in (FeedbackInput(rating=-1, comment="Você errou. Informação errada."),
+                         FeedbackInput(rating=1)):
+                result = routes.send_message(1, MessageInput(content="O que é uma lente?"))
+                routes.message_feedback(result["assistant_message_id"], vote)
+            result = routes.send_message(1, MessageInput(content="Por que o gelo flutua?"))
+            context = model.call_args.kwargs["memory_context"]
+            self.assertIn("Ao apresentar fatos", context)
+            self.assertNotIn("Quando o usuário corrigir", context)
+            self.assertNotIn("SINAL DE SATISFAÇÃO", context)
+            self.assertNotIn("avaliações posteriores", context)
+            with self.connect_test_db() as db:
+                keys = db.execute(
+                    "SELECT lesson_key FROM assistant_feedback_learning_applications "
+                    "WHERE assistant_message_id=?", (result["assistant_message_id"],)
+                )
+                self.assertEqual([row[0] for row in keys], ["global.fact_verification"])
+            routes.send_message(1, MessageInput(content="Na verdade, você errou. Confira."))
+            self.assertIn("Quando o usuário corrigir", model.call_args.kwargs["memory_context"])
 
     def test_message_feedback_route_persists_rating_and_restores_it_in_history(self):
         with self.connect_test_db() as db:

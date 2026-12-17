@@ -355,7 +355,8 @@ function attachMessageFeedback(
     ["unverified_source", "Fonte ou link não verificado"],
     ["wrong_youtube_channel", "Canal ou vídeo errado"],
     ["off_topic", "Resposta fora do assunto"],
-    ["too_long", "Resposta longa demais"]
+    ["too_long", "Resposta longa demais"],
+    ["repetitive", "Resposta repetitiva"]
   ].forEach(([value, label]) => {
     const option = document.createElement("option");
     option.value = value;
@@ -363,14 +364,7 @@ function attachMessageFeedback(
     category.appendChild(option);
   });
 
-  const validCategories = new Set([
-    "other",
-    "factual_accuracy",
-    "unverified_source",
-    "wrong_youtube_channel",
-    "off_topic",
-    "too_long"
-  ]);
+  const validCategories = new Set(Array.from(category.options, (option) => option.value));
 
   const explanation = document.createElement("textarea");
   explanation.rows = 2;
@@ -1305,6 +1299,7 @@ async function refreshFeedbackLearningStatus() {
     "youtube.channel_identity": "Confirmar a identidade de canais e vídeos",
     "global.correction_reconciliation": "Substituir informações quando houver correção",
     "global.concise_answers": "Manter respostas proporcionais à pergunta",
+    "global.avoid_repetition": "Evitar repetições sem perder detalhes úteis",
     "global.answer_relevance": "Responder ao assunto solicitado"
   };
   const list = $("learning-lessons");

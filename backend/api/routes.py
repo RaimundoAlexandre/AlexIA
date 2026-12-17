@@ -27,7 +27,7 @@ from backend.analysis.question_analyzer import (
     build_question_analysis_context,
     select_relevant_history,
 )
-from backend.core.feedback import record_feedback
+from backend.core.feedback import FEEDBACK_CATEGORIES, record_feedback
 from backend.core.feedback_learning import (
     build_feedback_context,
     clear_feedback_learning,
@@ -493,7 +493,7 @@ class FeedbackInput(BaseModel):
     comment: str = Field(default="", max_length=1000)
     category: str = Field(
         default="other",
-        pattern="^(other|factual_accuracy|unverified_source|wrong_youtube_channel|off_topic|too_long)$",
+        pattern="^(" + "|".join(sorted(FEEDBACK_CATEGORIES)) + ")$",
     )
 
 
@@ -1112,7 +1112,6 @@ def _send_message(
                 and question_analysis.topic == "learning_capabilities"
                 else None
             )
-            analysis_context = build_question_analysis_context(question_analysis)
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
             )
@@ -1130,8 +1129,18 @@ def _send_message(
             memory_context = build_memory_context(
                 db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
             )
+            standalone_explanation = question_analysis.standalone_explanation and not (
+                memory_context or user_preferences_context or preference_storage_context
+                or referenced_message_context or literal_message_reply is not None
+            )
+            analysis_context = (
+                "\n".join(question_analysis.guidance) if standalone_explanation
+                else build_question_analysis_context(question_analysis)
+            )
             applicable_feedback_lessons = (
-                get_applicable_feedback_lessons(db, content)
+                get_applicable_feedback_lessons(
+                    db, content, standalone_explanation=standalone_explanation
+                )
                 if feedback_learning_enabled and provider == "local"
                     and literal_message_reply is None
                     and learning_capability_reply is None
@@ -1141,7 +1150,10 @@ def _send_message(
                 row["lesson_key"] for row in applicable_feedback_lessons
             ]
             feedback_context = (
-                build_feedback_context(db, content, applicable_feedback_lessons)
+                build_feedback_context(
+                    db, content, applicable_feedback_lessons,
+                    standalone_explanation=standalone_explanation,
+                )
                 if feedback_learning_enabled and provider == "local"
                     and literal_message_reply is None
                     and learning_capability_reply is None
@@ -1274,7 +1286,9 @@ def _send_message(
         phase_durations["external_research_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        selected_history = select_relevant_history(history, question_analysis)
+        selected_history = select_relevant_history(
+            history, question_analysis, current_question=content
+        )
         model_user_content = content
         if provider == "local" and literal_message_reply is None:
             # Qwen3 follows the latest /think or /no_think switch in the user prompt.
@@ -1339,6 +1353,8 @@ def _send_message(
             )
             if consultation.context:
                 generation_options["local_evidence"] = consultation.context
+            elif standalone_explanation and research_metadata is None and not python_review_context:
+                generation_options["standalone_explanation"] = True
             with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(

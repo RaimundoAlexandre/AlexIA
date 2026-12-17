@@ -19,6 +19,7 @@ class QuestionAnalysis:
     preference_scope: str | None
     reasoning_mode: str
     guidance: tuple[str, ...]
+    standalone_explanation: bool = False
 
 
 def _normalize(value: str) -> str:
@@ -51,6 +52,10 @@ _CONTINUITY_MARKERS = (
     "qual dessas",
     "e depois",
     "e quanto",
+    "por que isso",
+    "como isso",
+    "como funciona isso",
+    "o que significa isso",
 )
 _CONTINUITY = re.compile(r"\b(?:" + "|".join(map(re.escape, _CONTINUITY_MARKERS)) + r")\b")
 
@@ -84,7 +89,10 @@ def _explanation_guidance(text: str) -> str:
         focus = "Explique como funciona a partir de uma situação familiar, sem enumerar detalhes periféricos."
     else:
         return ""
-    return f"{focus} Se forem suficientes, use duas ou três frases, sem repetir a conclusão."
+    return (
+        f"{focus} Desenvolva a ideia sem repetir a conclusão. "
+        "Cada frase deve esclarecer algo novo. Preserve os detalhes úteis."
+    )
 
 
 def analyze_question(
@@ -577,6 +585,7 @@ def analyze_question(
             "Reconheça apenas a preferência explicitamente declarada. Não a transforme em uma regra mais ampla do que o usuário escreveu."
         )
 
+    explanation = ""
     if (intent in {"general_question", "technical_advice"} and reasoning_mode == "fast"
             and not requires_web_search and not is_continuity):
         explanation = _explanation_guidance(text)
@@ -616,13 +625,29 @@ def analyze_question(
         preference_scope=preference_scope,
         reasoning_mode=reasoning_mode,
         guidance=tuple(guidance),
+        standalone_explanation=bool(explanation) and intent == "general_question",
     )
+
+
+def _different_subjects(previous: str, current: str) -> bool:
+    """Só descarta perguntas independentes com indícios de mudança de assunto."""
+    text = _normalize(current)
+    if re.search(r"\b(?:isso|isto|aquilo|ess[ae]s?|est[ea]s?|el[ea]s?|del[ea]s?|anterior|tambem)\b", text):
+        return False
+    common = {
+        "como", "funciona", "funcionam", "quando", "qual", "porque", "para",
+        "acontece", "significa", "serve", "pode", "sera", "voce", "sobre",
+    }
+    current_terms = set(re.findall(r"\b\w{4,}\b", text)) - common
+    prior_terms = set(re.findall(r"\b\w{4,}\b", _normalize(previous))) - common
+    return bool(current_terms and prior_terms and current_terms.isdisjoint(prior_terms))
 
 
 def select_relevant_history(
     history: list[dict[str, Any]] | None,
     analysis: QuestionAnalysis,
     max_turns: int = 2,
+    *, current_question: str = "",
 ) -> list[dict[str, str]]:
     """Keep only same-topic history; preserve full turns for explicit follow-ups.
 
@@ -652,16 +677,24 @@ def select_relevant_history(
     if current_turn:
         turns.append(current_turn)
 
-    matching_turns = [
-        turn
-        for turn in turns
-        if analyze_question(turn[0]["content"]).topic == analysis.topic
-    ]
+    # A pergunta independente só usa a última mensagem compatível. Caminhar
+    # de trás para frente evita reclassificar todo o histórico na primeira leitura.
+    limit = max(1, max_turns) if analysis.requires_conversation_context else 1
+    matching_turns = []
+    for turn in reversed(turns):
+        previous = turn[0]["content"]
+        previous_analysis = analyze_question(previous)
+        if previous_analysis.topic != analysis.topic:
+            continue
+        if (analysis.standalone_explanation and previous_analysis.standalone_explanation
+                and current_question and _different_subjects(previous, current_question)):
+            return []
+        matching_turns.append(turn)
+        if len(matching_turns) >= limit:
+            break
 
     if analysis.requires_conversation_context:
-        selected = matching_turns[-max(1, max_turns):]
-        if not selected and turns:
-            selected = turns[-1:]
+        selected = reversed(matching_turns) if matching_turns else turns[-1:]
         return [message for turn in selected for message in turn]
 
     if not matching_turns:

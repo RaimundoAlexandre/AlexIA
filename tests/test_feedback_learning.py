@@ -63,10 +63,25 @@ class FeedbackLearningTests(unittest.TestCase):
         comment = "Repetiu a mesma ideia várias vezes. Exemplo privado ABC123."
         feedback = record_feedback(self.db, assistant_id, -1, comment)
         lessons = record_feedback_learning(self.db, feedback["feedback_id"], assistant_id, -1, comment)
-        self.assertIn("global.concise_answers", lessons)
+        self.assertIn("global.avoid_repetition", lessons)
+        self.assertNotIn("global.concise_answers", lessons)
         context = build_feedback_context(self.db, "Como funciona uma lente?")
         self.assertIn("sem repetir", context)
         self.assertNotIn("ABC123", context)
+
+    def test_feedback_distinguishes_length_from_redundancy(self):
+        for comment, expected in (
+            ("O tamanho do texto não incomodou. A resposta foi repetitiva.", {"global.avoid_repetition"}),
+            ("A resposta foi muito longa.", {"global.concise_answers"}),
+            ("Não repetiu a mesma ideia. Faltou contexto.", set()),
+            ("Não achei repetitiva.", set()),
+            ("Muito longa e muito repetitiva.", {"global.concise_answers", "global.avoid_repetition"}),
+        ):
+            with self.subTest(comment=comment):
+                _, assistant_id = self.add_turn(1, "Como funciona uma lente?", "Resposta.")
+                feedback = record_feedback(self.db, assistant_id, -1, comment)
+                lessons = record_feedback_learning(self.db, feedback["feedback_id"], assistant_id, -1, comment)
+                self.assertEqual(set(lessons), expected)
 
     def test_short_answer_complaint_or_original_question_cannot_request_more_brevity(self):
         for comment in ("A resposta ficou curta demais.", "Resposta curta demais.",
@@ -685,10 +700,10 @@ class FeedbackLearningTests(unittest.TestCase):
                 """
             )
             ensure_feedback_schema(legacy)
-            user_id = legacy.execute(
+            legacy.execute(
                 "INSERT INTO messages(conversation_id,role,content) "
                 "VALUES(1,'user','Pesquise este canal no YouTube.')"
-            ).lastrowid
+            )
             source_answer_id = legacy.execute(
                 "INSERT INTO messages(conversation_id,role,content) "
                 "VALUES(1,'assistant','Resposta com vídeos de outro canal.')"
@@ -700,10 +715,10 @@ class FeedbackLearningTests(unittest.TestCase):
                 "Os vídeos são de outro canal; confira a identidade do canal.",
                 "wrong_youtube_channel",
             )
-            target_user_id = legacy.execute(
+            legacy.execute(
                 "INSERT INTO messages(conversation_id,role,content) "
                 "VALUES(1,'user','Pesquise mais um canal no YouTube.')"
-            ).lastrowid
+            )
             applied_answer_id = legacy.execute(
                 "INSERT INTO messages(conversation_id,role,content) "
                 "VALUES(1,'assistant','Resposta revisada.')"

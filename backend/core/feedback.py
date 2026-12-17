@@ -12,6 +12,7 @@ FEEDBACK_CATEGORIES = {
     "wrong_youtube_channel",
     "off_topic",
     "too_long",
+    "repetitive",
 }
 
 

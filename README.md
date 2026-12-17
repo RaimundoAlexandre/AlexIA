@@ -12,7 +12,7 @@ Com **Modelo local** selecionado, abra **Configurações → SINAPSE · Conhecim
 
 O iniciador reaproveita o ambiente instalado. Para levar dependências na unidade portátil, execute `.\Preparar_Modo_Offline.bat` com conexão e depois `.\Iniciar_AlexIA.bat --offline` no PowerShell. O modo offline desse comando controla a instalação dos pacotes. O modelo e o runtime devem estar disponíveis no computador de destino.
 
-O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\Medir_SINAPSE.bat` compara o uso de recursos com e sem o recurso. O laboratório opcional de Python usa `.\Preparar_Executor_Python.bat` e não faz parte da abertura do chat.
+O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` compara o uso de recursos com e sem o recurso. O laboratório opcional de Python usa `.\Preparar_Executor_Python.bat` e não faz parte da abertura do chat.
 
 ## Identidade e identificação do ambiente
 
@@ -54,7 +54,7 @@ O esquema SQLite de conversas e mensagens é mantido. Para migrar o histórico:
 
 A partir desta organização, a própria pasta do repositório/instalação `AlexIA` é a raiz da aplicação. Não existe mais uma subpasta com o número da versão. Atualizações futuras substituem os arquivos dentro da mesma pasta `AlexIA`, sem exigir renomear diretórios.
 
-Ao atualizar uma instalação que ainda usa a subpasta `AlexIA_0.3`, encerre a aplicação e confirme que os serviços Python e `llama-server.exe` pararam antes de atualizar pelo GitHub Desktop. Na primeira execução de `Iniciar_AlexIA.bat`, `Instalar_Modelo_AlexIA.bat` ou `Executar_Benchmark_Local.bat`, o script `scripts/migrate_legacy_layout.py` transfere para a raiz os dados e componentes locais não versionados: ambiente virtual, `.env`, banco e demais dados, logs, modelos, runtime, ferramentas locais, atualizações e arquivos locais adicionais.
+Ao atualizar uma instalação que ainda usa a subpasta `AlexIA_0.3`, encerre a aplicação e confirme que os serviços Python e `llama-server.exe` pararam antes de atualizar pelo GitHub Desktop. Na primeira execução de `Iniciar_AlexIA.bat` ou `Instalar_Modelo_AlexIA.bat`, o script `scripts/migrate_legacy_layout.py` transfere para a raiz os dados e componentes locais não versionados: ambiente virtual, `.env`, banco e demais dados, logs, modelos, runtime, ferramentas locais, atualizações e arquivos locais adicionais.
 
 A migração acontece no mesmo volume, para evitar copiar novamente o modelo de vários gigabytes. Antes de mover qualquer item, verifica se as portas locais 8765 e 8081 estão livres e se existem conflitos nos destinos. Se algum serviço estiver ativo ou houver um arquivo diferente com o mesmo destino, a migração é interrompida sem sobrescrever arquivos. Arquivos pequenos e idênticos podem ser consolidados; arquivos grandes que já existam no destino são tratados como conflito conservador. Arquivos desconhecidos que permaneçam na pasta antiga não são apagados; o script os informa e mantém a pasta para inspeção.
 

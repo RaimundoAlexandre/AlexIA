@@ -238,6 +238,70 @@ class QuestionAnalyzerTests(unittest.TestCase):
                     any("altera pesos" in item for item in result.guidance)
                 )
 
+    def test_learning_vocabulary_does_not_force_own_capability_answer(self):
+        for question in (
+            "Você pode me ensinar a treinar um cachorro?",
+            "Você sabe como aprender inglês?",
+            "Me ajude a treinar um modelo em Python.",
+            "Como posso aprender programação?",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertNotEqual(result.intent, "capability_question")
+                self.assertNotEqual(result.topic, "learning_capabilities")
+        for question in (
+            "Você aprende?",
+            "A AlexIA aprende com minhas avaliações?",
+            "O Qwen é treinado novamente quando envio correções à AlexIA?",
+            "O sistema aprende com feedback?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(analyze_question(question).topic, "learning_capabilities")
+
+    def test_hardware_advice_does_not_become_machine_inventory(self):
+        for question in (
+            "Como instalar uma GPU no meu computador?",
+            "Posso aumentar a memória RAM do meu notebook?",
+            "Como melhorar o desempenho da GPU do meu PC?",
+            "Como verificar o processador do meu computador?",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.topic, "technical_advice")
+                self.assertNotIn("HARDWARE DETECTADO", " ".join(result.guidance))
+        result = analyze_question("Qual processador e placa de vídeo meu computador possui atualmente?")
+        self.assertEqual(result.topic, "runtime_environment")
+
+    def test_discourse_now_is_distinct_from_current_information(self):
+        for question in (
+            "Agora explique por que a Lua tem fases.",
+            "Agora, mostre como escrever uma função em Python.",
+            "Agora compare USB-C e USB-A.",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_current_information)
+                self.assertFalse(analyze_question(question).requires_web_search)
+        for question in (
+            "Qual é o preço agora?",
+            "Agora me diga a cotação do dólar.",
+            "Agora explique quais são as notícias de hoje.",
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(analyze_question(question).requires_current_information)
+
+    def test_unresolved_reference_requests_only_missing_context(self):
+        for question in ("Pode explicar melhor?", "Como assim?", "Qual deles?"):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertIn("Não há contexto anterior disponível", " ".join(result.guidance))
+                self.assertFalse(result.requires_web_search)
+                with_history = analyze_question(question, [
+                    {"role": "user", "content": "Como funciona uma bússola?"},
+                    {"role": "assistant", "content": "Resposta anterior."},
+                ])
+                self.assertTrue(with_history.requires_conversation_context)
+                self.assertNotIn("Não há contexto anterior disponível", " ".join(with_history.guidance))
+
     def test_recognizes_programming_topic_for_scoped_preferences(self):
         result = analyze_question("Como posso escrever uma função em Python?")
 

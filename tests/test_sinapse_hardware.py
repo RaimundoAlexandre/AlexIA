@@ -21,7 +21,7 @@ class MeasurementTests(unittest.TestCase):
     def test_two_orders_and_fixed_prompts_without_model(self):
         calls = []
         def fake(history, **kwargs):
-            calls.append(bool(kwargs["local_evidence"]))
+            calls.append((bool(kwargs["local_evidence"]), kwargs["sampling_seed"]))
             return "Ok"
         with (tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
               patch.object(hw.sinapse, "date", wraps=date) as clock,
@@ -32,7 +32,21 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(len(rows), 20)
         self.assertEqual(sum(r["direct"] for r in rows), 2)
         self.assertEqual(len(calls), 18)
-        self.assertEqual(sum(calls), 8)
+        self.assertEqual(sum(evidence for evidence, _ in calls), 8)
+        self.assertEqual([seed for _, seed in calls],
+                         [row["seed"] for row in rows if not row["direct"]])
+        for i in range(0, len(rows), 2):
+            first, second = rows[i:i + 2]
+            self.assertEqual(first["question"], second["question"])
+            self.assertEqual(first["seed"], second["seed"])
+            self.assertNotEqual(first["enabled"], second["enabled"])
+            for row in (first, second):
+                self.assertEqual(row["chars"], len(row["answer"]))
+                if not row["direct"]:
+                    self.assertEqual(row["answer"], "Ok")
+                else:
+                    self.assertNotEqual(row["answer"], "Ok")
+        self.assertEqual(len({row["seed"] for row in rows}), 10)
         self.assertNotEqual(rows[0]["enabled"], rows[10]["enabled"])
 
     def test_reserve_preserves_unknowns_and_reports_pressure(self):

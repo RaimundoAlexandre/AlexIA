@@ -83,7 +83,7 @@ class MessagePersistenceTests(unittest.TestCase):
             clock.today.return_value = date(2026, 12, 17)
             direct = routes.send_message(1, MessageInput(content=question))
             self.assertEqual(direct["source"], "sinapse")
-            self.assertIn("Hipotenusa = 5", direct["assistant_message"])
+            self.assertIn("A hipotenusa mede **5**", direct["assistant_message"])
             model.assert_not_called()
             with self.connect_test_db() as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 2)
@@ -92,7 +92,7 @@ class MessagePersistenceTests(unittest.TestCase):
                            "VALUES('programming.response','programming','Em Python, use tabela.')")
             personal = routes.send_message(2, MessageInput(content=question))
             self.assertEqual(personal["source"], "sinapse")
-            self.assertIn("Hipotenusa = 5", personal["assistant_message"])
+            self.assertIn("A hipotenusa mede **5**", personal["assistant_message"])
             model.assert_not_called()
             routes.send_message(2, MessageInput(content="Como calcular a hipotenusa em Python?"))
             model.assert_called_once()
@@ -135,7 +135,7 @@ class MessagePersistenceTests(unittest.TestCase):
             direct = routes.send_message(2, MessageInput(content=question))
             self.assertEqual(direct["source"], "sinapse")
             answer = direct["assistant_message"]
-            self.assertIn("Hipotenusa = 13", answer)
+            self.assertIn("A hipotenusa mede **13**", answer)
             self.assertIn("math.hypot(5, 12)", answer)
             self.assertIn("SINAPSE", answer)
             self.assertIn("[matemática]", answer)

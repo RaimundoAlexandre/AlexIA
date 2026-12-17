@@ -110,7 +110,7 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("8192 MiB", self.verified("Converta 8 GiB para MiB"))
         self.assertIn("8000 MB", self.verified("8 GB em MB"))
         self.assertIsNone(self.verified("8 Gb em MB"))
-        self.assertIn("Média = 3", self.verified("Calcule a média de 2, 3 e 4"))
+        self.assertIn("A média é **3**", self.verified("Calcule a média de 2, 3 e 4"))
         self.assertEqual(self.context("No Python, como percorrer uma lista?"), "")
         self.assertEqual(self.context("O que é um arquivo zip em JavaScript?"), "")
 
@@ -124,7 +124,7 @@ class SinapseTests(unittest.TestCase):
                             analyze_question("Calcule a hipotenusa em Python com catetos 3 e 4"))
         self.assertIn("incompatíveis", result.verified_answer)
         self.assertEqual(result.context, "")
-        self.assertNotIn("Hipotenusa =", result.verified_answer)
+        self.assertNotIn("hipotenusa mede", result.verified_answer)
 
     def test_unrelated_requests_do_not_open_indexes(self):
         for text in ("Oi", "Como você aprende?", "Pesquise range em Python", "Python " * 500):
@@ -146,7 +146,7 @@ class SinapseTests(unittest.TestCase):
                      q.replace("com catetos", "dos catetos")]:
             with self.subTest(text=text):
                 answer = self.verified(text) or ""
-                self.assertIn("Hipotenusa = 13", answer)
+                self.assertIn("A hipotenusa mede **13**", answer)
                 self.assertIn("math.hypot(5, 12)", answer)
                 self.assertIn("[matemática]", answer)
                 self.assertIn("[programação]", answer)
@@ -155,9 +155,54 @@ class SinapseTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.verified(text))
 
+    def test_explain_the_numbers_in_the_question(self):
+        answer = self.verified("Calcule a hipotenusa com catetos 5 e 12 em Python.")
+        self.assertTrue(answer.startswith("A hipotenusa mede **13**"))
+        self.assertIn("5² + 12²", answer)
+        self.assertIn("√169", answer)
+        self.assertIn("math.hypot(5, 12)", answer)
+        self.assertIn("13.0", answer)
+        self.assertIn("[matemática]", answer)
+        self.assertIn("[programação]", answer)
+        other = self.verified("Calcule a hipotenusa com catetos 8 e 15")
+        self.assertIn("**17**", other)
+        self.assertIn("√289", other)
+        self.assertNotIn("math.hypot", other)
+        self.assertIn("5² = 25", self.verified("Qual a raiz quadrada inteira de 24?"))
+        self.assertIn("9² = 81", self.verified("Calcule a raiz quadrada inteira de 81"))
+        self.assertIn("**5/3**", self.verified("Calcule a média de 1, 2 e 2"))
+
+    def test_range_explains_direction_and_excluded_limit(self):
+        seq = self.verified("Em Python, o que retorna list(range(10, 1, -3))?")
+        self.assertIn("[10, 7, 4]", seq)
+        self.assertIn("de 3 em 3", seq)
+        self.assertIn("seria `1`", seq)
+        self.assertIn("fica de fora", seq)
+        crossed = self.verified("Em Python, o que retorna list(range(1, 8, 3))?")
+        self.assertIn("[1, 4, 7]", crossed)
+        self.assertIn("seria `10`", crossed)
+        self.assertIn("limite `8`", crossed)
+        empty = self.verified("Em Python, o que retorna list(range(8, 2))?")
+        self.assertIn("[]", empty)
+        self.assertIn("negativo", empty)
+        self.assertIn("objeto `range`", self.verified("O que retorna range(3) em Python?"))
+
+    def test_units_explain_the_actual_conversion(self):
+        for q, parts in [
+            ("Converta 8 GiB para MiB", ("8 GiB equivalem a **8192 MiB**", "8 × 1024")),
+            ("Converta 2 GB para MB", ("**2000 MB**", "2 × 1000")),
+            ("Converta 512 MiB para GiB", ("**0,5 GiB**", "512 ÷ 1024")),
+            ("Converta 1 GiB para MB", ("1 GiB equivale a", "1073,741824 MB", "bytes")),
+            ("Converta 1 GB para GB", ("1 GB", "mesma unidade")),
+        ]:
+            with self.subTest(question=q):
+                answer = self.verified(q)
+                for part in parts:
+                    self.assertIn(part, answer)
+
     def test_math_and_python_work_together(self):
         answer = self.verified("Calcule a hipotenusa com catetos 3 e 4 em Python.")
-        self.assertIn("Hipotenusa = 5", answer)
+        self.assertIn("A hipotenusa mede **5**", answer)
         self.assertIn("math.hypot(3, 4)", answer)
         self.assertIn("[matemática]", answer)
         self.assertIn("[programação]", answer)
@@ -173,27 +218,40 @@ class SinapseTests(unittest.TestCase):
         with patch("backend.memory.specialists.math.hypot", return_value=6):
             answer = self.verified("Calcule a hipotenusa com catetos 3 e 4")
             self.assertIn("divergiram", answer)
-            self.assertNotIn("Hipotenusa =", answer)
+            self.assertNotIn("hipotenusa mede", answer)
 
     def test_preserve_case_constants_and_original_number_notation(self):
         self.assertIsNone(self.verified("Em Python, o que retorna Range(7)?"))
         self.assertIsNone(self.verified("Calcule a raiz quadrada inteira de 4²"))
         self.assertIn("[0, 1, 2]", self.verified("O que retorna list(range(3))?"))
         self.assertIn("**0**", self.verified("Qual a diferença entre COUNT(*) e COUNT(NULL) no SQLite?"))
-        self.assertIn("Mediana = 7", self.verified("Qual é a mediana de 5, 7, 15?"))
+        self.assertIn("A mediana é **7**", self.verified("Qual é a mediana de 5, 7, 15?"))
 
     def test_medians_and_integer_roots(self):
-        self.assertIn("Mediana = -0,5", self.verified("Calcule a mediana de 12, -2, -3, 1"))
-        self.assertIn("Mediana = 4", self.verified("Mediana dos valores 4; 5; 2"))
+        self.assertIn("A mediana é **-0,5**", self.verified("Calcule a mediana de 12, -2, -3, 1"))
+        self.assertIn("A mediana é **4**", self.verified("Mediana dos valores 4; 5; 2"))
         self.assertIn("**4**", self.verified("Qual a raiz quadrada inteira de 24?"))
         self.assertIsNone(self.verified("Mediana dos valores 1,2 e 3,4"))
 
     def test_sql_null_counts_use_only_fixed_statement(self):
         answer = self.verified("Qual a diferença entre COUNT(*) e COUNT(valor) no SQLite?")
-        self.assertIn("**3** e **2**", answer)
+        self.assertIn("**3 linhas**", answer)
+        self.assertIn("**2 valores**", answer)
+        self.assertIn("`COUNT(valor)`", answer)
+        self.assertIn("7, NULL, 7", answer)
         self.assertIn("NULL", answer)
         self.assertIsNone(self.verified("Explique COUNT(*) e COUNT(x + 1) no SQLite"))
         self.assertIsNone(self.verified("Pesquise COUNT(*) e COUNT(x) no SQLite"))
+
+    def test_sql_price_example_distinguishes_zero_from_missing_price(self):
+        answer = self.verified("No SQLite, qual a diferença entre COUNT(*) e COUNT(preco)?")
+        self.assertIn("**3 produtos**", answer)
+        self.assertIn("**2 que têm preço**", answer)
+        self.assertIn("preço igual a zero também entra", answer)
+        self.assertIn("[SQLite]", answer)
+        generic = self.verified("Explique COUNT(*) e COUNT(codigo) no SQLite")
+        self.assertNotIn("preço", generic)
+        self.assertIn("`COUNT(codigo)`", generic)
 
     def test_range_without_executing_user_code(self):
         self.assertIn("[6, 4, 2]", self.verified("Em Python, o que retorna list(range(6, 0, -2))?"))

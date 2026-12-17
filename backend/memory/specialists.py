@@ -9,6 +9,7 @@ import math
 import re
 import sqlite3
 from contextlib import closing
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from statistics import mean, median
 
@@ -53,21 +54,31 @@ def _hypotenuse(a: int, b: int, python: bool) -> str:
     checked = math.hypot(a, b)
     if not math.isclose(checked, math.sqrt(square), rel_tol=1e-14):
         return _CONFLICT
-    if root * root == square:
-        value = str(root)
+    expression = f"√({a}² + {b}²) = √{square}"
+    exact = root * root == square
+    if exact:
+        answer = f"A hipotenusa mede **{root}**."
+        calculation = f"{expression} = {root}"
     else:
-        value = f"√{square} ≈ {checked:.4f}".replace(".", ",")
-    answer = f"**Hipotenusa = {value}**. Pelo teorema de Pitágoras, c² = {a}² + {b}² = {square}."
+        rounded = f"{checked:.4f}".replace(".", ",")
+        answer = f"A hipotenusa mede aproximadamente **{rounded}**."
+        calculation = f"{expression} ≈ {rounded}"
     if python:
-        answer += (f"\n\n```python\nimport math\n\n"
-                   f"hipotenusa = math.hypot({a}, {b})\nprint(hipotenusa)\n```")
-    return answer
+        # O comentário só indica a saída quando o resultado é exato.
+        output = f"  # {checked}" if exact else ""
+        answer += (" Em Python, basta passar os dois catetos para `math.hypot()`."
+                   f"\n\n```python\nimport math\n\nhipotenusa = math.hypot({a}, {b})\n"
+                   f"print(hipotenusa){output}\n```\n\n"
+                   "Se quiser conferir à mão, pelo teorema de Pitágoras temos ")
+    else:
+        answer += " Pelo teorema de Pitágoras, a conta fica "
+    return f"{answer}{calculation}."
 
 
 def _mathematics(text: str, keys: set[str]) -> str | None:
     if "pitagoras" in keys and re.fullmatch(
             rf"{_ASK}hipotenusa com (?:um |o )?cateto (?:de )?{_NUMBER}", text):
-        return "Conhecer apenas um cateto não determina a hipotenusa. Quanto mede o outro cateto?"
+        return "Para calcular a hipotenusa, preciso das duas medidas. Quanto mede o outro cateto?"
     if "pitagoras" in keys and (m := _LEGS.fullmatch(text)):
         python = "python" in text
         if python and "python-hipotenusa" not in keys:
@@ -79,23 +90,30 @@ def _mathematics(text: str, keys: set[str]) -> str | None:
         root = math.isqrt(n)
         if not root**2 <= n < (root + 1)**2:
             return _CONFLICT
-        return f"**{root}**, pois {root}² ≤ {n} < {root + 1}²."
+        if root**2 == n:
+            return f"A raiz quadrada é exatamente **{root}**, porque {root}² = {n}."
+        return (f"A raiz quadrada inteira de {n} é **{root}**. "
+                f"Para conferir, {root}² = {root**2}, mas {root+1}² = {(root+1)**2} já passa de {n}.")
     if "media" in keys and (m := _MEAN.fullmatch(text)):
         values = [int(v) for v in re.findall(_INT, m[1])]
         result = Fraction(sum(values), len(values))
         if not math.isclose(float(result), mean(values)):
             return _CONFLICT
-        return f"**Média = {result}**. A soma dos {len(values)} valores é {sum(values)}."
+        return (f"A média é **{result}**. Somando os {len(values)} números, você chega a {sum(values)}. "
+                f"Depois, é só dividir esse total por {len(values)}.")
     if "mediana" in keys and (m := _MEDIAN.fullmatch(text)):
         values = sorted(map(int, re.findall(_INT, m[1])))
         left, right = values[(len(values)-1)//2], values[len(values)//2]
         result = Fraction(left + right, 2)
         if result != median(values):
             return _CONFLICT
-        explanation = (f"O termo central é {left}." if len(values) % 2 else
-                       f"Os termos centrais são {left} e {right}. A mediana é a média desses dois valores.")
+        if len(values) % 2:
+            explanation = "Ao colocar os números em ordem, esse é o valor que fica bem no meio."
+        else:
+            explanation = (f"Em ordem crescente, os dois números do meio são {left} e {right}. "
+                           "Como a quantidade é par, usamos a média desses dois.")
         value = str(result) if result.denominator == 1 else f"{float(result):.1f}".replace(".", ",")
-        return f"**Mediana = {value}**. {explanation}"
+        return f"A mediana é **{value}**. {explanation}"
     return None
 
 
@@ -106,15 +124,35 @@ def _programming(text: str, keys: set[str]) -> str | None:
         return None
     args = [int(v) for v in m[2].split(",")]
     if len(args) == 3 and args[-1] == 0:
-        return "O passo de `range` não pode ser zero. Em Python isso causa `ValueError`."
+        return ("O Python lança um `ValueError` porque o passo é zero. "
+                "Use um passo positivo para subir ou negativo para descer.")
     seq = range(*args)
+    as_list = bool(m[1])
+    if not seq:
+        answer = ("Você recebe uma lista vazia, `[]`." if as_list else
+                  "Você recebe um objeto `range` vazio. Se usar `list()`, o resultado será `[]`.")
+        if seq.start == seq.stop:
+            return f"{answer} O início e o limite são iguais, e o limite fica de fora."
+        needed = "negativo" if seq.start > seq.stop else "positivo"
+        return f"{answer} Para ir de `{seq.start}` em direção a `{seq.stop}`, o passo precisa ser {needed}."
     if len(seq) > 24:
-        size = f"{len(seq)} valores, de {seq[0]} a {seq[-1]}, com passo {seq.step}"
+        prefix = "A lista teria" if as_list else "Você recebe um objeto `range` com"
+        return f"{prefix} {len(seq)} valores. Começa em `{seq.start}` e termina em `{seq[-1]}`, com passo `{seq.step}`."
+    if as_list:
+        answer = f"Você vai obter `{list(seq)}`."
     else:
-        size = f"`{list(seq)}`"
-    if m[1]:
-        return f"A lista resultante é {size}." if len(seq) <= 24 else f"A lista teria {size}."
-    return f"Em Python 3, o retorno é um objeto `range`. Ao percorrê-lo, você obtém {size}."
+        answer = f"Você recebe um objeto `range`. Se usar `list()`, vai obter `{list(seq)}`."
+    if len(args) == 1:
+        return f"{answer} Quando você passa só o limite, o Python começa no zero e para antes de `{seq.stop}`."
+    if seq.step == 1:
+        return f"{answer} A contagem começa em `{seq.start}` e para antes de `{seq.stop}`."
+    direction = "descer" if seq.step < 0 else "subir"
+    step = abs(seq.step)
+    following = seq[-1] + seq.step
+    reason = ("mas ele fica de fora porque é o limite final do `range()`"
+              if following == seq.stop else f"que já passa do limite `{seq.stop}`")
+    return (f"{answer} O `{seq.step}` faz a contagem {direction} de {step} em {step}. "
+            f"O próximo número seria `{following}`, {reason}.")
 
 
 def _database(text: str, keys: set[str]) -> str | None:
@@ -125,17 +163,21 @@ def _database(text: str, keys: set[str]) -> str | None:
     # Consulta fixa com valores sintéticos. O identificador nunca entra no SQL.
     with closing(sqlite3.connect(":memory:")) as db:
         result = db.execute(
-            "WITH t(x) AS (VALUES (7),(NULL),(7)) SELECT count(*),count(x),count(NULL) FROM t"
+            "WITH t(x) AS (VALUES (7),(NULL),(7)) SELECT count(*),count(x),count(NULL),count(0) FROM t"
         ).fetchone()
-    if result != (3, 2, 0):
+    if result != (3, 2, 0, 3):
         return _CONFLICT
     if m[1] == "null":
-        return ("No SQLite, `COUNT(*)` conta as linhas. A expressão `NULL` nunca tem valor, "
-                "então `COUNT(NULL)` sempre dá zero. No teste local com três linhas, "
-                f"os resultados foram **{result[0]}** e **{result[2]}**.")
-    return (f"No SQLite, `COUNT(*)` conta todas as linhas. `COUNT({m[1]})` conta apenas as que "
-            f"têm um valor diferente de `NULL` nessa coluna.\n\nEm um teste local com "
-            f"`7, NULL, 7`, os resultados foram **{result[0]}** e **{result[1]}**, respectivamente.")
+        return (f"Se a tabela tiver três linhas, `COUNT(*)` retorna **{result[0]}**, mas `COUNT(NULL)` retorna **{result[2]}**. "
+                "Isso acontece porque você passou o próprio `NULL` como expressão, "
+                "então nenhuma linha tem um valor para contar.")
+    if m[1] == "preco":
+        return ("Imagine que você cadastrou três produtos e deixou um deles sem preço (`NULL`). "
+                f"`COUNT(*)` conta os **{result[0]} produtos**, enquanto `COUNT(preco)` conta "
+                f"só os **{result[1]} que têm preço**.\n\nUm preço igual a zero também entra na contagem.")
+    return (f"Imagine que a coluna `{m[1]}` tenha os valores `7, NULL, 7`. "
+            f"`COUNT(*)` conta as **{result[0]} linhas**. Já `COUNT({m[1]})` ignora o `NULL` "
+            f"e conta **{result[1]} valores**. O `7` entra na conta duas vezes.")
 
 
 _UNITS = {"bytes": 1, "kb": 1000, "mb": 10**6, "gb": 10**9,
@@ -155,9 +197,25 @@ def _hardware(text: str, keys: set[str]) -> str | None:
     result = Fraction(int(n) * _UNITS[source], _UNITS[target])
     if result * _UNITS[target] != int(n) * _UNITS[source]:
         return _CONFLICT
-    value = str(result) if result.denominator == 1 else str(float(result)).replace(".", ",")
-    sign = "=" if result.denominator == 1 else "≈"
-    return f"**{n} {_LABELS[source]} {sign} {value} {_LABELS[target]}**."
+    # Todos os fatores são produtos de potências de 2 e 5. A expansão decimal
+    # termina, inclusive ao converter entre unidades binárias e decimais.
+    with localcontext() as ctx:
+        ctx.prec = 48
+        value = format(Decimal(result.numerator) / result.denominator, "f").replace(".", ",")
+    origin = "byte" if source == "bytes" and n == "1" else _LABELS[source]
+    destination = "byte" if target == "bytes" and result == 1 else _LABELS[target]
+    if source == target:
+        return f"Você já está usando a mesma unidade. O valor continua sendo **{n} {origin}**."
+    verb = "equivale" if n == "1" else "equivalem"
+    answer = f"{n} {origin} {verb} a **{value} {destination}**."
+    larger, smaller = sorted((source, target), key=_UNITS.get, reverse=True)
+    factor, remainder = divmod(_UNITS[larger], _UNITS[smaller])
+    if remainder:
+        return (f"{answer} A diferença vem do tamanho de cada unidade. "
+                f"Cada {origin} tem {_UNITS[source]} bytes e cada {destination} tem {_UNITS[target]} bytes.")
+    operator = "×" if source == larger else "÷"
+    return (f"{answer} Como cada {_LABELS[larger]} tem {factor} {_LABELS[smaller]}, "
+            f"é só fazer {n} {operator} {factor}.")
 
 
 _CHECKS = {"hardware": _hardware, "matematica": _mathematics, "programacao": _programming, "dados": _database}

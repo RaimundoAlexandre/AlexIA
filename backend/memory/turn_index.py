@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import sqlite3
 
-from backend.analysis.question_analyzer import analyze_question
+from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
 
 
 @dataclass
@@ -69,7 +69,12 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
     # O classificador usa apenas a presença de histórico para detectar continuação.
     topic = analyze_question(question, history=[{"role": "user", "content": ""}]).topic
     spans = set()
-    for condition, args, limit in ((" AND topic=?", (topic,), 2), ("", (), 1)):
+    # Retomadas anafóricas precisam dos turnos realmente adjacentes.
+    # A seleção temática poderia pular a âncora de uma cadeia de retomadas.
+    selectors = (("", (), 2),) if _refers_to_latest_explanation(question) else (
+        (" AND topic=?", (topic,), 2), ("", (), 1),
+    )
+    for condition, args, limit in selectors:
         spans.update(tuple(row) for row in db.execute(
             "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=?" + condition +
             " ORDER BY first_id DESC LIMIT ?", (conversation_id, *args, limit)))

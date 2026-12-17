@@ -1782,6 +1782,42 @@ class MessagePersistenceTests(unittest.TestCase):
             routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
             self.assertNotIn("Prefira uma explicação mais concisa", model.call_args.kwargs["memory_context"])
 
+    def test_binary_preference_is_reversible_durable_and_reset_preserves_votes(self):
+        with patch.object(routes, "connect", self.connect_test_db):
+            ids = []
+            for length, rating in ((30, 1), (150, -1)):
+                for _ in range(5):
+                    with self.connect_test_db() as db:
+                        db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Por que o céu é azul?')")
+                        aid = db.execute(
+                            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
+                            ("texto " * length,),
+                        ).lastrowid
+                    routes.message_feedback(aid, FeedbackInput(rating=rating))
+                    if rating == -1:
+                        ids.append(aid)
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["style"]["samples"], 10)
+            self.assertEqual(status["style"]["patterns"][0]["band"], "concise")
+            # Mudar um voto substitui o exemplo, não duplica a amostra.
+            for aid in ids[:3]:
+                routes.message_feedback(aid, FeedbackInput(rating=1))
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["style"]["patterns"], [])
+            self.assertEqual(status["style"]["samples"], 10)
+            self.assertEqual(status["feedback"]["total"], 10)
+            for aid in ids[:3]:
+                routes.message_feedback(aid, FeedbackInput(rating=-1))
+            routes.delete_conversation(1)
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["style"]["patterns"][0]["band"], "concise")
+            self.assertEqual(status["feedback"], {"total": 10, "positive": 5, "negative": 5})
+            routes.reset_feedback_learning()
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["style"]["samples"], 0)
+            self.assertEqual(status["style"]["patterns"], [])
+            self.assertEqual(status["feedback"]["total"], 10)
+
     def test_message_feedback_route_persists_rating_and_restores_it_in_history(self):
         with self.connect_test_db() as db:
             assistant_id = db.execute(

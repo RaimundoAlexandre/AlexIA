@@ -115,6 +115,25 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("[1, 2, 3]", consult("O que retorna list(range(1, 4))?",
                                        "Explique listas em Python.").verified_answer)
 
+    def test_followup_inherits_only_anchored_operation_for_local_evidence(self):
+        prior = "Qual é a diferença entre COUNT(*) e COUNT(email) no SQLite?"
+        question = "E se o valor do email for uma string vazia?"
+        def consult(q, *previous):
+            history = [{"role": "user", "content": p} for p in previous]
+            return sn.consult(q, analyze_question(q, history=history), history=history)
+        result = consult(question, prior)
+        self.assertIn("sqlite-count", result.context)
+        self.assertIn("strings vazias", result.context)
+        self.assertIsNone(result.verified_answer)
+        for previous in ((), (prior, "Como funciona uma garrafa térmica?"),
+                         ("Compare COUNT(email) e AVG(email) no SQLite.",),
+                         ("Explique COUNT(email) no SQLite e Python.",)):
+            self.assertEqual(consult(question, *previous).context, "")
+        for q in ("E se o valor do telefone for uma string vazia?",
+                  "E se o email for vazio no PostgreSQL?",
+                  "Como enviar um email vazio?"):
+            self.assertEqual(consult(q, prior).context, "")
+
     def test_concepts_without_method_names_and_inverse_operation(self):
         join = self.context("Quero juntar todos os itens de outra lista em Python. O que uso?")
         self.assertIn("python-listas", join)

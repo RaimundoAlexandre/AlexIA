@@ -1436,6 +1436,10 @@ def _send_message(
                                        if feedback_delivery is not None else None)
                     repair_options = ({"feedback_delivery": repair_delivery}
                                       if repair_delivery is not None else {})
+                    # A revisão é parte da mesma tarefa: não abandone as
+                    # referências verificadas que sustentavam a primeira resposta.
+                    if consultation.context:
+                        repair_options["local_evidence"] = consultation.context
                     with local_generation_gate.acquire(generation_lease):
                         candidate = generate_local_reply(
                             model_history + [

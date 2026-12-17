@@ -190,28 +190,31 @@ def run():
                             const previousApi = window.api;
                             window.api = async (path, request) => {
                                 saved.push(JSON.parse(request.body));
-                                return {learning: {lesson_count: 0}};
+                                return {};
                             };
                             try {
-                                attachMessageFeedback(wrapper, 42, -1);
-                                const select = wrapper.querySelector("select");
-                                const labels = [...select.options].map(option => option.textContent);
-                                select.value = "repetitive";
-                                wrapper.querySelector(".message-feedback-submit").click();
+                                attachMessageFeedback(wrapper, 42);
+                                const buttons = [...wrapper.querySelectorAll("button")];
+                                buttons[1].click();
+                                await Promise.resolve();
+                                await Promise.resolve();
+                                buttons[1].click();
+                                buttons[0].click();
                                 await Promise.resolve();
                                 await Promise.resolve();
                                 const restored = document.createElement("div");
-                                attachMessageFeedback(restored, 42, -1, "", saved[0].category);
-                                return {labels, saved, restored: restored.querySelector("select").value};
-                            } finally {
-                                window.api = previousApi;
-                            }
+                                attachMessageFeedback(restored, 42, -1);
+                                return {saved, count: buttons.length,
+                                    form: !!wrapper.querySelector("select, textarea, input"),
+                                    pressed: buttons.map(b => b.getAttribute("aria-pressed")),
+                                    restored: restored.querySelectorAll("button")[1].getAttribute("aria-pressed")};
+                            } finally { window.api = previousApi; }
                         }""")
-                        assert "Resposta repetitiva" in feedback["labels"]
-                        assert "Resposta longa demais" in feedback["labels"]
-                        assert feedback["saved"] == [{"rating": -1, "comment": "", "category": "repetitive"}]
-                        assert feedback["restored"] == "repetitive"
-                        print("PASS feedback categories", label)
+                        assert feedback["count"] == 2 and not feedback["form"]
+                        assert feedback["saved"] == [{"rating": -1}, {"rating": 1}]
+                        assert feedback["pressed"] == ["true", "false"]
+                        assert feedback["restored"] == "true"
+                        print("PASS binary feedback", label)
                     if width == 1366:
                         times = page.evaluate("""async () => {
                             const results = {};

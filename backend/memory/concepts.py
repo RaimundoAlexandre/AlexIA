@@ -35,3 +35,45 @@ def expand(words: set[str], plain: str) -> None:
         words.add("numeros")
     if words & {"placa", "memoria"} and "video" in words:
         words.add("gpu")
+
+    # Windows e informática cotidiana: exigir uma combinação de pistas
+    # específica do conceito. Não ativar pelo nome do sistema sozinho.
+    windows = bool(words & {"windows", "win10", "win11"})
+    file_words = {"arquivo", "arquivos", "ficheiro", "ficheiros", "pasta", "pastas", "original"}
+    if (words & {"atalho", "atalhos", "lnk"}
+            and (words & file_words or re.search(r"\barea de trabalho\b", plain))
+            and words & {"apagar", "apago", "excluir", "excluo", "deletar", "deleto",
+                         "remover", "removo", "apagado", "excluido", "destino", "original"}
+            and not words & {"teclado", "teclas", "tecla"}):
+        words.add("windows_atalho")
+    if (words & {"extensao", "extensoes"} and words & file_words
+            and (windows or words & {"renomear", "renomeio", "mudar", "trocar", "alterar",
+                                    "converter", "conversao", "formato", "explorador"})):
+        words.add("windows_extensao")
+    if (words & {"fat32", "exfat", "ntfs"}
+            and words & {"arquivo", "arquivos", "ficheiro", "ficheiros", "limite", "tamanho",
+                         "formatar", "formato", "formatacao", "diferenca", "comparar", "pendrive"}):
+        words.add("windows_fat32")
+    if (words & {"pendrive", "usb", "externo", "externa"}
+            and words & {"ejetar", "ejeto", "desconectar", "desconecto", "retirar",
+                         "retiro", "remover", "remocao", "segura", "seguranca"}
+            and (windows or "pendrive" in words or "disco" in words or "hd" in words or "ssd" in words)
+            and not words & {"teclado", "mouse", "impressora"}):
+        words.add("windows_ejecao")
+    if (windows and words & {"reiniciar", "reinicio", "desligar", "desligamento"}
+            and (words & {"rapida", "kernel"} or
+                 (words & {"reiniciar", "reinicio"} and words & {"desligar", "desligamento"}))):
+        words.add("windows_reinicio")
+    if ("pagefile" in words or (windows and
+            ("paginacao" in words or {"memoria", "virtual"} <= words))):
+        words.add("windows_paginacao")
+    if (windows and words & {"ssd", "hdd", "hd"}
+            and words & {"trim", "desfragmentar", "desfragmentacao", "otimizar", "otimizacao"}):
+        words.add("windows_otimizacao")
+    m2 = bool(re.search(r"\bm[.\s]?2\b", plain))
+    if (words & {"ssd", "sata", "nvme"} and
+            (m2 or {"sata", "nvme"} <= words)
+            and words & {"diferenca", "compatibilidade", "compativel", "compatibilidade",
+                         "encaixe", "encaixa", "instalar", "funciona", "protocolo",
+                         "formato", "interface", "suporta", "aceita", "qual"}):
+        words.add("hardware_ssd_interface")

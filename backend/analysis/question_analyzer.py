@@ -720,7 +720,7 @@ def analyze_question(
                 "NVIDIA não estiver disponível, não conclua que não existe GPU nem invente modelo ou capacidade. "
                 "Não substitua dados detectados por suposições, requisitos do modelo ou informações antigas."
             )
-        else:
+        elif is_model_file_location_question:
             guidance.append(
                 "Para perguntas sobre a localização do arquivo do modelo desta instalação, use o "
                 "CONTEXTO VERIFICADO DE EXECUÇÃO. Informe o caminho do arquivo de modelo configurado "

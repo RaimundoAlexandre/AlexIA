@@ -67,6 +67,68 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_project_name_correction_is_persisted_with_other_decisions(self):
+        config = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=config),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply", return_value="Resposta simulada.") as model):
+            for question in (
+                "Para este teste fictício, meu projeto se chama Farol. Escolhi SQLite como banco de dados.",
+                "Escolhi CSS para o front-end.",
+                "Corrigindo uma informação: o nome do projeto fictício agora é Prisma, não Farol.",
+                "Qual é o nome atualizado do projeto e quais tecnologias foram escolhidas?",
+            ):
+                routes.send_message(1, MessageInput(content=question))
+            research.assert_not_called()
+            context = model.call_args.kwargs["memory_context"]
+            self.assertIn("Nome do projeto: Prisma.", context)
+            self.assertNotIn("Nome do projeto: Farol.", context)
+            self.assertIn("Banco de dados: SQLite.", context)
+            self.assertIn("CSS", context)
+        with self.connect_test_db() as db:
+            records = {row["memory_key"]: row["content"] for row in db.execute(
+                "SELECT memory_key,content FROM conversation_memory WHERE conversation_id=1")}
+            self.assertEqual(records["project.name"], "Nome do projeto: Prisma.")
+            self.assertEqual(records["technology.database"], "Banco de dados: SQLite.")
+            self.assertIn("CSS", records["technology.frontend"])
+            source = db.execute(
+                "SELECT m.content FROM conversation_memory c JOIN messages m ON m.id=c.source_message_id "
+                "WHERE c.conversation_id=1 AND c.memory_key='project.name'").fetchone()[0]
+            self.assertIn("agora é Prisma, não Farol", source)
+
+    def test_research_audit_uses_persisted_metadata_not_neural_claims(self):
+        import json
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra','now')")
+            for cid, question, metadata in (
+                (1, "Pergunta sobre LEGO", {"status": "no_relevant_sources", "sources": []}),
+                (1, "Pergunta com fonte", {"status": "ok", "sources": [{"url": "https://example.org"}]}),
+                (1, "Pergunta local", None),
+                (1, "Pergunta bloqueada", {"status": "privacy_blocked", "sources": []}),
+                (2, "DADO_DE_OUTRA_CONVERSA", {"status": "ok", "sources": [{"url": "https://example.org"}]}),
+            ):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?, 'user', ?)", (cid, question))
+                db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(?, 'assistant', ?, ?)",
+                           (cid, "Afirmação simulada de fontes.", json.dumps(metadata) if metadata else None))
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply") as model):
+            result = routes.send_message(1, MessageInput(content=
+                "Nas respostas anteriores, quais informações foram obtidas por pesquisa externa e quais vieram do seu conhecimento interno?"))
+            self.assertEqual(result["source"], "application")
+            self.assertIsNone(result["research_metadata"])
+            answer = result["assistant_message"]
+            self.assertIn("Pergunta sobre LEGO — pesquisa sem confirmação suficiente", answer)
+            self.assertIn("Pergunta com fonte — pesquisa com resultado registrado (1 fonte(s))", answer)
+            self.assertIn("Pergunta local — sem pesquisa externa registrada", answer)
+            self.assertIn("Pergunta bloqueada — pesquisa não executada", answer)
+            self.assertNotIn("DADO_DE_OUTRA_CONVERSA", answer)
+            self.assertNotIn("Afirmação simulada de fontes.", answer)
+            model.assert_not_called()
+            research.assert_not_called()
+
     def test_local_clock_uses_system_time_without_model_or_web(self):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))

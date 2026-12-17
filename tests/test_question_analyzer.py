@@ -478,6 +478,26 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("poucos tópicos ou tabela curta", guidance)
         self.assertIn("sem ampliar o assunto", guidance)
 
+    def test_manual_regressions_conceptual_comparisons_and_local_environment(self):
+        for question in (
+            "Qual a diferença entre um arquivo, uma pasta e um atalho?",
+            "Qual a diferença entre map() e filter()?",
+            "Qual a diferença entre fermento químico e biológico?",
+            "Qual a diferença entre ritmo, melodia e harmonia?",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_web_search)
+        self.assertTrue(analyze_question("Pesquise a diferença entre fermentos.").requires_web_search)
+        for question, topic in (
+            ("Quaal modelo de IA vc está utilizando atualmente?", "identity"),
+            ("Quanta memória RAM e VRAM estão disponíveis neste momento?", "runtime_environment"),
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.topic, topic)
+                self.assertFalse(result.requires_web_search)
+                self.assertFalse(result.requires_current_information)
+
     def test_ordinary_factual_questions_trigger_research_in_hybrid_mode(self):
         questions = (
             "Quando o McDonald's foi fundado?",

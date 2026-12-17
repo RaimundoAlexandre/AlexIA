@@ -1317,6 +1317,61 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(answer, "Resposta completa")
         self.assertEqual(budgets, [1000, 1536])
 
+    def test_feedback_delivery_tracks_only_final_retry_prompt(self):
+        from backend.providers.local import FeedbackDelivery
+
+        kept = "Conferir os fatos."
+        removed = "Evitar repetições."
+        trace = FeedbackDelivery({"kept": kept, "removed": removed})
+        prompts = []
+        responses = [
+            {"choices": [{"message": {"content": "Parcial"}, "finish_reason": "length"}]},
+            {"choices": [{"message": {"content": "Final"}, "finish_reason": "stop"}]},
+        ]
+
+        def completion(request, timeout):
+            prompts.append(json.loads(request.data)["messages"])
+            return BytesIO(json.dumps(responses.pop(0)).encode())
+
+        def count(messages, port):
+            # The first request fits. The retry has a larger output budget
+            # and must remove the last optional memory record (the lesson).
+            return 2600 if any(f"- {removed}" in m["content"]
+                               for m in messages if m["role"] == "system") else 1600
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+            patch("backend.providers.local.urllib.request.urlopen", side_effect=completion),
+        ):
+            answer = generate_reply(
+                [{"role": "user", "content": f"Pergunta.\\n- {removed}"}],
+                memory_context=f"- {kept}\\n- [registro opcional]\\n- {removed}",
+                feedback_delivery=trace,
+            )
+
+        self.assertEqual(answer, "Final")
+        self.assertEqual(len(prompts), 2)
+        self.assertIn(f"- {removed}", prompts[0][0]["content"])
+        self.assertNotIn(f"- {removed}", prompts[1][0]["content"])
+        self.assertIn(f"- {removed}", prompts[1][-1]["content"])
+        self.assertEqual(trace.sent, ["kept"])
+
+    def test_feedback_delivery_recognizes_full_and_compact_lines_only(self):
+        from backend.providers.local import FeedbackDelivery
+
+        trace = FeedbackDelivery({"first": "Conferir fatos.", "second": "Evitar repetições."})
+        trace.record([
+            {"role": "system", "content": "- Conferir fatos. (evidências: 2; aplicações: 1)."},
+            {"role": "user", "content": "- Evitar repetições."},
+        ])
+        self.assertEqual(trace.sent, ["first"])
+        trace.record([{"role": "system", "content": "- Evitar repetições."}])
+        self.assertEqual(trace.sent, ["second"])
+        trace.record([{"role": "system", "content": "- Conferir fatos. parcialmente"}])
+        self.assertEqual(trace.sent, [])
+
     def test_generate_reply_rejects_message_retrieval_when_finish_reason_is_missing(self):
         class FakeResponse:
             def __enter__(self):

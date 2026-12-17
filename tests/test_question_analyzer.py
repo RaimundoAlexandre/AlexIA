@@ -500,6 +500,14 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertTrue(analyze_question("Que horas são em Tóquio agora?").requires_web_search)
         self.assertTrue(analyze_question("Qual é a cotação atual do dólar?").requires_web_search)
 
+    def test_storage_type_question_does_not_receive_model_path_instructions(self):
+        result = analyze_question("Você consegue confirmar em qual tipo de dispositivo de armazenamento está instalada atualmente?")
+        self.assertEqual(result.topic, "runtime_environment")
+        self.assertFalse(result.requires_web_search)
+        guidance = " ".join(result.guidance)
+        self.assertIn("tipo físico não foi identificado", guidance)
+        self.assertNotIn("localização do arquivo do modelo", guidance)
+
     def test_own_project_name_is_a_local_context_query_not_a_web_lookup(self):
         history = [{"role": "user", "content": "Meu projeto se chama Aurora."}]
         for question in ("Qual é o nome do meu projeto agora?",

@@ -26,6 +26,16 @@ def _check(db):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"conversations", "messages"} <= tables:
         raise ValueError("Banco incompatível com AlexIA.")
+    # Uma chave estrangeira válida pode apontar para uma mensagem de outro chat.
+    # O SQLite não conhece essa restrição lógica da aplicação.
+    if "conversation_memory" in tables:
+        invalid = db.execute(
+            "SELECT 1 FROM conversation_memory AS cm "
+            "JOIN messages AS m ON m.id=cm.source_message_id "
+            "WHERE m.conversation_id<>cm.conversation_id LIMIT 1"
+        ).fetchone()
+        if invalid:
+            raise ValueError("Memória com fonte pertencente a outra conversa.")
     return {name: db.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
             for name in ("messages", "conversations", "user_preferences",
                          "assistant_feedback_learning_signals", "assistant_feedback_lessons")

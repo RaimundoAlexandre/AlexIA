@@ -160,6 +160,8 @@ def run():
                             window.testSettings = {provider: "local", mode: "local",
                                 feedback_learning_enabled: "false"};
                             window.api = async (path, options = {}) => {
+                                if (path === "/feedback/learning") return {
+                                    enabled: window.testSettings.feedback_learning_enabled === "true"};
                                 if (path !== "/config") return {};
                                 if (options.method === "PUT") {
                                     window.testSettings = Object.fromEntries(

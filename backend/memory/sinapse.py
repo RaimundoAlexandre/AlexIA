@@ -99,6 +99,7 @@ def _build(path: Path, rows, revision: str):
         staged = Path(tmp) / path.name
         with closing(sqlite3.connect(staged)) as db, db:
             db.executescript("""
+                BEGIN;
                 CREATE TABLE metadata(revision TEXT);
                 CREATE TABLE facts(id TEXT PRIMARY KEY, note TEXT, source TEXT,
                                    reviewed TEXT, expires TEXT, groups_json TEXT);
@@ -134,19 +135,24 @@ def _prepare(area: str, packs: Path, indexes: Path):
     if not fresh:
         _build(path, rows, revision)
     # O índice local sozinho não pode promover uma anotação a fonte aprovada.
-    return path, frozenset(_digest(row) for row in rows)
+    # Evita reabrir o arquivo em perguntas que só citam a área, sem um conceito.
+    triggers = frozenset(term for row in rows for term in json.loads(row[-1])[0].split())
+    return path, frozenset(_digest(row) for row in rows), triggers
 
 
 def _matches(area, words, today):
-    path, valid = _prepare(area, PACKS, INDEXES)
-    placeholders = ",".join("?" for _ in words)
+    path, valid, triggers = _prepare(area, PACKS, INDEXES)
+    selected = words & triggers
+    if not selected:
+        return []
+    placeholders = ",".join("?" for _ in selected)
     with closing(_read(path)) as db:
         rows = db.execute(f"""
             SELECT DISTINCT f.id,f.note,f.source,f.reviewed,f.expires,f.groups_json
               FROM lookup l JOIN facts f ON f.id=l.id
              WHERE l.term IN ({placeholders}) AND f.reviewed<=? AND f.expires>?
              LIMIT 65
-        """, (*words, today, today)).fetchall()
+        """, (*selected, today, today)).fetchall()
     if len(rows) > 64:
         return []  # Consulta abrangente demais. Evitar um subconjunto arbitrário.
     hits = []

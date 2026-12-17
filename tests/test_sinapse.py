@@ -85,6 +85,12 @@ class SinapseTests(unittest.TestCase):
             self.assertEqual(self.context(text), "")
         self.assertFalse(self.indexes.exists())
 
+    def test_no_reopen_without_a_matching_trigger(self):
+        self.assertTrue(self.context("Como funciona range em Python?"))
+        with patch.object(sn, "_read") as opened:
+            self.assertEqual(self.context("Explique geradores em Python."), "")
+            opened.assert_not_called()
+
     def test_move_reopen_and_use_only_one_area(self):
         q = "Como funciona range em Python?"
         original = self.context(q)

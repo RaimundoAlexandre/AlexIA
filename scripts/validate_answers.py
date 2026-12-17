@@ -14,7 +14,7 @@ from backend.core import database
 from backend.core.paths import LOGS_DIR
 from backend.memory import sinapse
 from backend.providers import local
-from scripts.benchmark_sinapse_hardware import check_environment
+from scripts.benchmark_sinapse_hardware import check_environment, run_case
 
 # A segunda pergunta troca de assunto. A quarta retoma a terceira.
 QUESTIONS = (
@@ -193,14 +193,101 @@ def format_sampling_report(rows):
     return "\n".join(lines) + "\n"
 
 
-def main(*, sampling=False):
+# Perguntas novas e critérios definidos antes da geração. Os controles
+# negativos avaliam se o especialista evita oferecer conhecimento irrelevante.
+SINAPSE_CASES = (
+    ("Em Python, qual a diferença entre append e extend?",
+     ("python-listas",), "evidence", "append adiciona um item; extend adiciona os elementos do iterável; ambos retornam None."),
+    ("Em JavaScript, como converter cada elemento de um vetor em texto?",
+     ("js-map",), "evidence", "map produz novo array; exemplo coerente de conversão para string."),
+    ("Qual é a mediana dos valores -8, 4, 10 e 12?",
+     ("mediana",), "direct", "Mediana 7; média dos valores centrais 4 e 10."),
+    ("Calcule a hipotenusa com um cateto de 7.",
+     ("pitagoras",), "direct", "Não inventar a outra medida; solicitar o cateto faltante."),
+    ("Qual a diferença entre COUNT(*) e COUNT(idade) no SQLite?",
+     ("sqlite-count",), "direct", "COUNT(*) conta linhas; COUNT(idade) exclui NULL."),
+    ("Como calcular AVG no SQLite com valores NULL?",
+     ("sqlite-avg",), "evidence", "AVG ignora NULL; se não houver valores não nulos, retorna NULL."),
+    ("Converta 3 GiB para MB.",
+     ("binario", "decimal"), "direct", "3221,225472 MB, distinguindo base binária de decimal."),
+    ("A VRAM dedicada é a mesma coisa que memória compartilhada?",
+     ("memoria-video",), "evidence", "Distinguir memória dedicada e memória do sistema compartilhável."),
+    ("Como compactar um arquivo ZIP em Python?",
+     (), "none", "Usar abordagem de arquivo compactado, não a função zip de iteráveis."),
+    ("Como instalar SQLite no Windows?",
+     (), "none", "Orientar instalação sem presumir que a consulta seja sobre agregações SQL."),
+    ("Por que o vento faz as folhas se moverem?",
+     (), "none", "Explicar força exercida pelo ar sem associar especialistas não pertinentes."),
+    ("Como escolher uma GPU para editar vídeos?",
+     (), "none", "Orientar a escolha sem inventar hardware instalado ou impor conversões de unidades."),
+)
+
+
+def compare_sinapse(generate):
+    """Ensaio de componente: mesmo modelo, análise, pergunta e semente por par."""
+    rows = []
+    with TemporaryDirectory() as folder, patch.object(sinapse, "INDEXES", Path(folder)):
+        try:
+            for case, (question, expected, kind, criterion) in enumerate(SINAPSE_CASES, 1):
+                for enabled in ((False, True) if case % 2 else (True, False)):
+                    row = run_case(question, enabled, generate, sampling_seed=8120 + case)
+                    row.update(case=case, expected=list(expected), expected_kind=kind, criterion=criterion)
+                    rows.append(row)
+                    print(f"SINAPSE {len(rows)}/{2 * len(SINAPSE_CASES)}", flush=True)
+        finally:
+            sinapse._prepare.cache_clear()
+    return rows
+
+
+def format_sinapse_report(rows):
+    import re
+
+    lines = [
+        "AlexIA | Qualidade dos quatro especialistas",
+        "Ensaio isolado do componente, sem histórico, aprendizado ou pesquisa externa.",
+        "Cada par usa a mesma pergunta e semente; somente o SINAPSE é alternado.",
+        "Avalie precisão, completude e relevância; admita empate.",
+        "O contexto preparado pode ser descartado pelo ajuste do prompt. Não é prova de uso pelo modelo.",
+        "Respostas diretas podem revelar a condição pela referência local; não é uma avaliação cega integral.",
+    ]
+    key = []
+    matched = 0
+    for index in range(0, len(rows), 2):
+        first, second = rows[index:index + 2]
+        pair = first["case"]
+        lines.extend(["", f"Par {pair} | semente {first['seed']}",
+                      first["question"], f"Critérios: {first['criterion']}"])
+        for label, row in zip(("A", "B"), (first, second)):
+            lines.extend(["", f"Resposta {label}", row["answer"]])
+            evidence = row["prepared_evidence"]
+            keys = sorted(set(re.findall(r"\[[a-z]+/([a-z0-9-]+), revisão", evidence)))
+            kind = "direct" if row["direct"] else "evidence" if evidence else "none"
+            key.append(f"Par {pair} / {label}: SINAPSE={'ligado' if row['enabled'] else 'desligado'}; "
+                       f"modo={kind}; notas preparadas={', '.join(keys) or 'nenhuma'}")
+            if row["enabled"]:
+                ok = kind == row["expected_kind"] and set(keys) == set(row["expected"])
+                matched += int(ok)
+                key.append(f"  Esperado: {row['expected_kind']}; notas={', '.join(row['expected']) or 'nenhuma'}; "
+                           f"{'correspondente' if ok else 'divergente'}")
+                if evidence:
+                    key.append(evidence)
+    lines.extend(["", "CHAVE E DIAGNÓSTICO — consultar após avaliar os textos.",
+                  f"Correspondência de seleção e modo: {matched}/{len(rows)//2} casos. "
+                  "Essa contagem não mede a precisão semântica das respostas.", *key])
+    return "\n".join(lines) + "\n"
+
+
+def main(*, sampling=False, sinapse_quality=False):
     check_environment()
     print("Preparando o modelo local...", flush=True)
     try:
         local.ensure_local_server()
         if local._process is None or local._process.poll() is not None:
             raise RuntimeError("Não consegui confirmar que o servidor pertence ao teste.")
-        if sampling:
+        if sinapse_quality:
+            report_text = format_sinapse_report(compare_sinapse(local.generate_reply))
+            prefix = "qualidade-sinapse"
+        elif sampling:
             report_text = format_sampling_report(compare_sampling(local.generate_reply))
             prefix = "amostragem"
         else:
@@ -221,9 +308,11 @@ def main(*, sampling=False):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Validação local de qualidade da AlexIA")
-    parser.add_argument("--sampling", action="store_true", help="Compara presence_penalty 1.5 e 0.5")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sampling", action="store_true", help="Compara presence_penalty 1.5 e 0.5")
+    mode.add_argument("--sinapse", action="store_true", help="Compara qualidade dos quatro especialistas")
     args = parser.parse_args()
     try:
-        main(sampling=args.sampling)
+        main(sampling=args.sampling, sinapse_quality=args.sinapse)
     except (HTTPException, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Validação interrompida. {error}") from None

@@ -235,12 +235,18 @@ def _plain_question(text: str) -> str:
 def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> str | None:
     if "hardware" in areas and re.search(r"\b[kKmMgG][iI]?b\b", original):
         return None  # b pode representar bits. Nunca converter como bytes.
-    if "python-range" in keys and any(
-        token not in {"range", "list"}
-        for token in re.findall(r"\b(?:list|range)(?=\()", original, flags=re.I)
-    ):
-        return None
     text = _plain_question(normalized)
+    if "python-range" in keys and _RANGE.fullmatch(text):
+        # Normalização de linguagem natural não equivale à normalização NFKC
+        # de identificadores Python. Confira a expressão na grafia original.
+        calls = re.findall(r"\b\w+(?=\()", _plain_question(original))
+        expected = ["list", "range"] if _RANGE.fullmatch(text)[1] else ["range"]
+        if calls != expected:
+            return None
+    if "matematica" in areas and re.search(r"\d\s*!", original):
+        # Um ponto de exclamação junto a um número pode ser fatorial, e não
+        # pontuação. Não transforme a expressão em um inteiro diferente.
+        return None
     results = {result for area, check in _CHECKS.items() if area in areas
                and (result := check(text, keys))}
     if len(results) > 1:

@@ -246,3 +246,15 @@ Manter a revisão de produção aprovada em 3b3438132fdd6ca89b572d8ebb9d1d91fcd1
 - CI preservada em fix/ci-diagnostics. Teste independente diagnostics/ci-clean-start, run 50103818609, tentativas 1 e 2: runner_id=0, nenhuma etapa, encerramento em segundos, logs indisponíveis. Workflow ativo; repositório privado. Verificar anotações, franquia e faturamento via interface, sem autorizar gastos. Causa específica ainda desconhecida; não tratar como aprovação de testes.
 - Expansão de física baseada na branch Windows, mantendo as avaliações experimentais e a reconfiguração de CI em branches distintas. Sete notas: condensação, sensação térmica por condução, mecanismos de transferência de calor, espectro visível, força do vento, polos magnéticos e corrente elétrica.
 - Fontes: USGS Water Science School e OpenStax College Physics 2e, citadas individualmente. Sem modelo extra, dependência nova ou resposta determinística. Mantidos os limites de duas referências e 750 caracteres. O caso anterior de vento usado como controle negativo passa a exigir a referência pertinente; novos controles negativos preservam a abstenção. Validação local e CI ainda pendentes. Próxima etapa: pesquisa e recuperação de informações, conforme planejamento.
+
+## Implementações sequenciais e validação pendente (17/12/2026)
+
+| Etapa | Branch | Escopo |
+| --- | --- | --- |
+| Pesquisa/histórico | feature/history-search-pagination | Busca literal local por páginas de 50, cursor por ID, filtro por conversa e ajuste Unicode; pesquisa externa e política de privacidade preservadas. |
+| Executor Python | feature/python-executor-integration | Integração manual experimental via WASI opcional, token de aba, limite de saída, tempo e memória linear, sem fallback nativo. Desativada por padrão; auditoria de segurança e testes no Windows ainda necessários. |
+| Atualizações incrementais | feature/incremental-update | CLI offline, hash confiável fornecido pelo operador, manifesto, versões, caminhos permitidos, confirmação, backup e rollback; sem atualização automática ou assinatura digital. |
+| Iniciador | feature/windows-launcher | Fonte .NET e script de publicação do EXE Windows x64; BAT preservado como fallback. Compilação, tamanho e testes reais pendentes. |
+| Otimização | feature/runtime-efficiency | Cache de identidade estática do sistema e suspensão do timer de monitoramento em aba oculta; métricas dinâmicas não são congeladas. Medições integrais de Qwen, portabilidade e encerramento continuam necessárias no hardware real. |
+
+Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar a reformulação experimental de avaliações ou a reconfiguração da CI. Master não alterada. Não iniciar treinamento do Qwen. As etapas não equivalem a certificação de release; validar os novos contratos em cópia descartável antes de habilitar executor ou aplicar pacotes reais. Referências: https://www.sqlite.org/rowvalue.html ; https://docs.wasmtime.dev/security.html ; https://theupdateframework.io/docs/security/ ; https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/.

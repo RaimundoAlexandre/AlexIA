@@ -160,6 +160,8 @@ class SinapseTests(unittest.TestCase):
         self.assertTrue(answer.startswith("A hipotenusa mede **13**"))
         self.assertIn("5² + 12²", answer)
         self.assertIn("√169", answer)
+        self.assertIn("quadrado da hipotenusa", answer)
+        self.assertIn("raiz dessa soma", answer)
         self.assertIn("math.hypot(5, 12)", answer)
         self.assertIn("13.0", answer)
         self.assertIn("[matemática]", answer)
@@ -189,9 +191,9 @@ class SinapseTests(unittest.TestCase):
 
     def test_units_explain_the_actual_conversion(self):
         for q, parts in [
-            ("Converta 8 GiB para MiB", ("8 GiB equivalem a **8192 MiB**", "8 × 1024")),
-            ("Converta 2 GB para MB", ("**2000 MB**", "2 × 1000")),
-            ("Converta 512 MiB para GiB", ("**0,5 GiB**", "512 ÷ 1024")),
+            ("Converta 8 GiB para MiB", ("8 GiB equivalem a **8192 MiB**", "multiplicar 8 por 1024")),
+            ("Converta 2 GB para MB", ("**2000 MB**", "multiplicar 2 por 1000")),
+            ("Converta 512 MiB para GiB", ("**0,5 GiB**", "dividir 512 por 1024")),
             ("Converta 1 GiB para MB", ("1 GiB equivale a", "1073,741824 MB", "bytes")),
             ("Converta 1 GB para GB", ("1 GB", "mesma unidade")),
         ]:

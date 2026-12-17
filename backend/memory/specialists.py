@@ -54,25 +54,24 @@ def _hypotenuse(a: int, b: int, python: bool) -> str:
     checked = math.hypot(a, b)
     if not math.isclose(checked, math.sqrt(square), rel_tol=1e-14):
         return _CONFLICT
-    expression = f"√({a}² + {b}²) = √{square}"
     exact = root * root == square
     if exact:
         answer = f"A hipotenusa mede **{root}**."
-        calculation = f"{expression} = {root}"
+        calculation = f"√{square} = {root}"
     else:
         rounded = f"{checked:.4f}".replace(".", ",")
         answer = f"A hipotenusa mede aproximadamente **{rounded}**."
-        calculation = f"{expression} ≈ {rounded}"
+        calculation = f"√{square} ≈ {rounded}"
     if python:
         # O comentário só indica a saída quando o resultado é exato.
         output = f"  # {checked}" if exact else ""
         answer += (" Em Python, basta passar os dois catetos para `math.hypot()`."
                    f"\n\n```python\nimport math\n\nhipotenusa = math.hypot({a}, {b})\n"
-                   f"print(hipotenusa){output}\n```\n\n"
-                   "Se quiser conferir à mão, pelo teorema de Pitágoras temos ")
-    else:
-        answer += " Pelo teorema de Pitágoras, a conta fica "
-    return f"{answer}{calculation}."
+                   f"print(hipotenusa){output}\n```")
+    separator = "\n\n" if python else " "
+    return (f"{answer}{separator}Pelo teorema de Pitágoras, a soma {a}² + {b}² dá {square}, que é o quadrado da hipotenusa. "
+            f"Para encontrar a medida do lado, tiramos a raiz dessa soma e obtemos {calculation}.")
+
 
 
 def _mathematics(text: str, keys: set[str]) -> str | None:
@@ -93,7 +92,7 @@ def _mathematics(text: str, keys: set[str]) -> str | None:
         if root**2 == n:
             return f"A raiz quadrada é exatamente **{root}**, porque {root}² = {n}."
         return (f"A raiz quadrada inteira de {n} é **{root}**. "
-                f"Para conferir, {root}² = {root**2}, mas {root+1}² = {(root+1)**2} já passa de {n}.")
+                f"Isso porque {root}² = {root**2} ainda cabe em {n}, mas {root+1}² = {(root+1)**2} já passa desse valor.")
     if "media" in keys and (m := _MEAN.fullmatch(text)):
         values = [int(v) for v in re.findall(_INT, m[1])]
         result = Fraction(sum(values), len(values))
@@ -213,9 +212,9 @@ def _hardware(text: str, keys: set[str]) -> str | None:
     if remainder:
         return (f"{answer} A diferença vem do tamanho de cada unidade. "
                 f"Cada {origin} tem {_UNITS[source]} bytes e cada {destination} tem {_UNITS[target]} bytes.")
-    operator = "×" if source == larger else "÷"
+    operation = "multiplicar" if source == larger else "dividir"
     return (f"{answer} Como cada {_LABELS[larger]} tem {factor} {_LABELS[smaller]}, "
-            f"é só fazer {n} {operator} {factor}.")
+            f"é só {operation} {n} por {factor}.")
 
 
 _CHECKS = {"hardware": _hardware, "matematica": _mathematics, "programacao": _programming, "dados": _database}

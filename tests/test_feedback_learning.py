@@ -803,6 +803,46 @@ class FeedbackLearningTests(unittest.TestCase):
         ensure_feedback_learning_schema(self.db)
         self.assertEqual(get_feedback_learning_summary(self.db)["lessons"], [])
 
+    def test_editing_same_feedback_keeps_conversation_and_application_counts(self):
+        key = "global.fact_verification"
+        _, aid = self.add_turn(1, "Explique Python.", "Resposta.")
+        comment = "Você inventou informações."
+        feedback = record_feedback(self.db, aid, -1, comment)
+        fid = feedback["feedback_id"]
+        record_feedback_learning(self.db, fid, aid, -1, comment)
+        _, applied = self.add_turn(2, "Explique SQL.", "Resposta.")
+        record_feedback_learning_application(self.db, applied, [key])
+        for comment in ("Você inventou informações.", "Informação falsa.", "Informação falsa."):
+            feedback = record_feedback(self.db, aid, -1, comment)
+            self.assertEqual(feedback["feedback_id"], fid)
+            self.assertEqual(record_feedback_learning(self.db, fid, aid, -1, comment), [key])
+            row = get_feedback_learning_summary(self.db)["lessons"][0]
+            self.assertEqual(row["conversation_count"], 1)
+            self.assertEqual(row["evidence_count"], 1)
+            self.assertEqual(row["application_count"], 1)
+            excerpt = self.db.execute(
+                "SELECT evidence_excerpt FROM assistant_feedback_learning_evidence WHERE feedback_id=?",
+                (fid,),
+            ).fetchone()[0]
+            self.assertEqual(excerpt, comment)
+        ensure_feedback_learning_schema(self.db)
+        self.assertEqual(get_feedback_learning_summary(self.db)["lessons"][0]["conversation_count"], 1)
+
+    def test_editing_feedback_replaces_only_unsupported_rules(self):
+        _, aid = self.add_turn(1, "Explique Python.", "Resposta.")
+        comment = "Informação falsa e resposta muito longa."
+        feedback = record_feedback(self.db, aid, -1, comment)
+        fid = feedback["feedback_id"]
+        record_feedback_learning(self.db, fid, aid, -1, comment)
+        self.assertEqual(len(get_feedback_learning_summary(self.db)["lessons"]), 2)
+        comment = "Informação falsa."
+        record_feedback(self.db, aid, -1, comment)
+        self.assertEqual(record_feedback_learning(self.db, fid, aid, -1, comment), ["global.fact_verification"])
+        rows = get_feedback_learning_summary(self.db)["lessons"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["conversation_count"], 1)
+        self.assertEqual(rows[0]["evidence_count"], 1)
+
     def test_restart_preserves_supported_comment_and_category_only_votes(self):
         for category, comment in (
             ("factual_accuracy", ""),

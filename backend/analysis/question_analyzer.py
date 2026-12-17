@@ -128,6 +128,28 @@ def analyze_question(
                       "Não retome assuntos anteriores sem solicitação.",),
         )
 
+    # Data/hora civil do próprio computador são informações locais verificáveis.
+    # Reconheça apenas pedidos isolados; fusos remotos e perguntas compostas
+    # continuam pelo encaminhamento habitual.
+    clock_text = " ".join(text.split()).rstrip("?! .")
+    if re.fullmatch(r"(?:que dia (?:e )?hoje|qual (?:e )?a data de hoje|"
+                    r"qual (?:e )?o dia de hoje|qual (?:e )?a data atual|data de hoje)", clock_text):
+        clock_intent = "local_date_request"
+    elif re.fullmatch(r"(?:que horas (?:sao|e)(?: agora)?|"
+                      r"qual (?:e )?o horario atual|qual (?:e )?a hora atual|"
+                      r"qual (?:e )?a hora agora|hora atual)", clock_text):
+        clock_intent = "local_time_request"
+    else:
+        clock_intent = None
+    if clock_intent:
+        return QuestionAnalysis(
+            intent=clock_intent, topic="local_clock",
+            requires_conversation_context=False, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Use o relógio local da aplicação, sem pesquisa externa.",),
+        )
+
     is_preference_setting = bool(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
@@ -410,7 +432,7 @@ def analyze_question(
         r"o que significa isso|por que isso|qual deles|qual dessas|"
         r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
     ))
-    is_continuity = history_available and bool(_CONTINUITY.search(text))
+    is_continuity = history_available and bool(_CONTINUITY.search(text) or _implicit_previous_choice(text))
 
     if is_preference_setting:
         intent = "preference_setting"
@@ -719,8 +741,19 @@ def _different_subjects(previous: str, current: str) -> bool:
     return bool(current_terms and prior_terms and current_terms.isdisjoint(prior_terms))
 
 
+def _implicit_previous_choice(text: str) -> bool:
+    # "Posso instalar qualquer um deles?" retoma opções já apresentadas.
+    # A construção exige uma referência pronominal, não apenas "instalar".
+    return bool(re.search(
+        r"\b(?:qualquer\s+um|algum|nenhum|um|uma|qual|quais)\s+"
+        r"(?:deles|delas)\b", text
+    ))
+
+
 def _refers_to_latest_explanation(question: str) -> bool:
     text = _normalize(question).strip()
+    if _implicit_previous_choice(text):
+        return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
         r"por que isso|sobre isso|essa parte|e depois|e nesse caso)\s*[?!.]*", text
@@ -745,7 +778,7 @@ def select_relevant_history(
     max_turns matching user/assistant turns. This reduces prompt prefill work
     without changing the persisted conversation history.
     """
-    if not history or analysis.intent == "greeting":
+    if not history or analysis.intent in {"greeting", "local_date_request", "local_time_request"}:
         return []
 
     turns: list[list[dict[str, str]]] = []

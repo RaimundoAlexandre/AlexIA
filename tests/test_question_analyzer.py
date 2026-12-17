@@ -151,6 +151,35 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result.topic, "logic")
         self.assertTrue(any("todas as condições" in item for item in result.guidance))
 
+    def test_logic_guidance_respects_changed_or_incomplete_premises(self):
+        for question in (
+            "Problema de lógica: Ana chegou antes de Bia. Quem chegou em terceiro lugar?",
+            "Deduza quem chegou primeiro: Ana antes de Bia e Carlos antes de Bia.",
+            "Há uma moeda falsa. Como identificá-la usando uma balança de dois pratos?",
+            "Problema de lógica: três caixas podem conter objetos iguais. Deduza o que é possível.",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                guidance = " ".join(result.guidance)
+                self.assertEqual(result.topic, "logic")
+                self.assertEqual(result.reasoning_mode, "thinking")
+                self.assertIn("premissas efetivamente dadas", guidance)
+                self.assertIn("faltarem dados essenciais", guidance)
+                self.assertIn("mais de uma solução compatível", guidance)
+                self.assertNotIn("conteúdo distinto a cada caixa", guidance)
+
+    def test_step_by_step_and_ordinary_objects_do_not_force_logic_topic(self):
+        for question, topic, mode in (
+            ("Como organizar três caixas para uma mudança?", "general", "fast"),
+            ("Resolva passo a passo esta função em Python.", "programming", "thinking"),
+            ("Resolva passo a passo a configuração do Windows.", "technical_advice", "thinking"),
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.topic, topic)
+                self.assertEqual(result.reasoning_mode, mode)
+                self.assertNotIn("premissas efetivamente dadas", " ".join(result.guidance))
+
     def test_recognizes_technical_advice_topic(self):
         result = analyze_question(
             "Quais características devo observar ao comprar um SSD externo?"

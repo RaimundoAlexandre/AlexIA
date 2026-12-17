@@ -89,6 +89,19 @@ def start():
                         "-File", str(ROOT / "scripts/start_server.ps1")], cwd=ROOT, check=True)
         return
 
+    # The opt-in travels with the installation. Only repair before a new server.
+    # Startup never downloads WASI packages or blocks the general chat on failure.
+    if (ROOT / "Configuracoes/python_executor.json").is_file():
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/portable_wasi.py"), "startup"],
+                cwd=ROOT, check=False, timeout=600,
+            )
+            os.environ["ALEXIA_ENABLE_EXPERIMENTAL_PYTHON"] = "1" if result.returncode == 0 else "0"
+        except (OSError, subprocess.SubprocessError):
+            os.environ["ALEXIA_ENABLE_EXPERIMENTAL_PYTHON"] = "0"
+            print("[AlexIA] Executor opcional indisponível; iniciando o chat.", flush=True)
+
     LOGS.mkdir(parents=True, exist_ok=True)
     with (open(LOGS / "server-output.log", "wb") as out,
           open(LOGS / "server-error.log", "wb") as err):

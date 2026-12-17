@@ -495,6 +495,9 @@ class LocalProviderTests(unittest.TestCase):
     def test_system_prompt_does_not_force_didactic_style(self):
         self.assertIn("não transforme toda resposta em aula", _SYSTEM_PROMPT.lower())
         self.assertIn("tom de conversa", _SYSTEM_PROMPT.lower())
+        self.assertIn("analogia familiar", _SYSTEM_PROMPT.lower())
+        self.assertIn("sem repetir a conclusão", _SYSTEM_PROMPT.lower())
+        self.assertIn("avisos importantes", _SYSTEM_PROMPT.lower())
         self.assertIn("só o resultado ou só o código", _SYSTEM_PROMPT.lower())
         self.assertIn("dados da pergunta ou um exemplo curto", _SYSTEM_PROMPT.lower())
 

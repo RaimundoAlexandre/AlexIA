@@ -8,6 +8,62 @@ from backend.analysis.question_analyzer import (
 
 
 class QuestionAnalyzerTests(unittest.TestCase):
+    def test_ordinary_questions_focus_on_consequence_cause_or_meaning(self):
+        cases = (
+            ("Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?",
+             "consequência"),
+            ("Por que o espelho do banheiro embaça quando tomamos um banho quente?", "causa"),
+            ("Por que o gelo flutua na água?", "causa"),
+            ("O que é uma metáfora?", "significado"),
+            ("Como funciona um termômetro?", "funciona"),
+            ("Se eu arquivar um e-mail, ele será excluído?", "consequência"),
+        )
+        for question, intent in cases:
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                guidance = " ".join(result.guidance)
+                self.assertIn(intent, guidance)
+                self.assertIn("duas ou três frases", guidance)
+                self.assertIn("sem repetir", guidance)
+                self.assertEqual(result.reasoning_mode, "fast")
+                self.assertFalse(result.requires_web_search)
+
+    def test_short_guidance_yields_to_requested_depth_and_format(self):
+        for question in (
+            "Por que o espelho embaça? Explique com detalhes.",
+            "Por que o espelho embaça e como evitar isso?",
+            "Por que o espelho embaça? Como limpar o vidro?",
+            "Por que isso acontece? Dê três exemplos.",
+            "Por que o gelo flutua? Responda em uma frase.",
+            "Se eu apagar um arquivo, consigo recuperar? Explique passo a passo.",
+            "O que é um sistema operacional? Use uma tabela.",
+            "O que é uma metáfora? Sem analogias.",
+            "Pesquise por que o céu é azul.",
+            "O que é uma metáfora? Transcreva a mensagem #4.",
+            "Como funciona a fotossíntese em detalhes?",
+            "Explique detalhadamente o que é um ecossistema.",
+            "Como calcular uma média em Python?",
+            "Por que o céu é azul e por que o pôr do sol é vermelho?",
+        ):
+            with self.subTest(question=question):
+                guidance = " ".join(analyze_question(question).guidance)
+                self.assertNotIn("duas ou três frases", guidance)
+
+    def test_windows_question_has_no_unrelated_usb_advice(self):
+        question = "Se eu apagar um atalho no Windows, perco o arquivo?"
+        guidance = " ".join(analyze_question(question).guidance)
+        self.assertIn("consequência", guidance)
+        self.assertNotIn("conector", guidance)
+        usb = analyze_question("USB-C é sempre mais rápido que USB-A?")
+        self.assertIn("conector", " ".join(usb.guidance))
+
+    def test_continuity_requires_word_boundaries(self):
+        history = [{"role": "user", "content": "Explique as marés."}]
+        self.assertFalse(analyze_question(
+            "O arquivo some se eu apagar o atalho?", history).requires_conversation_context)
+        self.assertTrue(analyze_question(
+            "E se a Lua estivesse mais longe?", history).requires_conversation_context)
+
     def test_embedded_agora_is_not_a_request_for_live_information(self):
         analysis = analyze_question("Como aplicar o teorema de Pitágoras?")
         self.assertFalse(analysis.requires_current_information)

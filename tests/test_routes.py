@@ -68,6 +68,30 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_natural_explanations_are_guided_in_one_call_without_truncation(self):
+        examples = [
+            ("Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?",
+             "consequência", "Não. O atalho aponta para o arquivo, que continua onde foi salvo."),
+            ("Por que o espelho do banheiro embaça quando tomamos um banho quente?",
+             "causa", "O ar úmido esfria perto do vidro. Parte do vapor vira gotinhas. "
+                      "Elas embaçam o espelho. O mesmo acontece num copo gelado."),
+        ]
+        cfg = {"mode": "hybrid", "provider": "local", "sinapse_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "execute_research") as search,
+              patch.object(routes, "generate_local_reply") as model):
+            for i, (question, expected, output) in enumerate(examples, 1):
+                model.return_value = output
+                result = routes.send_message(1, MessageInput(content=question))
+                self.assertEqual(model.call_count, i)
+                self.assertIn(expected, model.call_args.kwargs["memory_context"])
+                self.assertIn("duas ou três frases", model.call_args.kwargs["memory_context"])
+                self.assertEqual(result["assistant_message"], output)
+                self.assertEqual(result["source"], "local")
+                self.assertTrue(model.call_args.args[0][-1]["content"].startswith(question))
+            search.assert_not_called()
+
     def test_sinapse_experts_direct_answer_and_personalized_path(self):
         from datetime import date
         cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}

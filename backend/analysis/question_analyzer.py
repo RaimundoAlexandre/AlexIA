@@ -28,6 +28,65 @@ def _normalize(value: str) -> str:
     ).casefold()
 
 
+_CONTINUITY_MARKERS = (
+    "considerando",
+    "com base no que",
+    "como mencionei",
+    "que mencionei",
+    "sobre isso",
+    "e por que",
+    "nesse caso",
+    "aquela resposta",
+    "na pergunta anterior",
+    "nesse cenario",
+    "nessa situacao",
+    "pode explicar melhor",
+    "explica melhor",
+    "como assim",
+    "e se",
+    "mas e",
+    "entao",
+    "essa parte",
+    "qual deles",
+    "qual dessas",
+    "e depois",
+    "e quanto",
+)
+_CONTINUITY = re.compile(r"\b(?:" + "|".join(map(re.escape, _CONTINUITY_MARKERS)) + r")\b")
+
+
+# Apenas uma orientação de redação. Não limita a saída nem substitui pedidos
+# de formato, tarefas compostas ou consultas que precisam de mais contexto.
+_CUSTOM_EXPLANATION = re.compile(
+    r"\b(?:detalh\w*|aprofund\w*|exemplos?|analogias?|passo a passo|etapas?|"
+    r"complet[oa]|compar\w*|tabela|lista|topicos|frases?|palavras?|linhas?|"
+    r"tecnicamente|tecnic[oa]s?|transcreva|literal\w*|repita|reescreva|traduza|"
+    r"apenas|somente|so|sem|formato|inclua|cite|explique|descreva|mostre|"
+    r"vantagens|desvantagens|excecoes|cuidados|riscos|procedimento|"
+    r"e (?:como|o que|por que|qual|quando|onde|quais|se))\b"
+)
+
+
+def _explanation_guidance(text: str) -> str:
+    text = text.strip()
+    if (len(text) > 200 or any(ch in text for ch in ("\n", "`", "#", ":", ";"))
+            or "?" in text.rstrip("?") or _CUSTOM_EXPLANATION.search(text)):
+        return ""
+    if text.startswith(("se ", "o que acontece se ", "o que acontece quando ")) or " se eu " in text:
+        focus = ("Comece pela consequência. Se couber, diga sim ou não e explique por quê. "
+                 "Evite instruções não pedidas.")
+    elif text.startswith(("por que ", "porque ", "por qual motivo ")):
+        focus = ("Ligue a causa ao efeito em ordem simples. "
+                 "Use uma comparação cotidiana só se ela esclarecer o fenômeno.")
+    elif text.startswith(("o que e ", "o que sao ", "o que significa ", "pra que serve ", "para que serve ")):
+        focus = "Explique o significado em linguagem comum. Um exemplo familiar pode ajudar."
+    elif text.startswith(("como funciona ", "como funcionam ")):
+        focus = "Explique como funciona a partir de uma situação familiar, sem enumerar detalhes periféricos."
+    else:
+        return ""
+    return f"{focus} Se forem suficientes, use duas ou três frases, sem repetir a conclusão."
+
+
 def analyze_question(
     question: str,
     history: list[dict[str, Any]] | None = None,
@@ -284,33 +343,7 @@ def analyze_question(
         )
     )
 
-    continuity_markers = (
-        "considerando",
-        "com base no que",
-        "como mencionei",
-        "que mencionei",
-        "sobre isso",
-        "e por que",
-        "nesse caso",
-        "aquela resposta",
-        "na pergunta anterior",
-        "nesse cenario",
-        "nessa situacao",
-        "pode explicar melhor",
-        "explica melhor",
-        "como assim",
-        "e se",
-        "mas e",
-        "entao",
-        "essa parte",
-        "qual deles",
-        "qual dessas",
-        "e depois",
-        "e quanto",
-    )
-    is_continuity = history_available and any(
-        marker in text for marker in continuity_markers
-    )
+    is_continuity = history_available and bool(_CONTINUITY.search(text))
 
     if is_preference_setting:
         intent = "preference_setting"
@@ -510,9 +543,13 @@ def analyze_question(
             "Resolva a questão a partir das premissas. Verifique cada dedução contra todas as condições e confira se a conclusão atribui um conteúdo distinto a cada caixa antes de responder."
         )
     elif topic == "technical_advice":
-        guidance.append(
-            "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. Evite generalizações e limites numéricos sem base; destaque dependências de modelo e compatibilidade. Em comparações técnicas diretas, responda de forma objetiva, em poucos blocos curtos, cobrindo somente os conceitos solicitados e sem acrescentar recomendações não pedidas."
-        )
+        if re.search(r"\b(?:usb|conector|conectores|thunderbolt|interface de conexao)\b", text):
+            guidance.append(
+                "Separe conector físico, padrão de comunicação, protocolo e desempenho do dispositivo. "
+                "Em comparações, cubra os conceitos solicitados em poucos blocos curtos."
+            )
+        else:
+            guidance.append("Mencione dependências de modelo ou configuração só quando mudarem a resposta.")
     elif topic == "programming":
         guidance.append(
             "Explique o código e as decisões técnicas com precisão. Não invente APIs, bibliotecas ou resultados de execução; diferencie código testado de código apenas proposto."
@@ -539,6 +576,12 @@ def analyze_question(
         guidance.append(
             "Reconheça apenas a preferência explicitamente declarada. Não a transforme em uma regra mais ampla do que o usuário escreveu."
         )
+
+    if (intent in {"general_question", "technical_advice"} and reasoning_mode == "fast"
+            and not requires_web_search and not is_continuity):
+        explanation = _explanation_guidance(text)
+        if explanation:
+            guidance.append(explanation)
 
     if is_continuity:
         guidance.append(

@@ -1406,7 +1406,8 @@ def _send_message(
             else None
         )
         consultation = sinapse.Consultation()
-        if (sinapse_enabled and provider == "local" and literal_message_reply is None
+        if (sinapse_enabled and provider == "local" and not context_free
+                and literal_message_reply is None
                 and learning_capability_reply is None and research_metadata is None
                 and not referenced_message_context and not python_review_context
                 and documented_migration is None):
@@ -1415,7 +1416,9 @@ def _send_message(
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.
-        use_verified_answer = consultation.verified_answer is not None
+        use_verified_answer = (
+            not context_free and consultation.verified_answer is not None
+        )
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif local_clock_reply is not None:

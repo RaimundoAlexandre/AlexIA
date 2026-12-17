@@ -99,6 +99,13 @@ def declared_project_name(question: str) -> str | None:
     """Nome declarado pelo usuário, não uma hipótese nem uma consulta pública."""
     first = question.strip().splitlines()[0] if question.strip() else ""
     first = re.split(r"[.;]", first, maxsplit=1)[0].strip()
+    if "?" in question:
+        return None
+    # Uma segunda declaração técnica não é parte do nome próprio.
+    first = re.split(
+        r"\s+e\s+(?:usa|utiliza|usara|utilizara|foi desenvolvido|sera desenvolvido)\b",
+        first, maxsplit=1, flags=re.IGNORECASE,
+    )[0].strip()
     name = r"([\w][\w-]*(?: [\w][\w-]*){0,3})"
     match = re.fullmatch(
         r"(?:para este teste fict[ií]cio,\s*)?(?:meu|nosso|o) projeto(?: fict[ií]cio)? se chama " + name,

@@ -132,12 +132,16 @@ def analyze_question(
     # Reconheça apenas pedidos isolados; fusos remotos e perguntas compostas
     # continuam pelo encaminhamento habitual.
     clock_text = " ".join(text.split()).rstrip("?! .")
-    if re.fullmatch(r"(?:que dia (?:e )?hoje|qual (?:e )?a data de hoje|"
-                    r"qual (?:e )?o dia de hoje|qual (?:e )?a data atual|data de hoje)", clock_text):
+    # Apenas molduras de cortesia; o fullmatch ainda exige pedido isolado.
+    # A pergunta original e eventuais expressões técnicas permanecem intactas.
+    clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
+    clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
+    if re.fullmatch(r"(?:(?:que|qe) dia (?:e )?hoje|qua{1,2}l (?:e )?a data de hoje|"
+                    r"qua{1,2}l (?:e )?o dia de hoje|qua{1,2}l (?:e )?a data atual|data de hoje)", clock_text):
         clock_intent = "local_date_request"
-    elif re.fullmatch(r"(?:que horas (?:sao|e)(?: agora)?|"
-                      r"qual (?:e )?o horario atual|qual (?:e )?a hora atual|"
-                      r"qual (?:e )?a hora agora|hora atual)", clock_text):
+    elif re.fullmatch(r"(?:(?:que|qe) horas (?:sao|e)(?: agora)?|"
+                      r"qua{1,2}l (?:e )?o horario atual|qua{1,2}l (?:e )?a hora atual|"
+                      r"qua{1,2}l (?:e )?a hora agora|hora atual)", clock_text):
         clock_intent = "local_time_request"
     else:
         clock_intent = None

@@ -72,6 +72,12 @@ As pesquisas são referências para decisões e experimentos, não funcionalidad
 
 Validar separadamente o encaminhamento determinístico e a qualidade semântica das respostas reais. Nenhum algoritmo publicado foi transplantado nesta etapa. Preservar consultas gratuitas, privacidade e compatibilidade com o hardware de referência.
 
+## Bateria de 100 mensagens (17/12/2026)
+
+O corpus `scripts/quality_cases.py` estabelece dez conversas com dez mensagens únicas em cada uma: três blocos temáticos de três perguntas, seguidos de saudação ou retomada. Inclui perguntas de controle, dados insuficientes, restrição de pesquisa, identidade e cálculos. As referências esperadas são critérios de revisão, não respostas fornecidas ao Qwen.
+
+A suíte `tests/test_quality_corpus.py` exercita a rota de mensagens, SQLite temporário, memória incremental, feedback fictício, SINAPSE real, encaminhamento e ausência de pesquisa no modo local. Confere origem esperada, persistência, continuidade, isolamento de saudações e doze respostas determinísticas. Para o provedor neural, usa resposta simulada: não mede a precisão do Qwen, nem a qualidade das explicações, nem prova a eficácia do aprendizado. A primeira rodada percorreu 100 casos; a única falha foi uma asserção que exigia `**3**` em vez de `**3 linhas**` e foi ajustada sem alterar o resultado esperado. A confirmação semântica será feita em 30 perguntas manuais com o modelo instalado, em conversa separada. Não adicionar dependências nem baixar modelos na CI. Referência: [OpenAI — Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

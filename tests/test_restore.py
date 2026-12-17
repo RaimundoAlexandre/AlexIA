@@ -50,6 +50,24 @@ class RestoreTests(unittest.TestCase):
         with database.connect(self.source) as db:
             self.assertEqual(db.execute("SELECT generation_status FROM messages").fetchone()[0], "pending")
 
+    def test_cross_conversation_memory_is_detected_without_changing_source(self):
+        database.initialize_database(self.source)
+        with database.connect(self.source) as db:
+            db.execute("INSERT INTO conversations(title) VALUES('Primeira'),('Segunda')")
+            source_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(2,'user','Projeto privado')"
+            ).lastrowid
+            db.execute(
+                "INSERT INTO conversation_memory(conversation_id,memory_key,category,content,origin,status,source_message_id) "
+                "VALUES(1,'project.name','project','Projeto privado','user','confirmed',?)", (source_id,)
+            )
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        before = self.source.read_bytes()
+        with self.assertRaisesRegex(ValueError, "outra conversa"):
+            verify(self.source, self.folder, keep=True)
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertFalse(list(self.folder.iterdir()))
+
     def test_corrupt_source_is_not_replaced(self):
         self.source.write_bytes(b"corrompido" * 60)
         with self.assertRaises(sqlite3.DatabaseError):

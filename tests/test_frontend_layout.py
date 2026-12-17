@@ -56,19 +56,19 @@ class SettingsResponsiveLayoutTests(unittest.TestCase):
     def test_settings_card_has_viewport_height_limit_and_internal_scroll(self):
         rule = extract_css_rule(
             self.css,
-            "#settings-panel > \\.settings-card",
+            "#settings-panel > .settings-card",
         )
 
-        self.assertRegex(rule, r"max-height:\s*calc\\(100vh\\s*-\\s*40px\\)")
-        self.assertRegex(rule, r"max-height:\s*calc\\(100dvh\\s*-\\s*40px\\)")
+        self.assertRegex(rule, r"max-height:\s*calc\(100vh\s*-\s*40px\)")
+        self.assertRegex(rule, r"max-height:\s*calc\(100dvh\s*-\s*40px\)")
         self.assertRegex(rule, r"overflow-y:\s*auto")
         self.assertRegex(rule, r"overflow-x:\s*hidden")
         self.assertRegex(rule, r"overscroll-behavior:\s*contain")
 
     def test_short_viewports_keep_settings_content_reachable(self):
         short_viewport = re.search(
-            r"@media\\s*\\(max-height:\\s*620px\\)\\s*\\{(.*?)"
-            r"(?=\\n@media|\\Z)",
+            r"@media\s*\(max-height:\s*620px\)\s*\{(.*?)"
+            r"(?=\n@media|\Z)",
             self.css,
             flags=re.DOTALL,
         )

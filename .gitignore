@@ -28,3 +28,6 @@ Update/Backups/**
 /AlexIA_0.3/
 
 .venv-wasi/
+.venv-anterior-*/
+.venv-incompleta-*/
+data/*.sqlite3-*

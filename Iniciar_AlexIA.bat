@@ -12,13 +12,11 @@ if errorlevel 1 (
 echo [AlexIA] Verificando a migracao da pasta antiga...
 python "scripts\migrate_legacy_layout.py"
 if errorlevel 1 goto erro
-if not exist ".venv\Scripts\python.exe" (
-  echo [AlexIA] Criando ambiente Python...
-  python -m venv .venv
-  if errorlevel 1 goto erro
+if /i "%~1"=="--offline" (
+  python -I "scripts\bootstrap.py" --offline
+) else (
+  python -I "scripts\bootstrap.py"
 )
-echo [AlexIA] Instalando/verificando dependencias...
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto erro
 if not exist "data" mkdir data
 if not exist "Logs" mkdir Logs

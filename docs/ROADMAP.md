@@ -29,11 +29,11 @@ A lista separa verificações no equipamento de uso de funções que ainda preci
 
 | Ordem | Situação | Próximo teste ou entrega |
 | --- | --- | --- |
-| 1 | Validação do texto | Executar [Validar_Respostas.bat](../Validar_Respostas.bat) com o Qwen local e conferir as respostas do atalho, espelho e garrafa térmica. Avaliar precisão, concordância, repetições, utilidade dos exemplos e continuidade entre as duas últimas perguntas. |
-| 2 | Medição no Windows | Separar abertura até a interface, carga do modelo e primeira resposta. Conferir a meta de 5 s para o primeiro carregamento. Comparar NVMe e pendrive, RAM e VRAM durante a geração, em repouso e após fechar. |
-| 3 | Validação do SINAPSE | Comparar os quatro especialistas ligados e desligados em perguntas inéditas. Medir acerto, omissões, associações incorretas e latência. |
-| 4 | Validação de pesquisa e histórico | Conferir fontes externas e canais homônimos com dados públicos. Medir a busca textual com histórico extenso e variações de acentos. |
-| 5 | Nichos ainda não implementados | [Windows e informática cotidiana, depois física do dia a dia](SINAPSE.md#nichos-planejados). |
+| 1 | Validação do texto e aprendizado | Executar [Validar_Respostas.bat](../Validar_Respostas.bat) com Qwen local. Comparar aprendizado ligado/desligado em conversas contínuas e pares independentes com histórico idêntico; conferir precisão, concordância, repetições, exemplos e continuidade. Total de 16 respostas por rodada; uma rodada não demonstra eficácia geral. |
+| 2 | Validação do SINAPSE | Comparar os quatro especialistas ligados e desligados em perguntas inéditas. Medir acerto, omissões, associações incorretas e latência. |
+| 3 | Validação de pesquisa e histórico | Conferir fontes externas e canais homônimos com dados públicos; verificar recuperação do histórico e variações de acentos. |
+| 4 | Nichos ainda não implementados | [Windows e informática cotidiana, depois física do dia a dia](SINAPSE.md#nichos-planejados). |
+| 5 | Medição e otimização no Windows (adiada) | Após as demais melhorias, separar abertura até a interface, carga do modelo e primeira resposta. Conferir a meta de 5 s para o primeiro carregamento. Comparar NVMe e pendrive, RAM e VRAM durante a geração, em repouso e após fechar. |
 
 O [executor Python em memória](#execução-segura-de-python-etapa-3-laboratório) segue em laboratório. A integração ao chat e a redução do custo de preparação em uma máquina nova continuam pendentes.
 

@@ -63,6 +63,18 @@
       "source": "https://www.sqlite.org/foreignkeys.html",
       "claim": "sqlite.foreign_keys.scope",
       "value": "connection"
+    },
+    {
+      "id": "sqlite-rowid",
+      "state": "approved",
+      "keys": [
+        "rowid",
+        "sqlite sqlite3"
+      ],
+      "note": "Tabelas comuns têm rowid; INTEGER PRIMARY KEY geralmente é seu alias (exceto PRIMARY KEY DESC na coluna). WITHOUT ROWID não tem rowid. Colunas explícitas podem ocultar rowid, oid ou _rowid_; tabelas virtuais têm regras próprias.",
+      "source": "https://www.sqlite.org/lang_createtable.html",
+      "claim": "sqlite.rowid.alias",
+      "value": "integer-primary-key"
     }
   ]
 }

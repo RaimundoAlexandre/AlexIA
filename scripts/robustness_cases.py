@@ -53,7 +53,7 @@ EXTRA = (
         ("Explique COUNT(*) e COUNT(ROWID) no SQLite.", "local", (), "Não presumir esquema."),
         ("Explique COUNT(*) e COUNT(código) no SQLite.", "local", (), "Preservar código."),
         ("Converta 2 GiB para MB.", "direct", ("2147,483648 MB",), "Base 1024 versus 1000."),
-        ("Converta 2 Gb para MB.", "local", (), "Não confundir bit com byte."),
+        ("Converta 2 Gb para MB.", "direct", ("**250 MB**",), "Converter gigabits em megabytes sem confundir unidades."),
         ("Converta 8 GB para GB.", "direct", ("**8 GB**",), "Mesma unidade."),
         ("Qual a diferença entre RAM e VRAM?", "local", (), "Distinguir memórias."),
         ("Meu notebook tem 16 GB. Posso colocar 64 GB?", "local", (), "Depende do modelo e limites."),

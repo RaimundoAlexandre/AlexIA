@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
-from backend.memory import sinapse
+from backend.memory import sinapse, turn_index
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -995,12 +995,8 @@ def _send_message(
             if conversation is None:
                 raise HTTPException(status_code=404, detail="Conversa não encontrada")
 
-            rows = db.execute(
-                "SELECT id,role,content FROM messages "
-                "WHERE conversation_id=? ORDER BY id",
-                (conversation_id,),
-            ).fetchall()
-            history = [dict(row) for row in rows]
+            window = turn_index.load_history(db, conversation_id, content)
+            history = window.selected
 
             cursor = db.execute(
                 "INSERT INTO messages("
@@ -1065,12 +1061,8 @@ def _send_message(
             preference_persisted = persist_explicit_user_preference(
                 db, user_message_id, content
             )
-            rows = db.execute(
-                "SELECT id,role,content FROM messages "
-                "WHERE conversation_id=? AND id<>? ORDER BY id",
-                (conversation_id, retry_message_id),
-            ).fetchall()
-            history = [dict(row) for row in rows]
+            window = turn_index.load_history(db, conversation_id, content, retry_message_id)
+            history = window.selected
             db.execute(
                 "UPDATE messages SET generation_status='pending',"
                 "generation_error=NULL WHERE id=?",
@@ -1117,7 +1109,7 @@ def _send_message(
                     "Explique essa limitação com clareza."
                 )
             memory_context = build_memory_context(
-                db, conversation_id, history, content
+                db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
             )
             applicable_feedback_lessons = (
                 get_applicable_feedback_lessons(db, content)
@@ -1447,12 +1439,15 @@ def _send_message(
             persist_memory_from_history(
                 db,
                 conversation_id,
-                history,
+                window.delta,
                 user_message_id,
                 content,
                 assistant_message_id,
                 answer,
+                incremental=bool(window.checkpoint),
             )
+            turn_index.advance(db, conversation_id, window, user_message_id, content,
+                               assistant_message_id)
             db.execute(
                 "UPDATE conversations SET updated_at=datetime('now','localtime') "
                 "WHERE id=?",

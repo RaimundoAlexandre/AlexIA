@@ -13,6 +13,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from backend.memory.turn_index import ensure_turn_schema
+
 
 @dataclass(frozen=True)
 class MemoryCandidate:
@@ -28,6 +30,7 @@ class MemoryCandidate:
 
 def ensure_memory_schema(db: sqlite3.Connection) -> None:
     """Create current memory and audit-event tables; safe to run on every startup."""
+    ensure_turn_schema(db)
     db.executescript(
         """
         CREATE TABLE IF NOT EXISTS conversation_memory (
@@ -521,12 +524,23 @@ def _upsert_candidate(
         )
 
 
+def _previous_suggestions(db, conversation_id):
+    return {
+        row["memory_key"]: MemoryCandidate(**dict(row))
+        for row in db.execute(
+            "SELECT memory_key, category, content, status, origin FROM conversation_memory "
+            "WHERE conversation_id=? AND origin='assistant'", (conversation_id,)
+        )
+    }
+
+
 def build_memory_context(
     db: sqlite3.Connection,
     conversation_id: int,
     history: list[dict[str, Any]],
     current_user_content: str,
     max_chars: int = 2400,
+    *, incremental: bool = False,
 ) -> str:
     """Build compact memory with clear provenance and approval state."""
     records: dict[str, MemoryCandidate] = {}
@@ -534,7 +548,7 @@ def build_memory_context(
     rows = db.execute(
         """
         SELECT cm.memory_key, cm.category, cm.content, cm.status, cm.origin,
-               cm.source_message_id, m.role AS source_role, m.content AS source_content
+               cm.source_message_id, m.role AS source_role, substr(m.content,1,160) AS source_content
         FROM conversation_memory AS cm
         LEFT JOIN messages AS m ON m.id = cm.source_message_id
         WHERE cm.conversation_id=?
@@ -555,7 +569,7 @@ def build_memory_context(
 
     # Replay the conversation in order so user decisions update only suggestions
     # that AlexIA had already presented in that conversation.
-    available_suggestions: dict[str, MemoryCandidate] = {}
+    available_suggestions = _previous_suggestions(db, conversation_id) if incremental else {}
     for message in history:
         role = message.get("role")
         message_content = message.get("content", "")
@@ -669,9 +683,10 @@ def persist_memory_from_history(
     current_user_content: str,
     current_assistant_message_id: int | None = None,
     current_assistant_content: str = "",
+    *, incremental: bool = False,
 ) -> None:
     """Persist facts, suggestions, and explicit user decisions about known suggestions."""
-    available_suggestions: dict[str, MemoryCandidate] = {}
+    available_suggestions = _previous_suggestions(db, conversation_id) if incremental else {}
     for message in history:
         message_id = message.get("id")
         role = message.get("role")

@@ -1360,6 +1360,31 @@ def ensure_local_server() -> None:
         )
 
 
+class FeedbackDelivery:
+    """Rastreia orientações presentes na solicitação que produziu o texto final.
+
+    Presença no prompt não comprova obediência do modelo nem efeito causal.
+    O objeto pertence a uma única geração e não contém textos do usuário.
+    """
+
+    def __init__(self, instructions: dict[str, str]):
+        self.instructions = dict(instructions)
+        self.sent: list[str] = []
+
+    def record(self, messages: list[dict[str, str]]) -> None:
+        lines = [
+            line
+            for message in messages if message.get("role") == "system"
+            for line in message.get("content", "").splitlines()
+        ]
+        self.sent = [
+            key for key, instruction in self.instructions.items()
+            if any(line == f"- {instruction}"
+                   or line.startswith(f"- {instruction} (evidências: ")
+                   for line in lines)
+        ]
+
+
 def generate_reply(
     history: list[dict[str, str]],
     memory_context: str | None = None,
@@ -1369,7 +1394,10 @@ def generate_reply(
     local_evidence: str = "",
     standalone_explanation: bool = False,
     *, sampling_seed: int | None = None,
+    feedback_delivery: FeedbackDelivery | None = None,
 ) -> str:
+    if feedback_delivery is not None:
+        feedback_delivery.sent = []
     server_setup_started = time.perf_counter()
     config = load_local_config()
     ensure_local_server()
@@ -1675,6 +1703,8 @@ def generate_reply(
                 "automaticamente se a resposta atingiu o limite de tokens."
             )
         _sync_research_source_visibility(research_metadata, messages_used)
+        if feedback_delivery is not None:
+            feedback_delivery.record(messages_used)
         return answer
 
     except urllib.error.HTTPError as exc:

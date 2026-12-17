@@ -167,6 +167,12 @@ def analyze_question(
     project_name = declared_project_name(raw_question)
     own_identity = is_self_identity_question(raw_question)
     own_storage = is_local_storage_question(raw_question)
+    # O nome do próprio projeto é uma decisão do usuário, não um fato público.
+    own_project_name_query = bool(re.fullmatch(
+        r"\s*(?:qual|como)\s+(?:e\s+)?(?:o\s+)?(?:nome(?: atualizado)? (?:do|de) (?:meu|nosso) projeto|"
+        r"(?:meu|nosso) projeto se chama)(?: ficticio)?(?: agora| atualmente)?\s*[?!.]*",
+        text,
+    ))
 
     # Uma saudação isolada é uma interação social independente. Exigir a
     # mensagem inteira evita capturar uma saudação seguida de outra tarefa.
@@ -383,7 +389,7 @@ def analyze_question(
         r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
     )
     is_current = not (is_hardware_environment_question or is_alexia_model_question
-                      or own_identity or own_storage or project_name) and (
+                      or own_identity or own_storage or project_name or own_project_name_query) and (
         is_currency
         or bool(re.search(
             r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
@@ -407,7 +413,10 @@ def analyze_question(
     # Padrões conservadores em português; não é uma interpretação semântica universal.
     external_search_prohibited = bool(re.search(
         r"\b(?:nao\s+(?:pesquise|pesquisar|procure|busque|consulte|acesse|use\s+a\s+internet)|"
-        r"sem\s+(?:pesquisar|pesquisa\s+(?:externa|online|na\s+internet)|consultar\s+a\s+internet|internet)|"
+        r"nao\s+(?:faca|realize|execute)\s+(?:uma\s+)?pesquisas?\s+(?:externas?|online|na\s+internet)|"
+        r"nao\s+use\s+fontes\s+externas|"
+        r"sem\s+(?:pesquisar|pesquisas?\s+(?:externas?|online|na\s+internet)|"
+        r"consultas?\s+externas?|consultar\s+a\s+internet|internet)|"
         r"(?:apenas|somente)\s+(?:conhecimento\s+(?:local|interno)|fontes\s+locais))\b", text
     ))
     is_explicit_search = (
@@ -512,7 +521,9 @@ def analyze_question(
         r"o que significa isso|por que isso|qual deles|qual dessas|"
         r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
     ))
-    is_continuity = history_available and bool(_CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question))
+    is_continuity = history_available and bool(
+        own_project_name_query or _CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question)
+    )
 
     if project_name and not is_explicit_search:
         intent = "project_name_declaration"
@@ -581,6 +592,7 @@ def analyze_question(
         and not is_preference_setting
         and not is_logic
         and not project_name
+        and not own_project_name_query
         and any(re.search(pattern, text) for pattern in objective_fact_patterns)
     )
 

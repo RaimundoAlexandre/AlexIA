@@ -77,6 +77,14 @@ class ConversationMemoryTests(unittest.TestCase):
             "Para este teste fictício, meu projeto se chama Aurora e utiliza SQLite.")}
         self.assertEqual(fictional["technology.database"].status, "confirmed")
 
+    def test_explicit_future_project_declaration_preserves_benchmark_facts(self):
+        facts = {item.memory_key: item for item in extract_user_memory_candidates(
+            "O back-end da aplicação será desenvolvido em Python e usará SQLite.")}
+        self.assertEqual(facts["technology.backend"].status, "confirmed")
+        self.assertEqual(facts["technology.database"].status, "confirmed")
+        self.assertEqual(extract_user_memory_candidates(
+            "Será que o back-end da aplicação será desenvolvido em Python e usará SQLite?"), [])
+
     def test_legacy_false_confirmation_is_not_delivered_but_original_is_preserved(self):
         from backend.memory.conversation_memory import MemoryCandidate, _upsert_candidate
         question = "O que é SQLite?"

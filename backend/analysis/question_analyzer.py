@@ -152,6 +152,17 @@ def is_research_audit_question(question: str) -> bool:
     )
 
 
+def is_non_youtube_channel_context(text: str) -> bool:
+    """Identifica sentidos não relacionados à plataforma; não decide casos ambíguos."""
+    return bool(re.search(
+        r"\b(?:canal|canais)\s+(?:(?:de|do|da|dos|das)\s+)?"
+        r"(?:atendimento|suporte|vendas|comunicacao|tv|televisao|memoria|audio|radio|rede|usb|"
+        r"drenagem|irrigacao|navegacao|esgoto|hidraulico|panama|suez|mancha|"
+        r"parto|dentario|radicular|auditivo|vertebral|ionico|i2c)\b",
+        _normalize(text),
+    ))
+
+
 def analyze_question(
     question: str,
     history: list[dict[str, Any]] | None = None,
@@ -244,13 +255,7 @@ def analyze_question(
             text,
         )
     )
-    non_youtube_channel_context = bool(
-        re.search(
-            r"\b(?:canal|canais)\s+(?:de\s+(?:atendimento|suporte|vendas|comunicacao)|"
-            r"de\s+(?:tv|televisao))\b",
-            text,
-        )
-    )
+    non_youtube_channel_context = is_non_youtube_channel_context(text)
     is_youtube = explicit_youtube_reference or (
         implicit_youtube_request and not non_youtube_channel_context
     )
@@ -698,7 +703,7 @@ def analyze_question(
         )
     if non_youtube_channel_context:
         guidance.append(
-            "Quando a pergunta tratar de canais de atendimento, TV por assinatura ou suporte de software, "
+            "Quando a pergunta tratar de canais não relacionados ao YouTube, "
             "explique somente a categoria solicitada. Não associe a pergunta a canais, empresas ou serviços "
             "específicos que o usuário não mencionou. Não use um canal do YouTube como exemplo de canal de TV."
         )

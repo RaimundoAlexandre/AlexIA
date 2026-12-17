@@ -12,7 +12,7 @@ import sqlite3
 import unicodedata
 from typing import Any
 
-from backend.analysis.question_analyzer import is_non_youtube_channel_context
+from backend.analysis.question_analyzer import analyze_question, is_non_youtube_channel_context
 
 
 MAX_EVIDENCE_PER_LESSON = 100
@@ -27,6 +27,10 @@ CATEGORY_LESSONS = {
 }
 
 LESSON_CATALOG: dict[str, dict[str, str]] = {
+    "style.concise": {"scope": "global", "instruction":
+        "Prefira uma explicação mais concisa, preservando a precisão, os detalhes pedidos e as ressalvas necessárias."},
+    "style.developed": {"scope": "global", "instruction":
+        "Prefira uma explicação um pouco mais desenvolvida, com detalhes úteis, sem repetir ideias nem inventar informações."},
     "global.fact_verification": {
         "scope": "global",
         "instruction": (
@@ -428,6 +432,15 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_feedback_learning_signals_topic
             ON assistant_feedback_learning_signals(signal_type, topic, rating);
+
+        -- Apenas características de apresentação, sem texto de perguntas/respostas.
+        CREATE TABLE IF NOT EXISTS assistant_feedback_style_samples (
+            source_key TEXT PRIMARY KEY REFERENCES assistant_feedback_learning_signals(source_key) ON DELETE CASCADE,
+            scope TEXT NOT NULL,
+            band TEXT NOT NULL CHECK(band IN ('concise','developed'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_style_scope
+            ON assistant_feedback_style_samples(scope, band);
 
         CREATE TABLE IF NOT EXISTS assistant_feedback_learning_signal_lessons (
             source_key TEXT NOT NULL,
@@ -1024,6 +1037,104 @@ def get_applicable_feedback_lessons(
     return [dict(row) for row in rows]
 
 
+def _style_scope(question: str, analysis=None) -> str | None:
+    analysis = analysis or analyze_question(question)
+    if (not analysis.standalone_explanation or analysis.requires_conversation_context
+            or analysis.requires_web_search or analysis.requires_current_information):
+        return None
+    plain = _normalize(question).strip()
+    if plain.startswith(("por que ", "porque ", "por qual motivo ")):
+        kind = "cause"
+    elif plain.startswith(("como funciona ", "como funcionam ")):
+        kind = "mechanism"
+    elif plain.startswith(("o que e ", "o que sao ", "o que significa ", "pra que serve ", "para que serve ")):
+        kind = "definition"
+    else:
+        kind = "consequence"
+    return f"{analysis.topic}:{kind}"
+
+
+def record_style_vote(db: sqlite3.Connection, feedback_id: int, assistant_message_id: int,
+                      *, enabled: bool, binary: bool) -> None:
+    """Extrai somente um atributo observável. O voto continua sendo satisfação global."""
+    key = f"feedback:{feedback_id}"
+    db.execute("DELETE FROM assistant_feedback_style_samples WHERE source_key=?", (key,))
+    if not enabled or not binary:
+        return
+    row = db.execute(
+        "SELECT a.content, a.research_metadata, "
+        "(SELECT q.content FROM messages q WHERE q.conversation_id=a.conversation_id "
+        "AND q.role='user' AND q.id<a.id ORDER BY q.id DESC LIMIT 1) AS question "
+        "FROM messages a WHERE a.id=? AND a.role='assistant'", (assistant_message_id,),
+    ).fetchone()
+    if not row or not row["question"] or row["research_metadata"]:
+        return
+    scope = _style_scope(row["question"])
+    answer = row["content"]
+    if not scope or len(answer) > 16000 or any(
+        marker in answer for marker in ("```", "~~~", "SINAPSE ·", "Validação estática")
+    ):
+        return
+    words = len(re.findall(r"\b\w+\b", answer))
+    band = "concise" if 12 <= words <= 80 else "developed" if words >= 130 else None
+    if band:
+        db.execute(
+            "INSERT INTO assistant_feedback_style_samples(source_key,scope,band) VALUES(?,?,?)",
+            (key, scope, band),
+        )
+
+
+def _style_counts(db: sqlite3.Connection, scope: str) -> dict:
+    # Janela recente por escopo; reavaliar permite mudar de preferência.
+    rows = db.execute(
+        """SELECT band, COUNT(*) AS total, SUM(rating=1) AS positive FROM (
+               SELECT p.band, s.rating FROM assistant_feedback_style_samples p
+               JOIN assistant_feedback_learning_signals s ON s.source_key=p.source_key
+               WHERE p.scope=? AND s.rating IN (-1,1)
+               ORDER BY s.updated_at DESC, p.source_key DESC LIMIT 100
+           ) GROUP BY band""", (scope,),
+    ).fetchall()
+    return {row["band"]: (row["total"], row["positive"]) for row in rows}
+
+
+def _preferred_band(counts: dict) -> str | None:
+    # Limiares conservadores iniciais, não inferência causal nem teste estatístico.
+    for preferred, other in (("concise", "developed"), ("developed", "concise")):
+        n, positive = counts.get(preferred, (0, 0))
+        m, other_positive = counts.get(other, (0, 0))
+        if n >= 5 and m >= 5 and positive * 5 >= n * 4 and other_positive * 5 <= m * 2:
+            return preferred
+    return None
+
+
+def get_style_preference(db: sqlite3.Connection, question: str, analysis=None) -> dict | None:
+    scope = _style_scope(question, analysis)
+    if not scope:
+        return None
+    band = _preferred_band(_style_counts(db, scope))
+    if not band:
+        return None
+    key = f"style.{band}"
+    return {"lesson_key": key, "instruction": LESSON_CATALOG[key]["instruction"]}
+
+
+def get_style_summary(db: sqlite3.Connection) -> dict:
+    scopes = [row[0] for row in db.execute("SELECT DISTINCT scope FROM assistant_feedback_style_samples ORDER BY scope")]
+    patterns = []
+    for scope in scopes:
+        counts = _style_counts(db, scope)
+        band = _preferred_band(counts)
+        if band:
+            patterns.append({"scope": scope, "band": band,
+                             "samples": sum(n for n, _ in counts.values())})
+    samples = db.execute("SELECT COUNT(*) FROM assistant_feedback_style_samples").fetchone()[0]
+    applications = db.execute(
+        "SELECT COALESCE(SUM(application_count),0) FROM assistant_feedback_lessons "
+        "WHERE lesson_key IN ('style.concise','style.developed')"
+    ).fetchone()[0]
+    return {"samples": samples, "patterns": patterns, "applications": applications}
+
+
 def record_feedback_learning_application(
     db: sqlite3.Connection,
     assistant_message_id: int,
@@ -1033,6 +1144,12 @@ def record_feedback_learning_application(
     for lesson_key in dict.fromkeys(lesson_keys):
         if lesson_key not in LESSON_CATALOG:
             continue
+        if lesson_key in {"style.concise", "style.developed"}:
+            lesson = LESSON_CATALOG[lesson_key]
+            db.execute(
+                "INSERT OR IGNORE INTO assistant_feedback_lessons(lesson_key,scope,instruction) VALUES(?,?,?)",
+                (lesson_key, lesson["scope"], lesson["instruction"]),
+            )
         cursor = db.execute(
             """
             INSERT OR IGNORE INTO assistant_feedback_learning_applications(
@@ -1202,6 +1319,7 @@ def build_feedback_context(
 
 def clear_feedback_learning(db: sqlite3.Connection) -> None:
     """Apaga orientações, aplicações e correções; preserva avaliações agregadas."""
+    db.execute("DELETE FROM assistant_feedback_style_samples")
     db.execute("DELETE FROM assistant_feedback_learning_applications")
     db.execute("DELETE FROM assistant_feedback_learning_evidence")
     db.execute("DELETE FROM assistant_feedback_learning_signal_lessons")

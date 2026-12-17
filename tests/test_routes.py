@@ -380,6 +380,26 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn(good, result["assistant_message"])
         self.assertIn("revalidado", result["assistant_message"])
 
+    def test_python_repair_preserves_sinapse_evidence_and_feedback(self):
+        fence = chr(96) * 3
+        question = "Crie um código Python completo para ordenar uma lista."
+        bad = f"{fence}python\nprint(numeros)\n{fence}"
+        good = f"{fence}python\nnumeros = [3, 1, 2]\nnumeros.sort()\nprint(numeros)\n{fence}"
+        evidence = "SINAPSE local. Dados de referência: sort modifica a lista e retorna None."
+        cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "true",
+               "feedback_learning_enabled": "true"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes.sinapse, "consult", return_value=routes.sinapse.Consultation(context=evidence)) as consult,
+              patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model):
+            result = routes.send_message(1, MessageInput(content=question))
+        self.assertEqual(model.call_count, 2)
+        consult.assert_called_once()
+        for call in model.call_args_list:
+            self.assertEqual(call.kwargs["local_evidence"], evidence)
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+
     def test_pillow_textlength_unpack_repair_receives_migration_recipe(self):
         fence = chr(96) * 3
         prefix = (

@@ -118,3 +118,16 @@ Critérios de aceitação: zero regressões nas rotas aprovadas, nenhuma pesquis
 proibida, nenhuma promoção de dados sem validação, ausência de geração extra
 desnecessária, ganhos mensurados e nenhuma alegação de qualidade do modelo
 baseada somente em testes simulados.
+
+## Entrega incremental: orçamento de geração
+
+O orçamento de três tentativas reais de conclusão é compartilhado entre a
+rota e o provedor local, incluindo recuperação de resposta vazia/truncada
+e revisão estática de Python. Cada chamada HTTP de conclusão é debitada
+antes do envio, inclusive quando falha. Uma nova solicitação recebe um
+orçamento independente; chamadas diretas ao provedor também são limitadas.
+A proteção não altera os tokens por geração nem reintroduz filas de geração.
+Quando o orçamento se esgota, a recuperação não inicia nova inferência e
+as salvaguardas de resposta incompleta/código inválido continuam ativas.
+Testes unitários isolados cobrem escopo, falhas, concorrência e limite.
+A validação integrada do HTTP e o limite de tempo global continuam pendentes.

@@ -23,6 +23,7 @@ from backend.analysis.python_code_validation import (
     must_withhold_python_solution,
     validate_python_answer,
 )
+from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, should_consult_sinapse,
 )
@@ -1164,6 +1165,7 @@ def _send_message(
     youtube_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
+    generation_budget = GenerationBudget()
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -1605,7 +1607,7 @@ def _send_message(
                 generation_options["standalone_explanation"] = True
             if feedback_delivery is not None:
                 generation_options["feedback_delivery"] = feedback_delivery
-            with local_generation_gate.acquire(generation_lease):
+            with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
                 if referenced_message_context:
                     answer = generate_local_reply(
                         model_history,
@@ -1642,6 +1644,7 @@ def _send_message(
                 repaired = answer != original
             if (
                 may_repair_python(content, report)
+                and generation_budget.remaining
                 and generation_lease is not None
                 and research_metadata is None
                 and not referenced_message_context
@@ -1666,7 +1669,7 @@ def _send_message(
                     # referências verificadas que sustentavam a primeira resposta.
                     if consultation.context:
                         repair_options["local_evidence"] = consultation.context
-                    with local_generation_gate.acquire(generation_lease):
+                    with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
                         candidate = generate_local_reply(
                             model_history + [
                                 {"role": "assistant", "content": answer},

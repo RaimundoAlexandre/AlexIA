@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
+from backend.analysis.generation_budget import current_generation_budget
 from backend.analysis.question_analyzer import is_local_memory_availability, analyze_question
 from backend.system.resources import get_system_resources
 from backend.system.resource_policy import effective_thread_count, evaluate_resource_reserve
@@ -1404,6 +1405,9 @@ def generate_reply(
     *, sampling_seed: int | None = None,
     feedback_delivery: FeedbackDelivery | None = None,
 ) -> str:
+    generation_budget = current_generation_budget()
+    if not generation_budget.remaining:
+        raise LocalModelError("Limite de gerações desta solicitação atingido.")
     if feedback_delivery is not None:
         feedback_delivery.sent = []
     server_setup_started = time.perf_counter()
@@ -1535,6 +1539,8 @@ def generate_reply(
             },
             method="POST",
         )
+        if not generation_budget.consume():
+            raise LocalModelError("Limite de gerações desta solicitação atingido.")
         with urllib.request.urlopen(request, timeout=300) as response:
             result = json.loads(response.read().decode("utf-8"))
 
@@ -1612,7 +1618,7 @@ def generate_reply(
         )
         answer, finish_reason, reasoning_chars = request_completion(messages, max_tokens)
 
-        if finish_reason == "length":
+        if finish_reason == "length" and generation_budget.remaining:
             maximum_retry_budget = max(
                 max_tokens,
                 min(context_size // 2, context_size - safety_margin - 512),
@@ -1642,7 +1648,7 @@ def generate_reply(
                     retry_budget,
                 )
 
-        if not answer.strip() or finish_reason == "length":
+        if (not answer.strip() or finish_reason == "length") and generation_budget.remaining:
             # Se o orçamento foi consumido em raciocínio ou a resposta foi truncada,
             # tente uma única geração curta em modo rápido, preservando a pergunta inteira.
             if finish_reason == "length":

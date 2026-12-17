@@ -581,6 +581,7 @@ def build_memory_context(
     current_user_content: str,
     max_chars: int = 2400,
     *, incremental: bool = False,
+    relevant_only: bool = False,
 ) -> str:
     """Build compact memory with clear provenance and approval state."""
     records: dict[str, MemoryCandidate] = {}
@@ -591,6 +592,7 @@ def build_memory_context(
                cm.source_message_id, m.role AS source_role, m.content AS source_content
         FROM conversation_memory AS cm
         LEFT JOIN messages AS m ON m.id = cm.source_message_id
+            AND m.conversation_id = cm.conversation_id
         WHERE cm.conversation_id=?
         """,
         (conversation_id,),
@@ -599,6 +601,9 @@ def build_memory_context(
     # excluir dados persistidos nem confiar em menções antes classificadas como fatos.
     checked_sources = {}
     for row in rows:
+        # Uma referência ausente ou de outra conversa não sustenta a memória.
+        if row["source_message_id"] is not None and row["source_role"] is None:
+            continue
         if (row["origin"] == "user" and row["status"] == "confirmed"
                 and row["source_role"] == "user" and row["source_content"] is not None):
             source_id = row["source_message_id"]
@@ -675,7 +680,11 @@ def build_memory_context(
     query_terms = {
         term
         for term in re.findall(r"[a-z0-9]+", _normalize(current_user_content))
-        if len(term) > 2
+        if len(term) > 2 and term not in {
+            "que", "qual", "quais", "como", "para", "uma", "uns", "das", "dos",
+            "por", "porque", "com", "sem", "isso", "esta", "este", "essa",
+            "esse", "ser", "sao", "foi", "tem", "mais", "sobre", "entre", "uso",
+        }
     }
 
     def relevance(item: MemoryCandidate) -> int:
@@ -684,6 +693,18 @@ def build_memory_context(
         searchable = _normalize(" ".join((item.memory_key, item.content)))
         record_terms = set(re.findall(r"[a-z0-9]+", searchable))
         return len(query_terms.intersection(record_terms))
+
+    # Perguntas independentes não devem receber todas as decisões de um projeto
+    # só porque ocorreram na mesma conversa. Pedidos de retomada preservam o conjunto.
+    recall_requested = bool(re.search(
+        r"\b(?:meu projeto|nosso projeto|do projeto|decis(?:ao|oes)|escolh\w*|"
+        r"sugestoes?|restricoes?|requisitos?|anterior(?:es)?|nesta conversa)\b",
+        _normalize(current_user_content),
+    ))
+    if relevant_only and not current_candidates and not recall_requested:
+        records = {key: item for key, item in records.items() if relevance(item) > 0}
+        if not records:
+            return ""
 
     ordered = sorted(
         records.values(),

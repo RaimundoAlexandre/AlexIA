@@ -166,3 +166,29 @@ evidência local de evidência web. Continuam fora dessa expansão pesquisas
 automáticas, assuntos atuais, continuidade ambígua e falhas de rede.
 Não amplia a janela de contexto, não adiciona chamadas de geração nem altera
 avaliações. A suite completa e a medição com Qwen real permanecem pendentes.
+
+
+## Entrega incremental: preservação seletiva de evidências
+
+O montador de contexto tenta manter a primeira referência SINAPSE, na ordem
+de relevância da consulta, quando o bloco de duas referências ultrapassa
+o orçamento. Reduz apenas registros completos reconhecidos, preservando
+cabeçalho, conteúdo, data e URL. Se ainda não couber, descarta o bloco
+restante antes de tocar histórico e fontes web. Blocos não reconhecidos
+continuam atômicos. Com o limite atual de dois registros, há no máximo uma
+contagem de tokens adicional por montagem que necessite da compactação.
+Mensagens protegidas, fontes externas obrigatórias e a pergunta atual
+mantêm a prioridade anterior.
+
+O diagnóstico da geração distingue envio integral, parcial e omissão,
+sem registrar o texto das evidências. O prompt de pesquisa, quando contém
+evidência local, explicita que ela não é uma fonte web e não autoriza
+atribuir marcadores externos a fatos sustentados apenas por ela.
+
+Validação isolada em Python das funções reais extraídas e contador
+simulado: 13/15 antes da mudança no montador; 15/15 após (seis testes
+de compactação/diagnóstico e nove do montador, incluindo regressões).
+Adicionada regressão integrada com HTTP simulado, ainda não executada.
+A CI continua falhando sem diagnóstico acessível; execução integral e
+impacto no tokenizer/Qwen real pendentes. Não se declara melhoria
+semântica ou ganho de latência sem benchmark.

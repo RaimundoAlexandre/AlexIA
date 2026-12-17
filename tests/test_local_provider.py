@@ -67,6 +67,47 @@ class LocalProviderTests(unittest.TestCase):
             self.assertEqual(post.call_count, 3)
 
 
+    def test_research_complement_compacts_local_evidence_and_logs_partial_delivery(self):
+        header = "SINAPSE: referências locais complementares, não consultadas na web."
+        first = "[programacao/python-range, revisão 2026-12-17] Limite exclusivo. https://docs.python.org/3/"
+        second = "[matematica/media, revisão 2026-12-17] Média. https://m3.ime.unicamp.br/"
+        evidence = "\n".join((header, first, second))
+        research = (
+            "PESQUISA EXTERNA VERIFICÁVEL\n"
+            "- [[SRC:S01]] https://docs.python.org/ | Python | Limite exclusivo.\n"
+            "- [[SRC:S02]] https://example.org/ | Referência | Exemplo."
+        )
+        question = "Pesquise como funciona range em Python.\n/no_think"
+
+        def count(messages, port):
+            return 4096 if any(item["content"] == evidence for item in messages) else 500
+
+        response = BytesIO(json.dumps({
+            "choices": [{"message": {"content": "Resposta [[SRC:S01]]."},
+                         "finish_reason": "stop"}]
+        }).encode())
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+            patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post,
+            self.assertLogs(level="INFO") as logs,
+        ):
+            self.assertEqual(generate_reply(
+                [{"role": "user", "content": question}],
+                memory_context=research, local_evidence=evidence,
+            ), "Resposta [[SRC:S01]].")
+        post.assert_called_once()
+        messages = json.loads(post.call_args.args[0].data)["messages"]
+        self.assertEqual(messages[-2]["content"], "\n".join((header, first)))
+        self.assertIn("[[SRC:S01]]", messages[0]["content"])
+        self.assertIn("[[SRC:S02]]", messages[0]["content"])
+        self.assertIn("não fontes web", messages[0]["content"])
+        logged = "\n".join(logs.output)
+        self.assertIn("SINAPSE: evidência na geração aceita=parcial", logged)
+        self.assertNotIn(first, logged)
+        self.assertNotIn(question, logged)
+
     def test_sinapse_delivery_log_tracks_actual_prompt_without_private_text(self):
         evidence = "SINAPSE referência local exclusiva do teste"
         question = "Como usar range em Python?\n/no_think"

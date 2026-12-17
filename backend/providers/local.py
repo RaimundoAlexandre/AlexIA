@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
+from backend.analysis.context_evidence import _compact_local_evidence, _local_evidence_status
 from backend.analysis.generation_budget import current_generation_budget
 from backend.analysis.question_analyzer import is_local_memory_availability, analyze_question
 from backend.system.resources import get_system_resources
@@ -999,9 +1000,9 @@ def _fit_messages_to_context(
 
     messages = compose()
     while token_counter(messages) > prompt_budget:
-        # Remove the optional block before touching any conversation turn.
+        # Compact complete local records before touching any conversation turn.
         if local_evidence:
-            local_evidence = ""
+            local_evidence = _compact_local_evidence(local_evidence)
         elif len(remaining_history) > 1:
             if (
                 remaining_history[0].get("role") == "user"
@@ -1450,6 +1451,12 @@ def generate_reply(
         system_prompt = _MESSAGE_REFERENCE_SYSTEM_PROMPT
     elif has_external_research:
         system_prompt = _RESEARCH_SYSTEM_PROMPT
+        if local_evidence:
+            system_prompt += (
+                "\nReferências locais SINAPSE são apoio interpretativo, não fontes web. "
+                "Não atribua a elas marcadores externos nem apresente como verificado "
+                "na pesquisa um fato sustentado apenas por elas."
+            )
     elif (standalone_explanation and reasoning_mode == "fast"
           and not needs_runtime and not local_evidence and research_metadata is None):
         system_prompt = _EXPLANATION_SYSTEM_PROMPT
@@ -1721,12 +1728,8 @@ def generate_reply(
         if local_evidence:
             # Diagnóstico da geração aceita, inclusive após uma tentativa de recuperação.
             # Não registra o texto da evidência, da pergunta ou da resposta.
-            evidence_delivered = any(
-                item.get("role") == "user" and item.get("content") == local_evidence
-                for item in messages_used[:-1]
-            )
             logger.info("SINAPSE: evidência na geração aceita=%s",
-                        "enviada" if evidence_delivered else "omitida")
+                        _local_evidence_status(local_evidence, messages_used))
         if feedback_delivery is not None:
             feedback_delivery.record(messages_used)
         return answer

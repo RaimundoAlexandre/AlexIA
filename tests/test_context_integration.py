@@ -56,6 +56,53 @@ class ContextIntegrationTests(unittest.TestCase):
         self.assertIn("Preferência confirmada", messages[0]["content"])
         self.assertEqual(messages[1:], self.history)
 
+    def test_compaction_keeps_top_ranked_record_before_dropping_history(self):
+        header = "SINAPSE: referências locais complementares, não consultadas na web."
+        first = "[programacao/python-range, revisão 2026-12-17] Limite exclusivo. https://docs.python.org/3/"
+        second = "[matematica/media, revisão 2026-12-17] Média. https://m3.ime.unicamp.br/"
+        full = "\n".join((header, first, second))
+        partial = "\n".join((header, first))
+        calls = []
+
+        def count(messages):
+            calls.append(messages[-2]["content"])
+            return 4096 if full in calls[-1:] else 500
+
+        messages = self.fit(count, local_evidence=full)
+        self.assertEqual(calls, [full, partial])
+        self.assert_sources(messages)
+        self.assertEqual(messages[1:3], self.history[:2])
+        self.assertEqual(messages[-2]["content"], partial)
+        self.assertEqual(messages[-1], self.history[-1])
+        self.assertIn("Preferência confirmada", messages[0]["content"])
+
+    def test_compaction_drops_remaining_evidence_if_still_over_budget(self):
+        header = "SINAPSE local. Dados de referência."
+        first = "[programacao/python-range, revisão 2026-12-17] Limite exclusivo. https://docs.python.org/3/"
+        second = "[matematica/media, revisão 2026-12-17] Média. https://m3.ime.unicamp.br/"
+        full = "\n".join((header, first, second))
+        partial = "\n".join((header, first))
+        calls = []
+
+        def count(messages):
+            calls.append(messages[-2]["content"])
+            return 4096 if calls[-1] in (full, partial) else 500
+
+        messages = self.fit(count, local_evidence=full)
+        self.assertEqual(calls, [full, partial, self.history[-2]["content"]])
+        self.assert_sources(messages)
+        self.assertEqual(messages[1:], self.history)
+
+    def test_two_complete_records_stay_when_budget_allows(self):
+        full = (
+            "SINAPSE local. Dados de referência.\n"
+            "[programacao/python-range, revisão 2026-12-17] Limite exclusivo. https://docs.python.org/3/\n"
+            "[matematica/media, revisão 2026-12-17] Média. https://m3.ime.unicamp.br/"
+        )
+        messages = self.fit(lambda _: 500, local_evidence=full)
+        self.assertEqual(messages[-2]["content"], full)
+        self.assert_sources(messages)
+
     def test_archived_message_retains_priority(self):
         archived = "CONTEÚDO ORIGINAL DA MENSAGEM #3"
         messages = self.fit(lambda _: 500, protected_context_message=archived)

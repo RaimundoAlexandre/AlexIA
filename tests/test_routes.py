@@ -805,6 +805,19 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertNotIn("A AlexIA não armazena conversas ou avaliações", answer)
         self.assertEqual(result["source"], "application")
 
+    def test_general_learning_help_reaches_model_instead_of_capability_reply(self):
+        question = "Você pode me ensinar a treinar um cachorro?"
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+            patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model,
+            patch.object(routes, "execute_research") as research,
+        ):
+            result = routes.send_message(1, MessageInput(content=question))
+        model.assert_called_once()
+        research.assert_not_called()
+        self.assertEqual(result["source"], "local")
+
     def test_learning_capability_answer_reports_disabled_setting(self):
         with (
             patch.object(routes, "connect", self.connect_test_db),

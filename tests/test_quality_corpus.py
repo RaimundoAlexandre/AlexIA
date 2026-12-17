@@ -11,7 +11,7 @@ from backend.api import routes
 from backend.core import database
 from backend.memory import sinapse
 from scripts.quality_cases import GROUPS
-from scripts.validate_answers import seed_feedback
+from scripts.validate_answers import integration_metrics, seed_feedback
 
 
 # Resultados exatos, avaliados apenas quando o especialista resolve a tarefa.
@@ -24,6 +24,24 @@ DIRECT = {
 
 
 class QualityCorpusTests(TestCase):
+    def test_integration_metrics_separate_unknown_delivery_from_omission(self):
+        common = {"sinapse": True, "feedback": True, "lessons": []}
+        rows = [
+            dict(common, seconds=1.0, attempts=[{"prepared": True, "delivery": "enviada"}]),
+            dict(common, seconds=3.0, attempts=[{"prepared": True, "delivery": "omitida"}]),
+            dict(common, seconds=2.0, attempts=[{"prepared": True, "delivery": None}]),
+            dict(common, seconds=0.1, attempts=[]),
+            dict(common, seconds=4.0, lessons=["regra"], attempts=[{"prepared": False, "delivery": None}]),
+        ]
+        metric, = integration_metrics(rows)
+        self.assertEqual(metric["cases"], 5)
+        self.assertEqual(metric["median_seconds"], 2.0)
+        self.assertEqual(metric["generations"], 4)
+        self.assertEqual(metric["prepared"], 3)
+        self.assertEqual((metric["delivered"], metric["omitted"], metric["unknown"]), (1, 1, 1))
+        self.assertEqual(metric["with_lessons"], 1)
+        self.assertEqual(metric["direct"], 1)
+
     def test_corpus_has_100_distinct_messages(self):
         questions = [case[0] for _, group in GROUPS for case in group]
         self.assertEqual(len(questions), 100)

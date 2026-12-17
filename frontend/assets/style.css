@@ -382,65 +382,13 @@ body {
 }
 
 
-/* Campo opcional para explicar avaliações negativas e orientar melhorias futuras. */
-.message-feedback-details{
-  display:flex;
-  flex-wrap:wrap;
-  align-items:flex-start;
-  gap:7px;
-  width:min(520px,100%);
-  margin-top:8px;
-}
-.message-feedback-details[hidden]{display:none}
-.message-feedback-details textarea{
-  flex:1 1 280px;
-  min-width:0;
-  min-height:54px;
-  resize:vertical;
-  padding:8px 10px;
-  color:var(--text);
-  background:rgba(20,29,40,.82);
-  border:1px solid #34465a;
-  border-radius:8px;
-  font:inherit;
-  font-size:11px;
-  line-height:1.5;
-}
-.message-feedback-details textarea:focus-visible{
-  outline:2px solid #8ab4f8;
-  outline-offset:2px;
-}
-.message-feedback-submit{
-  padding:7px 10px;
-  color:#dcecff;
-  background:#20354b;
-  border:1px solid #45698e;
-  border-radius:8px;
-  font:inherit;
-  font-size:11px;
-  cursor:pointer;
-}
-.message-feedback-submit:hover{background:#294764}
-.message-feedback-submit:disabled{opacity:.55;cursor:wait}
+/* Preferência por votos binários: sem formulário adicional. */
+.message-feedback-button { display:inline-flex; align-items:center; justify-content:center;
+  width:32px; height:32px; padding:6px; background:transparent; border-color:transparent; }
+.message-feedback-button svg { width:18px; height:18px; }
+.message-feedback-button:focus-visible { outline:2px solid #8ab4f8; outline-offset:2px; }
+.message-feedback-button.selected svg { fill:rgba(107,155,201,.25); }
 
-
-/* Feedback learning controls: compact, optional and visible only when needed. */
-.message-feedback-category{
-  flex:1 1 100%;
-  min-width:0;
-  max-width:320px;
-  padding:7px 9px;
-  color:#dce8f5;
-  background:#151f2b;
-  border:1px solid #34465a;
-  border-radius:8px;
-  font:inherit;
-  font-size:11px;
-}
-.message-feedback-category:focus-visible{
-  outline:2px solid #8ab4f8;
-  outline-offset:2px;
-}
 .learning-settings{
   margin-top:18px;
   padding:13px 0 4px;

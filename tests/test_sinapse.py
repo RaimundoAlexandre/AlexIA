@@ -145,6 +145,7 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("8192 MiB", self.verified("Converta 8 GiB para MiB"))
         self.assertIn("8000 MB", self.verified("8 GB em MB"))
         self.assertIn("**1000 MB**", self.verified("8 Gb em MB"))
+        self.assertIn("1 Gb equivale a **125 MB**", self.verified("1 Gb em MB"))
         self.assertIn("**3 GB**", self.verified("Converta 24 Gb para GB e explique a diferença entre essas unidades."))
         self.assertIn("**16 Gb**", self.verified("Converta 2 GB para Gb"))
         self.assertIsNone(self.verified("8 gb em MB"))

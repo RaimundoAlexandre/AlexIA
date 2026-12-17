@@ -314,6 +314,7 @@ def _upsert_learning_signal(
     category: str,
     *,
     has_explanation: bool = False,
+    preserve_existing: bool = False,
 ) -> None:
     """Guarda somente um sinal estruturado; nunca copia comentário ou texto da conversa."""
     db.execute(
@@ -328,15 +329,22 @@ def _upsert_learning_signal(
             category=excluded.category,
             has_explanation=excluded.has_explanation,
             updated_at=datetime('now','localtime')
+        WHERE ?=0
         """,
-        (source_key, signal_type, topic, rating, category, int(has_explanation)),
+        (source_key, signal_type, topic, rating, category, int(has_explanation),
+         int(preserve_existing)),
     )
 
 
 def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
     """Cria memória durável separada das conversas e migra os registros antigos."""
+    had_durable_learning = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' "
+        "AND name='assistant_feedback_learning_signal_lessons'"
+    ).fetchone() is not None
     db.executescript(
         """
+        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS assistant_feedback_lessons (
             lesson_key TEXT PRIMARY KEY,
             scope TEXT NOT NULL,
@@ -531,6 +539,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             int(feedback["rating"]),
             str(feedback["category"] or "other"),
             has_explanation=bool(str(feedback["comment"] or "").strip()),
+            preserve_existing=True,
         )
 
     # Migra orientações já existentes para a estrutura independente. Apenas
@@ -559,6 +568,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
                 int(feedback["rating"]) if feedback else -1,
                 str(feedback["category"] or "other") if feedback else "other",
                 has_explanation=bool(str(feedback["comment"] or "").strip()) if feedback else False,
+                preserve_existing=True,
             )
         elif evidence["correction_message_id"] is not None:
             signal_key = f"correction:{evidence['correction_message_id']}"
@@ -569,6 +579,7 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
                 _scope_topic(str(evidence["scope"])),
                 None,
                 "explicit_correction",
+                preserve_existing=True,
             )
         else:
             continue
@@ -598,10 +609,10 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         )
 
 
-    # Uma versão anterior podia deixar a linha da orientação, mas perder as
-    # evidências por causa do CASCADE. A própria regra antiga é uma memória
-    # válida a preservar; sua origem já não pode ser reconstruída.
-    orphaned_lessons = db.execute(
+    # Somente na primeira migração do esquema antigo é possível recuperar
+    # orientações sem origem reconstruível. No esquema durável, uma regra
+    # sem sinais pode ter sido revogada; seus contadores não a reativam.
+    orphaned_lessons = [] if had_durable_learning else db.execute(
         """
         SELECT lesson.lesson_key,lesson.scope
         FROM assistant_feedback_lessons AS lesson

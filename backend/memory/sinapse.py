@@ -178,7 +178,50 @@ class ConflictingSources(ValueError):
     """Dois valores incompatíveis para a mesma propriedade no mesmo escopo."""
 
 
-def retrieve(question: str, *, today: date | None = None) -> list[Reference]:
+def _contextual_domain(question: str, history: list[dict] | None) -> str | None:
+    """Use only an explicit nearby user domain and an operation in the current request.
+
+    Never copy previous arguments, code, assistant claims or numbers into lookup.
+    Stop at a topic change; only one intermediate method question may be crossed.
+    """
+    if not history or len(question) > 1500 or "```" in question:
+        return None
+    families = {
+        "python": {"append", "extend", "sort", "sorted", "enumerate", "range", "zip"},
+        "javascript": {"map", "filter", "push"},
+        "sqlite": {"count", "avg", "rowid"},
+    }
+    aliases = {"python": {"python", "py"}, "javascript": {"javascript", "js"},
+               "sqlite": {"sqlite", "sqlite3"}}
+    def terms(value):
+        return set(re.findall(r"[a-z0-9_]+", _normalize(value)))
+    words = terms(question)
+    # Explicit language in the current question always wins, including another
+    # language not covered by these packs.
+    if words & (set.union(*aliases.values()) | {"git", "github", "java", "ruby",
+                                                  "php", "csharp", "kotlin", "rust", "sql"}):
+        return None
+    if re.search(r"\b(?:c\+\+|c#)\b", question.casefold()):
+        return None
+    candidates = [domain for domain, operations in families.items() if words & operations]
+    if len(candidates) != 1:
+        return None
+    domain = candidates[0]
+    users = [item.get("content", "") for item in reversed(history)
+             if item.get("role") == "user"][:2]
+    for previous in users:
+        if not isinstance(previous, str) or len(previous) > 1500 or "```" in previous:
+            break
+        prior = terms(previous)
+        named = {name for name, markers in aliases.items() if prior & markers}
+        if named:
+            return domain if named == {domain} else None
+        if not prior & families[domain]:
+            break
+    return None
+
+
+def retrieve(question: str, *, today: date | None = None, domain_hint: str | None = None) -> list[Reference]:
     if len(question) > 1500 or "```" in question:
         return []
     plain = _normalize(question)
@@ -188,6 +231,8 @@ def retrieve(question: str, *, today: date | None = None) -> list[Reference]:
                  r"sem corrigir|nao corrija|nao altere)\b", plain):
         return []
     words = set(re.findall(r"[a-z0-9_]+", plain))
+    if domain_hint in {"python", "javascript", "sqlite"}:
+        words.add(domain_hint)
     if "list(range(" in question and not words & {"javascript", "js"}:
         words.add("python")
     if "mediana" in words and re.search(r"\b[0-9]+(?:, |; ?| e )-?[0-9]+\b", plain):
@@ -243,11 +288,21 @@ class Consultation:
     verified_answer: str | None = None
 
 
-def consult(question: str, analysis: QuestionAnalysis) -> Consultation:
-    if not eligible(analysis):
+def consult(question: str, analysis: QuestionAnalysis, *,
+            history: list[dict] | None = None) -> Consultation:
+    ordinary = eligible(analysis)
+    if not ordinary and not (
+            analysis.requires_conversation_context
+            and analysis.intent in {"continuity_follow_up", "general_question",
+                                    "programming_help", "technical_advice"}
+            and not (analysis.explicit_search_requested or analysis.requires_web_search
+                     or analysis.requires_current_information)):
+        return Consultation()
+    domain = _contextual_domain(question, history)
+    if not ordinary and not domain:
         return Consultation()
     try:
-        refs = retrieve(question)
+        refs = retrieve(question, domain_hint=domain)
     except ConflictingSources:
         return Consultation(verified_answer=(
             "Encontrei informações incompatíveis nas referências locais sobre este ponto. "
@@ -261,7 +316,8 @@ def consult(question: str, analysis: QuestionAnalysis) -> Consultation:
         # A busca tolera caixa e acentos. A verificação preserva identificadores
         # sensíveis a maiúsculas, sinais e expoentes, inclusive na expressão original.
         # Não altere identificadores SQL por normalização Unicode antes da conferência.
-        verified = specialists.verify(question, _normalize(question), areas, keys)
+        verified = (specialists.verify(question, _normalize(question), areas, keys)
+                    if ordinary and domain is None else None)
     except (ValueError, ArithmeticError, sqlite3.Error) as exc:
         logger.warning("Verificação SINAPSE indisponível (%s)", type(exc).__name__)
         verified = None

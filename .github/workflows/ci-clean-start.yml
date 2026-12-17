@@ -1,0 +1,21 @@
+name: CI clean-start diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostics/ci-clean-start
+
+permissions: {}
+
+jobs:
+  runner-only:
+    name: Minimal hosted runner (no checkout or actions)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Print diagnostic
+        shell: bash
+        run: |
+          echo "CI_CLEAN_START_OK"
+          printf 'Runner: %s / %s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+          printf 'CI_CLEAN_START_OK\n' >> "$GITHUB_STEP_SUMMARY"

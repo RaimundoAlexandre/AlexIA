@@ -143,6 +143,52 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("código final (bloco 3)", result["assistant_message"])
         self.assertNotIn("pontos de atenção", result["assistant_message"])
 
+    def test_python_review_retries_bad_corrected_tabuada(self):
+        fence = chr(96) * 3
+        original = (
+            'numero = input("Digite um número: ")\n\n'
+            'for i in range(1, 11)\n    resultado = numero * i\n'
+            '    print(f"{numero} x {i} = {resutado}")'
+        )
+        question = (
+            "Analise o código Python abaixo, identifique todos os erros e apresente uma versão corrigida. "
+            f"Explique cada correção realizada.\n{fence}python\n{original}\n{fence}"
+        )
+        bad = (
+            f"### Versão corrigida:\n{fence}python\nnumero = int(input())\n"
+            "resultado = numero * i\nfor i in range(1, 11):\n    resultado = numero * i\n"
+            f"    print(resultado)\n{fence}\nO código funciona."
+        )
+        good = (
+            f"### Código corrigido\n{fence}python\nnumero = int(input())\n"
+            f"for i in range(1, 11):\n    print(numero * i)\n{fence}"
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("Nome 'i'", model.call_args.args[0][-1]["content"])
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+        self.assertNotIn("O código funciona.", result["assistant_message"])
+
+    def test_python_review_failed_retry_does_not_publish_false_success(self):
+        fence = chr(96) * 3
+        bad = f"{fence}python\nprint(i)\n{fence}\nO código funciona."
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, bad]) as model:
+            result = routes.send_message(1, MessageInput(content="Analise e apresente o código corrigido."))
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("Não foi possível validar", result["assistant_message"])
+        self.assertIn("Nome 'i'", result["assistant_message"])
+        self.assertNotIn(fence, result["assistant_message"])
+        self.assertNotIn("O código funciona.", result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
     def test_python_validation_failed_repair_preserves_diagnostic(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"
@@ -151,7 +197,8 @@ class MessagePersistenceTests(unittest.TestCase):
              patch.object(routes, "generate_local_reply", side_effect=[bad, "sem código"]) as model:
             result = routes.send_message(1, MessageInput(content="Crie um código Python."))
         self.assertEqual(model.call_count, 2)
-        self.assertTrue(result["assistant_message"].endswith(bad))
+        self.assertIn("Não foi possível validar", result["assistant_message"])
+        self.assertNotIn(bad, result["assistant_message"])
         self.assertIn("Erro de sintaxe", result["assistant_message"])
 
     def test_research_failure_explains_when_two_trusted_sources_were_not_found(self):

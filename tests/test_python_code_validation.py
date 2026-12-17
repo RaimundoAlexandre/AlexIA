@@ -72,6 +72,21 @@ class PythonValidationTests(unittest.TestCase):
         self.assertTrue(may_repair_python("Crie um código Python", report))
         self.assertFalse(may_repair_python("Explique um erro proposital", report))
         self.assertFalse(may_repair_python("O que é Python?", report))
+        self.assertTrue(may_repair_python("Crie um código Python e explique seu funcionamento.", report))
+        self.assertTrue(may_repair_python("Analise o código Python abaixo, identifique todos os erros e apresente uma versão corrigida. Explique cada correção realizada.", report))
+        self.assertFalse(may_repair_python("Analise o código e explique os erros.", report))
+        self.assertFalse(may_repair_python("Crie um exemplo de erro proposital.", report))
+        self.assertFalse(may_repair_python("Explique o código sem corrigir.", report))
+        self.assertFalse(may_repair_python("Não corrija; mostre uma versão corrigida apenas como hipótese.", report))
+        question = "Analise e apresente o código corrigido.\n" + block("# erro intencional no original\nprint(x)")
+        self.assertTrue(may_repair_python(question, report))
+
+    def test_repair_eligibility_for_explicit_final_and_not_ambiguous_blocks(self):
+        bad = block("print(x)")
+        labeled = block("if True\n    pass") + "\n### Código corrigido\n" + bad
+        self.assertTrue(may_repair_python("Analise e apresente uma versão corrigida.", validate_python_answer(labeled)))
+        self.assertFalse(may_repair_python("Corrija o código.", validate_python_answer(bad + "\n" + block("print(1)"))))
+        self.assertFalse(may_repair_python("Corrija o código.", validate_python_answer(chr(96) * 3 + "python\nprint(1)")))
 
     def test_preserves_examples_and_reports_limits(self):
         source = block("if True\n    pass")

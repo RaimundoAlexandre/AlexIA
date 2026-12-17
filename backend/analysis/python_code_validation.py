@@ -275,14 +275,51 @@ def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
     return PythonValidation(count, target, tuple(issues), context_blocks)
 
 
+def _request_prose(question: str) -> str:
+    """Ignore code and comments inside fences when interpreting user intent."""
+    lines: list[str] = []
+    fence = None
+    for line in question.splitlines():
+        match = _FENCE.fullmatch(line)
+        if fence is None:
+            if match:
+                fence = match.group(1)
+            else:
+                lines.append(line)
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
+            fence = None
+    return "".join(c for c in unicodedata.normalize("NFKD", " ".join(lines).casefold()) if not unicodedata.combining(c))
+
+
 def may_repair_python(question: str, report: PythonValidation) -> bool:
-    """One repair only for an explicit standalone generation request."""
-    text = "".join(c for c in unicodedata.normalize("NFKD", question.casefold()) if not unicodedata.combining(c))
-    if report.blocks != 1 or not report.issues or any(x.kind == "unverified" for x in report.issues):
+    """One repair for a requested working solution, not an intentional example."""
+    text = _request_prose(question)
+    if (
+        not report.issues
+        or not (report.blocks == 1 or report.context_blocks == tuple(range(1, report.blocks)) and report.blocks > 1)
+        or any(x.kind == "unverified" for x in report.issues)
+    ):
         return False
-    if re.search(r"\b(?:explique|analise|compare|demonstre|por que|porque|proposital|intencional|incorreto|invalido|exemplo de erro|explain|compare|intentionally|invalid)\b", text):
+    if re.search(r"\b(?:proposital\w*|intencional\w*|intentionally|deliberately|exemplo de erro|example of an error|sem corrigir|nao corrija|nao altere|do not (?:fix|correct)|without (?:fixing|correcting))\b", text):
         return False
-    return bool(re.search(r"\b(?:crie|gere|escreva|implemente|desenvolva|corrija|faca|create|write|generate|implement|fix)\b", text))
+    # An explicit request for a corrected deliverable is compatible with an explanation.
+    if re.search(r"\b(?:corrija|conserte|fix|correct the code|(?:versao|codigo|programa|solucao)\s+(?:final\s+)?corrigid[oa]|corrected (?:version|code|program))\b", text):
+        return True
+    # Keep analysis-only requests and requests for broken examples out of repair.
+    if re.search(r"\b(?:analise|compare|demonstre|por que|porque|incorret[oa]|invalid[oa]?|compare|analyze|analyse|demonstrate)\b", text):
+        return False
+    return bool(re.search(r"\b(?:crie|gere|escreva|implemente|desenvolva|faca|create|write|generate|implement)\b", text))
+
+
+def failed_python_solution(report: PythonValidation) -> str:
+    """Do not publish a known-invalid solution with contradictory success claims."""
+    return (
+        "**Não foi possível validar uma solução Python correta.**\n\n"
+        "A versão proposta contém problemas detectados pela análise estática:\n"
+        + diagnostic_text(report)
+        + "\n\nO código defeituoso não foi apresentado como solução. "
+        "Não houve execução. Você pode solicitar uma nova tentativa."
+    )
 
 
 def diagnostic_text(report: PythonValidation) -> str:

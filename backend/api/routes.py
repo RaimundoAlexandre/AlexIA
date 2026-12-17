@@ -13,6 +13,7 @@ from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
     diagnostic_text,
+    failed_python_solution,
     may_repair_python,
     validate_python_answer,
 )
@@ -1316,19 +1317,20 @@ def _send_message(
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False
+            needs_working_solution = may_repair_python(content, report)
             if (
-                report.blocks
+                needs_working_solution
                 and generation_lease is not None
                 and research_metadata is None
                 and not referenced_message_context
-                and may_repair_python(content, report)
             ):
                 # The request still owns the exclusive generation reservation.
                 # Never run the source; ask the model once for a static correction.
                 repair_instruction = (
                     "Revise sua resposta anterior sem mudar a intenção do usuário. "
-                    "Mantenha um bloco Python completo, a versão e as bibliotecas solicitadas. "
-                    "Corrija os problemas estáticos apontados abaixo; não alegue execução. "
+                    "Preserve a explicação correta, a versão e as bibliotecas solicitadas. "
+                    "Apresente uma solução Python completa sob o título Código corrigido. "
+                    "Corrija os diagnósticos estáticos, não invente outros erros e não alegue execução. "
                     "Responda novamente à solicitação original, sem mencionar este prompt.\n"
                     f"Solicitação original:\n{content}\n"
                     f"Diagnósticos locais:\n{diagnostic_text(report)}\n/no_think"
@@ -1343,7 +1345,10 @@ def _send_message(
                             memory_context=memory_context,
                         )
                     candidate_report = validate_python_answer(candidate, content)
-                    if candidate_report.passed and candidate_report.blocks == report.blocks:
+                    if candidate_report.passed and (
+                        candidate_report.blocks == 1
+                        or candidate_report.context_blocks == tuple(range(1, candidate_report.blocks))
+                    ):
                         answer, report, repaired = candidate, candidate_report, True
                 except Exception as exc:
                     logger.warning("Revisão estática não concluída: %s", type(exc).__name__)
@@ -1352,7 +1357,12 @@ def _send_message(
                     "Validação Python: blocos=%d diagnósticos=%d corrigido=%s",
                     report.blocks, len(report.issues), repaired,
                 )
-                answer = annotate_python_answer(answer, report, repaired=repaired)
+                # A requested working solution with concrete unresolved errors
+                # must not be stored or delivered as if it worked.
+                if needs_working_solution and report.issues:
+                    answer = failed_python_solution(report)
+                else:
+                    answer = annotate_python_answer(answer, report, repaired=repaired)
         phase_durations["python_validation_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         conversation_activity.set_state(conversation_id, "finalizing")

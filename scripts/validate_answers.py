@@ -218,7 +218,7 @@ SINAPSE_CASES = (
     ("Como instalar SQLite no Windows?",
      (), "none", "Orientar instalação sem presumir que a consulta seja sobre agregações SQL."),
     ("Por que o vento faz as folhas se moverem?",
-     (), "none", "Explicar força exercida pelo ar sem associar especialistas não pertinentes."),
+     ("fisica-vento",), "evidence", "Explicar a força do ar em movimento, sem inventar dados da folha."),
     ("Como escolher uma GPU para editar vídeos?",
      (), "none", "Orientar a escolha sem inventar hardware instalado ou impor conversões de unidades."),
 )
@@ -244,7 +244,7 @@ def format_sinapse_report(rows):
     import re
 
     lines = [
-        "AlexIA | Qualidade dos quatro especialistas",
+        "AlexIA | Qualidade dos especialistas SINAPSE",
         "Ensaio isolado do componente, sem histórico, aprendizado ou pesquisa externa.",
         "Cada par usa a mesma pergunta e semente; somente o SINAPSE é alternado.",
         "Avalie precisão, completude e relevância; admita empate.",

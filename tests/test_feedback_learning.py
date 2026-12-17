@@ -58,6 +58,27 @@ class FeedbackLearningTests(unittest.TestCase):
         ).lastrowid
         return user_id, assistant_id
 
+    def test_explicit_repetition_feedback_uses_a_bounded_style_lesson(self):
+        _, assistant_id = self.add_turn(1, "Por que o espelho embaça?", "Resposta simulada.")
+        comment = "Repetiu a mesma ideia várias vezes. Exemplo privado ABC123."
+        feedback = record_feedback(self.db, assistant_id, -1, comment)
+        lessons = record_feedback_learning(self.db, feedback["feedback_id"], assistant_id, -1, comment)
+        self.assertIn("global.concise_answers", lessons)
+        context = build_feedback_context(self.db, "Como funciona uma lente?")
+        self.assertIn("sem repetir", context)
+        self.assertNotIn("ABC123", context)
+
+    def test_short_answer_complaint_or_original_question_cannot_request_more_brevity(self):
+        for comment in ("A resposta ficou curta demais.", "Resposta curta demais.",
+                        "Não gostei da resposta curta.", "Faltou um exemplo.",
+                        "A resposta não foi muito longa.", "Não quero uma resposta curta.",
+                        "Não repetiu a mesma ideia, mas faltou contexto."):
+            with self.subTest(comment=comment):
+                _, assistant_id = self.add_turn(1, "Quero uma resposta curta sobre o ar.", "Ok.")
+                feedback = record_feedback(self.db, assistant_id, -1, comment)
+                lessons = record_feedback_learning(self.db, feedback["feedback_id"], assistant_id, -1, comment)
+                self.assertNotIn("global.concise_answers", lessons)
+
     def test_support_and_tv_channels_are_not_classified_as_youtube(self):
         self.assertEqual(
             detect_feedback_topic("Você conhece o canal de suporte da empresa?"),

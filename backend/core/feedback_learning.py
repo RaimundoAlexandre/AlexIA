@@ -47,9 +47,9 @@ LESSON_CATALOG: dict[str, dict[str, str]] = {
     "global.concise_answers": {
         "scope": "global",
         "instruction": (
-            "Para perguntas simples, prefira uma resposta natural, direta e breve. Não "
-            "transforme uma pergunta conversacional em relatório, nem acrescente estatísticas, "
-            "listas ou detalhes que não foram solicitados."
+            "Em perguntas simples, responda de forma natural e direta, sem repetir a ideia "
+            "ou acrescentar instruções não solicitadas. Preserve os detalhes pedidos e as "
+            "ressalvas importantes."
         ),
     },
     "global.answer_relevance": {
@@ -131,6 +131,25 @@ def _is_explicit_correction(value: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
+def _asks_for_concision(comment: str) -> bool:
+    """Reconhece pedidos de brevidade ou críticas explícitas de redundância."""
+    if re.search(
+        r"\b(?:curt[ao] demais|muito curt[ao]|falt(?:a|ou) detalhes?|nao repetiu|"
+        r"nao (?:ficou |foi |esta |e |era |achei |quero |quero uma resposta )?"
+        r"(?:muito |tao )?(?:long[ao]|extens[ao]|repetitiv[ao]|detalhad[ao]|curt[ao]))\b",
+        comment,
+    ):
+        return False
+    return bool(re.search(
+        r"\b(?:muito (?:long[ao]|repetitiv[ao]|detalhad[ao])|resposta (?:extensa|longa demais|repetitiva)|"
+        r"seja mais (?:diret[oa]|objetiv[ao])|sem enrolacao|detalhes desnecessarios|"
+        r"(?:prefiro|quero|pedi) (?:uma )?resposta (?:mais )?curta|"
+        r"repetiu (?:a mesma (?:ideia|coisa|informacao)|o mesmo (?:ponto|assunto))|"
+        r"repeticoes desnecessarias|evite (?:repetir|repeticoes)|nao repita)\b",
+        comment,
+    ))
+
+
 def _classify_lessons(
     question: str,
     evidence: str,
@@ -204,23 +223,9 @@ def _classify_lessons(
     ):
         lessons.append("global.fact_verification")
 
-    if any(
-        term in combined
-        for term in (
-            "muito longa",
-            "muito longo",
-            "resposta extensa",
-            "resposta longa demais",
-            "muito detalhada",
-            "muito detalhado",
-            "resposta curta",
-            "seja mais direto",
-            "seja mais objetiva",
-            "seja mais objetivo",
-            "sem enrolacao",
-            "detalhes desnecessarios",
-        )
-    ):
+    # A pergunta original não expressa o motivo do voto. Reclamar de uma
+    # resposta curta demais também não é um pedido para encurtar as próximas.
+    if _asks_for_concision(evidence_text):
         lessons.append("global.concise_answers")
 
     if any(

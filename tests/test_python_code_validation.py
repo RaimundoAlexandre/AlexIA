@@ -4,6 +4,7 @@ from pathlib import Path
 
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
+    complete_example_imports,
     may_repair_python,
     must_withhold_python_solution,
     validate_python_answer,
@@ -16,6 +17,38 @@ def block(code, language="python"):
 
 
 class PythonValidationTests(unittest.TestCase):
+    def test_independent_numeric_examples_repair_only_known_imports(self):
+        question = "Calcule uma média em Python."
+        prefix = block("import statistics\nprint(statistics.mean([2, 4]))") + "\n"
+        answer = prefix + block("print(statistics.median([2, 4]))", "py")
+        answer = answer.replace("\n", "\r\n")
+        repaired, report = complete_example_imports(answer, question, validate_python_answer(answer))
+        self.assertTrue(report.passed)
+        self.assertIn("import statistics\r\nprint(statistics.median", repaired)
+        self.assertEqual(repaired.count("import statistics"), 2)
+
+    def test_independent_examples_preserve_ambiguous_or_intentional_diagnostics(self):
+        first = block("import math")
+        second = block("print(math.sqrt(169))")
+        for source, question, tail in (
+            (first, "Mostre um NameError proposital", second),
+            (first, "Analise o código", second),
+            (first, "Não altere o código", second),
+            (first, "Calcule", block("print(math.sqrt(x))")),
+            (first, "Calcule", block("print(mat.sqrt(169))")),
+            (first, "Calcule", block("def f():\n    return math.sqrt(169)")),
+            (block("import math as m"), "Calcule", second),
+            (block("import math\nmath = 1"), "Calcule", second),
+            (block("import os"), "Calcule", block("print(os.name)")),
+            (first, "Calcule", "### Código final\n" + second),
+            (first, "Calcule", "Exemplo de erro\n" + second),
+        ):
+            with self.subTest(question=question, tail=tail):
+                answer = source + "\n" + tail
+                original = validate_python_answer(answer, question)
+                self.assertTrue(original.issues)
+                self.assertEqual(complete_example_imports(answer, question, original), (answer, original))
+
     def test_valid_tabuada_is_not_executed(self):
         report = validate_python_answer(block("for i in range(1, 11):\n    print(7 * i)"), "Crie uma tabuada em Python 3.10")
         self.assertTrue(report.passed, report)

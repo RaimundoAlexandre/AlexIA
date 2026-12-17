@@ -15,6 +15,7 @@ from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
+    complete_example_imports,
     diagnostic_text,
     failed_python_solution,
     may_repair_python,
@@ -1369,6 +1370,10 @@ def _send_message(
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False
+            if research_metadata is None and not referenced_message_context and not python_review_context:
+                original = answer
+                answer, report = complete_example_imports(answer, content, report)
+                repaired = answer != original
             if (
                 may_repair_python(content, report)
                 and generation_lease is not None
@@ -1513,14 +1518,21 @@ def _send_message(
             if isinstance(research_metadata, dict)
             else "não_utilizada"
         )
+        sinapse_status = (
+            "direta" if use_verified_answer else
+            "referencias" if consultation.context else
+            "sem_resultado" if "sinapse_ms" in phase_durations else
+            "nao_aplicavel" if sinapse_enabled else "desativado"
+        )
         logger.info(
-            "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s "
+            "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s sinapse=%s "
             "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d "
             "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s",
             (time.perf_counter() - pipeline_started) * 1000,
             phase_durations,
             provider,
             operation_mode,
+            sinapse_status,
             research_provider,
             research_status,
             research_cache_status,

@@ -100,6 +100,50 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertIn("math.hypot", model.call_args.kwargs["local_evidence"])
             search.assert_not_called()
 
+    def test_sinapse_hypotenuse_math_import_in_each_standalone_example(self):
+        from datetime import date
+        question = "Calcule a hipotenusa com catetos 5 e 12 em Python."
+        fence = chr(96)*3
+        output = (
+            f"Aqui está o código:\n{fence}python\nimport math\n\n"
+            "cateto1 = 5\ncateto2 = 12\nhipotenusa = math.hypot(cateto1, cateto2)\n"
+            'print(f"Hipotenusa: {hipotenusa}")\n'
+            f"{fence}\n\n**Resultado:** `Hipotenusa: 13.0`\n"
+            f"Se quiser fazer manualmente, use:\n{fence}python\n"
+            f"hipotenusa = math.sqrt(5**2 + 12**2)\n{fence}"
+        )
+        with self.connect_test_db() as db:
+            db.executemany("INSERT INTO settings VALUES(?,?)", [("mode", "local"), ("provider", "local")])
+            db.execute("INSERT INTO conversations VALUES(2,'Outra','now')")
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes.sinapse, "date", wraps=date) as clock,
+            patch.object(routes.sinapse, "INDEXES", self.db_path.parent / "indices"),
+            patch.object(routes, "execute_research") as search,
+            patch.object(routes, "generate_local_reply", return_value=output) as model,
+        ):
+            clock.today.return_value = date(2026, 12, 17)
+            generated = routes.send_message(1, MessageInput(content=question))
+            self.assertEqual(generated["source"], "local")
+            text = generated["assistant_message"]
+            self.assertIn("import math\nhipotenusa = math.sqrt", text)
+            self.assertNotIn("pontos de atenção", text)
+            self.assertTrue(routes.validate_python_answer(text, question).passed)
+            with self.connect_test_db() as db:
+                self.assertEqual(db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()[0], text)
+            routes.update_config(ConfigInput(mode="local", provider="local", sinapse_enabled=True))
+            direct = routes.send_message(2, MessageInput(content=question))
+            self.assertEqual(direct["source"], "sinapse")
+            answer = direct["assistant_message"]
+            self.assertIn("Hipotenusa = 13", answer)
+            self.assertIn("math.hypot(5, 12)", answer)
+            self.assertIn("SINAPSE", answer)
+            self.assertIn("[matemática]", answer)
+            self.assertIn("[programação]", answer)
+            self.assertTrue(routes.validate_python_answer(answer, question).passed)
+            model.assert_called_once()
+            search.assert_not_called()
+
     def test_sinapse_config_is_independent_opt_in(self):
         with self.connect_test_db() as db:
             db.executemany("INSERT INTO settings VALUES(?,?)", [("mode", "local"), ("provider", "local")])

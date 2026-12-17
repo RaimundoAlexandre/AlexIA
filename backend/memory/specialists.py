@@ -23,7 +23,7 @@ _INT = rf"-?{_NUMBER}"
 _ASK = r"(?:(?:calcule|calcular|quanto e|quanto vale|qual e|qual|determine) )?(?:a )?"
 _LEGS = re.compile(
     rf"{_ASK}hipotenusa(?: de um triangulo retangulo)?(?: em python)? "
-    rf"(?:com |para |de |se )?(?:os )?catetos(?: sao| de| iguais a)?[: ]+"
+    rf"(?:com |para |de |dos |se )?(?:os )?catetos(?: sao| de| iguais a)?[: ]+"
     rf"({_NUMBER}) (?:e|por) ({_NUMBER})(?: em python)?"
 )
 _MEDIAN = re.compile(
@@ -59,7 +59,8 @@ def _hypotenuse(a: int, b: int, python: bool) -> str:
         value = f"√{square} ≈ {checked:.4f}".replace(".", ",")
     answer = f"**Hipotenusa = {value}**. Pelo teorema de Pitágoras, c² = {a}² + {b}² = {square}."
     if python:
-        answer += f"\n\nEm Python, use `import math` e depois `math.hypot({a}, {b})`."
+        answer += (f"\n\n```python\nimport math\n\n"
+                   f"hipotenusa = math.hypot({a}, {b})\nprint(hipotenusa)\n```")
     return answer
 
 
@@ -162,6 +163,18 @@ def _hardware(text: str, keys: set[str]) -> str | None:
 _CHECKS = {"hardware": _hardware, "matematica": _mathematics, "programacao": _programming, "dados": _database}
 
 
+def _plain_question(text: str) -> str:
+    """Remove only external copy formatting. Keep operators, digits and extra instructions."""
+    text = text.strip().strip("\u200b\ufeff").strip()
+    if text.startswith("> "):
+        text = text[2:].strip()
+    for left, right in (("**", "**"), ("“", "”"), ('"', '"')):
+        if text.startswith(left) and text.endswith(right):
+            text = text[len(left):-len(right)].strip()
+            break
+    return " ".join(text.split()).rstrip("?.!").rstrip()
+
+
 def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> str | None:
     if "hardware" in areas and re.search(r"\b[kKmMgG][iI]?b\b", original):
         return None  # b pode representar bits. Nunca converter como bytes.
@@ -170,7 +183,7 @@ def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> s
         for token in re.findall(r"\b(?:list|range)(?=\()", original, flags=re.I)
     ):
         return None
-    text = " ".join(normalized.split()).rstrip("?.!").rstrip()
+    text = _plain_question(normalized)
     results = {result for area, check in _CHECKS.items() if area in areas
                and (result := check(text, keys))}
     if len(results) > 1:

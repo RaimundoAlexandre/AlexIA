@@ -140,6 +140,21 @@ class SinapseTests(unittest.TestCase):
     def verified(self, question):
         return sn.consult(question, analyze_question(question)).verified_answer
 
+    def test_copied_complete_questions_keep_direct_calculation(self):
+        q = "Calcule a hipotenusa com catetos 5 e 12 em Python."
+        for text in [q, "> "+q, "“"+q+"”", '"'+q+'"', "**"+q+"**", q+"\u200b",
+                     q.replace("com catetos", "dos catetos")]:
+            with self.subTest(text=text):
+                answer = self.verified(text) or ""
+                self.assertIn("Hipotenusa = 13", answer)
+                self.assertIn("math.hypot(5, 12)", answer)
+                self.assertIn("[matemática]", answer)
+                self.assertIn("[programação]", answer)
+        for text in ["> "+q+"\nExplique sem código.", "Traduza: “"+q+"”", "**"+q,
+                     q.replace("12", "1\u200b2"), q+" Agora troque os valores."]:
+            with self.subTest(text=text):
+                self.assertIsNone(self.verified(text))
+
     def test_math_and_python_work_together(self):
         answer = self.verified("Calcule a hipotenusa com catetos 3 e 4 em Python.")
         self.assertIn("Hipotenusa = 5", answer)

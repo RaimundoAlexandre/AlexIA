@@ -72,19 +72,21 @@ def _heading_kind(line: str) -> bool | None:
     return False if markdown or bold else None
 
 
-def _python_blocks(answer: str):
+def _python_blocks(answer: str, *, openings: list[int] | None = None):
     """Extract fenced blocks and explicit scope labels without nested scanning."""
     fence = None
     language = ""
     body = []
     pending_final = False
     final = False
-    for line in answer.splitlines():
+    for line_number, line in enumerate(answer.splitlines(), 1):
         match = _FENCE.fullmatch(line)
         if fence is None:
             if match:
                 fence, language = match.group(1), match.group(2).strip()
                 body = []
+                if openings is not None and _PYTHON.fullmatch(language):
+                    openings.append(line_number)
                 final, pending_final = pending_final, False
             else:
                 heading = _heading_kind(line)
@@ -414,6 +416,58 @@ def _request_prose(question: str) -> str:
         elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
             fence = None
     return "".join(c for c in unicodedata.normalize("NFKD", " ".join(lines).casefold()) if not unicodedata.combining(c))
+
+
+def complete_example_imports(answer: str, question: str, report: PythonValidation):
+    """Repeat known numeric imports in independent generated examples, then revalidate."""
+    if (report.blocks < 2 or report.context_blocks or not report.issues
+            or any(i.kind != "name" or i.block == 1 for i in report.issues)
+            or chr(96) * 3 in question or "~~~" in question):
+        return answer, report
+    # Preserve teaching examples about broken code, literal requests and reviews.
+    prose = _request_prose(question) + " " + _request_prose(answer)
+    if re.search(r"\b(?:erro\w*|error\w*|nameerror|proposital\w*|intencional\w*|incorrect\w*|"
+                 r"incorret\w*|invalid\w*|analise|compare|explique por que|sem import\w*|"
+                 r"sem corrigir|nao (?:corrija|altere|modifique)|literal\w*|transcreva|copie)\b", prose):
+        return answer, report
+
+    positions = []
+    blocks = list(_python_blocks(answer, openings=positions))
+    lines = answer.splitlines(keepends=True)
+    edits = []
+    earlier = set()
+    for number, (code, _, _) in enumerate(blocks, 1):
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
+            return answer, report
+        if any(i.block == number for i in report.issues):
+            # Only simple expressions. Do not change scope, imports, or future directives.
+            if not all(isinstance(stmt, (ast.Assign, ast.Expr)) for stmt in tree.body):
+                return answer, report
+            names = {n.value.id for n in ast.walk(tree)
+                     if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)}
+            missing = names & earlier
+            if not missing or any(isinstance(n, (ast.Lambda, ast.NamedExpr)) or
+                                  (isinstance(n, ast.Name) and n.id in missing
+                                   and not isinstance(n.ctx, ast.Load)) for n in ast.walk(tree)):
+                return answer, report
+            start = positions[number - 1]
+            newline = "\r\n" if lines[start - 1].endswith("\r\n") else "\n"
+            edits.append((start, "".join(f"import {m}{newline}" for m in sorted(missing))))
+        # No inferred packages, aliases, conditionals, imports from other messages or model calls.
+        earlier = {alias.name for stmt in tree.body if isinstance(stmt, ast.Import)
+                   for alias in stmt.names if not alias.asname and alias.name in {"math", "statistics"}}
+        earlier.difference_update(n.id for n in ast.walk(tree)
+                                  if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load))
+
+    for start, insertion in reversed(edits):
+        lines.insert(start, insertion)
+    candidate = "".join(lines)
+    checked = validate_python_answer(candidate, question)
+    if checked.blocks == report.blocks and checked.passed:
+        return candidate, checked
+    return answer, report
 
 
 def requests_working_python_solution(question: str) -> bool:

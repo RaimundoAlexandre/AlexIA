@@ -269,7 +269,7 @@ def consult(question: str, analysis: QuestionAnalysis) -> Consultation:
     if verified:
         names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware"}
         sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
-        answer = f"{verified}\n\nReferências locais · {sources}"
+        answer = f"{verified}\n\nSINAPSE · Referências locais · {sources}"
         # Manter a procedência no diagnóstico da consulta, fora da geração.
         provenance = "\n".join(f"[{r.area}/{r.key}, revisão {r.reviewed}] {r.source}" for r in refs)
         extra = f"{header} Verificação local: {verified.replace(chr(10), ' ')}\n{provenance}"

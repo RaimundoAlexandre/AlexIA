@@ -99,9 +99,12 @@ def detect_feedback_topic(value: str) -> str:
             text,
         )
     )
+    # "Placa de vídeo" e vídeo em geral não identificam uma plataforma.
+    # Exija o nome explícito ou sinais de uma consulta de canal.
     if has_explicit_youtube or (
         not is_non_youtube_channel
-        and re.search(r"\b(canal|handle|inscritos|video|videos)\b", text)
+        and not re.search(r"\b(?:canal|canais)\s+(?:de\s+)?(?:memoria|audio|radio|rede|usb)\b", text)
+        and re.search(r"\b(?:canal|canais|handle|inscritos)\b", text)
     ):
         return "youtube"
     if re.search(

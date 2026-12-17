@@ -97,6 +97,20 @@ class MessagePersistenceTests(unittest.TestCase):
                 "WHERE c.conversation_id=1 AND c.memory_key='project.name'").fetchone()[0]
             self.assertIn("agora é Prisma, não Farol", source)
 
+    def test_independent_explanation_omits_unrelated_structured_memory(self):
+        cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "false"}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "generate_local_reply", return_value="Resposta.") as model):
+            routes.send_message(1, MessageInput(content="Meu projeto se chama Aurora. Escolhi SQLite como banco de dados."))
+            routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
+            self.assertNotIn("Aurora", model.call_args.kwargs["memory_context"])
+            self.assertNotIn("SQLite", model.call_args.kwargs["memory_context"])
+            self.assertNotIn("Aurora", str(model.call_args.args[0]))
+            self.assertTrue(model.call_args.kwargs.get("standalone_explanation"))
+        with self.connect_test_db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0], 2)
+
     def test_research_audit_uses_persisted_metadata_not_neural_claims(self):
         import json
         with self.connect_test_db() as db:

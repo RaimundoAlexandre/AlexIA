@@ -259,9 +259,37 @@ def _plain_question(text: str) -> str:
     return " ".join(text.split()).rstrip("?.!").rstrip()
 
 
+def _bit_byte_conversion(original: str, keys: set[str]) -> str | None:
+    """Conversão fechada: preserve rigorosamente o B maiúsculo e o b minúsculo."""
+    if not keys & {"decimal", "binario"}:
+        return None
+    units = {"kb": 1000, "Mb": 10**6, "Gb": 10**9,
+             "kB": 8000, "KB": 8000, "MB": 8*10**6, "GB": 8*10**9,
+             "KiB": 8*2**10, "MiB": 8*2**20, "GiB": 8*2**30}
+    unit = "(?:" + "|".join(units) + ")"
+    m = re.fullmatch(
+        rf"(?i:converta |converter )?({_NUMBER}) ({unit}) (?i:em|para) ({unit})"
+        r"(?i: e explique a diferen[cç]a entre essas unidades)?",
+        _plain_question(original),
+    )
+    if not m:
+        return None
+    n, source, target = m.groups()
+    if not (source.endswith("b") or target.endswith("b")):
+        return None
+    result = Fraction(int(n) * units[source], units[target])
+    with localcontext() as ctx:
+        ctx.prec = 48
+        value = format(Decimal(result.numerator) / result.denominator, "f").replace(".", ",")
+    return (f"{n} {source} equivalem a **{value} {target}**. "
+            "O b minúsculo representa bit; B maiúsculo representa byte. "
+            "Cada byte contém 8 bits. Prefixos decimais usam potências de 1.000 "
+            "e prefixos binários, quando presentes, usam potências de 1.024.")
+
+
 def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> str | None:
     if "hardware" in areas and re.search(r"\b[kKmMgG][iI]?b\b", original):
-        return None  # b pode representar bits. Nunca converter como bytes.
+        return _bit_byte_conversion(original, keys)  # Nunca normalizar b para B.
     text = _plain_question(normalized)
     if "python-range" in keys and _RANGE.fullmatch(text):
         # Normalização de linguagem natural não equivale à normalização NFKC

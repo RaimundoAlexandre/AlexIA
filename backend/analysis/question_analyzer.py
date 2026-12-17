@@ -282,6 +282,7 @@ def analyze_question(
         term in text
         for term in (
             "cotacao do dolar",
+            "cotacao atual do dolar",
             "dolar em relacao ao real",
             "real em relacao ao dolar",
             "quanto esta o dolar",

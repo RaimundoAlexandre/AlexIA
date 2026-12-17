@@ -8,6 +8,30 @@ from backend.analysis.question_analyzer import (
 
 
 class QuestionAnalyzerTests(unittest.TestCase):
+    def test_isolated_greeting_does_not_recover_previous_question(self):
+        history = [
+            {"role": "user", "content": "Por que o espelho do banheiro embaça?"},
+            {"role": "assistant", "content": "O vapor condensa no vidro."},
+        ]
+        for question in ("bom dia", "Boa tarde!", "Olá, AlexIA!", "Oi, bom dia!", "boa noite", "OI"):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history)
+                self.assertEqual(analysis.intent, "greeting")
+                self.assertEqual(analysis.topic, "social")
+                self.assertEqual(analysis.reasoning_mode, "fast")
+                self.assertFalse(analysis.requires_web_search)
+                self.assertFalse(analysis.requires_conversation_context)
+                self.assertEqual(select_relevant_history(
+                    history, analysis, current_question=question), [])
+        for question in (
+            "Bom dia! Por que o espelho embaça?",
+            "Olá, como usar range em Python?",
+            "Oi, pode explicar melhor?",
+            "O que significa bom dia?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question, history).intent, "greeting")
+
     def test_ordinary_questions_focus_on_consequence_cause_or_meaning(self):
         cases = (
             ("Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?",

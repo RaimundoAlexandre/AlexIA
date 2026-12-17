@@ -78,3 +78,37 @@ def expand(words: set[str], plain: str) -> None:
                          "encaixe", "encaixa", "instalar", "funciona", "protocolo",
                          "formato", "interface", "suporta", "aceita", "qual"}):
         words.add("hardware_ssd_interface")
+
+    # Física cotidiana: pistas combinadas, sem acionar pelo termo "física" sozinho.
+    if (words & {"espelho", "vidro", "copo", "oculos", "janela"}
+            and words & {"embaca", "embacam", "embacado", "embacar", "gotas", "goticulas",
+                         "condensa", "condensacao", "suado"}
+            and words & {"banho", "quente", "frio", "gelado", "gelada", "umido", "umidade",
+                         "vapor", "agua", "temperatura", "condensacao"}):
+        words.add("fisica_condensacao")
+    elif ("condensacao" in words and words & {"agua", "vapor"}
+          and words & {"ar", "goticulas", "gotas", "temperatura", "orvalho"}):
+        words.add("fisica_condensacao")
+    if ({"metal", "madeira"} <= words and
+            words & {"frio", "fria", "quente", "temperatura", "calor", "condutividade",
+                     "conducao", "toque", "tocar"}):
+        words.add("fisica_conducao")
+    modes = words & {"conducao", "conveccao", "radiacao"}
+    if len(modes) >= 2 and words & {"calor", "termica", "termico", "transferencia", "temperatura"}:
+        words.add("fisica_calor")
+    if (words & {"vermelho", "vermelha"} and "violeta" in words and
+            (words & {"espectro", "frequencia", "frequencias"} or
+             {"comprimento", "onda"} <= words)):
+        words.add("fisica_espectro")
+    if ("vento" in words and words & {"folha", "folhas", "galho", "galhos"}
+            and words & {"mover", "moverem", "movem", "movimento", "mexer", "mexem",
+                         "balancar", "balancam", "balancarem", "forca", "arrasto"}):
+        words.add("fisica_vento")
+    if (words & {"ima", "imas", "magneto", "magnetos", "magnetico", "magneticos"}
+            and words & {"polos", "polo", "atraem", "atrair", "atracao", "repelem",
+                         "repelir", "repulsao", "opostos", "iguais"}):
+        words.add("fisica_magnetismo")
+    if ("corrente" in words and words & {"eletrica", "eletrico"}
+            and words & {"significa", "definicao", "ampere", "amperes", "carga", "cargas",
+                         "eletrons", "sentido", "medida", "mede", "que"}):
+        words.add("fisica_corrente")

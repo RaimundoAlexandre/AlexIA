@@ -19,6 +19,7 @@ Na cópia de desenvolvimento, escolha o provedor local e marque **Configuraçõe
 | Converta 8 GiB para MiB. | 8192 MiB. Uma pergunta com bits em vez de bytes fica fora dessa conversão direta. |
 | Em Python, como percorrer duas listas em paralelo? | Recupera a nota de `zip` para orientar a explicação do modelo. |
 | Como configurar notificações push em JS? | Não associa a pergunta ao método de arrays. |
+| Como calcular a média da coluna em SQLite? | Prioriza a nota sobre `AVG()`, incluindo o tratamento de `NULL`, sem acrescentar a fórmula genérica fora de contexto. |
 
 No topo, **SINAPSE · LOCAL** indica que o recurso está ligado. A identificação **SINAPSE · Referências locais** na resposta indica uma verificação direta com referências. Perguntas abertas podem seguir para o modelo. O log de duração registra a decisão no campo `sinapse`, sem incluir a pergunta nesse campo.
 
@@ -30,7 +31,7 @@ A API indica `source=sinapse` nas respostas diretas. As referências são endere
 
 Com a AlexIA fechada e o modelo instalado, execute `.\.venv\Scripts\python.exe -X utf8 scripts\validate_answers.py` na raiz. O roteiro compara quatro perguntas em dois modos (contínuo e controlado), com aprendizado desligado e ligado. As duas usam o provedor local e o SINAPSE. O teste usa uma avaliação fictícia para gerar orientações; a revisão de erros só é enviada em mensagens com sinal de correção. A ordem se alterna e o servidor recebe uma mesma semente por par. Não há pesquisa externa nem leitura de conversas ou votos pessoais.
 
-O arquivo `Logs/respostas-*.txt` reúne os oito textos gerados, o tempo por resposta depois de preparar o modelo, a origem e as orientações aplicadas. A primeira pergunta trata do atalho e a segunda muda para o espelho. A terceira pergunta como funciona uma garrafa térmica e a quarta retoma esse assunto com água gelada. Confira a precisão, o português, o encadeamento da explicação e a presença de instruções não solicitadas. A avaliação é qualitativa. O histórico da continuação pode variar entre as conversas e uma única rodada não demonstra causalidade.
+O arquivo `Logs/respostas-*.txt` reúne os 16 textos gerados (oito em cada modo), o tempo por resposta depois de preparar o modelo, a origem e as orientações aplicadas. A primeira pergunta trata do atalho e a segunda muda para o espelho. A terceira pergunta como funciona uma garrafa térmica e a quarta retoma esse assunto com água gelada. Confira a precisão, o português, o encadeamento da explicação e a presença de instruções não solicitadas. A avaliação é qualitativa. O histórico da continuação pode variar entre as conversas e uma única rodada não demonstra causalidade.
 
 ## Como os especialistas respondem
 
@@ -56,6 +57,8 @@ Cada verificador prepara a explicação a partir do próprio cálculo, sem outra
 | Programação | `range` de Python 3 com um a três inteiros, passo zero, sentido e limite exclusivo. Mostra no máximo 24 elementos. Também orienta o cálculo de hipotenusa em Python. | Não executa código arbitrário. A validação estática do projeto continua sendo uma etapa separada. |
 | SQLite | Compara `COUNT(*)`, `COUNT(coluna)` e `COUNT(NULL)` em um banco temporário com consulta fixa. | Não executa o SQL fornecido pela pessoa nem consulta suas tabelas. |
 | Hardware | Conversão entre bytes, kB, MB, GB, KiB, MiB e GiB. Orientação sobre memória de vídeo dedicada ou compartilhada. | Entrada inteira. Não usa a nota para inferir a quantidade de memória disponível no PC. |
+
+A seleção diferencia a média aritmética em matemática da agregação `AVG()` do SQLite, que ignora `NULL` e possui regras de conversão de tipos. Preserva as duas notas quando há indícios explícitos de comparação entre os métodos. A regra é limitada às expressões reconhecidas, sem pretensão de classificação semântica universal. Referências: [SQLite, funções de agregação](https://www.sqlite.org/lang_aggfunc.html), [Python, statistics](https://docs.python.org/3/library/statistics.html) e [The Distracting Effect: Understanding Irrelevant Passages in RAG, ACL 2025](https://aclanthology.org/2025.acl-long.892/).
 
 O reconhecimento combina palavras e regras locais em português. Por exemplo, “percorrer duas listas em paralelo” aponta para `zip` quando a pergunta é sobre Python. A cobertura ainda depende das formas previstas. Se duas notas selecionáveis atribuírem valores diferentes à mesma propriedade (`claim` e `value`), o SINAPSE informa a divergência antes de escolher uma resposta. Ele não identifica todas as contradições escritas em texto livre.
 

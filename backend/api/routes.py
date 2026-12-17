@@ -1107,6 +1107,7 @@ def _send_message(
                 referenced_message_context, referenced_message_characters = "", 0
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
+            is_greeting = question_analysis.intent == "greeting"
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
                 if literal_message_reply is None
@@ -1127,15 +1128,19 @@ def _send_message(
                     "desta preferência. Não afirme que ela foi salva para outras conversas. "
                     "Explique essa limitação com clareza."
                 )
-            memory_context = build_memory_context(
-                db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
+            # Saudações não precisam de fatos, propostas ou trechos anteriores.
+            # A persistência da memória e do histórico continua normal.
+            memory_context = (
+                "" if is_greeting else build_memory_context(
+                    db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
+                )
             )
             standalone_explanation = question_analysis.standalone_explanation and not (
                 memory_context or user_preferences_context or preference_storage_context
                 or referenced_message_context or literal_message_reply is not None
             )
             analysis_context = (
-                "\n".join(question_analysis.guidance) if standalone_explanation
+                "\n".join(question_analysis.guidance) if standalone_explanation or is_greeting
                 else build_question_analysis_context(question_analysis)
             )
             applicable_feedback_lessons = (
@@ -1143,6 +1148,7 @@ def _send_message(
                     db, content, standalone_explanation=standalone_explanation
                 )
                 if feedback_learning_enabled and provider == "local"
+                    and not is_greeting
                     and literal_message_reply is None
                     and learning_capability_reply is None
                 else []
@@ -1157,6 +1163,7 @@ def _send_message(
                     standalone_explanation=standalone_explanation,
                 )
                 if feedback_learning_enabled and provider == "local"
+                    and not is_greeting
                     and literal_message_reply is None
                     and learning_capability_reply is None
                 else ""

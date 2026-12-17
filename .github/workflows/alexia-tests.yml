@@ -4,133 +4,521 @@ on:
   push:
     branches:
       - master
-      - feature/sinapse
-      - feature/alexia-performance-portability
-      - feature/sinapse-windows-knowledge
-      - fix/global-local-generation-control
-      - feature/single-tab-app-lifecycle
-      - fix/settings-panel-responsive-scroll
-      - feature/python-code-validation
-      - fix/composer-focus-outline
-      - refactor/stable-alexia-install-root
+      - 'feature/**'
+      - 'fix/**'
+      - 'refactor/**'
   pull_request:
     branches:
       - master
       - fix/settings-panel-responsive-scroll
       - feature/python-code-validation
-    paths:
-      - "AlexIA_0.3/**"
-      - "backend/**"
-      - "frontend/**"
-      - "scripts/**"
-      - "tests/**"
-      - "Configuracoes/**"
-      - "Modelos/**"
-      - "Aplicativo/**"
-      - "data/**"
-      - "*.bat"
-      - "*.toml"
-      - "*.txt"
-      - "README.md"
-      - ".gitignore"
-      - ".github/workflows/alexia-tests.yml"
+  workflow_dispatch:
+    inputs:
+      wasi:
+        description: 'Run optional WASI laboratory'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
 jobs:
+  runner-smoke:
+    name: Runner smoke check (no project dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner and summary
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          printf 'Runner smoke OK: %s / %s\n' "$RUNNER_OS" "$RUNNER_ARCH" | tee ci-reports/runner.log "$GITHUB_STEP_SUMMARY"
+      - name: Verify artifact delivery
+        uses: actions/upload-artifact@v6
+        with:
+          name: runner-smoke-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+
   tests:
     name: Python tests and frontend syntax
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Find application in the current or legacy layout
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Find application
+        id: layout
+        shell: bash
         run: |
           if [ -f backend/main.py ] && [ -f requirements.txt ]; then
             echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          elif [ -f AlexIA_0.3/backend/main.py ]; then
+          elif [ -f AlexIA_0.3/backend/main.py ] && [ -f AlexIA_0.3/requirements.txt ]; then
             echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
           else
-            echo "Cannot find AlexIA" >&2
+            echo "::error::Cannot find AlexIA application"
             exit 1
           fi
-
       - name: Set up Python
-        uses: actions/setup-python@v5
+        id: python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-
-      - name: Install project dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python -m pip install -r requirements.txt
-
-      - name: Compile Python modules
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python -m compileall -q backend tests scripts
-
-      - name: Run automated tests
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python -m unittest discover -s tests -v
-
-      - name: Benchmark deterministic pipeline (1,000 iterations per stage)
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python scripts/benchmark_pipeline.py --iterations 1000
-
-      - name: Check frontend JavaScript syntax
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: node --check frontend/assets/app.js
-
-      - name: Test responsive settings in Chromium
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Install and check dependencies
+        id: deps
+        shell: bash
         run: |
-          if [ -f scripts/test_frontend_browser.py ]; then
-            python -m pip install playwright==1.56.0
-            python -m playwright install --with-deps chromium
-            python scripts/test_frontend_browser.py
-          fi
+          cd "$PROJECT_DIR"
+          python --version
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import fastapi, starlette, pyflakes, psutil, uvicorn"
+      - name: Compile Python modules
+        id: compile
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python -m compileall -q backend tests scripts
+          ) 2>&1 | tee ci-reports/compile.log
+      - name: Run full automated suite
+        id: unit
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python -m unittest discover -s tests -v
+          ) 2>&1 | tee ci-reports/unit.log
+      - name: Check frontend JavaScript syntax
+        id: syntax
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            node --version
+            node --check frontend/assets/app.js
+          ) 2>&1 | tee ci-reports/syntax.log
+      - name: Write diagnostic summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          {
+            printf '### CI diagnostic\n\n'
+            printf 'Runner: %s / %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf '| Stage | Outcome |\n| --- | --- |\n'
+            printf '| checkout | %s |\n' '${{ steps.checkout.outcome }}'
+            printf '| layout | %s |\n' '${{ steps.layout.outcome }}'
+            printf '| python | %s |\n' '${{ steps.python.outcome }}'
+            printf '| deps | %s |\n' '${{ steps.deps.outcome }}'
+            printf '| compile | %s |\n' '${{ steps.compile.outcome }}'
+            printf '| unit | %s |\n' '${{ steps.unit.outcome }}'
+            printf '| syntax | %s |\n' '${{ steps.syntax.outcome }}'
+          } | tee -a "$GITHUB_STEP_SUMMARY" ci-reports/stages.md
+      - name: Preserve test diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: linux-tests-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+          if-no-files-found: warn
+
 
   sinapse-windows:
-    if: contains(fromJSON('["feature/sinapse","feature/alexia-performance-portability","feature/sinapse-windows-knowledge"]'), github.head_ref || github.ref_name)
-    name: SINAPSE Windows (SQLite and routing)
+    name: SINAPSE Windows (Python ${{ matrix.python-version }})
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.15']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Find application
+        id: layout
+        shell: bash
+        run: |
+          if [ -f backend/main.py ] && [ -f requirements.txt ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f AlexIA_0.3/backend/main.py ] && [ -f AlexIA_0.3/requirements.txt ]; then
+            echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
+          else
+            echo "::error::Cannot find AlexIA application"
+            exit 1
+          fi
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install and check dependencies
+        id: deps
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          python --version
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import fastapi, starlette, pyflakes, psutil, uvicorn"
+      - name: Compile Python modules
+        id: compile
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python -m compileall -q backend tests scripts
+          ) 2>&1 | tee ci-reports/compile.log
+      - name: Run full Windows suite
+        id: unit
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python -m unittest discover -s tests -v
+          ) 2>&1 | tee ci-reports/unit.log
+      - name: Write diagnostic summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          {
+            printf '### CI diagnostic\n\n'
+            printf 'Runner: %s / %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf '| Stage | Outcome |\n| --- | --- |\n'
+            printf '| checkout | %s |\n' '${{ steps.checkout.outcome }}'
+            printf '| layout | %s |\n' '${{ steps.layout.outcome }}'
+            printf '| python | %s |\n' '${{ steps.python.outcome }}'
+            printf '| deps | %s |\n' '${{ steps.deps.outcome }}'
+            printf '| compile | %s |\n' '${{ steps.compile.outcome }}'
+            printf '| unit | %s |\n' '${{ steps.unit.outcome }}'
+          } | tee -a "$GITHUB_STEP_SUMMARY" ci-reports/stages.md
+      - name: Preserve test diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: windows-tests-${{ matrix.python-version }}-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+          if-no-files-found: warn
+
+
+  benchmarks:
+    name: Deterministic benchmarks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Find application
+        id: layout
+        shell: bash
+        run: |
+          if [ -f backend/main.py ] && [ -f requirements.txt ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f AlexIA_0.3/backend/main.py ] && [ -f AlexIA_0.3/requirements.txt ]; then
+            echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
+          else
+            echo "::error::Cannot find AlexIA application"
+            exit 1
+          fi
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -p test_sinapse.py -v
-      - run: python -m unittest discover -s tests -p test_routes.py -k sinapse -v
-      - run: python scripts/benchmark_sinapse.py
-      - run: python scripts/benchmark_incremental.py
-      - run: python -m unittest discover -s tests -p test_sinapse_hardware.py -v
-      - run: python -m unittest discover -s tests -p test_incremental_history.py -v
-      - run: python -m unittest discover -s tests -p test_restore.py -v
-      - run: python -m unittest discover -s tests -p test_bootstrap.py -v
-      - run: python -m unittest discover -s tests -p test_start_server.py -v
-      - run: python -m unittest discover -s tests -p test_routes.py -k test_search -v
-      - name: Prepare wheels and reinstall without the package index
-        shell: cmd
+      - name: Install and check dependencies
+        id: deps
+        shell: bash
         run: |
-          call Preparar_Modo_Offline.bat || exit /b 1
+          cd "$PROJECT_DIR"
+          python --version
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import fastapi, starlette, pyflakes, psutil, uvicorn"
+      - name: Benchmark deterministic pipeline
+        id: pipeline
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python scripts/benchmark_pipeline.py --iterations 1000
+          ) 2>&1 | tee ci-reports/pipeline.log
+      - name: Benchmark SINAPSE
+        id: sinapse
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python scripts/benchmark_sinapse.py
+          ) 2>&1 | tee ci-reports/sinapse.log
+      - name: Benchmark incremental history
+        id: incremental
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python scripts/benchmark_incremental.py
+          ) 2>&1 | tee ci-reports/incremental.log
+      - name: Write diagnostic summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          {
+            printf '### CI diagnostic\n\n'
+            printf 'Runner: %s / %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf '| Stage | Outcome |\n| --- | --- |\n'
+            printf '| checkout | %s |\n' '${{ steps.checkout.outcome }}'
+            printf '| layout | %s |\n' '${{ steps.layout.outcome }}'
+            printf '| python | %s |\n' '${{ steps.python.outcome }}'
+            printf '| deps | %s |\n' '${{ steps.deps.outcome }}'
+            printf '| pipeline | %s |\n' '${{ steps.pipeline.outcome }}'
+            printf '| sinapse | %s |\n' '${{ steps.sinapse.outcome }}'
+            printf '| incremental | %s |\n' '${{ steps.incremental.outcome }}'
+          } | tee -a "$GITHUB_STEP_SUMMARY" ci-reports/stages.md
+      - name: Preserve test diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: benchmarks-${{ matrix.os }}-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+          if-no-files-found: warn
+
+
+  browser:
+    name: Chromium interface tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Find application
+        id: layout
+        shell: bash
+        run: |
+          if [ -f backend/main.py ] && [ -f requirements.txt ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f AlexIA_0.3/backend/main.py ] && [ -f AlexIA_0.3/requirements.txt ]; then
+            echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
+          else
+            echo "::error::Cannot find AlexIA application"
+            exit 1
+          fi
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install and check dependencies
+        id: deps
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          python --version
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import fastapi, starlette, pyflakes, psutil, uvicorn"
+      - name: Install browser test dependencies
+        id: browser_setup
+        shell: bash
+        run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - name: Run responsive settings and feedback UI tests
+        id: browser
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python scripts/test_frontend_browser.py
+          ) 2>&1 | tee ci-reports/browser.log
+      - name: Write diagnostic summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          {
+            printf '### CI diagnostic\n\n'
+            printf 'Runner: %s / %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf '| Stage | Outcome |\n| --- | --- |\n'
+            printf '| checkout | %s |\n' '${{ steps.checkout.outcome }}'
+            printf '| layout | %s |\n' '${{ steps.layout.outcome }}'
+            printf '| python | %s |\n' '${{ steps.python.outcome }}'
+            printf '| deps | %s |\n' '${{ steps.deps.outcome }}'
+            printf '| browser_setup | %s |\n' '${{ steps.browser_setup.outcome }}'
+            printf '| browser | %s |\n' '${{ steps.browser.outcome }}'
+          } | tee -a "$GITHUB_STEP_SUMMARY" ci-reports/stages.md
+      - name: Preserve test diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: browser-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+          if-no-files-found: warn
+
+
+  windows-offline:
+    name: Windows offline installation and startup
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Find application
+        id: layout
+        shell: bash
+        run: |
+          if [ -f backend/main.py ] && [ -f requirements.txt ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f AlexIA_0.3/backend/main.py ] && [ -f AlexIA_0.3/requirements.txt ]; then
+            echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
+          else
+            echo "::error::Cannot find AlexIA application"
+            exit 1
+          fi
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install and check dependencies
+        id: deps
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          python --version
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import fastapi, starlette, pyflakes, psutil, uvicorn"
+      - name: Prepare offline wheels
+        id: wheels
+        shell: cmd
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: call Preparar_Modo_Offline.bat
+      - name: Reinstall and validate without package index
+        id: offline
+        shell: cmd
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
           set PIP_NO_INDEX=1
           python -I scripts\bootstrap.py --offline || exit /b 1
           python -I scripts\bootstrap.py --offline || exit /b 1
           .venv\Scripts\python.exe -c "import fastapi, psutil, uvicorn, pyflakes" || exit /b 1
+      - name: Time startup and close via active session
+        id: startup
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-reports
+          (
+            set -e
+            cd "$PROJECT_DIR"
+            python scripts/test_windows_startup.py
+          ) 2>&1 | tee ci-reports/startup.log
+      - name: Write diagnostic summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p ci-reports
+          {
+            printf '### CI diagnostic\n\n'
+            printf 'Runner: %s / %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf '| Stage | Outcome |\n| --- | --- |\n'
+            printf '| checkout | %s |\n' '${{ steps.checkout.outcome }}'
+            printf '| layout | %s |\n' '${{ steps.layout.outcome }}'
+            printf '| python | %s |\n' '${{ steps.python.outcome }}'
+            printf '| deps | %s |\n' '${{ steps.deps.outcome }}'
+            printf '| wheels | %s |\n' '${{ steps.wheels.outcome }}'
+            printf '| offline | %s |\n' '${{ steps.offline.outcome }}'
+            printf '| startup | %s |\n' '${{ steps.startup.outcome }}'
+          } | tee -a "$GITHUB_STEP_SUMMARY" ci-reports/stages.md
+      - name: Preserve test diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: windows-offline-${{ github.run_attempt }}
+          path: ci-reports/
+          retention-days: 7
+          if-no-files-found: warn
 
-      - name: Time first launch through the Windows entry point and close via active session
-        run: python scripts/test_windows_startup.py
 
   prepare-wasi:
-    if: github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')) || (github.event_name == 'workflow_dispatch' && inputs.wasi) }}
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.15"
       - name: Prepare isolated optional interpreter and verify three launches

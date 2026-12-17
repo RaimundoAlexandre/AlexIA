@@ -1,12 +1,14 @@
 from contextlib import redirect_stdout
 from datetime import date
 import io
+import json
 import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from scripts import benchmark_sinapse_hardware as hw
+from scripts import validate_answers as validation
 
 
 class MeasurementTests(unittest.TestCase):
@@ -61,9 +63,62 @@ class MeasurementTests(unittest.TestCase):
             result = hw.storage(Path.cwd())
         self.assertIsNone(result["within_budget"])
 
+    def test_quality_pairs_use_separate_chats_and_matched_seeds(self):
+        packets = []
+
+        def completion(request, timeout):
+            self.assertTrue(request.full_url.endswith("/v1/chat/completions"))
+            packets.append(json.loads(request.data))
+            return io.BytesIO(json.dumps({"choices": [{
+                "message": {"content": f"Resposta de teste {len(packets)}."}, "finish_reason": "stop"
+            }]}).encode())
+
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+              patch.object(validation.database, "DB_PATH", Path(folder) / "real.sqlite3"),
+              patch.object(hw.local, "ensure_local_server"),
+              patch.object(hw.local, "load_local_config", return_value=dict(hw.local._DEFAULTS)),
+              patch.object(hw.local, "_count_prompt_tokens", return_value=800),
+              patch.object(hw.local.urllib.request, "urlopen", side_effect=completion)):
+            rows = validation.compare_answers(hw.local.generate_reply)
+            self.assertFalse(validation.database.DB_PATH.exists())
+
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(packets), 8)
+        report = validation.format_report(rows)
+        previous_answers = {}
+        for i, (row, payload) in enumerate(zip(rows, packets)):
+            self.assertIn(row["answer"], report)
+            self.assertEqual(row["seed"], payload["seed"])
+            if i % 2:
+                self.assertEqual(rows[i - 1]["seed"], row["seed"])
+                self.assertNotEqual(rows[i - 1]["enabled"], row["enabled"])
+            self.assertEqual("global.fact_verification" in row["lessons"], row["enabled"])
+            self.assertNotIn("Resposta fictícia de teste", str(payload))
+            if i in (2, 3):
+                self.assertNotIn(validation.QUESTIONS[0], str(payload))
+            if i in (4, 5):
+                previous_answers[row["enabled"]] = row["answer"]
+            if i in (6, 7):
+                self.assertIn(validation.QUESTIONS[2], str(payload))
+                self.assertIn(previous_answers[row["enabled"]], str(payload))
+                self.assertNotIn(previous_answers[not row["enabled"]], str(payload))
+
+    def test_validation_closes_its_server_on_generation_failure(self):
+        with (patch.object(validation, "check_environment"),
+              patch.object(hw.local, "ensure_local_server"),
+              patch.object(hw.local, "_process") as process,
+              patch.object(validation, "compare_answers", side_effect=RuntimeError("falha")),
+              patch.object(hw.local, "stop_local_server") as stop, redirect_stdout(io.StringIO())):
+            process.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "falha"):
+                validation.main()
+            stop.assert_called_once()
+
     def test_existing_listener_is_preserved(self):
         with patch.object(hw.socket, "socket") as socket, patch.object(hw.local, "stop_local_server") as stop:
             socket.return_value.__enter__.return_value.connect_ex.return_value = 0
             with self.assertRaises(RuntimeError):
                 hw.measure(1)
+            with self.assertRaises(RuntimeError):
+                validation.main()
             stop.assert_not_called()

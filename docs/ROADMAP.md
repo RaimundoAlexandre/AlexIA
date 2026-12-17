@@ -29,7 +29,7 @@ A lista separa verificações no equipamento de uso de funções que ainda preci
 
 | Ordem | Situação | Próximo teste ou entrega |
 | --- | --- | --- |
-| 1 | Validação do texto | Repetir as perguntas do atalho e do espelho com o Qwen e incluir perguntas inéditas. Conferir precisão, concordância, repetições e utilidade dos exemplos. Testar também uma pergunta de continuação. |
+| 1 | Validação do texto | Executar [Validar_Respostas.bat](../Validar_Respostas.bat) com o Qwen local e conferir as respostas do atalho, espelho e garrafa térmica. Avaliar precisão, concordância, repetições, utilidade dos exemplos e continuidade entre as duas últimas perguntas. |
 | 2 | Medição no Windows | Separar abertura até a interface, carga do modelo e primeira resposta. Conferir a meta de 5 s para o primeiro carregamento. Comparar NVMe e pendrive, RAM e VRAM durante a geração, em repouso e após fechar. |
 | 3 | Validação do SINAPSE | Comparar os quatro especialistas ligados e desligados em perguntas inéditas. Medir acerto, omissões, associações incorretas e latência. |
 | 4 | Validação de pesquisa e histórico | Conferir fontes externas e canais homônimos com dados públicos. Medir a busca textual com histórico extenso e variações de acentos. |

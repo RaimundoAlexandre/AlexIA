@@ -1368,6 +1368,7 @@ def generate_reply(
     research_metadata: dict[str, Any] | None = None,
     local_evidence: str = "",
     standalone_explanation: bool = False,
+    *, sampling_seed: int | None = None,
 ) -> str:
     server_setup_started = time.perf_counter()
     config = load_local_config()
@@ -1485,6 +1486,10 @@ def generate_reply(
             "stream": False,
             "timings_per_token": True,
         }
+        # Nos pares de validação, solicite a mesma semente para os dois lados.
+        # Conversas normais continuam usando a amostragem padrão do servidor.
+        if sampling_seed is not None:
+            payload["seed"] = sampling_seed
         request = urllib.request.Request(
             f"http://127.0.0.1:{int(config['port'])}/v1/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),

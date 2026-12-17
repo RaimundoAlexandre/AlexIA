@@ -26,6 +26,12 @@ A interface aguarda no mínimo um segundo entre o envio e a apresentação de um
 
 A API indica `source=sinapse` nas respostas diretas. As referências são endereços da documentação guardados no pacote. Não houve consulta à internet durante a verificação. Desmarcar e salvar interrompe o uso do SINAPSE sem apagar histórico ou preferências.
 
+## Teste de qualidade das respostas
+
+Com a AlexIA fechada e o modelo instalado, execute `Validar_Respostas.bat` na raiz. O roteiro compara quatro perguntas em duas conversas temporárias, uma com aprendizado desligado e outra com aprendizado ligado. As duas usam o provedor local e o SINAPSE. O teste usa uma avaliação fictícia para ativar orientações de verificação de fatos e de correção. A ordem se alterna e o servidor recebe uma mesma semente por par. Não há pesquisa externa nem leitura de conversas ou votos pessoais.
+
+O arquivo `Logs/respostas-*.txt` reúne os oito textos gerados, o tempo por resposta depois de preparar o modelo, a origem e as orientações aplicadas. A primeira pergunta trata do atalho e a segunda muda para o espelho. A terceira pergunta como funciona uma garrafa térmica e a quarta retoma esse assunto com água gelada. Confira a precisão, o português, o encadeamento da explicação e a presença de instruções não solicitadas. A avaliação é qualitativa. O histórico da continuação pode variar entre as conversas e uma única rodada não demonstra causalidade.
+
 ## Como os especialistas respondem
 
 O SINAPSE usa os valores da pergunta para explicar o resultado em poucas frases. Por exemplo, ao calcular `list(range(10, 1, -3))`, mostra a lista e explica por que o 1 fica de fora. Para uma comparação entre `COUNT(*)` e `COUNT(preco)`, usa o exemplo de um produto sem preço e explica por que o preço zero entra na contagem. Os exemplos de SQL usam dados fictícios.

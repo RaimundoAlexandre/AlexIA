@@ -159,9 +159,7 @@ def run_pair_test(generate, repeats):
     return rows
 
 
-def measure(repeats):
-    if not 1 <= repeats <= 5:
-        raise ValueError("Use de uma a cinco repetições.")
+def check_environment():
     cfg = local.load_local_config()
     # O ensaio precisa ser dono da instância para medir o encerramento.
     for port in (8765, int(cfg["port"])):
@@ -171,6 +169,13 @@ def measure(repeats):
                 raise RuntimeError(f"Porta {port} em uso. Encerre a AlexIA para medir início e fechamento.")
     if not local.get_local_status().get("model_installed"):
         raise RuntimeError("Modelo local ausente ou incompleto. Nenhum download foi iniciado.")
+    return cfg
+
+
+def measure(repeats):
+    if not 1 <= repeats <= 5:
+        raise ValueError("Use de uma a cinco repetições.")
+    cfg = check_environment()
     report = {"before": sample(), "ram_total_mib": round(psutil.virtual_memory().total/MIB),
               "logical_processors": psutil.cpu_count(), "context_size": cfg["context_size"],
               "gpu_layers_configured": cfg["gpu_layers"], "repeats": repeats,

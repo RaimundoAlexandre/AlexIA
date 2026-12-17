@@ -270,7 +270,7 @@ class MeasurementTests(unittest.TestCase):
                 delivered = any(m["content"].startswith("SINAPSE local.")
                                 for m in payload["messages"])
                 self.assertEqual(attempt["delivery"] == "enviada", delivered)
-                if row["case"] in (1, 2, 3) and row["sinapse"]:
+                if row["case"] in (1, 2, 3, 5, 7) and row["sinapse"]:
                     self.assertTrue(attempt["prepared"])
                     self.assertEqual(attempt["delivery"],
                                      "omitida" if row["case"] == 2 else "enviada")
@@ -286,6 +286,12 @@ class MeasurementTests(unittest.TestCase):
                             and "strings vazias" in m["content"]
                             for m in payload["messages"]
                         ))
+                if row["case"] in (5, 7) and row["sinapse"]:
+                    expected = "fisica-vento" if row["case"] == 5 else "fisica-conducao"
+                    self.assertTrue(any(
+                        "[fisica/" + expected + "," in m["content"]
+                        for m in payload["messages"]
+                    ))
                 if row["case"] == 6:
                     self.assertIn("SSD SATA e NVMe", str(payload))
                     self.assertNotIn("Como ordenar uma lista em Python?", str(payload))

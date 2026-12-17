@@ -42,18 +42,18 @@ CRITERIA = (
 
 
 def seed_feedback():
-    """Cria orientações de conferência e correção a partir de avaliações fictícias."""
+    """Amostra fictícia de satisfação com extensão, não de correção factual."""
     source = routes.create_conversation()["conversation"]["id"]
-    with routes.connect() as db:
-        db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?, 'user', ?)",
-                   (source, "O que é uma bússola?"))
-        answer_id = db.execute(
-            "INSERT INTO messages(conversation_id,role,content) VALUES(?, 'assistant', ?)",
-            (source, "Resposta fictícia de teste."),
-        ).lastrowid
-    routes.message_feedback(answer_id, routes.FeedbackInput(
-        rating=-1, comment="Você errou. Informação errada."
-    ))
+    for length, rating in ((30, 1), (150, -1)):
+        for _ in range(5):
+            with routes.connect() as db:
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?, 'user', ?)",
+                           (source, QUESTIONS[1]))
+                answer_id = db.execute(
+                    "INSERT INTO messages(conversation_id,role,content) VALUES(?, 'assistant', ?)",
+                    (source, "Resposta fictícia de teste. " + "texto " * length),
+                ).lastrowid
+            routes.message_feedback(answer_id, routes.FeedbackInput(rating=rating))
 
 
 def compare_answers(generate, *, controlled=False):

@@ -164,7 +164,10 @@ def _database(text: str, keys: set[str]) -> str | None:
         result = db.execute(
             "WITH t(x) AS (VALUES (7),(NULL),(7)) SELECT count(*),count(x),count(NULL),count(0) FROM t"
         ).fetchone()
-    if result != (3, 2, 0, 3):
+        empty_result = db.execute(
+            "WITH t(x) AS (VALUES (7),(''),(NULL),(7)) SELECT count(*),count(x) FROM t"
+        ).fetchone()
+    if result != (3, 2, 0, 3) or empty_result != (4, 3):
         return _CONFLICT
     if m[1] == "null":
         return (f"Se a tabela tiver três linhas, `COUNT(*)` retorna **{result[0]}**, mas `COUNT(NULL)` retorna **{result[2]}**. "
@@ -176,7 +179,9 @@ def _database(text: str, keys: set[str]) -> str | None:
                 f"só os **{result[1]} que têm preço**.\n\nUm preço igual a zero também entra na contagem.")
     return (f"Imagine que a coluna `{m[1]}` tenha os valores `7, NULL, 7`. "
             f"`COUNT(*)` conta as **{result[0]} linhas**. Já `COUNT({m[1]})` ignora o `NULL` "
-            f"e conta **{result[1]} valores**. O `7` entra na conta duas vezes.")
+            f"e conta **{result[1]} valores**. O `7` entra na conta duas vezes. "
+            f"Uma string vazia (`''`) também conta: se for acrescentada como quarta linha, "
+            f"`COUNT(*)` será {empty_result[0]} e `COUNT({m[1]})` será {empty_result[1]}.")
 
 
 _UNITS = {"bytes": 1, "kb": 1000, "mb": 10**6, "gb": 10**9,

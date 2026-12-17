@@ -111,7 +111,7 @@ def analyze_question(
     # Uma saudação isolada é uma interação social independente. Exigir a
     # mensagem inteira evita capturar uma saudação seguida de outra tarefa.
     if re.fullmatch(
-        r"\s*(?:oi|ola|opa|bom\s+dia|boa\s+tarde|boa\s+noite)"
+        r"\s*(?:oi{1,3}|ola{1,3}|opa{1,3}|bom\s+dia{1,3}|boa\s+tarde{1,3}|boa\s+noite{1,3})"
         r"(?:[,! .]+(?:alexia|bom\s+dia|boa\s+tarde|boa\s+noite))?"
         r"\s*[?!.]*\s*", text
     ):

@@ -643,6 +643,14 @@ def _different_subjects(previous: str, current: str) -> bool:
     return bool(current_terms and prior_terms and current_terms.isdisjoint(prior_terms))
 
 
+def _refers_to_latest_explanation(question: str) -> bool:
+    text = _normalize(question).strip()
+    return (
+        text.startswith(("e se ", "por que isso ", "como isso ", "nesse caso", "o que significa isso"))
+        and not re.search(r"\b(?:amb[ao]s|dois|duas|compar\w*|primeir[oa]|anteriores|entre el[ae]s)\b", text)
+    )
+
+
 def select_relevant_history(
     history: list[dict[str, Any]] | None,
     analysis: QuestionAnalysis,
@@ -680,6 +688,7 @@ def select_relevant_history(
     # A pergunta independente só usa a última mensagem compatível. Caminhar
     # de trás para frente evita reclassificar todo o histórico na primeira leitura.
     limit = max(1, max_turns) if analysis.requires_conversation_context else 1
+    latest_explanation = ""
     matching_turns = []
     for turn in reversed(turns):
         previous = turn[0]["content"]
@@ -689,6 +698,13 @@ def select_relevant_history(
         if (analysis.standalone_explanation and previous_analysis.standalone_explanation
                 and current_question and _different_subjects(previous, current_question)):
             return []
+        if analysis.requires_conversation_context and previous_analysis.standalone_explanation:
+            # Uma retomada da última explicação não deve recuperar, por
+            # coincidência de categoria, o assunto independente que veio antes.
+            if (not matching_turns and _refers_to_latest_explanation(current_question)):
+                latest_explanation = previous
+            elif latest_explanation and _different_subjects(previous, latest_explanation):
+                break
         matching_turns.append(turn)
         if len(matching_turns) >= limit:
             break

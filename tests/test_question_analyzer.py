@@ -65,6 +65,26 @@ class QuestionAnalyzerTests(unittest.TestCase):
                     select_relevant_history(history, analysis, current_question=question), expected
                 )
 
+    def test_follow_up_skips_unrelated_explanation_unless_both_are_requested(self):
+        history = [
+            {"role": "user", "content": "Por que o gelo flutua?"},
+            {"role": "assistant", "content": "O gelo é menos denso que a água."},
+            {"role": "user", "content": "Como funciona uma garrafa térmica?"},
+            {"role": "assistant", "content": "Ela reduz as trocas de calor."},
+        ]
+        for question, expected in (
+            ("E se eu colocar água gelada nela?", history[2:]),
+            ("Por que isso acontece?", history[2:]),
+            ("E se eu quiser comparar os dois fenômenos?", history),
+            ("Considerando as duas respostas, explique a relação entre elas.", history),
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history)
+                self.assertTrue(analysis.requires_conversation_context)
+                self.assertEqual(
+                    select_relevant_history(history, analysis, current_question=question), expected
+                )
+
     def test_windows_question_has_no_unrelated_usb_advice(self):
         question = "Se eu apagar um atalho no Windows, perco o arquivo?"
         guidance = " ".join(analyze_question(question).guidance)

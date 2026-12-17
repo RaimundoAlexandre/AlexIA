@@ -100,6 +100,7 @@ class MeasurementTests(unittest.TestCase):
                 previous_answers[row["enabled"]] = row["answer"]
             if i in (6, 7):
                 self.assertIn(validation.QUESTIONS[2], str(payload))
+                self.assertNotIn(validation.QUESTIONS[1], str(payload))
                 self.assertIn(previous_answers[row["enabled"]], str(payload))
                 self.assertNotIn(previous_answers[not row["enabled"]], str(payload))
 

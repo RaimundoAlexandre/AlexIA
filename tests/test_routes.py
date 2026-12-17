@@ -114,6 +114,38 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn(good, result["assistant_message"])
         self.assertIn("revalidado", result["assistant_message"])
 
+    def test_pillow_textlength_unpack_repair_receives_migration_recipe(self):
+        fence = chr(96) * 3
+        prefix = (
+            "from PIL import Image, ImageDraw, ImageFont\n"
+            "im = Image.new('RGB', (800, 600), 'white')\n"
+            "canvas = ImageDraw.Draw(im)\n"
+            "font = ImageFont.truetype('arial.ttf', 24)\n"
+        )
+        question = (
+            "Analise a compatibilidade com Pillow 10.0 e apresente uma versão corrigida.\n"
+            f"{fence}python\n{prefix}w, h = canvas.textsize('Olá', font=font)\n{fence}"
+        )
+        bad = f"{fence}python\n{prefix}w, h = canvas.textlength('Olá', font=font)\n{fence}"
+        good = (
+            f"{fence}python\n{prefix}"
+            "l, t, r, b = canvas.textbbox((0, 0), 'Olá', font=font)\n"
+            f"w, h = r - l, b - t\n{fence}"
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        self.assertEqual(model.call_count, 2)
+        initial = model.call_args_list[0].kwargs["memory_context"]
+        repair = model.call_args.args[0][-1]["content"]
+        for context in (initial, repair):
+            self.assertIn("draw.textbbox((0, 0), text, font=font)", context)
+            self.assertIn("width = right - left; height = bottom - top", context)
+            self.assertIn("textlength() retorna somente o avanço", context)
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+
     def test_python_validation_keeps_intentional_error_and_does_not_retry(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

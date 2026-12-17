@@ -51,6 +51,8 @@
 - Não comprova comportamento, saída, segurança, disponibilidade de dependências, compatibilidade geral de APIs ou todos os tipos. Não instala bibliotecas do código gerado. A execução isolada é a etapa 3.
 - Referências: https://docs.python.org/3/library/ast.html e https://pillow.readthedocs.io/en/stable/releasenotes/10.0.0.html.
 
+- A orientação de migração de APIs de medição de texto diferencia o avanço escalar (`textlength`) das dimensões da caixa (`textbbox`/`multiline_textbbox`), fornece a chamada e a fórmula documentadas antes da geração e no diagnóstico de desempacotamento inválido. O deslocamento vertical antigo pode exigir tratamento próprio. Referência: https://pillow.readthedocs.io/en/stable/deprecations.html#font-size-and-offset-methods.
+
 ### Evidências prévias para revisão de código
 - Em pedidos explícitos de revisão com blocos Python delimitados, analisa o original antes da geração e injeta diagnósticos limitados no contexto local.
 - Para erro de dois-pontos indicado pelo compilador, tenta até três inserções em uma cópia temporária, apenas em cabeçalhos simples. Os diagnósticos posteriores são condicionais; se a recuperação falhar, a análise adicional não é presumida.

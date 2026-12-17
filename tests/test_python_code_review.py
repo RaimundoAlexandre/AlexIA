@@ -58,6 +58,20 @@ class PythonReviewTests(unittest.TestCase):
         self.assertIn("não execução", context)
         self.assertIn("não comprova a lógica", context)
 
+    def test_pillow_migration_evidence_precedes_generation(self):
+        original = (
+            "from PIL import Image, ImageDraw, ImageFont\n"
+            "image = Image.new('RGB', (800, 600))\n"
+            "canvas = ImageDraw.Draw(image)\n"
+            "font = ImageFont.truetype('arial.ttf', 24)\n"
+            "width, height = canvas.textsize('Olá', font=font)"
+        )
+        context = review(original, "Analise o código e apresente uma versão corrigida para Pillow 10.0.")
+        self.assertIn("draw.textbbox((0, 0), text, font=font)", context)
+        self.assertIn("width = right - left; height = bottom - top", context)
+        self.assertIn("textlength() retorna somente o avanço", context)
+        self.assertIn("pillow.readthedocs.io", context)
+
     def test_bounded_input(self):
         self.assertEqual(review("x = 1\n" * 3000), "")
         self.assertLessEqual(len(review("print(a, b, c, d, e, f, g, h)")), 2500)

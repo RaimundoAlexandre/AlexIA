@@ -69,6 +69,22 @@ class PythonValidationTests(unittest.TestCase):
         correct_keyword = prefix + "bbox = desenho.textbbox(xy=(0, 0), text='Olá', font=fonte)"
         self.assertTrue(validate_python_answer(block(correct_keyword), "Pillow 10.0").passed)
 
+    def test_pillow_migration_guidance_distinguishes_dimensions_from_advance(self):
+        prefix = "from PIL import ImageDraw, Image\ncanvas = ImageDraw.Draw(Image.new('RGB', (20, 20)))\n"
+        for method, replacement in (
+            ("textsize", "draw.textbbox((0, 0), text, font=font)"),
+            ("multiline_textsize", "draw.multiline_textbbox((0, 0), text, font=font)"),
+        ):
+            report = validate_python_answer(block(prefix + f"w, h = canvas.{method}('a')"), "Pillow 10")
+            diagnostic = report.issues[0].detail
+            self.assertIn(replacement, diagnostic)
+            self.assertIn("width = right - left; height = bottom - top", diagnostic)
+            self.assertIn("textlength() retorna somente o avanço", diagnostic)
+        report = validate_python_answer(block(prefix + "w, h = canvas.textlength('a')"), "Pillow 10")
+        self.assertIn("draw.textbbox((0, 0), text, font=font)", report.issues[0].detail)
+        self.assertIn("width = right - left; height = bottom - top", report.issues[0].detail)
+        self.assertTrue(validate_python_answer(block(prefix + "advance = canvas.textlength('a')"), "Pillow 10").passed)
+
     def test_pillow_contract_variants_and_dynamic_arguments(self):
         prefix = "from PIL import ImageDraw as D, Image\nim = Image.new('RGB', (20, 20))\ndraw = D.Draw(im)\n"
         for code, diagnostic in (

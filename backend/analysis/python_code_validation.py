@@ -132,7 +132,7 @@ _PILLOW_REMOVALS = {
     "PIL.font.getsize": "getbbox() / getlength()",
     "PIL.font.getoffset": "getbbox()",
     "PIL.font.getsize_multiline": "ImageDraw.multiline_textbbox()",
-    "PIL.draw.textsize": "textbbox() / textlength()",
+    "PIL.draw.textsize": "textbbox() para largura e altura; textlength() apenas para avanço horizontal do texto",
     "PIL.draw.multiline_textsize": "multiline_textbbox()",
     "PIL.Image.ANTIALIAS": "Image.Resampling.LANCZOS",
 }
@@ -147,6 +147,19 @@ class _ApiContract:
 
 
 _DRAW_DOC = "https://pillow.readthedocs.io/en/stable/reference/ImageDraw.html"
+# Local migration guidance based on the Pillow 10.0 removal notes and ImageDraw docs.
+# These examples describe API usage, not a complete solution to a user task.
+_PILLOW_BBOX_GUIDANCE = (
+    "Para dimensões da caixa do texto, use o receptor, texto e fonte do original: "
+    "left, top, right, bottom = draw.textbbox((0, 0), text, font=font); "
+    "width = right - left; height = bottom - top. "
+    "A altura antiga incluía o deslocamento superior; preserve-o se a lógica exigir. "
+    "textlength() retorna somente o avanço do texto, não largura e altura."
+)
+_PILLOW_MULTILINE_BBOX_GUIDANCE = _PILLOW_BBOX_GUIDANCE.replace(
+    "draw.textbbox(", "draw.multiline_textbbox("
+)
+
 # These three methods were introduced in Pillow 8.0. Their required arguments
 # and return shapes are documented independently of optional argument changes.
 _PILLOW_CONTRACTS = {
@@ -186,7 +199,12 @@ def _contract_unpack_issues(target: ast.AST, name: str, contract: _ApiContract, 
     method = name.rsplit(".", 1)[-1]
     size = contract.tuple_size
     if size is None:
-        yield CodeIssue(block, target.lineno, "api", f"{method}() retorna uma medida numérica, não uma sequência para desempacotar. Referência: {contract.reference}")
+        yield CodeIssue(
+            block, target.lineno, "api",
+            f"{method}() retorna uma medida numérica, não uma sequência para desempacotar. "
+            "Se precisa apenas do avanço do texto, atribua a uma variável. "
+            f"{_PILLOW_BBOX_GUIDANCE} Referência: {contract.reference}",
+        )
         return
     starred = any(isinstance(item, ast.Starred) for item in target.elts)
     count = len(target.elts)
@@ -195,7 +213,9 @@ def _contract_unpack_issues(target: ast.AST, name: str, contract: _ApiContract, 
             block, target.lineno, "api",
             f"{method}() retorna {size} valores (left, top, right, bottom); "
             "o desempacotamento não corresponde ao retorno. "
-            f"Use quatro coordenadas ou armazene a tupla inteira. Referência: {contract.reference}",
+            "Use quatro coordenadas ou armazene a tupla inteira; "
+            "width = right - left; height = bottom - top. "
+            f"Referência: {contract.reference}",
         )
 
 
@@ -252,7 +272,12 @@ def _pillow_issues(tree: ast.Module, question: str, block: int):
                     if replacement:
                         detail = f"{node.attr} foi removido no Pillow 10; alternativa: {replacement}."
                         if name in {"PIL.draw.textsize", "PIL.draw.multiline_textsize"}:
-                            detail += " textbbox()/multiline_textbbox() exigem xy e text e retornam quatro coordenadas; textlength() retorna uma medida. Referência: " + _DRAW_DOC
+                            guidance = (
+                                _PILLOW_MULTILINE_BBOX_GUIDANCE
+                                if name == "PIL.draw.multiline_textsize"
+                                else _PILLOW_BBOX_GUIDANCE
+                            )
+                            detail += " Métodos bbox exigem xy e text e retornam quatro coordenadas. " + guidance + " Referência: " + _DRAW_DOC
                         yield CodeIssue(block, node.lineno, "api", detail)
                 elif isinstance(node, ast.Call):
                     name = _dotted(node.func, bindings)

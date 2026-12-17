@@ -19,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from backend.analysis.cognitive_coordinator import is_research_complement_candidate
 from backend.analysis.question_analyzer import QuestionAnalysis, _refers_to_latest_explanation
 from backend.core.paths import DATA_DIR
 from backend.memory import concepts, specialists
@@ -409,6 +410,29 @@ def consult(question: str, analysis: QuestionAnalysis, *,
             return Consultation(extra, answer)
         return Consultation("\n".join(lines), answer)
     return Consultation("\n".join(lines) if len(lines) > 1 else "")
+
+
+def research_context_for(question: str, analysis: QuestionAnalysis) -> str:
+    """Read approved local references as optional background, never a direct answer."""
+    if not is_research_complement_candidate(analysis):
+        return ""
+    try:
+        refs = retrieve(question)
+    except ConflictingSources:
+        # Conflicting local material must not contaminate external evidence.
+        return ""
+    if not refs:
+        return ""
+    lines = [
+        "SINAPSE: referências locais complementares, não consultadas na web nesta tarefa. "
+        "Não confirmam atualidade; se houver divergência, confira as fontes externas "
+        "e não invente uma conclusão."
+    ]
+    for ref in refs:
+        line = f"[{ref.area}/{ref.key}, revisão {ref.reviewed}] {ref.note} {ref.source}"
+        if len("\n".join(lines + [line])) <= MAX_CHARS:
+            lines.append(line)
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def context_for(question: str, analysis: QuestionAnalysis) -> str:

@@ -36,3 +36,17 @@ def should_consult_sinapse(*, enabled, provider, context_free, literal_reply,
         context_free or literal_reply or learning_reply or research_attempted
         or referenced_context or python_review or documented_migration
     ))
+
+
+def is_research_complement_candidate(analysis):
+    """Allow only non-current, independent questions in supported intent families."""
+    return bool(
+        analysis.requires_web_search
+        and analysis.explicit_search_requested
+        and not analysis.external_search_prohibited
+        and not analysis.requires_current_information
+        and not analysis.requires_conversation_context
+        and analysis.topic in {"general", "programming", "technical_advice", "logic", "portability"}
+        and analysis.intent in {"general_question", "programming_help",
+                                "technical_advice", "reasoning_problem"}
+    )

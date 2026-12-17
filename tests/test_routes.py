@@ -476,6 +476,53 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual([m[0] for m in db.execute("SELECT content FROM messages ORDER BY id")],
                              [question, "Resposta."])
 
+    def test_successful_explicit_research_receives_optional_local_context(self):
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true",
+               "feedback_learning_enabled": "false"}
+        external = "PESQUISA EXTERNA VERIFICÁVEL\n- [FONTE 1] Python"
+        metadata = {"status": "ok", "provider": "Tavily Search",
+                    "sources": [{"url": "https://docs.python.org/3/", "title": "Python"}]}
+        local = "SINAPSE referência complementar de teste"
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "execute_research", return_value=(external, metadata)) as search,
+              patch.object(routes.sinapse, "research_context_for", return_value=local) as complement,
+              patch.object(routes.sinapse, "consult") as direct,
+              patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model):
+            result = routes.send_message(1, MessageInput(content="Pesquise como funciona range em Python."))
+        search.assert_called_once()
+        complement.assert_called_once()
+        direct.assert_not_called()
+        model.assert_called_once()
+        self.assertEqual(model.call_args.kwargs["local_evidence"], local)
+        self.assertIn(external, model.call_args.kwargs["memory_context"])
+        self.assertNotEqual(result["source"], "sinapse")
+
+    def test_failed_or_current_research_never_adds_local_complement(self):
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        cases = (
+            ("Pesquise range em Python", "", {"status": "error", "sources": []}),
+            ("Pesquise a versão mais recente de Python", "PESQUISA EXTERNA VERIFICÁVEL",
+             {"status": "ok", "provider": "Tavily Search",
+              "sources": [{"url": "https://python.org/", "title": "Python"}]}),
+        )
+        for question, external, metadata in cases:
+            with (self.subTest(question=question),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value=cfg),
+                  patch.object(routes, "execute_research", return_value=(external, metadata)) as search,
+                  patch.object(routes.sinapse, "research_context_for") as complement,
+                  patch.object(routes.sinapse, "consult") as direct,
+                  patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model):
+                routes.send_message(1, MessageInput(content=question))
+                search.assert_called_once()
+                complement.assert_not_called()
+                direct.assert_not_called()
+                if metadata["status"] == "error":
+                    model.assert_not_called()
+                else:
+                    model.assert_called_once()
+
     def test_sinapse_skips_requested_search_and_literal_history(self):
         cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "true"}
         with (

@@ -152,3 +152,17 @@ acessíveis, com 404 BlobNotFound no download. Falhas similares já constam
 em docs/CI_RECOVERY.md e precedem esta branch, inclusive na master.
 A causa exata desta execução não pôde ser confirmada. A suíte integral
 continua pendente; não alterar cobrança ou configurações do GitHub.
+
+## Entrega incremental: consulta complementar após pesquisa explícita
+
+A consulta de evidências SINAPSE passa a ser opcional após uma pesquisa
+explícita bem-sucedida, somente em perguntas independentes de natureza
+não atual e intenções admitidas. Preserva opt-in, exclusões de respostas
+literais, ferramentas, migração documentada e revisão Python. Nenhuma
+verificação determinística substitui pesquisa solicitada; conflitos locais,
+registros sem correspondência e registros que não cabem são descartados.
+A proveniência e revisão das referências são mantidas e o texto distingue
+evidência local de evidência web. Continuam fora dessa expansão pesquisas
+automáticas, assuntos atuais, continuidade ambígua e falhas de rede.
+Não amplia a janela de contexto, não adiciona chamadas de geração nem altera
+avaliações. A suite completa e a medição com Qwen real permanecem pendentes.

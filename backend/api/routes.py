@@ -25,7 +25,7 @@ from backend.analysis.python_code_validation import (
 )
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
-    ResearchAction, choose_research, should_consult_sinapse,
+    ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
 )
 from backend.analysis.question_analyzer import (
     analyze_question,
@@ -1162,6 +1162,7 @@ def _send_message(
     feedback_delivery: FeedbackDelivery | None = None
     preference_persisted = False
     research_metadata: dict | None = None
+    research_succeeded = False
     youtube_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
@@ -1553,21 +1554,27 @@ def _send_message(
             else None
         )
         consultation = sinapse.Consultation()
+        research_complement = research_succeeded and is_research_complement_candidate(question_analysis)
         if should_consult_sinapse(
                 enabled=sinapse_enabled, provider=provider, context_free=context_free,
                 literal_reply=literal_message_reply is not None,
                 learning_reply=learning_capability_reply is not None,
-                research_attempted=research_metadata is not None,
+                research_attempted=research_metadata is not None and not research_complement,
                 referenced_context=bool(referenced_message_context),
                 python_review=bool(python_review_context),
                 documented_migration=documented_migration is not None):
             started = time.perf_counter()
-            consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
+            if research_complement:
+                consultation = sinapse.Consultation(
+                    context=sinapse.research_context_for(content, question_analysis)
+                )
+            else:
+                consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.
         use_verified_answer = (
-            not context_free and consultation.verified_answer is not None
+            not context_free and research_metadata is None and consultation.verified_answer is not None
         )
         if literal_message_reply is not None:
             answer = literal_message_reply

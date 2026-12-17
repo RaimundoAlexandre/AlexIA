@@ -67,6 +67,48 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_explicit_python_request_uses_worker_and_persists_actual_output(self):
+        from types import SimpleNamespace
+        config = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        question = 'consegue executar esse codigo python pramim? print("Ola mundo")'
+        worker_result = {"stdout": "Ola mundo\n", "stderr": "", "exit_code": 0,
+                         "trapped": None, "truncated": False}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=config),
+              patch.object(routes.tab_sessions, "is_active_token", return_value=True),
+              patch.object(routes.python_executor, "status", return_value={"available": True}),
+              patch.object(routes.python_executor, "execute", return_value=worker_result) as run,
+              patch.object(routes, "generate_local_reply") as model,
+              patch.object(routes, "execute_research") as search):
+            result = routes.send_message(1, MessageInput(content=question),
+                                         SimpleNamespace(headers={"x-alexia-session": "test"}))
+            run.assert_called_once_with('print("Ola mundo")')
+            model.assert_not_called()
+            search.assert_not_called()
+        self.assertEqual(result["source"], "application")
+        self.assertIn("Código executado", result["assistant_message"])
+        self.assertIn("Ola mundo", result["assistant_message"])
+        with self.connect_test_db() as db:
+            rows = db.execute("SELECT content,generation_status FROM messages ORDER BY id").fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["generation_status"], "completed")
+        self.assertEqual(rows[1]["content"], result["assistant_message"])
+
+    def test_explicit_python_request_disabled_does_not_claim_execution(self):
+        from types import SimpleNamespace
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local"}),
+              patch.object(routes.tab_sessions, "is_active_token", return_value=True),
+              patch.object(routes.python_executor, "status", return_value={"available": False}),
+              patch.object(routes.python_executor, "execute") as run,
+              patch.object(routes, "generate_local_reply") as model):
+            result = routes.send_message(1, MessageInput(content="Execute Python: print(1)"),
+                                         SimpleNamespace(headers={"x-alexia-session": "test"}))
+            run.assert_not_called()
+            model.assert_not_called()
+        self.assertIn("Não executei o código", result["assistant_message"])
+        self.assertEqual(self.message_count(), 2)
+
     def test_project_name_correction_is_persisted_with_other_decisions(self):
         config = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
         with (patch.object(routes, "connect", self.connect_test_db),

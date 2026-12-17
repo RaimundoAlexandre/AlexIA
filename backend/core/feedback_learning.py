@@ -171,6 +171,28 @@ def _asks_for_concision(comment: str) -> bool:
     ))
 
 
+def _has_criticism(text: str, terms: tuple[str, ...]) -> bool:
+    """Reconhece críticas explícitas, não elogios que negam o erro.
+
+    A negação é conservadora e limitada a construções comuns. Não tenta
+    interpretar ironia, citações ou toda a gramática do português.
+    """
+    for term in terms:
+        for match in re.finditer(r"\b" + re.escape(term) + r"\b", text):
+            prefix = text[:match.start()]
+            if re.search(
+                r"\b(?:nao|nunca|jamais|sem)\s+"
+                r"(?:(?:foi|ficou|esta|estava|e|era|houve|teve|tem|"
+                r"apresentou|trouxe|continha|contem|cometeu|disse|indicou|"
+                r"mostrou|escolheu|usou|informou|associou|repetiu|deu|"
+                r"nenhum|nenhuma|qualquer|uma|um|o|a|os|as)\s+){0,4}$",
+                prefix,
+            ):
+                continue
+            return True
+    return False
+
+
 def _classify_lessons(
     question: str,
     evidence: str,
@@ -184,9 +206,7 @@ def _classify_lessons(
     lessons: list[str] = []
 
     # A pergunta define o assunto, mas não comprova o motivo da crítica.
-    if topic == "youtube" and any(
-            term in evidence_text
-            for term in (
+    if topic == "youtube" and _has_criticism(evidence_text, (
                 "canal errado",
                 "outro canal",
                 "canal diferente",
@@ -204,16 +224,13 @@ def _classify_lessons(
                 "canal correto",
                 "canal certo",
                 "canal do link",
-            )
-    ):
+    )):
         lessons.append("youtube.channel_identity")
 
     if correction or _is_explicit_correction(evidence):
         lessons.append("global.correction_reconciliation")
 
-    if any(
-        term in evidence_text
-        for term in (
+    if _has_criticism(evidence_text, (
             "informacao errada",
             "informacoes erradas",
             "dado errado",
@@ -238,8 +255,7 @@ def _classify_lessons(
             "numero incorreto",
             "estatistica falsa",
             "afirmacao falsa",
-        )
-    ):
+    )):
         lessons.append("global.fact_verification")
 
     # A pergunta original não expressa o motivo do voto. Reclamar de uma
@@ -249,17 +265,14 @@ def _classify_lessons(
     if _asks_for_concision(evidence_text):
         lessons.append("global.concise_answers")
 
-    if any(
-        term in evidence_text
-        for term in (
+    if _has_criticism(evidence_text, (
             "nao respondeu",
             "fora do assunto",
             "assunto diferente",
             "nao tem relacao",
             "nao foi o que perguntei",
             "fugiu da pergunta",
-        )
-    ):
+    )):
         lessons.append("global.answer_relevance")
 
     # Uma correção explícita genérica continua sendo um sinal útil, mesmo quando

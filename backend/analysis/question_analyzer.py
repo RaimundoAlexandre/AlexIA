@@ -193,6 +193,11 @@ def analyze_question(
             text,
         )
     )
+    # Pergunta sobre o próprio modelo sem exigir a palavra AlexIA.
+    is_alexia_model_question = is_alexia_model_question or bool(
+        re.fullmatch(r"(?:qua{1,2}l|que) (?:e )?(?:o )?modelo(?: de ia| de inteligencia artificial)? "
+                     r"(?:voce|vc) (?:usa|utiliza|esta usando|esta utilizando)(?: atualmente| agora)?", clock_text)
+    )
     is_currency = any(
         term in text
         for term in (
@@ -260,7 +265,8 @@ def analyze_question(
         r"consertar|reduzir|liberar|testar|verificar|descobrir)\b", text
     ))
     is_hardware_environment_question = (
-        hardware_environment_reference and hardware_detail and not hardware_advice
+        (hardware_environment_reference and hardware_detail and not hardware_advice)
+        or is_local_memory_availability(raw_question)
     )
     learning_terms = bool(
         re.search(
@@ -307,7 +313,7 @@ def analyze_question(
         r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
         r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
     )
-    is_current = not is_hardware_environment_question and (
+    is_current = not (is_hardware_environment_question or is_alexia_model_question) and (
         is_currency
         or bool(re.search(
             r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
@@ -436,7 +442,7 @@ def analyze_question(
         r"o que significa isso|por que isso|qual deles|qual dessas|"
         r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
     ))
-    is_continuity = history_available and bool(_CONTINUITY.search(text) or _implicit_previous_choice(text))
+    is_continuity = history_available and bool(_CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question))
 
     if is_preference_setting:
         intent = "preference_setting"
@@ -488,7 +494,7 @@ def analyze_question(
         r"\bdata\s+de\s+(?:fundacao|criacao|lancamento)\b",
         r"\bquem\s+(?:foi|criou|inventou|desenvolveu)\b",
         r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
-        r"\b(?:compare|comparar|comparacao|diferencas?\s+entre|versus|vs\.?)\b",
+        r"^\s*(?:compare|comparar)\b",
     )
     is_objective_fact_lookup = (
         topic == "general"
@@ -731,6 +737,15 @@ def analyze_question(
     )
 
 
+def is_local_memory_availability(question: str) -> bool:
+    """Reconhece apenas pedidos isolados de memória disponível nesta máquina."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(re.fullmatch(
+        r"quant[ao]s? (?:memoria )?(?:ram|vram)(?: e (?:memoria )?(?:ram|vram))? "
+        r"(?:esta|estao|ha) disponive(?:l|is)(?: neste momento| agora| atualmente)?", text
+    ))
+
+
 def _different_subjects(previous: str, current: str) -> bool:
     """Só descarta perguntas independentes com indícios de mudança de assunto."""
     text = _normalize(current)
@@ -755,13 +770,18 @@ def _implicit_previous_choice(text: str) -> bool:
 
 
 def _refers_to_latest_explanation(question: str) -> bool:
-    text = _normalize(question).strip()
+    text = " ".join(_normalize(question).split())
     if _implicit_previous_choice(text):
         return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
         r"por que isso|sobre isso|essa parte|e depois|e nesse caso)\s*[?!.]*", text
     ):
+        return True
+    if re.fullmatch(r"(?:por que|porque) (?:o |a )?[^?]{1,80} (?:nao )?aparece no resultado[?!.]*", text):
+        return True
+    if re.match(r"^(?:e (?:o|a) .{1,100} (?:da mesma maneira|do mesmo jeito)|"
+                r"(?:ele|ela) funciona da mesma maneira)\b", text):
         return True
     return (
         text.startswith(("e se ", "por que isso ", "como isso ", "nesse caso", "o que significa isso"))
@@ -808,7 +828,7 @@ def select_relevant_history(
     # Se a última pergunta também era uma retomada, preserve sua âncora
     # dentro do limite existente. Não aplique a comparações ou retornos
     # explícitos a outro assunto, que seguem a seleção temática abaixo.
-    if (turns and analysis.requires_conversation_context and analysis.topic == "general"
+    if (turns and analysis.requires_conversation_context
             and _refers_to_latest_explanation(current_question)):
         selected = [turns[-1]]
         for prior in reversed(turns[:-1]):
@@ -829,8 +849,10 @@ def select_relevant_history(
         previous_analysis = analyze_question(previous)
         if previous_analysis.topic != analysis.topic:
             continue
-        if (analysis.standalone_explanation and previous_analysis.standalone_explanation
-                and current_question and _different_subjects(previous, current_question)):
+        if (not analysis.requires_conversation_context and current_question
+                and (analysis.standalone_explanation and previous_analysis.standalone_explanation
+                     or analysis.topic in {"programming", "technical_advice", "logic"})
+                and _different_subjects(previous, current_question)):
             return []
         if analysis.requires_conversation_context and previous_analysis.standalone_explanation:
             # Uma retomada da última explicação não deve recuperar, por

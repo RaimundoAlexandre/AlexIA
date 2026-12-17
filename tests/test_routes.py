@@ -1285,6 +1285,18 @@ class MessagePersistenceTests(unittest.TestCase):
                 routes.get_message_location(999)
         self.assertEqual(caught.exception.status_code, 404)
 
+    def test_search_unicode_literal_and_preserved_snippet(self):
+        original = "ß"*240 + " PROGRAMAÇÃO com Alexandre 50%_"
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                       (original,))
+        with patch.object(routes, "connect", self.connect_test_db):
+            for term in ("programação", "programacao", "PROGRAMAÇÃO", "alexandre", "%_"):
+                result = routes.search_messages(term)
+                self.assertEqual(len(result), 1)
+                self.assertIn("PROGRAMAÇÃO", result[0]["snippet"])
+            self.assertEqual(routes.search_messages("%%"), [])
+
     def test_search_finds_messages_across_saved_conversations(self):
         db = sqlite3.connect(self.db_path)
         db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Quero localizar esta mensagem especial')")

@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import threading
+import unicodedata
 import time
 from contextlib import contextmanager
 
@@ -670,27 +671,44 @@ def get_message_location(message_id: int):
     return dict(row)
 
 
+def _search_text(value: str) -> str:
+    text = value.casefold()
+    if text.isascii():
+        return text
+    return re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFD", text))
+
+
+def _original_offset(content: str, position: int) -> int:
+    # Casefold e acentos decompostos podem alterar o comprimento.
+    if len(_search_text(content[:position])) == position:
+        return position
+    for offset, char in enumerate(content):
+        position -= len(_search_text(char))
+        if position < 0:
+            return offset
+    return len(content)
+
+
 @router.get("/search")
 def search_messages(q: str = Query(min_length=2, max_length=200)):
     """Pesquisa mensagens persistidas em todas as conversas locais."""
     term = q.strip()
-    if len(term) < 2:
+    needle = _search_text(term)
+    if len(needle) < 2 or len(term) < 2:
         raise HTTPException(status_code=422, detail="Digite pelo menos 2 caracteres")
     with connect() as db:
+        db.create_function("to_search", 1, _search_text, deterministic=True)
         rows = db.execute(
             "SELECT m.id,m.conversation_id,m.role,m.content,m.created_at,c.title AS conversation_title "
             "FROM messages m JOIN conversations c ON c.id=m.conversation_id "
-            "WHERE instr(lower(m.content), lower(?)) > 0 ORDER BY m.id DESC LIMIT 50",
-            (term,),
+            "WHERE instr(to_search(m.content), ?) > 0 ORDER BY m.id DESC LIMIT 50",
+            (needle,),
         ).fetchall()
     results = []
-    needle = term.casefold()
     for row in rows:
         item = dict(row)
         content = item.pop("content")
-        position = content.casefold().find(needle)
-        if position < 0:
-            position = 0
+        position = _original_offset(content, _search_text(content).find(needle))
         start = max(0, position - 90)
         end = min(len(content), position + len(term) + 110)
         snippet = content[start:end].replace("\n", " ")

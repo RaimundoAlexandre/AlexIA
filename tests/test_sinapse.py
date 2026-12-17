@@ -245,6 +245,23 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("**0**", self.verified("Qual a diferença entre COUNT(*) e COUNT(NULL) no SQLite?"))
         self.assertIn("A mediana é **7**", self.verified("Qual é a mediana de 5, 7, 15?"))
 
+    def test_direct_verifiers_preserve_identifier_spelling_and_factorial(self):
+        for question in (
+            "Em Python, o que retorna líst(range(3))?",
+            "Em Python, o que retorna list(rangé(3))?",
+            "Em Python, o que retorna List(range(3))?",
+            "Em Python, o que retorna list(Range(3))?",
+            "Calcule a raiz quadrada inteira de 4!",
+            "Calcule a média de 1, 2 e 4!",
+            "Calcule a hipotenusa com catetos 3 e 4!",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(self.verified(question))
+        self.assertIn("[0, 1, 2]", self.verified("Em Python, o que retorna list(range(3))?"))
+        self.assertIn("objeto `range`", self.verified("Em Python, o que retorna range(3)?"))
+        self.assertIn("**2**", self.verified("Calcule a raiz quadrada inteira de 4?"))
+        self.assertIn("**5**", self.verified("Calcule a hipotenusa com catetos 3 e 4."))
+
     def test_medians_and_integer_roots(self):
         self.assertIn("A mediana é **-0,5**", self.verified("Calcule a mediana de 12, -2, -3, 1"))
         self.assertIn("A mediana é **4**", self.verified("Mediana dos valores 4; 5; 2"))

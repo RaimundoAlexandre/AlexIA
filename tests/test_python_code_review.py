@@ -1,0 +1,64 @@
+import unittest
+
+from backend.analysis.python_code_review import build_python_review_context
+
+
+def review(code, prompt="Analise os erros e corrija o código Python."):
+    fence = chr(96) * 3
+    return build_python_review_context(f"{prompt}\n{fence}python\n{code}\n{fence}")
+
+
+class PythonReviewTests(unittest.TestCase):
+    def test_original_tabuada_and_conditional_recovery(self):
+        original = (
+            'numero = input("Digite um número: ")\n\n'
+            'for i in range(1, 11)\n'
+            '    resultado = numero * i\n'
+            '    print(f"{numero} x {i} = {resutado}")'
+        )
+        context = review(original)
+        self.assertIn("Linha 3:", context)
+        self.assertIn("Cópia temporária", context)
+        self.assertIn("resutado", context)
+        self.assertIn("Linha 5 (após recuperação)", context)
+        self.assertIn("str * int", context)
+        self.assertIn("repetem o texto", context)
+        self.assertIn("f-string sintaticamente válida", context)
+        self.assertNotIn("Nome 'numero' sem definição", context)
+
+    def test_other_syntax_and_names(self):
+        context = review("def calcular(x)\n    return x + desconhecido")
+        self.assertIn("desconhecido", context)
+        self.assertIn("Cópia temporária", context)
+        self.assertIn("str + str", context)
+
+    def test_correct_code_and_division(self):
+        context = review("a = 7 / 2\nb = 7 // 2\nprint(a, b)")
+        self.assertIn("Nenhum problema detectado", context)
+        self.assertIn("divisão pelo piso", context)
+        self.assertNotIn("Cópia temporária", context)
+
+    def test_unrecoverable_error_is_not_invented(self):
+        context = review("x = (\nprint(x)")
+        self.assertIn("Sintaxe impede análise adicional", context)
+        self.assertNotIn("Cópia temporária", context)
+
+    def test_non_review_and_non_python_skip(self):
+        fence = chr(96) * 3
+        self.assertEqual(build_python_review_context("Bom dia"), "")
+        self.assertEqual(review("print(1)", "Guarde este exemplo."), "")
+        self.assertEqual(review("# corrija\nprint(1)", "Guarde este exemplo."), "")
+        self.assertEqual(build_python_review_context(f"Analise\n{fence}javascript\nlet x = 1;\n{fence}"), "")
+
+    def test_no_execution_and_no_claims_of_success(self):
+        context = review("import os\nos.remove('qualquer.txt')")
+        self.assertIn("não execução", context)
+        self.assertIn("não comprova a lógica", context)
+
+    def test_bounded_input(self):
+        self.assertEqual(review("x = 1\n" * 3000), "")
+        self.assertLessEqual(len(review("print(a, b, c, d, e, f, g, h)")), 2500)
+
+
+if __name__ == "__main__":
+    unittest.main()

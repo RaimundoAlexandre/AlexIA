@@ -50,3 +50,10 @@
 - Perguntas comuns, recuperação literal de mensagens e respostas sem blocos Python não são modificadas.
 - Não comprova comportamento, saída, segurança, disponibilidade de dependências, compatibilidade geral de APIs ou todos os tipos. Não instala bibliotecas do código gerado. A execução isolada é a etapa 3.
 - Referências: https://docs.python.org/3/library/ast.html e https://pillow.readthedocs.io/en/stable/releasenotes/10.0.0.html.
+
+### Evidências prévias para revisão de código
+- Em pedidos explícitos de revisão com blocos Python delimitados, analisa o original antes da geração e injeta diagnósticos limitados no contexto local.
+- Para erro de dois-pontos indicado pelo compilador, tenta até três inserções em uma cópia temporária, apenas em cabeçalhos simples. Os diagnósticos posteriores são condicionais; se a recuperação falhar, a análise adicional não é presumida.
+- Seleciona fatos documentados sobre operações e construções presentes na AST, sem inferir tipos dinâmicos nem declarar execução.
+- Sem dependências novas ou segunda geração obrigatória. O benchmark offline mede a etapa isoladamente. Não substitui uma verificação semântica geral das explicações.
+- Referências: https://docs.python.org/3.10/library/stdtypes.html, https://docs.python.org/3.10/library/functions.html, https://docs.python.org/3.10/reference/lexical_analysis.html.

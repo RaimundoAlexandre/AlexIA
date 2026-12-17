@@ -26,6 +26,7 @@ from backend.analysis.question_analyzer import (  # noqa: E402
     analyze_question,
     select_relevant_history,
 )
+from backend.analysis.python_code_review import build_python_review_context  # noqa: E402
 from backend.api.routes import (  # noqa: E402
     _normalize_research_citations,
     _strip_redundant_web_sources,
@@ -272,8 +273,21 @@ def run_benchmark(iterations: int) -> dict[str, object]:
         if stored < 2:
             raise AssertionError("A memória não persistiu os fatos de teste.")
 
+    def benchmark_python_review(_: int) -> None:
+        fence = chr(96) * 3
+        question = (
+            f"Analise o código Python e corrija os erros.\n{fence}python\n"
+            'numero = input("Digite um número: ")\n'
+            'for i in range(1, 11)\n    resultado = numero * i\n'
+            '    print(resutado)\n' + fence
+        )
+        context = build_python_review_context(question)
+        if "str * int" not in context or "resutado" not in context:
+            raise AssertionError("Evidências da análise prévia ausentes.")
+
     operations: tuple[tuple[str, Callable[[int], None]], ...] = (
         ("question_analysis", benchmark_question_analysis),
+        ("python_review", benchmark_python_review),
         ("history_selection", benchmark_history_selection),
         ("memory_context_replay_240_messages", benchmark_memory_context_replay),
         ("memory_persistence_replay_240_messages", benchmark_memory_persistence_replay),

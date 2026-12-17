@@ -94,6 +94,38 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertTrue(result["assistant_message"].endswith(bad))
         self.assertIn("Erro de sintaxe", result["assistant_message"])
 
+    def test_original_python_review_evidence_reaches_model_once(self):
+        fence = chr(96) * 3
+        original = (
+            'numero = input("Digite um número: ")\n\n'
+            'for i in range(1, 11)\n'
+            '    resultado = numero * i\n'
+            '    print(f"{numero} x {i} = {resutado}")'
+        )
+        question = f"Analise o código Python e corrija os erros.\n{fence}python\n{original}\n{fence}"
+        answer = f"{fence}python\nnumero = int(input())\nfor i in range(1, 11):\n    print(numero * i)\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value=answer) as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        model.assert_called_once()
+        context = model.call_args.kwargs["memory_context"]
+        self.assertTrue(context.startswith("ANÁLISE ESTÁTICA DO CÓDIGO ORIGINAL"))
+        self.assertIn("resutado", context)
+        self.assertIn("str * int", context)
+        self.assertIn("Cópia temporária", context)
+        self.assertIn(original, model.call_args.args[0][-1]["content"])
+        self.assertEqual(result["user_message"], question)
+        self.assertIn("Nenhum problema detectado", result["assistant_message"])
+
+    def test_original_python_review_not_added_to_normal_question(self):
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value="Python é uma linguagem.") as model:
+            routes.send_message(1, MessageInput(content="O que é Python?"))
+        model.assert_called_once()
+        self.assertNotIn("ANÁLISE ESTÁTICA DO CÓDIGO ORIGINAL", model.call_args.kwargs["memory_context"])
+
     def test_python_review_response_validates_explicit_final_code_not_teaching_fragments(self):
         fence = chr(96) * 3
         answer = (

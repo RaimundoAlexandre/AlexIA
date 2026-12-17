@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
     diagnostic_text,
@@ -1133,6 +1134,15 @@ def _send_message(
             )
 
         phase_durations["analysis_memory_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+        phase_started = time.perf_counter()
+        if provider == "local" and literal_message_reply is None and learning_capability_reply is None:
+            python_review_context = build_python_review_context(content)
+            if python_review_context:
+                # Put evidence before optional memory records so prompt fitting retains it.
+                memory_context = "\n\n".join(
+                    part for part in (python_review_context, memory_context) if part
+                )
+        phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
         if (

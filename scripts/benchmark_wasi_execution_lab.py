@@ -1,6 +1,6 @@
 """Fixed WASI benchmark: repeat cold processes, warm calls, memory and cleanup.
 
-No arbitrary input, host grants, persistent guest root, disk compilation cache,
+No arbitrary input, host grants, persistent guest root, persistent cache,
 callbacks, or network. No production integration. Each child is a fresh host
 process; the guest is fresh on every run. OS filesystem caches are not flushed.
 """
@@ -14,6 +14,7 @@ import platform
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -49,7 +50,7 @@ def rss(process):
     return process.memory_info().rss / MIB
 
 
-def child():
+def child(cache):
     process = psutil.Process()
     before = rss(process)
     started = time.perf_counter()
@@ -62,7 +63,7 @@ def child():
         result = run(
             ["-c", code],
             root=False, grants=(), mounts=(), import_path=(), env={},
-            stdin=b"", host=None, tools=None, cache_dir=False,
+            stdin=b"", host=None, tools=None, cache_dir=cache,
             memory_bytes=256 * MIB, deadline_s=10.0, output_bytes=OUTPUT,
             fuel=None,
         )
@@ -73,6 +74,7 @@ def child():
         return elapsed
 
     cold = call(CALCULATION, b"333283335000\n")
+    first_ready = time.perf_counter()
     after_cold = rss(process)
     warm = [call(CALCULATION, b"333283335000\n")
             for _ in range(WARM_CALCULATIONS)]
@@ -85,6 +87,7 @@ def child():
     cpu = process.cpu_times()
     peak = getattr(memory, "peak_wset", None)
     print(json.dumps({
+        "first_ready": first_ready,
         "import_ms": import_ms,
         "cold_call_ms": cold,
         "warm_calculation_ms": warm,
@@ -123,10 +126,10 @@ def sample_process(process, done, samples, observed, errors):
         done.wait(.05)
 
 
-def measure(index):
+def measure(index, cache):
     started = time.perf_counter()
     proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--fixed-child"],
+        [sys.executable, str(Path(__file__).resolve()), "--fixed-child", cache],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         encoding="utf-8", close_fds=True,
     )
@@ -159,6 +162,7 @@ def measure(index):
     if proc.returncode != 0:
         raise RuntimeError(f"Fixed child failed: {proc.returncode}: {err}")
     result = json.loads(out)
+    result["startup_ms"] = (result.pop("first_ready") - started) * 1000
     # communicate() waited for this exact child and checked its exit code.
     # On Windows a retained handle can outlive execution. Check descendants
     # separately, preserving psutil's PID + creation-time identity checks.
@@ -206,15 +210,24 @@ def main():
         "logical_cpu": psutil.cpu_count(),
         "system_ram_mib": round(psutil.virtual_memory().total / MIB, 1),
         "installed_executor_package_mib": installed_size(("wasi-python", "wasmtime")),
-        "compiled_disk_cache": False,
+        "compiled_disk_cache": "temporary private lab directory",
     }), flush=True)
-    results = [measure(i + 1) for i in range(COLD_PROCESSES)]
+    # Never reuse downloaded or shared native code. Prepare once per lab.
+    with tempfile.TemporaryDirectory(prefix="alexia-wasi-") as cache:
+        setup = measure(0, cache)
+        size = sum(p.stat().st_size for p in Path(cache).rglob("*") if p.is_file())
+        print("WASI_SETUP", setup["startup_ms"], "ms", size, "bytes", flush=True)
+        results = [measure(i + 1, cache) for i in range(COLD_PROCESSES)]
     fields = (
         "import_ms", "cold_call_ms", "full_process_lifetime_ms",
         "rss_after_cold_mib", "rss_after_2s_idle_mib",
         "sampled_process_tree_peak_rss_mib", "cpu_seconds",
     )
     report = {field: stats([row[field] for row in results]) for field in fields}
+    report["startup_ms"] = stats([row["startup_ms"] for row in results])
+    report["setup_ms"] = setup["startup_ms"]
+    report["cache_bytes"] = size
+    report["within_target"] = report["startup_ms"]["max"] <= 5000
     for field in ("warm_calculation_ms", "scientific_call_ms"):
         report[field] = stats([value for row in results for value in row[field]])
     report["first_scientific_call_ms"] = stats([r["scientific_call_ms"][0] for r in results])
@@ -234,8 +247,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fixed-child"]:
-        child()
+    if len(sys.argv) == 3 and sys.argv[1] == "--fixed-child":
+        child(sys.argv[2])
     elif not sys.argv[1:]:
         main()
     else:

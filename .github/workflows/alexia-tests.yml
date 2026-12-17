@@ -146,9 +146,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.15"
-      - name: Prepare isolated optional interpreter and verify three launches
+      - name: Prepare optional WASI environment and verify the worker
         shell: cmd
-        run: call Preparar_Executor_Python.bat
+        run: python -I scripts\portable_wasi.py enable
       - name: Run WASI isolation laboratory
         shell: cmd
         run: .venv-wasi\Scripts\python.exe -I scripts\test_wasi_execution_lab.py

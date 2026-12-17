@@ -98,7 +98,7 @@ Em cada área, testar variações inéditas e casos em que o especialista deve d
 | 2 | Aprendizado | Preservar sinais após exclusão, reversão de voto e preferência por assunto. Separar uma possível fila de fatos candidatos das regras já confirmadas. |
 | 2 | Modelo, RAM e VRAM | O ensaio local mede os processos Python e llama-server antes, durante e após as respostas e o encerramento do servidor. Separar cache do sistema, RAM e VRAM. A referência é 16 GB de RAM, 8 GB de VRAM e 40 GB totais de armazenamento. |
 | 2 | Interface e ciclo de vida | Confirmar uma aba ativa, exclusão protegida, ausência de fila de geração, retomada e encerramento. Repetir no Windows depois de integrar uma nova versão. |
-| 2 | Executor Python | O laboratório WASI mediu reinícios rápidos após a preparação. A compilação inicial ainda é cara. O executor geral continua fora do chat. |
+| 2 | Executor Python | A interface usa o console local sob demanda. O laboratório WASI continua separado para testes da API anterior. |
 | 3 | Evolução e manutenção | Manter as alterações isoladas, testes por regressão e commits rastreáveis. Separar a coordenação de mensagens do código de pesquisa e persistência ao evoluir as rotas. |
 
 ## Operação no Windows
@@ -110,7 +110,7 @@ Use o PowerShell na raiz da instalação. Feche a aplicação antes de preparar 
 | Preparar o pendrive | Com internet, use `.\Preparar_Modo_Offline.bat`. Os pacotes da aplicação ficam em `data/cache/wheels`. Use Python e arquitetura compatíveis no destino. O modelo e o runtime precisam estar instalados à parte. |
 | Abrir sem baixar dependências | `.\Iniciar_AlexIA.bat --offline` evita o índice de pacotes. Se o ambiente estiver danificado, o iniciador tenta reconstruí-lo com o cache e preserva o anterior. O modo de pesquisa da AlexIA é uma configuração independente. Escolha **Local** para as respostas. |
 | Conferir o banco | `.\.venv\Scripts\python.exe scripts\verify_database.py` ensaia a restauração em duas cópias temporárias. Acrescente `--keep` somente para conservar ambas em `data/backups`. Contêm dados privados e exigem espaço na unidade. O original nunca é substituído pelo ensaio. |
-| Preparar o laboratório Python | `.\Preparar_Executor_Python.bat` usa um ambiente opcional separado e executa um cálculo fixo. A primeira preparação exige pacotes compatíveis. A compilação fica no perfil do computador, pode ser refeita se o cache desaparecer e não acompanha o pendrive. A execução geral de código pelo chat permanece fora deste piloto. |
+| Preparar apenas o console Python | `.\Preparar_Modo_Offline.bat --python` verifica os arquivos ou baixa a versão fixada se a pasta estiver ausente. [Detalhes do console](PYTHON_EXECUTOR.md). |
 | Medir o Qwen e o SINAPSE | `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` exige o modelo e o runtime locais e as portas livres. Grava em `Logs/sinapse-hardware-*.json`. Não altera as preferências nem abre conversas. |
 
 O ensaio de hardware aquece o modelo e alterna a ordem de cinco perguntas com e sem o SINAPSE, duas vezes, totalizando 20 respostas. A mediana do modelo exclui os pares com resposta direta. O relatório distingue RAM disponível no sistema, memória residente do Python e do servidor e VRAM global da placa. A leitura da GPU pode ficar indisponível. A amostragem pode perder picos e não isola o cache do Windows. O ensaio não atribui toda a VRAM à AlexIA. Confere a saída do servidor que iniciou.

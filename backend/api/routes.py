@@ -973,6 +973,44 @@ def _strip_redundant_web_sources(
     return answer
 
 
+def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
+    """Relatório limitado aos registros reais desta conversa, sem inferir fontes."""
+    rows = db.execute(
+        "SELECT a.research_metadata, (SELECT u.content FROM messages AS u "
+        "WHERE u.conversation_id=a.conversation_id AND u.role='user' AND u.id<a.id "
+        "ORDER BY u.id DESC LIMIT 1) AS question "
+        "FROM messages AS a WHERE a.conversation_id=? AND a.role='assistant' AND a.id<? "
+        "ORDER BY a.id DESC LIMIT 20", (conversation_id, before),
+    ).fetchall()
+    if not rows:
+        return "Não há respostas anteriores registradas nesta conversa para verificar."
+    lines = ["**Registro das respostas anteriores nesta conversa** (até 20 respostas recentes):"]
+    for row in reversed(rows):
+        question = " ".join(str(row["question"] or "Pergunta não identificada").split())[:120]
+        # Perguntas são dados locais, não código Markdown/HTML a interpretar.
+        question = question.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
+        question = re.sub(r"([\[\]`*_])", r"\\\1", question)
+        try:
+            metadata = json.loads(row["research_metadata"]) if row["research_metadata"] else None
+        except (TypeError, ValueError):
+            metadata = None
+        if not isinstance(metadata, dict):
+            detail = "sem pesquisa externa registrada; não é possível atribuir cada afirmação a uma origem específica."
+        else:
+            status = metadata.get("status")
+            sources = metadata.get("sources")
+            count = len(sources) if isinstance(sources, list) else 0
+            if status == "ok" and count:
+                detail = f"pesquisa com resultado registrado ({count} fonte(s)); o registro não prova cada afirmação."
+            elif status in {"local_only", "privacy_blocked", "disabled", "not_configured"}:
+                detail = "pesquisa não executada (modo, privacidade ou configuração)."
+            else:
+                detail = "pesquisa sem confirmação suficiente; não constitui resposta corroborada."
+        lines.append(f"- {question} — {detail}")
+    lines.append("\nO registro não permite afirmar que todas as informações de uma resposta vieram de uma fonte externa.")
+    return "\n".join(lines)
+
+
 def _mark_generation_failed(message_id: int, error: str) -> None:
     detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
     with connect() as db:
@@ -1129,7 +1167,12 @@ def _send_message(
                     local_clock_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
                 else:
                     local_clock_reply = f"Agora são {now:%H:%M} (horário local do computador)."
-            context_free = is_greeting or local_clock_reply is not None
+            research_audit_reply = (
+                _build_research_audit_reply(db, conversation_id, user_message_id)
+                if question_analysis.intent == "research_audit" and literal_message_reply is None
+                else None
+            )
+            context_free = is_greeting or local_clock_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
                 if literal_message_reply is None
@@ -1360,6 +1403,8 @@ def _send_message(
             answer = literal_message_reply
         elif local_clock_reply is not None:
             answer = local_clock_reply
+        elif research_audit_reply is not None:
+            answer = research_audit_reply
         elif learning_capability_reply is not None:
             answer = learning_capability_reply
         elif youtube_research_reply is not None:
@@ -1622,7 +1667,7 @@ def _send_message(
         "source": (
             "sinapse" if use_verified_answer else
             "application"
-            if learning_capability_reply is not None or local_clock_reply is not None
+            if learning_capability_reply is not None or local_clock_reply is not None or research_audit_reply is not None
             else "sqlite" if literal_message_reply is not None
             else provider
         ),

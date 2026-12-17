@@ -93,25 +93,41 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
         return []
 
     text = _normalize(content)
+    # Perguntas e pedidos de explicação não são decisões de projeto.
+    # Em mensagens mistas ou ambíguas, conservar o original no histórico
+    # é mais seguro do que promover uma hipótese a fato confirmado.
+    if "?" in content or re.match(
+            r"^\s*(?:por que|porque|como|qual|quais|o que|oque|explique|compare|"
+            r"pesquise|me explique|me diga|seria|posso|devo)\b", text):
+        return []
+    clauses = re.split(r"[.;\n]+", text)
+    affirmative = [
+        clause for clause in clauses
+        if not re.search(r"\b(?:nao|talvez|se|hipotese|sugestao|poderia|avaliar)\b", clause)
+        and re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
+                      r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
+    ]
     candidates: dict[str, MemoryCandidate] = {}
 
     def add(key: str, category: str, value: str, status: str = "confirmed") -> None:
         candidates[key] = MemoryCandidate(key, category, value, status)
 
-    if re.search(r"\b(aplicativo|aplicacao|app)\s+web\b", text):
+    if any(re.search(r"\b(aplicativo|aplicacao|app)\s+web\b", clause) for clause in affirmative):
         add("project.platform", "project", "Plataforma: aplicativo web.")
 
-    if re.search(r"controle de gastos(?: pessoais)?", text):
+    if any(re.search(r"controle de gastos(?: pessoais)?", clause) for clause in affirmative):
         add(
             "project.goal",
             "project",
             "Objetivo: desenvolver um aplicativo web de controle de gastos pessoais.",
         )
 
-    if "python" in text and re.search(r"\b(back.?end|servidor)\b", text):
+    if any("python" in clause and re.search(r"\b(back.?end|servidor)\b", clause)
+           for clause in affirmative):
         add("technology.backend", "technology", "Back-end: Python.")
 
-    if "sqlite" in text:
+    if any(re.search(r"\bsqlite\b", clause) and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
+           for clause in affirmative):
         add("technology.database", "technology", "Banco de dados: SQLite.")
 
     login_is_excluded = (
@@ -165,11 +181,13 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
                 "pending",
             )
         elif explicitly_selected:
-            add(
-                "technology.frontend",
-                "technology",
-                "Tecnologias de front-end confirmadas pelo usuário: HTML, CSS e JavaScript.",
-            )
+            chosen = [label for token, label in (("html", "HTML"), ("css", "CSS"), ("javascript", "JavaScript"))
+                      if any(re.search(rf"\b{token}\b", clause)
+                             and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
+                             for clause in affirmative)]
+            if chosen:
+                add("technology.frontend", "technology",
+                    "Tecnologias de front-end confirmadas pelo usuário: " + ", ".join(chosen) + ".")
 
     flask_mentioned = "flask" in text
     fastapi_mentioned = "fastapi" in text
@@ -548,14 +566,31 @@ def build_memory_context(
     rows = db.execute(
         """
         SELECT cm.memory_key, cm.category, cm.content, cm.status, cm.origin,
-               cm.source_message_id, m.role AS source_role, substr(m.content,1,160) AS source_content
+               cm.source_message_id, m.role AS source_role, m.content AS source_content
         FROM conversation_memory AS cm
         LEFT JOIN messages AS m ON m.id = cm.source_message_id
         WHERE cm.conversation_id=?
         """,
         (conversation_id,),
     ).fetchall()
+    # Registros antigos são derivados. Revalide a evidência original, sem
+    # excluir dados persistidos nem confiar em menções antes classificadas como fatos.
+    checked_sources = {}
     for row in rows:
+        if (row["origin"] == "user" and row["status"] == "confirmed"
+                and row["source_role"] == "user" and row["source_content"] is not None):
+            source_id = row["source_message_id"]
+            if source_id not in checked_sources:
+                checked_sources[source_id] = {
+                    item.memory_key: item
+                    for item in extract_user_memory_candidates(row["source_content"])
+                }
+            candidate = checked_sources[source_id].get(row["memory_key"])
+            if candidate is None or candidate.status != "confirmed":
+                continue
+            # Use a afirmação atualmente sustentada, não a versão antiga mais ampla.
+            row = dict(row)
+            row["content"] = candidate.content
         records[row["memory_key"]] = MemoryCandidate(
             memory_key=row["memory_key"],
             category=row["category"],

@@ -30,9 +30,10 @@ from backend.analysis.question_analyzer import (
 )
 from backend.core.feedback import FEEDBACK_CATEGORIES, record_feedback
 from backend.core.feedback_learning import (
-    build_feedback_context,
     clear_feedback_learning,
-    get_applicable_feedback_lessons,
+    get_style_preference,
+    get_style_summary,
+    record_style_vote,
     get_feedback_learning_summary,
     record_explicit_correction,
     record_feedback_learning,
@@ -245,60 +246,27 @@ def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
     """Descreve o aprendizado persistente implementado sem alegar treinamento do modelo."""
     lines = [
         "A AlexIA não faz fine-tuning nem treinamento contínuo do Qwen3-8B. Os pesos "
-        "do modelo e o arquivo GGUF não são modificados pelas conversas ou avaliações.",
-        "Enquanto uma conversa existe, suas mensagens ficam no SQLite. As avaliações "
-        "brutas também registram o voto, a categoria, o comentário opcional e a data; "
-        "alterações de voto geram eventos com o valor anterior e o novo.",
-        "Separadamente, a AlexIA mantém memória comportamental independente das conversas: "
-        "sinais compactos de avaliação (útil/não útil, assunto e categoria), orientações "
-        "padronizadas, escopo e contadores agregados. Esses registros não guardam o texto "
-        "do comentário nem a resposta original.",
-        "Uma avaliação positiva é preservada como sinal de satisfação do usuário no assunto "
-        "correspondente. Pode ser considerada no contexto de respostas futuras, mas não "
-        "comprova correção factual nem revela, sozinha, qual característica da resposta agradou. "
-        "Um voto positivo isolado não cria uma orientação específica.",
-        "Uma avaliação negativa com comentário só apoia uma orientação quando o motivo "
-        "reconhecido é compatível com ela. Uma categoria negativa sem comentário é provisória: "
-        "uma única marcação não cria a regra; são necessárias marcações independentes em "
-        "respostas distintas. Comentários contraditórios, como uma indicação de clique acidental, "
-        "não são usados para consolidar a categoria selecionada.",
-        "Uma correção explícita reconhecida logo após uma resposta pode gerar uma orientação "
-        "comportamental para reavaliar e verificar afirmações contestadas. A afirmação factual "
-        "do usuário não é aceita automaticamente como verdade nem gravada como conhecimento "
-        "verificado.",
-        "As evidências detalhadas e temporárias podem incluir a conversa, a mensagem de origem "
-        "e um trecho de até 1.000 caracteres; cada orientação mantém até 100 evidências. "
-        "O sistema também registra quais orientações foram aplicadas em respostas locais e "
-        "os resultados das avaliações posteriores.",
-        "Quando uma conversa é excluída, suas mensagens, comentários, eventos de avaliação, "
-        "evidências brutas e detalhes por resposta são removidos. Permanecem os sinais "
-        "normalizados, as orientações consolidadas e os contadores agregados. Assim, apagar "
-        "o histórico não apaga o comportamento que a AlexIA já consolidou, e o conteúdo privado "
-        "da conversa não precisa ser mantido.",
-        "Em uma pergunta futura do mesmo assunto, o provedor local pode receber até oito "
-        "orientações pertinentes. Elas são instruções de comportamento e sinais de satisfação, "
-        "não fatos novos nem habilidades ensinadas aos pesos do modelo.",
-        "Preferências declaradas explicitamente são armazenadas separadamente, quando o sistema "
-        "reconhece o assunto ou escopo.",
+        "do modelo e o arquivo GGUF não são modificados pelas avaliações.",
+        "Você pode avaliar cada resposta como útil ou não útil, sem preencher formulários. "
+        "O SQLite registra o voto e os eventos de avaliação quando ele é alterado.",
+        "O voto é um sinal de satisfação, não uma confirmação factual nem uma indicação "
+        "segura do motivo da avaliação.",
+        "A personalização compara a satisfação com explicações curtas e mais desenvolvidas "
+        "de tipo semelhante. São necessárias pelo menos cinco avaliações em cada faixa e "
+        "uma diferença consistente antes de aplicar uma orientação de apresentação. "
+        "A preferência é provisória e pode mudar; não comprova causalidade.",
+        "Os sinais compactos de votos e características de extensão permanecem quando "
+        "a conversa é excluída. Não copiamos o texto das mensagens para esse perfil. "
+        "As orientações antigas ficam arquivadas e não são enviadas ao modelo.",
+        "Pedidos explícitos e precisão têm prioridade. O perfil não modifica fatos, "
+        "pesquisas, cálculos, código ou respostas determinísticas.",
     ]
     if not enabled:
-        lines.append(
-            "No momento, a opção de aprendizado está desativada: novos votos continuam sendo "
-            "registrados como sinais compactos de avaliação, mas novas orientações não são "
-            "consolidadas nem aplicadas. Correções explícitas também não geram orientações "
-            "enquanto a opção estiver desligada."
-        )
+        lines.append("A opção de aprendizado está desativada; os votos continuam sendo registrados como sinais compactos, sem novos exemplos de estilo nem aplicação da preferência.")
     elif provider == "local":
-        lines.append(
-            "Na configuração atual, o aprendizado está ativado e o provedor Local está "
-            "selecionado; orientações pertinentes podem ser incluídas nas próximas respostas locais."
-        )
+        lines.append("O aprendizado está ativado e pode adaptar a extensão de explicações locais quando houver sinais suficientes.")
     else:
-        lines.append(
-            "Na configuração atual, o aprendizado está ativado, mas o provedor Demonstração "
-            "não aplica orientações na geração. Elas são usadas somente quando o provedor "
-            "Local está selecionado."
-        )
+        lines.append("O provedor Demonstração não aplica a personalização de respostas; ela é usada somente com o modelo Local.")
     return "\n".join(lines)
 
 
@@ -622,8 +590,15 @@ def message_feedback(message_id: int, payload: FeedbackInput):
                 payload.rating,
                 payload.comment,
                 payload.category,
-                learning_enabled=is_learning_enabled,
+                # Compatibilidade para clientes antigos: regras antigas são
+                # arquivadas, mas não entram mais no prompt de produção.
+                learning_enabled=is_learning_enabled and bool(
+                    payload.comment.strip() or payload.category != "other"
+                ),
             )
+            record_style_vote(db, result["feedback_id"], message_id,
+                              enabled=is_learning_enabled,
+                              binary=not payload.comment.strip() and payload.category == "other")
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -645,6 +620,7 @@ def feedback_learning_status():
     """Expõe um resumo local das avaliações e orientações aprendidas."""
     with connect() as db:
         summary = get_feedback_learning_summary(db)
+        summary["style"] = get_style_summary(db)
         setting = db.execute(
             "SELECT value FROM settings WHERE key='feedback_learning_enabled'"
         ).fetchone()
@@ -1233,31 +1209,20 @@ def _send_message(
                 "\n".join(question_analysis.guidance) if standalone_explanation or context_free
                 else build_question_analysis_context(question_analysis)
             )
-            applicable_feedback_lessons = (
-                get_applicable_feedback_lessons(
-                    db, content, standalone_explanation=standalone_explanation
-                )
+            # A personalização é opcional e limitada à apresentação. Votos,
+            # comentários e regras legadas nunca são inseridos no prompt.
+            style_preference = (
+                get_style_preference(db, content, question_analysis)
                 if feedback_learning_enabled and provider == "local"
-                    and not context_free
-                    and literal_message_reply is None
+                    and standalone_explanation and not context_free
                     and learning_capability_reply is None
-                else []
+                else None
             )
-            if applicable_feedback_lessons:
-                feedback_delivery = FeedbackDelivery({
-                    row["lesson_key"]: row["instruction"] for row in applicable_feedback_lessons
-                })
-            feedback_context = (
-                build_feedback_context(
-                    db, content, applicable_feedback_lessons,
-                    standalone_explanation=standalone_explanation,
-                )
-                if feedback_learning_enabled and provider == "local"
-                    and not context_free
-                    and literal_message_reply is None
-                    and learning_capability_reply is None
-                else ""
-            )
+            feedback_context = ""
+            if style_preference:
+                instruction = style_preference["instruction"]
+                feedback_delivery = FeedbackDelivery({style_preference["lesson_key"]: instruction})
+                feedback_context = "Preferência de apresentação (secundária ao pedido atual):\n- " + instruction
             memory_context = "\n\n".join(
                 part
                 for part in (

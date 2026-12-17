@@ -42,7 +42,7 @@ def analyze_question(
     history_available = bool(history)
 
     is_preference_setting = bool(
-        re.search(r"\bquero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
+        re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
     has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
     explicit_youtube_reference = "youtube" in text and any(

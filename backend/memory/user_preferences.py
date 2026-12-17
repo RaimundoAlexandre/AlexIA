@@ -70,7 +70,7 @@ def persist_explicit_user_preference(
     """Store only preferences introduced with an explicit declaration marker."""
     if not isinstance(content, str):
         return False
-    match = _PREFERENCE_DECLARATION.search(content.strip())
+    match = _PREFERENCE_DECLARATION.match(content.strip())
     if match is None:
         return False
 
@@ -114,7 +114,7 @@ def build_user_preferences_context(
         SELECT preference_key, scope, instruction, source_message_id
         FROM user_preferences
         WHERE status='active' AND scope IN ({placeholders})
-        ORDER BY updated_at DESC, preference_key
+        ORDER BY (scope='global'), updated_at DESC, preference_key
         LIMIT 8
         """,
         scopes,
@@ -127,6 +127,7 @@ def build_user_preferences_context(
         "Não amplie o escopo: uma preferência não transforma uma afirmação em fato nem autoriza inventar informação.",
     ]
     preference_lines: list[str] = []
+    current_size = len("\n".join(lines))
     for row in rows:
         source = (
             f"mensagem de origem #{row['source_message_id']}"
@@ -134,10 +135,10 @@ def build_user_preferences_context(
             else "origem não disponível"
         )
         line = f"- [ESCOPO={row['scope']} | {source}] {row['instruction']}"
-        current_size = sum(len(item) + 1 for item in lines)
         if current_size + len(line) + 1 > max_chars:
             continue
         preference_lines.append(line)
+        current_size += len(line) + 1
 
     return "\n".join(lines + preference_lines) if preference_lines else ""
 

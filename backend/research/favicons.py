@@ -5,15 +5,21 @@ import ipaddress
 import re
 import socket
 import ssl
-from functools import lru_cache
+from collections import OrderedDict
+from time import monotonic
 from html.parser import HTMLParser
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from urllib.parse import urljoin, urlsplit
 
 MAX_ICON = 64 * 1024
 MAX_HTML = 64 * 1024
 TIMEOUT = 2.5
 _NETWORK_SLOTS = BoundedSemaphore(2)
+_CACHE = OrderedDict()
+_CACHE_LOCK = Lock()
+_CACHE_MAX = 64
+_SUCCESS_TTL = 3600
+_FAILURE_TTL = 30
 
 
 def public_hostname(host):
@@ -113,36 +119,95 @@ def _image_type(data):
 class _IconLinks(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.href = None
+        self.hrefs = []
 
     def handle_starttag(self, tag, attrs):
-        if tag != "link" or self.href is not None:
+        if tag != "link" or len(self.hrefs) >= 8:
             return
         attrs = dict(attrs)
-        if "icon" in (attrs.get("rel") or "").lower().split():
-            self.href = attrs.get("href")
+        rel = (attrs.get("rel") or "").lower().split()
+        href = attrs.get("href")
+        if ("icon" in rel or "apple-touch-icon" in rel) and href:
+            self.hrefs.append(href)
 
 
-@lru_cache(maxsize=64)
-def fetch_favicon(host):
-    """A small bounded cache; return None when no safe raster icon is available."""
-    host = public_hostname(host)
-    if not _NETWORK_SLOTS.acquire(blocking=False):
+def _try_fetch(host, ip, path, limit, **options):
+    try:
+        return _fetch(host, ip, path, limit, **options)
+    except (OSError, ValueError, http.client.HTTPException):
+        return b""
+
+
+def _declared_icon(host, href):
+    # An explicitly declared public CDN is permitted, but never forward a URL
+    # query, credentials, original question, or a redirect to another host.
+    if not href or len(href) > 1024 or not href.isascii() or any(ord(c) < 33 or c == chr(92) for c in href):
         return None
     try:
-        ip = _public_address(host)
-        parser = _IconLinks()
-        parser.feed(_fetch(host, ip, "/", MAX_HTML, partial=True).decode("utf-8", errors="replace"))
-        path = _same_site_path(host, parser.href)
-        data = _fetch(host, ip, path or "/favicon.ico", MAX_ICON)
+        parsed = urlsplit(urljoin("https://" + host + "/", href))
+        if parsed.scheme != "https" or parsed.port not in (None, 443) or parsed.username or parsed.password:
+            return None
+        target = public_hostname(parsed.hostname)
+        path = parsed.path or "/"
+        if not path.startswith("/") or path.startswith("//"):
+            return None
+        return target, path
+    except ValueError:
+        return None
+
+
+def _discover(host):
+    ip = _public_address(host)
+    parser = _IconLinks()
+    parser.feed(_try_fetch(host, ip, "/", MAX_HTML, partial=True).decode("utf-8", errors="replace"))
+    candidates = []
+    for href in parser.hrefs:
+        target = _declared_icon(host, href)
+        if target and target not in candidates:
+            candidates.append(target)
+    # Try at most two declared raster candidates, then conventional fallback.
+    candidates = [x for x in candidates if not x[1].lower().endswith(".svg")][:2]
+    fallback = (host, "/favicon.ico")
+    if fallback not in candidates:
+        candidates.append(fallback)
+    for target, path in candidates:
+        try:
+            address = ip if target == host else _public_address(target)
+        except (OSError, ValueError):
+            continue
+        data = _try_fetch(target, address, path, MAX_ICON)
         kind = _image_type(data)
-        if not kind and path and path != "/favicon.ico":
-            data = _fetch(host, ip, "/favicon.ico", MAX_ICON)
-            kind = _image_type(data)
         if kind:
             return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
-    except (OSError, ValueError, http.client.HTTPException):
-        pass
+    return None
+
+
+def clear_cache():
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def fetch_favicon(host, *, network=True):
+    """Read a bounded cache or fetch on demand; transient failures expire."""
+    host = public_hostname(host)
+    with _CACHE_LOCK:
+        cached = _CACHE.get(host)
+        if cached and cached[0] > monotonic():
+            _CACHE.move_to_end(host)
+            return cached[1]
+        _CACHE.pop(host, None)
+    if not network or not _NETWORK_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        try:
+            result = _discover(host)
+        except (OSError, ValueError, http.client.HTTPException):
+            result = None
+        with _CACHE_LOCK:
+            _CACHE[host] = (monotonic() + (_SUCCESS_TTL if result else _FAILURE_TTL), result)
+            _CACHE.move_to_end(host)
+            while len(_CACHE) > _CACHE_MAX:
+                _CACHE.popitem(last=False)
+        return result
     finally:
         _NETWORK_SLOTS.release()
-    return None

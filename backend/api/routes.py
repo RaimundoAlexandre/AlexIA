@@ -571,7 +571,7 @@ def get_config():
         rows = db.execute("SELECT key,value FROM settings").fetchall()
     settings = {row["key"]: row["value"] for row in rows}
     settings.setdefault("sinapse_enabled", "false")
-    settings.setdefault("source_icons_enabled", "false")
+    settings.setdefault("source_icons_enabled", "true")
     return settings
 
 
@@ -610,14 +610,15 @@ def research_favicon(payload: FaviconInput, request: Request):
     if not tab_sessions.is_active_token(request.headers.get("x-alexia-session")):
         raise HTTPException(423, "Aba ativa necessária.")
     config = get_config()
-    if (config.get("mode") != "hybrid" or config.get("provider") != "local"
-            or config.get("source_icons_enabled") != "true"):
-        raise HTTPException(403, "Ícones externos desativados.")
+    if config.get("source_icons_enabled") != "true":
+        return {"icon": None, "status": "disabled"}
     try:
         host = public_hostname(payload.hostname)
     except ValueError:
         return {"icon": None}
-    return {"icon": fetch_favicon(host)}
+    network = config.get("mode") == "hybrid"
+    icon = fetch_favicon(host, network=network)
+    return {"icon": icon, "status": "ok" if icon else ("unavailable" if network else "local_only")}
 
 
 @router.get("/local/status")

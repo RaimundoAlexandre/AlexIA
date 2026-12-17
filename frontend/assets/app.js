@@ -43,12 +43,11 @@ function createSourceIcon(url) {
 
 function loadSourceIcon(icon) {
   const host = icon.dataset.hostname;
-  if (!sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" ||
-      !host || icon.querySelector("img")) return;
+  if (!sourceIconsEnabled || !host || icon.querySelector("img")) return;
   if (!sourceIconRequests.has(host)) {
     if (sourceIconRequests.size >= 64) return;
     const request = sourceIconQueue.then(async () => {
-      if (!sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" || !sessionIsActive) return null;
+      if (!sourceIconsEnabled || !sessionIsActive) return null;
       const result = await api("/research/favicon", {
         method: "POST", body: JSON.stringify({hostname: host})
       });
@@ -56,16 +55,20 @@ function loadSourceIcon(icon) {
     }).catch(() => null);
     sourceIconQueue = request;
     sourceIconRequests.set(host, request);
+    request.then(data => {
+      // Do not keep failures for the lifetime of the browser session.
+      if (!data && sourceIconRequests.get(host) === request) sourceIconRequests.delete(host);
+    });
   }
   sourceIconRequests.get(host).then(data => {
-    if (!data || !sourceIconsEnabled || sourceIconMode !== "hybrid" || selectedProvider !== "local" ||
+    if (!data || !sourceIconsEnabled ||
         !icon.isConnected || icon.querySelector("img") ||
         !/^data:image\/(?:x-icon|png|gif|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return;
     const img = document.createElement("img");
     img.alt = "";
     img.width = 20; img.height = 20;
     img.addEventListener("load", () => {
-      if (img.isConnected && sourceIconsEnabled && sourceIconMode === "hybrid") icon.classList.add("has-favicon");
+      if (img.isConnected && sourceIconsEnabled) icon.classList.add("has-favicon");
     }, {once: true});
     img.addEventListener("error", () => img.remove(), {once: true});
     icon.appendChild(img);
@@ -74,18 +77,20 @@ function loadSourceIcon(icon) {
 }
 
 function updateSourceIconSettings(config) {
-  sourceIconMode = config.mode || "local";
-  sourceIconsEnabled = config.source_icons_enabled === "true";
+  const nextMode = config.mode || "local";
+  if (sourceIconMode !== nextMode) sourceIconRequests.clear();
+  sourceIconMode = nextMode;
+  sourceIconsEnabled = config.source_icons_enabled !== "false";
   $("source-icons-enabled").checked = sourceIconsEnabled;
   for (const icon of document.querySelectorAll(".message-source-icon")) {
-    if (sourceIconsEnabled && sourceIconMode === "hybrid" && selectedProvider === "local") {
+    if (sourceIconsEnabled) {
       loadSourceIcon(icon);
     } else {
       icon.querySelector("img")?.remove();
       icon.classList.remove("has-favicon");
     }
   }
-  if (!sourceIconsEnabled || sourceIconMode !== "hybrid") sourceIconRequests.clear();
+  if (!sourceIconsEnabled) sourceIconRequests.clear();
 }
 let activityStatusTimer = null;
 let activityStatusLoading = false;

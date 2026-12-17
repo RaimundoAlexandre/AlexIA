@@ -183,10 +183,9 @@ def _classify_lessons(
     topic = detect_feedback_topic(combined)
     lessons: list[str] = []
 
-    if topic == "youtube" and (
-        correction
-        or any(
-            term in combined
+    # A pergunta define o assunto, mas não comprova o motivo da crítica.
+    if topic == "youtube" and any(
+            term in evidence_text
             for term in (
                 "canal errado",
                 "outro canal",
@@ -206,7 +205,6 @@ def _classify_lessons(
                 "canal certo",
                 "canal do link",
             )
-        )
     ):
         lessons.append("youtube.channel_identity")
 
@@ -214,7 +212,7 @@ def _classify_lessons(
         lessons.append("global.correction_reconciliation")
 
     if any(
-        term in combined
+        term in evidence_text
         for term in (
             "informacao errada",
             "informacoes erradas",
@@ -252,7 +250,7 @@ def _classify_lessons(
         lessons.append("global.concise_answers")
 
     if any(
-        term in combined
+        term in evidence_text
         for term in (
             "nao respondeu",
             "fora do assunto",
@@ -851,11 +849,11 @@ def record_feedback_learning(
     if not explanation and not selected_lessons:
         return []
 
-    explained_lesson_keys = set(_classify_lessons(question, explanation))
-    lesson_keys = list(dict.fromkeys(
-        selected_lessons + list(explained_lesson_keys)
-    ))
+    explained_lessons = _classify_lessons(question, explanation)
+    explained_lesson_keys = set(explained_lessons)
+    lesson_keys = list(dict.fromkeys(selected_lessons + explained_lessons))
     source_key = f"feedback:{feedback_id}"
+    stored_lesson_keys = []
     for lesson_key in lesson_keys:
         # Se o usuário escreveu um motivo, ele precisa corresponder à orientação.
         # Texto contraditório ("cliquei por engano") não deve reforçar a categoria.
@@ -871,11 +869,12 @@ def record_feedback_learning(
             feedback_id=feedback_id,
             explanation_support=lesson_key in explained_lesson_keys,
         )
+        stored_lesson_keys.append(lesson_key)
 
     # Categoria isolada pode ser um clique equivocado: só é aplicada após
     # repetição independente. Uma explicação explícita fornece contexto.
     return [
-        lesson_key for lesson_key in lesson_keys
+        lesson_key for lesson_key in stored_lesson_keys
         if _lesson_is_active(db, lesson_key)
     ]
 

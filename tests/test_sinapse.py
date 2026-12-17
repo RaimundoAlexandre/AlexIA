@@ -92,6 +92,12 @@ class SinapseTests(unittest.TestCase):
                          "Explique listas em Python.", q)
         self.assertIn("python-listas", result.context)
         self.assertIsNone(result.verified_answer)
+        explicit = consult("E se eu utilizar extend() em Python?",
+                           "Explique listas em Python.")
+        self.assertIn("python-listas", explicit.context)
+        self.assertIsNone(explicit.verified_answer)
+        self.assertEqual(consult("E se eu utilizar extend() em Python e JavaScript?",
+                                 "Explique listas em Python.").context, "")
         result = consult("Qual a diferença entre map() e filter()?",
                          "Como transformar cada elemento de um array em JavaScript?")
         self.assertIn("js-map", result.context)

@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
@@ -40,6 +40,8 @@ from backend.core.feedback_learning import (
     record_feedback_learning_outcome,
 )
 from backend.core.activity import conversation_activity
+from backend.core.tab_sessions import tab_sessions
+from backend.tools import python_executor
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
@@ -504,6 +506,40 @@ class ConfigInput(BaseModel):
     provider: str = Field(pattern="^(demo|local)$")
     feedback_learning_enabled: bool | None = None
     sinapse_enabled: bool | None = None
+
+
+class PythonExecutionInput(BaseModel):
+    code: str = Field(min_length=1, max_length=python_executor.MAX_SOURCE)
+
+
+@router.get("/tools/python/status")
+def python_execution_status():
+    return python_executor.status()
+
+
+@router.post("/tools/python/run")
+def execute_python_manually(payload: PythonExecutionInput, request: Request):
+    # Unlike ordinary local script endpoints, require the active tab token.
+    if not tab_sessions.is_active_token(request.headers.get("x-alexia-session")):
+        raise HTTPException(status_code=423, detail="Aba ativa necessária.")
+    if not python_executor.status()["available"]:
+        raise HTTPException(status_code=503, detail="Executor experimental indisponível.")
+    try:
+        lease = local_generation_gate.reserve(-1)
+    except GenerationBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GenerationShuttingDown as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    try:
+        return python_executor.execute(payload.code)
+    except python_executor.ExecutorBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except python_executor.ExecutorUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        local_generation_gate.release(lease)
 
 
 @router.get("/health")

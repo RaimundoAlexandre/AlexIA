@@ -131,7 +131,7 @@ class MeasurementTests(unittest.TestCase):
             if i % 2:
                 self.assertEqual(rows[i - 1]["seed"], row["seed"])
                 self.assertNotEqual(rows[i - 1]["enabled"], row["enabled"])
-            self.assertEqual(row["lessons"], ["global.fact_verification"] if row["enabled"] else [])
+            self.assertEqual(row["lessons"], ["style.concise"] if row["enabled"] and row["question"] == validation.QUESTIONS[1] else [])
             self.assertNotIn("Resposta fictícia de teste", str(payload))
             if i in (2, 3):
                 self.assertNotIn(validation.QUESTIONS[0], str(payload))
@@ -172,7 +172,7 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(history(first), history(second))
             for row in rows[i:i+2]:
                 self.assertTrue(row["controlled"])
-                self.assertEqual(row["lessons"], ["global.fact_verification"] if row["enabled"] else [])
+                self.assertEqual(row["lessons"], ["style.concise"] if row["enabled"] and row["question"] == validation.QUESTIONS[1] else [])
             if i == 6:
                 self.assertIn(validation.FIXED_THERMOS_ANSWER, str(history(first)))
             else:

@@ -105,8 +105,10 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
         clause for clause in clauses
         if not re.search(r"\b(?:nao|talvez|hipotese|sugestao|poderia|avaliar)\b|^\s*se\b|\be se\b", clause)
         and not re.search(r"\bquero\s+(?:saber|entender|aprender|estudar|comparar|pesquisar)\b", clause)
-        and re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
-                      r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
+        and (re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
+                       r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
+             or re.search(r"\b(?:back.?end|servidor|aplicacao|projeto)\b.{0,100}"
+                          r"\b(?:sera desenvolvid[oa]|usara|utilizara)\b", clause))
     ]
     candidates: dict[str, MemoryCandidate] = {}
 
@@ -130,7 +132,7 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     if any(re.search(
             r"\b(?:sqlite\s+como\s+banco de dados|banco de dados\s*(?:e|:|sera)\s*sqlite|"
             r"(?:escolhi|escolhemos|decidi usar|vou usar|vamos usar|quero usar|confirmo|"
-            r"aprovo|usa|utiliza|utilizamos|utilizo)\s+(?:o\s+)?sqlite|"
+            r"aprovo|usa|usara|utiliza|utilizara|utilizamos|utilizo)\s+(?:o\s+)?sqlite|"
             r"(?:aplicacao|aplicativo|app)\s+web.{0,150}\bsqlite)\b", clause)
            and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
            for clause in affirmative):

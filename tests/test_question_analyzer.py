@@ -500,6 +500,15 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertTrue(analyze_question("Que horas são em Tóquio agora?").requires_web_search)
         self.assertTrue(analyze_question("Qual é a cotação atual do dólar?").requires_web_search)
 
+    def test_independent_explanation_does_not_reuse_unrelated_project_declaration(self):
+        history = [
+            {"role": "user", "content": "Meu projeto se chama Aurora."},
+            {"role": "assistant", "content": "Entendi."},
+        ]
+        question = "Por que o céu é azul?"
+        result = analyze_question(question, history=history)
+        self.assertEqual(select_relevant_history(history, result, current_question=question), [])
+
     def test_storage_type_question_does_not_receive_model_path_instructions(self):
         result = analyze_question("Você consegue confirmar em qual tipo de dispositivo de armazenamento está instalada atualmente?")
         self.assertEqual(result.topic, "runtime_environment")

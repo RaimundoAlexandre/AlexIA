@@ -159,8 +159,15 @@ def measure(index):
     if proc.returncode != 0:
         raise RuntimeError(f"Fixed child failed: {proc.returncode}: {err}")
     result = json.loads(out)
-    # Recheck observed process identities (PID + creation time), not PID alone.
-    remaining = [p.pid for p in observed if p.is_running()]
+    # communicate() waited for this exact child and checked its exit code.
+    # On Windows a retained handle can outlive execution. Check descendants
+    # separately, preserving psutil's PID + creation-time identity checks.
+    descendants = [p for p in observed if p != process and p.is_running()]
+    _, alive = psutil.wait_procs(descendants, timeout=2)
+    remaining = [p.pid for p in alive if p.is_running()]
+    print(f"WASI_EXIT cycle={index} worker={proc.pid} exit={proc.returncode} "
+          f"observed={len(observed)} children_before_exit={result['children_before_exit']} "
+          f"remaining={remaining}", flush=True)
     if result["children_before_exit"] or remaining:
         raise RuntimeError(f"Unexpected residual processes: {remaining}")
     result.update({

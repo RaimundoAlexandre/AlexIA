@@ -33,6 +33,16 @@ Com a AlexIA fechada e o modelo instalado, execute `.\.venv\Scripts\python.exe -
 
 O arquivo `Logs/respostas-*.txt` reúne os 16 textos gerados (oito em cada modo), o tempo por resposta depois de preparar o modelo, a origem e as orientações aplicadas. A primeira pergunta trata do atalho e a segunda muda para o espelho. A terceira pergunta como funciona uma garrafa térmica e a quarta retoma esse assunto com água gelada. Confira a precisão, o português, o encadeamento da explicação e a presença de instruções não solicitadas. A avaliação é qualitativa. O histórico da continuação pode variar entre as conversas e uma única rodada não demonstra causalidade.
 
+### Avaliação independente dos quatro especialistas
+
+Com a AlexIA fechada, execute na raiz:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 scripts\validate_answers.py --sinapse
+```
+
+O ensaio de componente compara 12 casos novos (oito de cobertura e quatro controles negativos), 24 respostas, com a mesma semente por par e ordem alternada. Usa os pacotes atuais e índices temporários, sem histórico pessoal, aprendizado ou pesquisa externa. O relatório `Logs/qualidade-sinapse-*.txt` separa correspondência das notas e modo de resposta da avaliação semântica humana. A referência em respostas diretas pode revelar a condição; a avaliação não é totalmente cega. O texto de evidência preparado não comprova uso pelo modelo. Casos divergentes devem ser investigados, sem alterar os critérios depois de observar o resultado; qualquer caso usado para corrigir código passa à regressão e exige novos casos independentes para medir generalização. Esta é uma amostra exploratória, não uma certificação de acurácia. Referências: [DSPy — avaliação](https://github.com/stanfordnlp/dspy/blob/main/docs/docs/learn/evaluation/overview.md) e [DSPy — conjuntos de dados](https://github.com/stanfordnlp/dspy/blob/main/docs/docs/learn/evaluation/data.md).
+
 ## Como os especialistas respondem
 
 O SINAPSE usa os valores da pergunta para explicar o resultado em poucas frases. Por exemplo, ao calcular `list(range(10, 1, -3))`, mostra a lista e explica por que o 1 fica de fora. Para uma comparação entre `COUNT(*)` e `COUNT(preco)`, usa o exemplo de um produto sem preço e explica por que o preço zero entra na contagem. Os exemplos de SQL usam dados fictícios.

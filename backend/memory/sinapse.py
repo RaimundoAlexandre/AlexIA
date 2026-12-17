@@ -260,8 +260,8 @@ def consult(question: str, analysis: QuestionAnalysis) -> Consultation:
     try:
         # A busca tolera caixa e acentos. A verificação preserva identificadores
         # sensíveis a maiúsculas, sinais e expoentes, inclusive na expressão original.
-        original = unicodedata.normalize("NFC", question)
-        verified = specialists.verify(original, _normalize(original), areas, keys)
+        # Não altere identificadores SQL por normalização Unicode antes da conferência.
+        verified = specialists.verify(question, _normalize(question), areas, keys)
     except (ValueError, ArithmeticError, sqlite3.Error) as exc:
         logger.warning("Verificação SINAPSE indisponível (%s)", type(exc).__name__)
         verified = None

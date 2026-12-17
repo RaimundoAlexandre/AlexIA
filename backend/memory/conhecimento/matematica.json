@@ -8,7 +8,7 @@
       "state": "approved",
       "keys": ["hipotenusa pitagoras", "cateto catetos triangulo calcular calcule formula teorema"],
       "note": "No triângulo retângulo, com catetos a e b e hipotenusa c, vale c² = a² + b². O comprimento c é a raiz quadrada não negativa dessa soma.",
-      "source": "https://docs.python.org/pt-br/3/library/math.html#math.hypot"
+      "source": "https://m3.ime.unicamp.br/arquivos/1291/hipotenusa-guia.pdf#page=4"
     },
     {
       "id": "mediana",

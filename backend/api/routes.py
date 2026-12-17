@@ -1150,6 +1150,7 @@ def _send_message(
 
         phase_durations["analysis_memory_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
+        python_review_context = ""
         if provider == "local" and literal_message_reply is None and learning_capability_reply is None:
             python_review_context = build_python_review_context(content)
             if python_review_context:
@@ -1286,6 +1287,17 @@ def _send_message(
                 and not referenced_message_context
             else None
         )
+        consultation = sinapse.Consultation()
+        if (sinapse_enabled and provider == "local" and literal_message_reply is None
+                and learning_capability_reply is None and research_metadata is None
+                and not referenced_message_context and not python_review_context
+                and documented_migration is None):
+            started = time.perf_counter()
+            consultation = sinapse.consult(content, question_analysis)
+            phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
+        # Uma preferência de apresentação não deve trocar um cálculo já
+        # confirmado por uma nova geração. Só aceitamos perguntas completas.
+        use_verified_answer = consultation.verified_answer is not None
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif learning_capability_reply is not None:
@@ -1297,6 +1309,8 @@ def _send_message(
         elif documented_migration is not None:
             conversation_activity.set_state(conversation_id, "analysis")
             answer = documented_migration
+        elif use_verified_answer:
+            answer = consultation.verified_answer
         elif provider == "local":
             local_model_used = True
             if generation_lease is None:
@@ -1312,13 +1326,8 @@ def _send_message(
                 if isinstance(research_metadata, dict) and model_source_ids
                 else {}
             )
-            if (sinapse_enabled and research_metadata is None
-                    and not referenced_message_context and not python_review_context):
-                started = time.perf_counter()
-                evidence = sinapse.context_for(content, question_analysis)
-                phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
-                if evidence:
-                    generation_options["local_evidence"] = evidence
+            if consultation.context:
+                generation_options["local_evidence"] = consultation.context
             with local_generation_gate.acquire(generation_lease):
                 if referenced_message_context:
                     answer = generate_local_reply(
@@ -1522,6 +1531,7 @@ def _send_message(
         "assistant_message_id": assistant_message_id,
         "provider": provider,
         "source": (
+            "sinapse" if use_verified_answer else
             "application"
             if learning_capability_reply is not None
             else "sqlite" if literal_message_reply is not None

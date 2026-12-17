@@ -91,6 +91,58 @@ class SinapseTests(unittest.TestCase):
             self.assertEqual(self.context("Explique geradores em Python."), "")
             opened.assert_not_called()
 
+    def verified(self, question):
+        return sn.consult(question, analyze_question(question)).verified_answer
+
+    def test_math_and_python_work_together(self):
+        answer = self.verified("Calcule a hipotenusa com catetos 3 e 4 em Python.")
+        self.assertIn("Hipotenusa = 5", answer)
+        self.assertIn("math.hypot(3, 4)", answer)
+        self.assertIn("[matemática]", answer)
+        self.assertIn("[programação]", answer)
+        self.assertIn("≈ 1,4142", self.verified("Hipotenusa com catetos 1 e 1"))
+        self.assertIn("positivo", self.verified("Hipotenusa com catetos 3 e 0"))
+
+    def test_missing_measurements_do_not_create_a_numeric_answer(self):
+        self.assertIn("outro cateto", self.verified("Calcule a hipotenusa com um cateto de 3"))
+        self.assertIsNone(self.verified("Como calcular a hipotenusa em Python?"))
+        self.assertIsNone(self.verified("Calcule a hipotenusa com catetos 3 m e 4 cm"))
+
+    def test_conflicting_measurements_do_not_publish_a_false_value(self):
+        with patch("backend.memory.specialists.math.hypot", return_value=6):
+            answer = self.verified("Calcule a hipotenusa com catetos 3 e 4")
+            self.assertIn("divergiram", answer)
+            self.assertNotIn("Hipotenusa =", answer)
+
+    def test_preserve_case_constants_and_original_number_notation(self):
+        self.assertIsNone(self.verified("Em Python, o que retorna Range(7)?"))
+        self.assertIsNone(self.verified("Calcule a raiz quadrada inteira de 4²"))
+        self.assertIn("[0, 1, 2]", self.verified("O que retorna list(range(3))?"))
+        self.assertIn("**0**", self.verified("Qual a diferença entre COUNT(*) e COUNT(NULL) no SQLite?"))
+        self.assertIn("Mediana = 7", self.verified("Qual é a mediana de 5, 7, 15?"))
+
+    def test_medians_and_integer_roots(self):
+        self.assertIn("Mediana = -0,5", self.verified("Calcule a mediana de 12, -2, -3, 1"))
+        self.assertIn("Mediana = 4", self.verified("Mediana dos valores 4; 5; 2"))
+        self.assertIn("**4**", self.verified("Qual a raiz quadrada inteira de 24?"))
+        self.assertIsNone(self.verified("Mediana dos valores 1,2 e 3,4"))
+
+    def test_sql_null_counts_use_only_fixed_statement(self):
+        answer = self.verified("Qual a diferença entre COUNT(*) e COUNT(valor) no SQLite?")
+        self.assertIn("**3** e **2**", answer)
+        self.assertIn("NULL", answer)
+        self.assertIsNone(self.verified("Explique COUNT(*) e COUNT(x + 1) no SQLite"))
+        self.assertIsNone(self.verified("Pesquise COUNT(*) e COUNT(x) no SQLite"))
+
+    def test_range_without_executing_user_code(self):
+        self.assertIn("[6, 4, 2]", self.verified("Em Python, o que retorna list(range(6, 0, -2))?"))
+        self.assertIn("ValueError", self.verified("O que retorna range(1, 8, 0) em Python?"))
+        self.assertIn("[]", self.verified("O que retorna range(-2) em Python?"))
+        self.assertIn("999999999 valores", self.verified("O que retorna range(999999999) em Python?"))
+        self.assertIsNone(self.verified("Em Python, o que retorna range(f())?"))
+        self.assertIsNone(self.verified("Em Python, o que retorna range(8)? Mostre passo a passo."))
+        self.assertIsNone(self.verified("Em Python, o que retorna range(12) + 2?"))
+
     def test_move_reopen_and_use_only_one_area(self):
         q = "Como funciona range em Python?"
         original = self.context(q)

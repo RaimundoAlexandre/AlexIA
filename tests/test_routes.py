@@ -68,6 +68,38 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_sinapse_experts_direct_answer_and_personalized_path(self):
+        from datetime import date
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        question = "Calcule a hipotenusa com catetos 3 e 4 em Python."
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value=cfg),
+            patch.object(routes.sinapse, "date", wraps=date) as clock,
+            patch.object(routes.sinapse, "INDEXES", self.db_path.parent / "indices"),
+            patch.object(routes, "execute_research") as search,
+            patch.object(routes, "generate_local_reply", return_value="Resultado em tabela") as model,
+        ):
+            clock.today.return_value = date(2026, 12, 17)
+            direct = routes.send_message(1, MessageInput(content=question))
+            self.assertEqual(direct["source"], "sinapse")
+            self.assertIn("Hipotenusa = 5", direct["assistant_message"])
+            model.assert_not_called()
+            with self.connect_test_db() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 2)
+                db.execute("INSERT INTO conversations VALUES(2,'Outra','now')")
+                db.execute("INSERT INTO user_preferences(preference_key,scope,instruction) "
+                           "VALUES('programming.response','programming','Em Python, use tabela.')")
+            personal = routes.send_message(2, MessageInput(content=question))
+            self.assertEqual(personal["source"], "sinapse")
+            self.assertIn("Hipotenusa = 5", personal["assistant_message"])
+            model.assert_not_called()
+            routes.send_message(2, MessageInput(content="Como calcular a hipotenusa em Python?"))
+            model.assert_called_once()
+            self.assertIn("Em Python, use tabela.", model.call_args.kwargs["memory_context"])
+            self.assertIn("math.hypot", model.call_args.kwargs["local_evidence"])
+            search.assert_not_called()
+
     def test_sinapse_config_is_independent_opt_in(self):
         with self.connect_test_db() as db:
             db.executemany("INSERT INTO settings VALUES(?,?)", [("mode", "local"), ("provider", "local")])
@@ -85,7 +117,7 @@ class MessagePersistenceTests(unittest.TestCase):
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(routes, "get_config", return_value={"provider": "local"}),
-            patch.object(routes.sinapse, "context_for") as lookup,
+            patch.object(routes.sinapse, "consult") as lookup,
             patch.object(routes, "generate_local_reply", return_value="Resposta.") as model,
         ):
             routes.send_message(1, MessageInput(content="Como usar range em Python?"))
@@ -98,7 +130,7 @@ class MessagePersistenceTests(unittest.TestCase):
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(routes, "get_config", return_value=cfg),
-            patch.object(routes.sinapse, "context_for", return_value="dado-local-de-teste") as lookup,
+            patch.object(routes.sinapse, "consult", return_value=routes.sinapse.Consultation("dado-local-de-teste")) as lookup,
             patch.object(routes, "execute_research") as search,
             patch.object(routes, "generate_local_reply",
                          side_effect=[LocalModelError("Falha simulada"), "Resposta."]) as model,
@@ -121,7 +153,7 @@ class MessagePersistenceTests(unittest.TestCase):
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(routes, "get_config", return_value=cfg),
-            patch.object(routes.sinapse, "context_for") as lookup,
+            patch.object(routes.sinapse, "consult") as lookup,
             patch.object(routes, "generate_local_reply") as model,
             patch.object(routes, "execute_research") as search,
         ):

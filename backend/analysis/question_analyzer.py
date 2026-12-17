@@ -213,7 +213,11 @@ def analyze_question(
             "todos os casos possiveis",
         )
     )
-    is_programming = any(
+    is_sql_query = bool(
+        re.search(r"\b(?:sqlite3?|fts5)\b", text)
+        and re.search(r"\b(?:select|count|order by|bm25|consulta)\b", text)
+    )
+    is_programming = is_sql_query or any(
         term in text
         for term in (
             "python",

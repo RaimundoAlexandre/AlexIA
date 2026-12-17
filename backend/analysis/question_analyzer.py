@@ -184,7 +184,7 @@ def analyze_question(
     # essa intenção quando a pergunta identifica a AlexIA e o modelo que ela usa.
     is_alexia_model_question = bool(
         re.search(
-            r"\b(?:qual|que)\s+(?:e\s+)?(?:o\s+)?modelo\b.{0,100}\balexia\b",
+            r"\b(?:qua{1,2}l|que)\s+(?:e\s+)?(?:o\s+)?modelo\b.{0,100}\balexia\b",
             text,
         )
         and re.search(
@@ -224,7 +224,7 @@ def analyze_question(
         )
     )
     hardware_environment_reference = any(
-        marker in text
+        marker in " ".join(text.split())
         for marker in (
             "meu computador",
             "meu pc",
@@ -304,8 +304,8 @@ def analyze_question(
 
     # "Agora, explique..." é uma transição discursiva, não uma data.
     temporal_text = re.sub(
-        r"^\s*agora\s*[,;:]?\s+(?=(?:explique|descreva|mostre|resuma|"
-        r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", text
+        r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
+        r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
     )
     is_current = not is_hardware_environment_question and (
         is_currency

@@ -31,6 +31,8 @@ ROUTES = {
     "hardware": {"gpu", "vram", "gb", "gib", "mb", "mib", "kb", "kib", "hardware_ssd_interface"},
     "windows": {"windows_atalho", "windows_extensao", "windows_fat32", "windows_ejecao",
                 "windows_reinicio", "windows_paginacao", "windows_otimizacao"},
+    "fisica": {"fisica_condensacao", "fisica_conducao", "fisica_calor", "fisica_espectro",
+               "fisica_vento", "fisica_magnetismo", "fisica_corrente"},
     "matematica": {"media", "hipotenusa", "pitagoras", "mediana", "isqrt", "raiz"},
     "dados": {"sqlite", "sqlite3", "fts5"},
 }
@@ -82,7 +84,8 @@ def _approved(raw: bytes):
                 or not 1 <= len(note) <= 260 or len(source) > 180
                 or url.scheme != "https" or url.netloc not in
                 {"docs.python.org", "developer.mozilla.org", "www.sqlite.org", "m3.ime.unicamp.br",
-                 "physics.nist.gov", "learn.microsoft.com", "support.microsoft.com", "www.kingston.com"}
+                 "physics.nist.gov", "learn.microsoft.com", "support.microsoft.com", "www.kingston.com",
+                 "openstax.org", "www.usgs.gov"}
                 or not (note + source).isprintable()):
             raise ValueError("Registro inválido ou conflitante")
         seen.add(key)
@@ -396,7 +399,7 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         if len("\n".join(lines + [line])) <= MAX_CHARS:
             lines.append(line)
     if verified:
-        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware", "windows": "Windows"}
+        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware", "windows": "Windows", "fisica": "física"}
         sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
         answer = f"{verified}\n\nSINAPSE · Referências locais · {sources}"
         # Manter a procedência no diagnóstico da consulta, fora da geração.

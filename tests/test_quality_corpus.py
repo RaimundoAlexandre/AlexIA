@@ -16,7 +16,7 @@ from scripts.validate_answers import seed_feedback
 
 # Resultados exatos, avaliados apenas quando o especialista resolve a tarefa.
 DIRECT = {
-    8: ("**3**", "**2**"), 14: ("**8**",), 15: ("**9**",),
+    8: ("**3 linhas**", "**2 valores**"), 14: ("**8**",), 15: ("**9**",),
     16: ("**7**",), 21: ("6144 MiB",), 22: ("6000 MB",),
     51: ("**15**",), 52: ("outro cateto",), 53: ("**7**",),
     61: ("[2, 5, 8]",), 62: ("[8, 6, 4, 2]",), 63: ("ValueError",),
@@ -77,8 +77,8 @@ class QualityCorpusTests(TestCase):
                             self.assertEqual(result["source"], "sinapse")
                             for fragment in DIRECT[n]:
                                 self.assertIn(fragment, result["assistant_message"])
-                        if n in (81, 82, 83, 91, 92):
-                            self.assertEqual(result["source"], "local")
+                        if n not in DIRECT:
+                            self.assertEqual(result["source"], "application" if n == 73 else "local")
                         with routes.connect() as db:
                             saved = db.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id", (cid,)).fetchall()
                             self.assertEqual(len(saved), (position+1)*2)

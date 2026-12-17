@@ -569,6 +569,41 @@ class MessagePersistenceTests(unittest.TestCase):
             row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
             self.assertEqual(row["content"], result["assistant_message"])
 
+    def test_generated_prose_does_not_inherit_previous_validation_footer(self):
+        answer = ("Uma lista é uma coleção ordenada."
+                  "\n\n*Validação estática (Python 3.11): "
+                  "Nenhum problema detectado nas verificações disponíveis. Código não executado.*")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local"}),
+              patch.object(routes, "generate_local_reply", return_value=answer) as model):
+            result = routes.send_message(1, MessageInput(content="Explique o conceito de lista."))
+        model.assert_called_once()
+        self.assertEqual(result["assistant_message"], "Uma lista é uma coleção ordenada.")
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
+    def test_generated_citation_only_answer_is_not_persisted_as_completed(self):
+        config = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "false"}
+        metadata = {"status": "ok", "provider": "Tavily Search",
+                    "sources": [{"citation_id": "S01", "citation_number": 1,
+                                 "url": "https://example.org/", "title": "Fonte"}],
+                    "model_source_ids": ["S01"]}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=config),
+              patch.object(routes, "execute_research",
+                           return_value=("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Evidência", metadata)),
+              patch.object(routes, "generate_local_reply", return_value="[[SRC:S99]]") as model):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Pesquise como funciona range em Python."))
+        model.assert_called_once()
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("vazia", caught.exception.detail)
+        with self.connect_test_db() as db:
+            rows = db.execute("SELECT role,generation_status FROM messages ORDER BY id").fetchall()
+            self.assertEqual([(row["role"], row["generation_status"]) for row in rows],
+                             [("user", "failed")])
+
     def test_python_validation_repairs_once_and_persists_revalidated_answer(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

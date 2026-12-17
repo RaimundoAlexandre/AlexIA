@@ -21,9 +21,12 @@ from backend.analysis.python_code_validation import (
     failed_python_solution,
     may_repair_python,
     must_withhold_python_solution,
+    strip_validation_footer,
     validate_python_answer,
 )
-from backend.analysis.response_validation import normalize_citation_text
+from backend.analysis.response_validation import (
+    ValidationAction, choose_python_validation_action, normalize_citation_text,
+)
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
@@ -1630,13 +1633,17 @@ def _send_message(
                 original = answer
                 answer, report = complete_example_imports(answer, content, report)
                 repaired = answer != original
-            if (
-                may_repair_python(content, report)
-                and generation_budget.remaining
-                and generation_lease is not None
-                and research_metadata is None
-                and not referenced_message_context
-            ):
+            action = choose_python_validation_action(
+                blocks=report.blocks,
+                has_issues=bool(report.issues),
+                repairable=may_repair_python(content, report),
+                must_withhold=must_withhold_python_solution(content, report),
+                retry_available=bool(
+                    generation_budget.remaining and generation_lease is not None
+                    and research_metadata is None and not referenced_message_context
+                ),
+            )
+            if action == ValidationAction.RETRY:
                 # The request still owns the exclusive generation reservation.
                 # Never run the source; ask the model once for a static correction.
                 repair_instruction = (
@@ -1675,6 +1682,13 @@ def _send_message(
                         feedback_delivery = repair_delivery
                 except Exception as exc:
                     logger.warning("Revisão estática não concluída: %s", type(exc).__name__)
+                # Reclassify the accepted or original candidate. This stage
+                # never launches another static revision.
+                action = choose_python_validation_action(
+                    blocks=report.blocks, has_issues=bool(report.issues),
+                    repairable=False, must_withhold=must_withhold_python_solution(content, report),
+                    retry_available=False,
+                )
             if report.blocks:
                 logger.info(
                     "Validação Python: blocos=%d diagnósticos=%d corrigido=%s",
@@ -1682,11 +1696,19 @@ def _send_message(
                 )
                 # A requested working solution with concrete unresolved errors
                 # must not be stored or delivered as if it worked.
-                if must_withhold_python_solution(content, report):
+                if action == ValidationAction.WITHHOLD:
                     answer = failed_python_solution(report)
                     feedback_delivery = None
                 else:
                     answer = annotate_python_answer(answer, report, repaired=repaired)
+            elif not referenced_message_context:
+                # A copied footer is not evidence of a new validation.
+                answer = strip_validation_footer(answer)
+            if not answer.strip():
+                raise LocalModelError(
+                    "A resposta ficou vazia após as verificações. Nenhum texto "
+                    "sem conteúdo foi salvo. Tente novamente."
+                )
         phase_durations["python_validation_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         conversation_activity.set_state(conversation_id, "finalizing")

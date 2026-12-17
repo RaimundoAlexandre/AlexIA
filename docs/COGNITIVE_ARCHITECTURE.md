@@ -211,3 +211,26 @@ Dez testes isolados do módulo executados em Python 3.13 e aprovados.
 Adicionada uma regressão da rota existente; execução integral pendente.
 Preservados o contrato dos metadados, tratamento de avisos e respostas
 legadas, validação estática Python, avaliações e limites de geração.
+
+
+## Entrega incremental: classificação de resultados de validação
+
+A política determinística distingue ausência de código, aceitação,
+advertência, revisão e retenção de solução inválida. Reutiliza o relatório
+da análise estática Python e as regras de intenção já existentes. Somente
+soluções reparáveis com orçamento disponível e contexto autorizado solicitam
+revisão; a reclassificação após a revisão não abre um novo ciclo. O orçamento
+compartilhado de três chamadas continua valendo também para as recuperações
+internas do provedor.
+
+Respostas geradas sem código e sem recuperação protegida de mensagens
+perdem notas de sucesso estático antigas copiadas do histórico, usando
+o removedor de rodapés existente. Se o texto gerado ficar vazio depois
+das verificações, a rota marca a mensagem como falha em vez de persistir
+uma resposta vazia concluída. Respostas literais e determinísticas não
+passam por essa transformação.
+
+Quatro testes unitários novos da política e dez regressões de citações
+executados isoladamente e aprovados. Duas regressões da rota adicionadas,
+ainda não executadas. A política não é uma validação factual universal;
+não altera avaliações, armazenamento, dependências nem configuração do Qwen.

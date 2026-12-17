@@ -1,5 +1,6 @@
 """Validate research citation identifiers without rewriting delimited code."""
 import re
+from enum import Enum
 
 _FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)$")
 _TICKS = re.compile(r"`+")
@@ -82,3 +83,26 @@ def normalize_citation_text(answer: str, source_numbers: dict[str, int]) -> tupl
             cursor = match.end()
         output.append(part[cursor:])
     return "".join(output), valid, removed
+
+
+class ValidationAction(str, Enum):
+    NOT_APPLICABLE = "not_applicable"
+    ACCEPT = "accept"
+    WARN = "warn"
+    RETRY = "retry"
+    WITHHOLD = "withhold"
+
+
+def choose_python_validation_action(*, blocks: int, has_issues: bool,
+                                    repairable: bool, must_withhold: bool,
+                                    retry_available: bool) -> ValidationAction:
+    """Classify the existing validator's findings without a new inference."""
+    if not blocks:
+        return ValidationAction.NOT_APPLICABLE
+    if not has_issues:
+        return ValidationAction.ACCEPT
+    if repairable and retry_available:
+        return ValidationAction.RETRY
+    if must_withhold:
+        return ValidationAction.WITHHOLD
+    return ValidationAction.WARN

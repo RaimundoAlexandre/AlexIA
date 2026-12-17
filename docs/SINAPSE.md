@@ -60,6 +60,8 @@ Cada verificador prepara a explicação a partir do próprio cálculo, sem outra
 
 A seleção diferencia a média aritmética em matemática da agregação `AVG()` do SQLite, que ignora `NULL` e possui regras de conversão de tipos. Preserva as duas notas quando há indícios explícitos de comparação entre os métodos. A regra é limitada às expressões reconhecidas, sem pretensão de classificação semântica universal. Referências: [SQLite, funções de agregação](https://www.sqlite.org/lang_aggfunc.html), [Python, statistics](https://docs.python.org/3/library/statistics.html) e [The Distracting Effect: Understanding Irrelevant Passages in RAG, ACL 2025](https://aclanthology.org/2025.acl-long.892/).
 
+Os verificadores diretos preservam a grafia de `list` e `range` em vez de confirmar a função nativa a partir de identificadores parecidos. Expressões com `!` junto a números ficam fora da gramática matemática direta, pois o símbolo pode representar fatorial. Nesses casos o modelo geral recebe a tarefa sem um resultado determinístico indevidamente certificado. Referência: [Python — análise léxica](https://docs.python.org/3/reference/lexical_analysis.html#identifiers).
+
 O reconhecimento combina palavras e regras locais em português. Por exemplo, “percorrer duas listas em paralelo” aponta para `zip` quando a pergunta é sobre Python. A cobertura ainda depende das formas previstas. Se duas notas selecionáveis atribuírem valores diferentes à mesma propriedade (`claim` e `value`), o SINAPSE informa a divergência antes de escolher uma resposta. Ele não identifica todas as contradições escritas em texto livre.
 
 ## Nichos planejados
@@ -160,6 +162,22 @@ Na revisão de escala, três etapas juntas (montagem da memória, seleção do h
 - Antes de adicionar um nicho, exigir origem revisada, período de validade, condições de aplicação, contraexemplos, entradas ambíguas e um verificador quando existir uma regra objetiva.
 - Avaliar [FTS5 e BM25](https://www.sqlite.org/fts5.html) quando a busca por termos começar a perder cobertura. [Embeddings](https://www.sbert.net/examples/sentence_transformer/applications/semantic-search/README.html) dependem de ganho medido em paráfrases em português e cabimento no orçamento de RAM e disco. Nenhum segundo modelo foi instalado.
 - O cruzamento atual combina no máximo duas áreas. Uma tabela de relações pode ser útil se os testes exigirem associações que os termos não encontram. Evitar anexar todos os bancos à mesma conexão. O [SQLite documenta limites para bancos anexados](https://www.sqlite.org/limits.html) e [condições para atomicidade entre arquivos](https://www.sqlite.org/lang_attach.html).
+
+### Projetos de referência para a próxima evolução
+
+| Projeto | Ideia aproveitável | Decisão inicial |
+| --- | --- | --- |
+| [LlamaIndex — Router Retriever](https://developers.llamaindex.ai/python/framework/integrations/retrievers/router_retriever/) | Catálogo de especialistas com descrição, seleção de um ou vários candidatos e condições de recusa. | Avaliar um catálogo próprio, sem incorporar o framework nem uma chamada obrigatória ao modelo. |
+| [Haystack — Routers](https://docs.haystack.deepset.ai/docs/routers) | Contratos entre componentes, encaminhamento condicional e testes isolados. | Modularizar somente onde a expansão de nichos demonstrar necessidade. |
+| [DSPy, ICLR 2024](https://proceedings.iclr.cc/paper_files/paper/2024/hash/f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html) | Separação de tarefas e avaliação de estratégias com métricas e conjuntos independentes. | Aproveitar metodologia sem adicionar dependências de otimização ao runtime. |
+| [LightRAG](https://github.com/HKUDS/LightRAG) | Relações explícitas entre conceitos e recuperação local/global. | Avaliar relações tipadas e revisadas no SQLite antes de grafos automáticos ou modelos adicionais. |
+| [PAL, ICML 2023](https://proceedings.mlr.press/v202/gao23f.html) | Separar interpretação e cálculo por ferramenta computacional. | Evoluir verificadores existentes; execução arbitrária permanece condicionada ao isolamento do laboratório. |
+| [Toolformer, NeurIPS 2023](https://proceedings.neurips.cc/paper/2023/hash/d842425e4bf79ba039352da0f658a906-Abstract-Conference.html) | Decidir quando chamar ferramentas e quais argumentos usar. | Estudar roteamento e contratos; não pressupor treinamento ou resultados equivalentes. |
+| [Mem0 — memória](https://github.com/mem0ai/mem0/blob/main/docs/core-concepts/how-it-works.mdx) | Recuperação seletiva e atualização explícita de lembranças. | Manter separação entre memória privada, feedback e fatos técnicos. O recurso de grafo da plataforma não é requisito local. |
+| [RAGFlow — requisitos](https://ragflow.net/docs) | Processamento de documentos, recuperação e proveniência. | Não incorporar a pilha completa: a configuração inicial recomendada de 16 GB de RAM e 50 GB de disco não cabe no orçamento atual junto ao modelo. |
+| [SQLite FTS5](https://www.sqlite.org/fts5.html) | Busca textual, classificação BM25 e normalização. | Comparar com a recuperação atual em corpus maior e perguntas inéditas antes de migrar. |
+
+Prioridade: (1) terminar a validação dos quatro especialistas; (2) definir contrato estruturado para seleção, evidência, resultado e abstenção; (3) incluir os nichos planejados; (4) avaliar recuperação lexical e relações entre conceitos com corpus independente; (5) integrar ferramentas isoladas quando aprovadas. Registrar motivos de seleção e abstenção sem armazenar texto privado em índices reutilizáveis. Não confundir recuperação relevante com comprovação da resposta. Medir ganhos de precisão e omissões antes de ampliar a complexidade. Nenhuma dependência externa, serviço ou segundo modelo foi instalado por esta pesquisa. Licenças e compatibilidade devem ser verificadas antes de reutilizar código.
 
 ### Segunda rodada de recuperação
 

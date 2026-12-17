@@ -114,6 +114,22 @@ class SinapseTests(unittest.TestCase):
         self.assertEqual(self.context("No Python, como percorrer uma lista?"), "")
         self.assertEqual(self.context("O que é um arquivo zip em JavaScript?"), "")
 
+    def test_sqlite_average_uses_domain_specific_rules_without_unrelated_mean(self):
+        for question in (
+            "Como calcular a média da coluna em SQLite?",
+            "Como calcular a média dos valores de uma coluna no SQLite3?",
+            "Como calcular AVG no SQLite?",
+        ):
+            with self.subTest(question=question):
+                refs = sn.retrieve(question, today=DAY)
+                self.assertEqual({ref.key for ref in refs}, {"sqlite-avg"})
+                self.assertIn("NULL", self.context(question))
+        refs = sn.retrieve("Compare AVG no SQLite com a média aritmética dos valores.", today=DAY)
+        self.assertEqual({ref.key for ref in refs}, {"sqlite-avg", "media"})
+        refs = sn.retrieve("Calcule a média dos números 2, 3 e 4.", today=DAY)
+        self.assertEqual({ref.key for ref in refs}, {"media"})
+        self.assertIn("A média é **3**", self.verified("Calcule a média de 2, 3 e 4"))
+
     def test_conflict_blocks_even_if_high_ranked_claim_has_a_validator(self):
         path = self.packs / "programacao.json"
         data = json.loads(path.read_text(encoding="utf-8"))

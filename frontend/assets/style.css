@@ -615,3 +615,42 @@ body {
   color:#8193a8;
   font-size:11px;
 }
+
+
+/* Painel de configurações responsivo: mantém todo o conteúdo acessível sem depender do zoom. */
+#settings-panel > .settings-card {
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 16px;
+}
+
+@media (max-height: 620px) {
+  #settings-panel {
+    align-items: start;
+    padding: 12px;
+  }
+
+  #settings-panel > .settings-card {
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  #settings-panel {
+    padding: 12px;
+  }
+
+  #settings-panel > .settings-card {
+    width: 100%;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 18px;
+  }
+}

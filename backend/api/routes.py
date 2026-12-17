@@ -1169,7 +1169,9 @@ def _send_message(
             if (sinapse_enabled and provider == "local" and history
                     and not question_analysis.requires_web_search
                     and not question_analysis.requires_current_information
-                    and sinapse.contextual_candidate(content)):
+                    and (sinapse.contextual_candidate(content)
+                         or (question_analysis.requires_conversation_context
+                             and sinapse.inherited_operation_candidate(content)))):
                 recent = db.execute(
                     "SELECT role,content FROM messages WHERE conversation_id=? "
                     "AND role='user' AND id<? ORDER BY id DESC LIMIT 2",

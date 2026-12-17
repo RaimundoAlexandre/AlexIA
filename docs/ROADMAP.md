@@ -47,6 +47,23 @@ O [executor Python em memória](#execução-segura-de-python-etapa-3-laboratóri
 - Procedimento para próximas mudanças: investigar documentação oficial, publicações e correções de especialistas, projetos comparáveis e histórico da AlexIA; registrar hipóteses, opções descartadas, riscos, critérios e resultados. Evitar autocorreção obrigatória sem evidência externa e novas dependências sem benefício demonstrado.
 - Limpeza solicitada em 17/12/2026: remover `Executar_Benchmark_Local.bat`, `Medir_SINAPSE.bat`, `Validar_Respostas.bat` e `AlexIA_0.3_Modelo_Local_Revisada.zip` do repositório. Preservar os scripts Python, testes automatizados, lançadores de instalação/inicialização/encerramento e preparadores offline e do laboratório ainda em uso. Executar ensaios na raiz com a AlexIA fechada: `.\.venv\Scripts\python.exe -X utf8 scripts\validate_answers.py` (acrescentar `--sampling` para a comparação de amostragem), `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` e `.\.venv\Scripts\python.exe scripts\benchmark_local_hardware.py --repeats 10`. Em instalações antigas, concluir a migração pelo iniciador antes dos ensaios. `.venv_antiga` é um ambiente local não encontrado no GitHub; ignorá-lo no Git e removê-lo localmente somente após confirmar que a `.venv` atual está funcional e que não contém dados exclusivos. Referência: https://docs.python.org/pt-br/3/library/venv.html.
 
+## Referências de pesquisa do MIT e de Harvard
+
+As pesquisas são referências para decisões e experimentos, não funcionalidades automaticamente incorporadas nem garantias de desempenho.
+
+| Referência | Aplicação planejada e restrições |
+| --- | --- |
+| [MIT — avaliação de raciocínio em cenários contrafactuais](https://computing.mit.edu/news/reasoning-skills-of-large-language-models-are-often-overestimated/) | Variar premissas, objetos e condições; não reutilizar respostas de enigmas conhecidos. Primeira correção: a orientação de lógica não presume mais caixas nem conteúdos distintos. Solicitações passo a passo continuam podendo ativar raciocínio sem mudar indevidamente o assunto. |
+| [Harvard Zitnik Lab — MT-InfoSeek](https://zitniklab.hms.harvard.edu/MT-InfoSeek/) | Distinguir dados suficientes, dados essenciais faltantes e múltiplas soluções; testar casos incompletos e completos, inclusive quando não se deve perguntar. A orientação atual não é um classificador validado de suficiência. |
+| [MIT — DisCIPL](https://computing.mit.edu/news/enabling-small-language-models-to-solve-complex-reasoning-tasks/) | Separar planejamento, execução e verificação de restrições. Investigar aproveitamento da SINAPSE e ferramentas locais sem exigir múltiplos modelos carregados. |
+| [MIT — seleção de estratégias de raciocínio](https://computing.mit.edu/news/reasoning-system-guides-llms-to-choose-the-best-problem-solving-strategy/) | Encaminhar tarefas para recursos apropriados; não acionar verificações adicionais indiscriminadamente. O sistema publicado usa modelos treinados e não foi integrado à AlexIA. |
+| [MIT — RLCR](https://computing.mit.edu/news/teaching-ai-models-to-say-im-not-sure/) | Avaliar acerto e incerteza separadamente. Não interpretar confiança verbal como probabilidade calibrada; treinamento não previsto nesta etapa. |
+| [Harvard CS50 — feedback humano](https://cs.harvard.edu/malan/publications/) | Curadoria de avaliações, revisão por evidência e avaliação independente; não transformar todo voto em fato nem alterar pesos automaticamente. |
+| [Harvard — Inference-Time Intervention](https://vcg.seas.harvard.edu/publications/20230606-inference-time-intervention-eliciting-truthful-answers-from-a-language-model) | Investigar compatibilidade técnica em etapa futura; não presumir ganhos no Qwen GGUF. |
+| [MIT HAN Lab — AWQ](https://github.com/mit-han-lab/llm-awq), [StreamingLLM](https://hanlab.mit.edu/projects/streamingllm), [TinyChatEngine](https://github.com/mit-han-lab/TinyChatEngine) | Referências para a etapa final de desempenho e portabilidade, sem substituição do runtime atual por hipótese. |
+
+Validar separadamente o encaminhamento determinístico e a qualidade semântica das respostas reais. Nenhum algoritmo publicado foi transplantado nesta etapa. Preservar consultas gratuitas, privacidade e compatibilidade com o hardware de referência.
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

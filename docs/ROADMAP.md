@@ -29,7 +29,7 @@ A lista separa verificações no equipamento de uso de funções que ainda preci
 
 | Ordem | Situação | Próximo teste ou entrega |
 | --- | --- | --- |
-| 1 | Validação do texto e aprendizado | Executar [Validar_Respostas.bat](../Validar_Respostas.bat) com Qwen local. Comparar aprendizado ligado/desligado em conversas contínuas e pares independentes com histórico idêntico; conferir precisão, concordância, repetições, exemplos e continuidade. Total de 16 respostas por rodada; uma rodada não demonstra eficácia geral. |
+| 1 | Validação do texto e aprendizado | Primeira rodada com Qwen local executada em 17/12/2026 (16 respostas). Aprendizado chegou ao modelo, mas não demonstrou ganho consistente de qualidade. Detectados erros de física e linguagem e uma orientação de revisão de erros aplicada a continuidade sem correção. Corrigido o filtro dessa orientação; revalidar o comportamento e tratar precisão e naturalidade na etapa de inteligência. |
 | 2 | Validação do SINAPSE | Comparar os quatro especialistas ligados e desligados em perguntas inéditas. Medir acerto, omissões, associações incorretas e latência. |
 | 3 | Validação de pesquisa e histórico | Conferir fontes externas e canais homônimos com dados públicos; verificar recuperação do histórico e variações de acentos. |
 | 4 | Nichos ainda não implementados | [Windows e informática cotidiana, depois física do dia a dia](SINAPSE.md#nichos-planejados). |

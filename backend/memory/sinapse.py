@@ -28,7 +28,9 @@ PACKS = Path(__file__).with_name("conhecimento")
 INDEXES = DATA_DIR / "indexes" / "sinapse"
 ROUTES = {
     "programacao": {"python", "py", "javascript", "js"},
-    "hardware": {"gpu", "vram", "gb", "gib", "mb", "mib", "kb", "kib"},
+    "hardware": {"gpu", "vram", "gb", "gib", "mb", "mib", "kb", "kib", "hardware_ssd_interface"},
+    "windows": {"windows_atalho", "windows_extensao", "windows_fat32", "windows_ejecao",
+                "windows_reinicio", "windows_paginacao", "windows_otimizacao"},
     "matematica": {"media", "hipotenusa", "pitagoras", "mediana", "isqrt", "raiz"},
     "dados": {"sqlite", "sqlite3", "fts5"},
 }
@@ -80,7 +82,7 @@ def _approved(raw: bytes):
                 or not 1 <= len(note) <= 260 or len(source) > 180
                 or url.scheme != "https" or url.netloc not in
                 {"docs.python.org", "developer.mozilla.org", "www.sqlite.org", "m3.ime.unicamp.br",
-                 "physics.nist.gov", "learn.microsoft.com"}
+                 "physics.nist.gov", "learn.microsoft.com", "support.microsoft.com", "www.kingston.com"}
                 or not (note + source).isprintable()):
             raise ValueError("Registro inválido ou conflitante")
         seen.add(key)
@@ -394,7 +396,7 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         if len("\n".join(lines + [line])) <= MAX_CHARS:
             lines.append(line)
     if verified:
-        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware"}
+        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware", "windows": "Windows"}
         sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
         answer = f"{verified}\n\nSINAPSE · Referências locais · {sources}"
         # Manter a procedência no diagnóstico da consulta, fora da geração.

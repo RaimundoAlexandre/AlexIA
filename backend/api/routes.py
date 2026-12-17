@@ -1214,7 +1214,13 @@ def _send_message(
             # A persistência da memória e do histórico continua normal.
             memory_context = (
                 "" if context_free else build_memory_context(
-                    db, conversation_id, window.delta, content, incremental=bool(window.checkpoint)
+                    db, conversation_id, window.delta, content, incremental=bool(window.checkpoint),
+                    relevant_only=(
+                        not question_analysis.requires_conversation_context
+                        and question_analysis.intent in {
+                            "general_question", "technical_advice", "programming_help", "reasoning_problem"
+                        }
+                    ),
                 )
             )
             standalone_explanation = question_analysis.standalone_explanation and not (

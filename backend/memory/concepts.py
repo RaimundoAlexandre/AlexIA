@@ -39,8 +39,9 @@ def expand(words: set[str], plain: str) -> None:
     # Windows e informática cotidiana: exigir uma combinação de pistas
     # específica do conceito. Não ativar pelo nome do sistema sozinho.
     windows = bool(words & {"windows", "win10", "win11"})
+    other_os = not windows and bool(words & {"linux", "ubuntu", "debian", "macos", "android", "ios"})
     file_words = {"arquivo", "arquivos", "ficheiro", "ficheiros", "pasta", "pastas", "original"}
-    if (words & {"atalho", "atalhos", "lnk"}
+    if (not other_os and words & {"atalho", "atalhos", "lnk"}
             and (words & file_words or re.search(r"\barea de trabalho\b", plain))
             and words & {"apagar", "apago", "excluir", "excluo", "deletar", "deleto",
                          "remover", "removo", "apagado", "excluido", "destino", "original"}
@@ -54,7 +55,7 @@ def expand(words: set[str], plain: str) -> None:
             and words & {"arquivo", "arquivos", "ficheiro", "ficheiros", "limite", "tamanho",
                          "formatar", "formato", "formatacao", "diferenca", "comparar", "pendrive"}):
         words.add("windows_fat32")
-    if (words & {"pendrive", "usb", "externo", "externa"}
+    if (not other_os and words & {"pendrive", "usb", "externo", "externa"}
             and words & {"ejetar", "ejeto", "desconectar", "desconecto", "retirar",
                          "retiro", "remover", "remocao", "segura", "seguranca"}
             and (windows or "pendrive" in words or "disco" in words or "hd" in words or "ssd" in words)
@@ -73,7 +74,7 @@ def expand(words: set[str], plain: str) -> None:
     m2 = bool(re.search(r"\bm[.\s]?2\b", plain))
     if (words & {"ssd", "sata", "nvme"} and
             (m2 or {"sata", "nvme"} <= words)
-            and words & {"diferenca", "compatibilidade", "compativel", "compatibilidade",
+            and words & {"diferenca", "compatibilidade", "compativel", "compativeis",
                          "encaixe", "encaixa", "instalar", "funciona", "protocolo",
                          "formato", "interface", "suporta", "aceita", "qual"}):
         words.add("hardware_ssd_interface")

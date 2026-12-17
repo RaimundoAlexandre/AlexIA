@@ -241,6 +241,29 @@ class MessagePersistenceTests(unittest.TestCase):
                 self.assertTrue(model.call_args.args[0][-1]["content"].startswith(question))
             search.assert_not_called()
 
+    def test_sinapse_windows_uses_one_local_generation_and_no_research(self):
+        from datetime import date
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        question = "Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?"
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value=cfg),
+            patch.object(routes.sinapse, "date", wraps=date) as clock,
+            patch.object(routes.sinapse, "INDEXES", self.db_path.parent / "indices"),
+            patch.object(routes, "execute_research") as search,
+            patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model,
+        ):
+            clock.today.return_value = date(2026, 12, 17)
+            result = routes.send_message(1, MessageInput(content=question))
+            model.assert_called_once()
+            search.assert_not_called()
+            self.assertEqual(result["source"], "local")
+            evidence = model.call_args.kwargs["local_evidence"]
+            self.assertIn("[windows/windows-atalho,", evidence)
+            self.assertIn("não exclui o destino", evidence)
+            self.assertLessEqual(len(evidence), routes.sinapse.MAX_CHARS)
+            routes.sinapse._prepare.cache_clear()
+
     def test_sinapse_uses_adjacent_user_questions_not_stale_indexed_topics(self):
         from datetime import date
         cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}

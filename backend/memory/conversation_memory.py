@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.memory.turn_index import ensure_turn_schema
+from backend.analysis.question_analyzer import declared_project_name
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,10 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
 
     def add(key: str, category: str, value: str, status: str = "confirmed") -> None:
         candidates[key] = MemoryCandidate(key, category, value, status)
+
+    project_name = declared_project_name(content)
+    if project_name:
+        add("project.name", "project", f"Nome do projeto: {project_name}.")
 
     if any(re.search(r"\b(aplicativo|aplicacao|app)\s+web\b", clause) for clause in affirmative):
         add("project.platform", "project", "Plataforma: aplicativo web.")

@@ -22,7 +22,7 @@
         "gb mb kb",
         "bytes converter converta em para quantos equivale"
       ],
-      "note": "Um GB decimal equivale a um bilhão de bytes. Um MB decimal equivale a um milhão de bytes.",
+      "note": "Um GB decimal equivale a um bilhão de bytes; MB, a um milhão. Cada byte contém 8 bits. Gb (gigabit) e GB (gigabyte) são unidades diferentes.",
       "source": "https://physics.nist.gov/cuu/Units/binary.html",
       "claim": "units.gb.bytes",
       "value": "1000000000"

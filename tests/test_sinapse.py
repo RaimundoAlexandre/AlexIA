@@ -80,6 +80,18 @@ class SinapseTests(unittest.TestCase):
                 else:
                     self.assertEqual(value, "")
 
+    def test_concepts_without_method_names_and_inverse_operation(self):
+        join = self.context("Quero juntar todos os itens de outra lista em Python. O que uso?")
+        self.assertIn("python-listas", join)
+        sort = self.context("Como faço uma lista em ordem crescente sem mexer na original em Python?")
+        self.assertIn("python-ordenacao", sort)
+        self.assertEqual(self.context("Como trocar a ordem dos meus arquivos em Python?"), "")
+        self.assertEqual(self.context("Como juntar duas palavras em Python?"), "")
+        inverse = self.context("Em Python, como calcular o cateto oposto sabendo a hipotenusa?")
+        self.assertIn("pitagoras", inverse)
+        self.assertNotIn("math.hypot", inverse)
+        self.assertNotIn("math.hypot", self.context("Como achar o cateto a partir da hipotenusa em Python?"))
+
     def test_unrelated_requests_do_not_open_indexes(self):
         for text in ("Oi", "Como você aprende?", "Pesquise range em Python", "Python " * 500):
             self.assertEqual(self.context(text), "")

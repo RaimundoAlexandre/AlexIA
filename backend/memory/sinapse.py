@@ -183,6 +183,13 @@ def retrieve(question: str, *, today: date | None = None) -> list[Reference]:
         words.add("numeros")
     if words & {"git", "github", "notificacao", "notificacoes", "notifications", "notification"}:
         words.discard("push")
+    # Conceitos que o usuário iniciante pode descrever sem conhecer o método.
+    if words & {"python", "py"} and words & {"lista", "listas"}:
+        if re.search(r"\bordem (?:crescente|decrescente|alfabetica)\b", plain):
+            words.add("ordenar")
+        if (words & {"juntar", "adicionar", "acrescentar", "inserir", "anexar", "concatenar"}
+                and words & {"itens", "elementos"} and words & {"outra", "duas", "todos"}):
+            words.add("extend")
     if not words or len(words) > 64:
         return []
     areas = [area for area, anchors in ROUTES.items() if words & anchors]
@@ -194,6 +201,11 @@ def retrieve(question: str, *, today: date | None = None) -> list[Reference]:
             hits.extend(_matches(area, words, (today or date.today()).isoformat()))
         except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.warning("SINAPSE indisponível em %s (%s)", area, type(exc).__name__)
+    # Distinguir a grandeza procurada daquela que é apenas um dado de entrada.
+    if "hipotenusa" in words and re.search(
+            r"\b(?:achar|calcular|calcule|determinar|determine|encontrar|descobrir|obter|quanto mede)"
+            r" (?:o |um |outro |o outro )?cateto\b", plain):
+        hits = [hit for hit in hits if hit[1].key != "python-hipotenusa"]
     hits.sort(key=lambda item: (-item[0], item[1].area, item[1].key))
     if len(hits) > MAX_RECORDS and hits[MAX_RECORDS - 1][0] == hits[MAX_RECORDS][0]:
         return []

@@ -116,6 +116,24 @@ class FeedbackLearningTests(unittest.TestCase):
             "youtube",
         )
 
+    def test_negated_criticism_is_not_learned_as_error(self):
+        for comment, expected in (
+            ("Não inventou informações. Faltou um exemplo.", set()),
+            ("Não apresentou informação falsa; ficou muito longa.", {"global.concise_answers"}),
+            ("Não ficou fora do assunto. Faltou um exemplo.", set()),
+            ("Não indicou o canal errado. Faltou um exemplo.", set()),
+            ("Não inventou dados, mas não verificou as fontes.", {"global.fact_verification"}),
+            ("Não ficou fora do assunto, mas repetiu a mesma ideia.", {"global.avoid_repetition"}),
+            ("Não verificou as fontes e fugiu da pergunta.", {"global.fact_verification", "global.answer_relevance"}),
+        ):
+            with self.subTest(comment=comment):
+                _, assistant_id = self.add_turn(1, "Pesquise o YouTube.", "Resposta.")
+                feedback = record_feedback(self.db, assistant_id, -1, comment)
+                lessons = record_feedback_learning(
+                    self.db, feedback["feedback_id"], assistant_id, -1, comment
+                )
+                self.assertEqual(set(lessons), expected)
+
     def test_original_question_does_not_supply_feedback_reason(self):
         for question, category in (
             ("Como identificar uma informação falsa?", "factual_accuracy"),

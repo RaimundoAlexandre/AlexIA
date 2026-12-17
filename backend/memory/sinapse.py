@@ -218,6 +218,13 @@ def retrieve(question: str, *, today: date | None = None) -> list[Reference]:
             r"\b(?:achar|calcular|calcule|determinar|determine|encontrar|descobrir|obter|quanto mede)"
             r" (?:o |um |outro |o outro )?cateto\b", plain):
         hits = [hit for hit in hits if hit[1].key != "python-hipotenusa"]
+    # AVG de coluna SQL possui regras próprias para NULL e coerção de tipos.
+    # A fórmula genérica da média, isolada, pode induzir um denominador errado.
+    # Preserve as duas referências quando o usuário compara métodos/domínios.
+    if (words & {"sqlite", "sqlite3"} and "avg" in words
+            and not re.search(r"\b(?:compar\w*|diferenc\w*|versus|vs|"
+                              r"matematica|aritmetica|statistics|mean)\b", plain)):
+        hits = [hit for hit in hits if hit[1].key != "media"]
     # Verificar antes de cortar por relevância. Um resultado pior classificado
     # também pode invalidar uma afirmação apresentada como certa.
     claims = {}

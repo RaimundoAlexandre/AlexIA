@@ -67,6 +67,39 @@ class MessagePersistenceTests(unittest.TestCase):
             db.close()
 
 
+    def test_greeting_in_existing_chat_isolates_previous_history_and_memory(self):
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true",
+               "feedback_learning_enabled": "true"}
+        question = "Por que o espelho do banheiro embaça quando tomamos banho quente?"
+        explanation = "O vapor condensa em gotículas no espelho."
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "execute_research") as search,
+              patch.object(routes, "generate_local_reply", return_value=explanation) as model):
+            previous = routes.send_message(1, MessageInput(content=question))
+            routes.message_feedback(previous["assistant_message_id"],
+                                    FeedbackInput(rating=-1, comment="Você errou. Informação errada."))
+            model.return_value = "Bom dia! Como posso ajudar?"
+            with (patch.object(routes, "build_memory_context",
+                               side_effect=AssertionError("Saudação não precisa de memória temática.")),
+                  patch.object(routes, "get_applicable_feedback_lessons",
+                               side_effect=AssertionError("Saudação não precisa de regras factuais."))):
+                greeting = routes.send_message(1, MessageInput(content="bom dia"))
+            self.assertEqual(model.call_args.args[0], [{"role": "user", "content": "bom dia\n/no_think"}])
+            context = model.call_args.kwargs["memory_context"]
+            self.assertIn("Retribua apenas a saudação", context)
+            self.assertNotIn("espelho", context)
+            self.assertNotIn("feedback_delivery", model.call_args.kwargs)
+            self.assertEqual(greeting["assistant_message"], "Bom dia! Como posso ajudar?")
+            self.assertEqual(self.message_count(), 4)
+            with self.connect_test_db() as db:
+                saved = db.execute("SELECT content FROM messages WHERE conversation_id=1 ORDER BY id").fetchall()
+                self.assertEqual([row[0] for row in saved], [question, explanation, "bom dia", greeting["assistant_message"]])
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM assistant_feedback_learning_applications WHERE assistant_message_id=?",
+                    (greeting["assistant_message_id"],)).fetchone()[0], 0)
+            search.assert_not_called()
+
     def test_natural_explanations_are_guided_in_one_call_without_truncation(self):
         examples = [
             ("Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?",

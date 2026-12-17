@@ -15,6 +15,15 @@ from typing import Any
 
 MAX_EVIDENCE_PER_LESSON = 100
 
+CATEGORY_LESSONS = {
+    "factual_accuracy": ("global.fact_verification",),
+    "unverified_source": ("global.fact_verification",),
+    "wrong_youtube_channel": ("youtube.channel_identity",),
+    "off_topic": ("global.answer_relevance",),
+    "too_long": ("global.concise_answers",),
+    "repetitive": ("global.avoid_repetition",),
+}
+
 LESSON_CATALOG: dict[str, dict[str, str]] = {
     "global.fact_verification": {
         "scope": "global",
@@ -585,6 +594,8 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
             continue
         explanation_support = evidence["correction_message_id"] is not None
         if evidence["feedback_id"] is not None:
+            if feedback is None:
+                continue
             question_row = db.execute(
                 """
                 SELECT content FROM messages
@@ -593,10 +604,24 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
                 """,
                 (evidence["conversation_id"], feedback["assistant_message_id"]),
             ).fetchone()
+            explanation = str(feedback["comment"] or "").strip()
             explanation_support = evidence["lesson_key"] in _classify_lessons(
                 str(question_row["content"] if question_row else ""),
-                str(feedback["comment"] or ""),
+                explanation,
             )
+            category_support = (
+                not explanation
+                and evidence["lesson_key"] in CATEGORY_LESSONS.get(feedback["category"], ())
+            )
+            if feedback["rating"] != -1 or not (explanation_support or category_support):
+                # Evidência antiga incompatível não conta nem como apoio fraco.
+                # Preservar o voto original e os contadores de aplicações.
+                db.execute(
+                    "DELETE FROM assistant_feedback_learning_signal_lessons "
+                    "WHERE source_key=? AND lesson_key=?",
+                    (signal_key, evidence["lesson_key"]),
+                )
+                continue
         db.execute(
             """
             INSERT INTO assistant_feedback_learning_signal_lessons(
@@ -619,6 +644,10 @@ def ensure_feedback_learning_schema(db: sqlite3.Connection) -> None:
         WHERE NOT EXISTS (
             SELECT 1 FROM assistant_feedback_learning_signal_lessons AS link
             WHERE link.lesson_key=lesson.lesson_key
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM assistant_feedback_learning_evidence AS evidence
+            WHERE evidence.lesson_key=lesson.lesson_key
         )
         """
     ).fetchall()
@@ -861,15 +890,7 @@ def record_feedback_learning(
     if not learning_enabled or rating != -1:
         return []
 
-    category_lessons = {
-        "factual_accuracy": ["global.fact_verification"],
-        "unverified_source": ["global.fact_verification"],
-        "wrong_youtube_channel": ["youtube.channel_identity"],
-        "off_topic": ["global.answer_relevance"],
-        "too_long": ["global.concise_answers"],
-        "repetitive": ["global.avoid_repetition"],
-    }
-    selected_lessons = category_lessons.get(category, [])
+    selected_lessons = list(CATEGORY_LESSONS.get(category, ()))
     if not explanation and not selected_lessons:
         return []
 

@@ -122,6 +122,7 @@ class MessagePersistenceTests(unittest.TestCase):
             answer = result["assistant_message"]
             self.assertIn("Pergunta sobre LEGO — pesquisa sem confirmação suficiente", answer)
             self.assertIn("Pergunta com fonte — pesquisa com resultado registrado (1 fonte(s))", answer)
+            self.assertIn("Fonte registrada: https://example.org", answer)
             self.assertIn("Pergunta local — sem pesquisa externa registrada", answer)
             self.assertIn("Pergunta bloqueada — pesquisa não executada", answer)
             self.assertNotIn("DADO_DE_OUTRA_CONVERSA", answer)

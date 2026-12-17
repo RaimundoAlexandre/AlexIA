@@ -2,6 +2,7 @@
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -297,6 +298,14 @@ INTEGRATION_CASES = (
       ("Qual a diferença entre SSD SATA e NVMe?",
        "SATA usa SATA; NVMe normalmente usa PCIe e exige suporte compatível.")),
      "Retoma os SSDs, não Python; verifica compatibilidade sem inventar placa-mãe."),
+    ("Por que o metal parece mais frio que a madeira na mesma temperatura?",
+     (("Meu projeto se chama Aurora. Escolhi SQLite como banco de dados.", "Entendido."),),
+     "Explica transferência de calor da mão e condutividade, sem retomar Aurora ou SQLite."),
+    ("Como assim?",
+     (("Por que o céu é azul?", "Espalhamento da luz solar."),
+      ("Qual a diferença entre SSD SATA e NVMe?", "São interfaces e protocolos diferentes."),
+      ("Pode explicar melhor?", "SATA e NVMe diferem na comunicação com o computador.")),
+     "Retoma SSDs e comunicação, sem voltar ao céu; não confunde protocolo com formato físico."),
 )
 INTEGRATION_MODES = ((False, False), (True, False), (False, True), (True, True))
 
@@ -367,6 +376,30 @@ def compare_integration(generate):
     return rows
 
 
+def integration_metrics(rows):
+    """Métricas observáveis, sem confundir entrega com acerto da resposta."""
+    metrics = []
+    for sinapse_enabled, feedback_enabled in INTEGRATION_MODES:
+        group = [row for row in rows if row["sinapse"] == sinapse_enabled
+                 and row["feedback"] == feedback_enabled]
+        if not group:
+            continue
+        attempts = [attempt for row in group for attempt in row["attempts"]]
+        prepared = [attempt for attempt in attempts if attempt["prepared"]]
+        metrics.append({
+            "sinapse": sinapse_enabled, "feedback": feedback_enabled,
+            "cases": len(group), "median_seconds": median(row["seconds"] for row in group),
+            "generations": len(attempts),
+            "prepared": len(prepared),
+            "delivered": sum(a["delivery"] == "enviada" for a in prepared),
+            "omitted": sum(a["delivery"] == "omitida" for a in prepared),
+            "unknown": sum(a["delivery"] not in {"enviada", "omitida"} for a in prepared),
+            "with_lessons": sum(bool(row["lessons"]) for row in group),
+            "direct": sum(not row["attempts"] for row in group),
+        })
+    return metrics
+
+
 def format_integration_report(rows):
     lines = [
         "AlexIA | Ensaio integrado SINAPSE e aprendizado",
@@ -393,7 +426,16 @@ def format_integration_report(rows):
                            f"entrega={attempt['delivery'] or 'não registrada'}")
             if len(row["attempts"]) > 1:
                 key.append("  Mais de uma geração; o diagnóstico não identifica qual texto foi persistido.")
-    lines.extend(["", "CHAVE DE IDENTIFICAÇÃO — consultar após avaliar as respostas.", *key])
+    lines.extend(["", "CHAVE DE IDENTIFICAÇÃO — consultar após avaliar as respostas.", *key,
+                  "", "MÉTRICAS POR COMBINAÇÃO — não representam taxa de acerto."])
+    for m in integration_metrics(rows):
+        lines.append(
+            f"SINAPSE={m['sinapse']}; avaliações={m['feedback']}; casos={m['cases']}; "
+            f"mediana={m['median_seconds']:.3f}s; gerações={m['generations']}; "
+            f"sem geração={m['direct']}; respostas com orientações={m['with_lessons']}; "
+            f"evidências preparadas={m['prepared']}; enviadas={m['delivered']}; "
+            f"omitidas={m['omitted']}; entrega desconhecida={m['unknown']}"
+        )
     return "\n".join(lines) + "\n"
 
 

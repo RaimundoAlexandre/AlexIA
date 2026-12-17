@@ -713,6 +713,10 @@ def _store_evidence(
         """,
         (lesson_key, conversation_id),
     ).fetchone()
+    already_linked = db.execute(
+        "SELECT 1 FROM assistant_feedback_learning_signal_lessons "
+        "WHERE source_key=? AND lesson_key=?", (source_key, lesson_key),
+    ).fetchone()
     cursor = db.execute(
         """
         INSERT OR IGNORE INTO assistant_feedback_learning_evidence(
@@ -729,7 +733,13 @@ def _store_evidence(
             (evidence or "").strip()[:1000],
         ),
     )
-    if cursor.rowcount and not existing_conversation_evidence:
+    if feedback_id is not None and not cursor.rowcount:
+        db.execute(
+            "UPDATE assistant_feedback_learning_evidence SET evidence_excerpt=? "
+            "WHERE feedback_id=? AND lesson_key=?",
+            ((evidence or "").strip()[:1000], feedback_id, lesson_key),
+        )
+    if cursor.rowcount and not existing_conversation_evidence and not already_linked:
         db.execute(
             """
             UPDATE assistant_feedback_lessons
@@ -784,8 +794,10 @@ def _remove_unused_lessons(db: sqlite3.Connection, lesson_keys: set[str]) -> Non
 def remove_feedback_learning_evidence(
     db: sqlite3.Connection,
     feedback_id: int,
+    *,
+    keep_keys: set[str] | None = None,
 ) -> None:
-    """Retira orientações ligadas a uma avaliação substituída."""
+    """Retira somente orientações que a avaliação substituída não sustenta mais."""
     previous_keys = {
         row["lesson_key"]
         for row in db.execute(
@@ -804,15 +816,17 @@ def remove_feedback_learning_evidence(
             (f"feedback:{feedback_id}",),
         ).fetchall()
     )
-    db.execute(
-        "DELETE FROM assistant_feedback_learning_evidence WHERE feedback_id=?",
-        (feedback_id,),
-    )
-    db.execute(
-        "DELETE FROM assistant_feedback_learning_signal_lessons WHERE source_key=?",
-        (f"feedback:{feedback_id}",),
-    )
-    _remove_unused_lessons(db, previous_keys)
+    removed_keys = previous_keys - (keep_keys or set())
+    for lesson_key in removed_keys:
+        db.execute(
+            "DELETE FROM assistant_feedback_learning_evidence WHERE feedback_id=? AND lesson_key=?",
+            (feedback_id, lesson_key),
+        )
+        db.execute(
+            "DELETE FROM assistant_feedback_learning_signal_lessons WHERE source_key=? AND lesson_key=?",
+            (f"feedback:{feedback_id}", lesson_key),
+        )
+    _remove_unused_lessons(db, removed_keys)
 
 
 def _lesson_is_active(db: sqlite3.Connection, lesson_key: str) -> bool:
@@ -854,8 +868,6 @@ def record_feedback_learning(
     Registra sinais positivos/negativos independentemente do chat.
     Só transforma sinais negativos fundamentados em orientações comportamentais.
     """
-    remove_feedback_learning_evidence(db, feedback_id)
-
     assistant = db.execute(
         "SELECT conversation_id FROM messages WHERE id=? AND role='assistant'",
         (assistant_message_id,),
@@ -888,22 +900,22 @@ def record_feedback_learning(
     # Um voto positivo é preservado como sinal de satisfação. Sem motivo
     # explícito, não inferimos qual característica específica agradou.
     if not learning_enabled or rating != -1:
+        remove_feedback_learning_evidence(db, feedback_id)
         return []
 
     selected_lessons = list(CATEGORY_LESSONS.get(category, ()))
     if not explanation and not selected_lessons:
+        remove_feedback_learning_evidence(db, feedback_id)
         return []
 
     explained_lessons = _classify_lessons(question, explanation)
     explained_lesson_keys = set(explained_lessons)
-    lesson_keys = list(dict.fromkeys(selected_lessons + explained_lessons))
+    lesson_keys = [key for key in dict.fromkeys(selected_lessons + explained_lessons)
+                   if not explanation or key in explained_lesson_keys]
+    remove_feedback_learning_evidence(db, feedback_id, keep_keys=set(lesson_keys))
     source_key = f"feedback:{feedback_id}"
     stored_lesson_keys = []
     for lesson_key in lesson_keys:
-        # Se o usuário escreveu um motivo, ele precisa corresponder à orientação.
-        # Texto contraditório ("cliquei por engano") não deve reforçar a categoria.
-        if explanation and lesson_key not in explained_lesson_keys:
-            continue
         _store_evidence(
             db,
             lesson_key,

@@ -23,6 +23,20 @@
 - Monitoramento de CPU, RAM, GPU e VRAM com cache compartilhado.
 - Meta flexível de reserva de 20% para recursos do sistema.
 
+## Pendências da revisão de 17 de dezembro de 2026
+
+A lista separa verificações no equipamento de uso de funções que ainda precisam ser implementadas. Os testes com respostas simuladas verificam o que chega ao modelo. A avaliação do texto produzido pelo Qwen exige o modelo local.
+
+| Ordem | Situação | Próximo teste ou entrega |
+| --- | --- | --- |
+| 1 | Validação do texto | Repetir as perguntas do atalho e do espelho com o Qwen e incluir perguntas inéditas. Conferir precisão, concordância, repetições e utilidade dos exemplos. Testar também uma pergunta de continuação. |
+| 2 | Medição no Windows | Separar abertura até a interface, carga do modelo e primeira resposta. Conferir a meta de 5 s para o primeiro carregamento. Comparar NVMe e pendrive, RAM e VRAM durante a geração, em repouso e após fechar. |
+| 3 | Validação do SINAPSE | Comparar os quatro especialistas ligados e desligados em perguntas inéditas. Medir acerto, omissões, associações incorretas e latência. |
+| 4 | Validação de pesquisa e histórico | Conferir fontes externas e canais homônimos com dados públicos. Medir a busca textual com histórico extenso e variações de acentos. |
+| 5 | Nichos ainda não implementados | [Windows e informática cotidiana, depois física do dia a dia](SINAPSE.md#nichos-planejados). |
+
+O [executor Python em memória](#execução-segura-de-python-etapa-3-laboratório) segue em laboratório. A integração ao chat e a redução do custo de preparação em uma máquina nova continuam pendentes.
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

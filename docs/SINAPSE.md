@@ -53,6 +53,17 @@ Cada verificador prepara a explicação a partir do próprio cálculo, sem outra
 
 O reconhecimento combina palavras e regras locais em português. Por exemplo, “percorrer duas listas em paralelo” aponta para `zip` quando a pergunta é sobre Python. A cobertura ainda depende das formas previstas. Se duas notas selecionáveis atribuírem valores diferentes à mesma propriedade (`claim` e `value`), o SINAPSE informa a divergência antes de escolher uma resposta. Ele não identifica todas as contradições escritas em texto livre.
 
+## Nichos planejados
+
+Os dois itens abaixo aguardam implementação. Até lá, o modelo geral responde a essas perguntas. O conjunto atual permanece com quatro especialistas, 24 notas revisadas e sete famílias de verificação.
+
+| Ordem | Nicho | Pergunta de teste | O que verificar |
+| --- | --- | --- | --- |
+| 1 | Windows e informática cotidiana | Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado? | Distinguir o atalho do próprio arquivo na área de trabalho. Evitar ensinar a apagar o original sem que a pessoa peça isso. |
+| 2 | Física do dia a dia | Por que o espelho do banheiro embaça quando tomamos um banho quente? | Explicar a condensação do vapor em gotículas na superfície mais fria. Usar um exemplo cotidiano se ajudar a entender. |
+
+Em cada área, testar variações inéditas e casos em que o especialista deve deixar a pergunta com o modelo geral. Aplicar os [critérios de cobertura](#critérios-para-ampliar-a-cobertura) antes de habilitar o novo índice.
+
 ## Pontos-chave da revisão geral
 
 | Prioridade | Componente | Evidência e ação recomendada |

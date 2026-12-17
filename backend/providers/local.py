@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
+from backend.analysis.question_analyzer import is_local_memory_availability, analyze_question
 from backend.system.resources import get_system_resources
 from backend.system.resource_policy import effective_thread_count, evaluate_resource_reserve
 
@@ -298,6 +299,8 @@ _HARDWARE_ENVIRONMENT_REFERENCES = (
 def _needs_hardware_context(history: list[dict[str, str]]) -> bool:
     """Include live machine details only when the latest question needs them."""
     question = _latest_user_question(history)
+    if is_local_memory_availability(re.sub(r"\s*/(?:no_think|think)$", "", question)):
+        return True
     has_environment_reference = any(
         marker in question for marker in _HARDWARE_ENVIRONMENT_REFERENCES
     )
@@ -319,6 +322,7 @@ def _needs_runtime_context(history: list[dict[str, str]]) -> bool:
         any(trigger in normalized_question for trigger in _RUNTIME_CONTEXT_TRIGGERS)
         or ("alexia" in normalized_question and bool(re.search(r"\bquaal\s+(?:é\s+)?(?:o\s+)?modelo\b", normalized_question)))
         or _needs_hardware_context(history)
+        or analyze_question(re.sub(r"\s*/(?:no_think|think)$", "", normalized_question)).topic == "identity"
     )
 
 

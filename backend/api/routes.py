@@ -1338,7 +1338,7 @@ def _send_message(
                 and not referenced_message_context and not python_review_context
                 and documented_migration is None):
             started = time.perf_counter()
-            consultation = sinapse.consult(content, question_analysis)
+            consultation = sinapse.consult(content, question_analysis, history=history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.

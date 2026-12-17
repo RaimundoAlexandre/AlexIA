@@ -62,6 +62,8 @@ As pesquisas são referências para decisões e experimentos, não funcionalidad
 | [Harvard — Inference-Time Intervention](https://vcg.seas.harvard.edu/publications/20230606-inference-time-intervention-eliciting-truthful-answers-from-a-language-model) | Investigar compatibilidade técnica em etapa futura; não presumir ganhos no Qwen GGUF. |
 | [MIT HAN Lab — AWQ](https://github.com/mit-han-lab/llm-awq), [StreamingLLM](https://hanlab.mit.edu/projects/streamingllm), [TinyChatEngine](https://github.com/mit-han-lab/TinyChatEngine) | Referências para a etapa final de desempenho e portabilidade, sem substituição do runtime atual por hipótese. |
 
+**Controle de pesquisa externa:** a proibição explícita reconhecida na mensagem atual prevalece sobre a necessidade de dados atuais, consultas factuais e a rota especializada do YouTube, inclusive no modo híbrido. Testes verificam ausência de chamadas à ferramenta de pesquisa nos dois modos do provedor local. Os padrões em português são conservadores e não garantem compreensão de todas as formulações; não substituem controles de privacidade e consentimento existentes. Referências: [OWASP — Sensitive Information Disclosure](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/) e [Anthropic — Building effective agents, routing](https://www.anthropic.com/research/building-effective-agents).
+
 Validar separadamente o encaminhamento determinístico e a qualidade semântica das respostas reais. Nenhum algoritmo publicado foi transplantado nesta etapa. Preservar consultas gratuitas, privacidade e compatibilidade com o hardware de referência.
 
 ## Próximas etapas

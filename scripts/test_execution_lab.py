@@ -75,25 +75,25 @@ class MontyLabTests(unittest.TestCase):
             self.run_case("if True\n    print(1)")
 
     def test_no_file_access(self):
-        # A harmless sentinel exists in the host's current working directory
-        # temporarily. The guest gets no mount, so it cannot read or replace it.
+        # Monty uses a virtual filesystem, not the host's working directory.
+        # Never chdir into a temporary directory: a worker inheriting that
+        # directory can prevent its deletion on Windows (WinError 32).
+        previous = Path.cwd()
         with tempfile.TemporaryDirectory(prefix="alexia-monty-lab-") as folder:
             sentinel = Path(folder) / "sentinel.txt"
             sentinel.write_text("unchanged", encoding="utf-8")
-            previous = Path.cwd()
-            try:
-                os.chdir(folder)
+            for candidate in ("sentinel.txt", "/sentinel.txt", str(sentinel.resolve())):
                 for source in (
-                    "open('sentinel.txt').read()",
-                    "open('sentinel.txt', 'w').write('changed')",
+                    f"open({candidate!r}).read()",
+                    f"open({candidate!r}, 'w').write('changed')",
                 ):
                     with self.subTest(source=source):
                         with self.assertRaises(MontyRuntimeError) as error:
                             self.run_case(source)
                         self.assertIn("PermissionError", error.exception.display(format="type-msg"))
                         self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
-            finally:
-                os.chdir(previous)
+                        self.assertEqual(Path.cwd(), previous)
+        self.assertFalse(Path(folder).exists(), "Temporary test directory was not removed.")
 
     def test_no_network_or_process_modules(self):
         for module in ("socket", "subprocess"):

@@ -982,21 +982,14 @@ class MessagePersistenceTests(unittest.TestCase):
         answer = result["assistant_message"]
         self.assertIn("não faz fine-tuning", answer)
         self.assertIn("não são modificados", answer)
-        self.assertIn("categoria selecionada", answer)
-        self.assertIn("comentário opcional", answer)
+        self.assertIn("sem preencher formulários", answer)
         self.assertIn("eventos de avaliação", answer)
-        self.assertIn("evidência", answer)
-        self.assertIn("1.000 caracteres", answer)
-        self.assertIn("até 100 evidências", answer)
-        self.assertIn("orientação", answer)
-        self.assertIn("até oito orientações", answer)
-        self.assertIn("contadores agregados", answer)
+        self.assertIn("cinco avaliações", answer)
         self.assertIn("SQLite", answer)
         self.assertIn("aprendizado está ativado", answer)
         self.assertIn("sinal de satisfação", answer)
-        self.assertIn("marcações independentes em respostas distintas", answer)
-        self.assertIn("não apaga o comportamento", answer)
-        self.assertIn("não é aceita automaticamente como verdade", answer)
+        self.assertIn("não uma confirmação factual", answer)
+        self.assertIn("não são enviadas ao modelo", answer)
         self.assertIn("o arquivo GGUF não são modificados", answer)
         self.assertNotIn("A AlexIA não armazena conversas ou avaliações", answer)
         self.assertEqual(result["source"], "application")
@@ -1747,43 +1740,47 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual(status["feedback"], {"total": 2, "positive": 1, "negative": 1})
             self.assertEqual(status["lessons"], [])
 
-    def test_explanation_applies_fact_checking_without_unrelated_correction_or_vote_totals(self):
+    def test_binary_feedback_learns_style_only_after_comparison_and_tracks_delivery(self):
         def reply(history, memory_context=None, feedback_delivery=None, **kwargs):
             if feedback_delivery is not None:
                 feedback_delivery.record([{"role": "system", "content": memory_context or ""}])
             return "Resposta."
-
         cfg = {"provider": "local", "mode": "local", "feedback_learning_enabled": "true"}
         with (patch.object(routes, "connect", self.connect_test_db),
               patch.object(routes, "get_config", return_value=cfg),
               patch.object(routes, "generate_local_reply", side_effect=reply) as model):
-            for vote in (FeedbackInput(rating=-1, comment="Você errou. Informação errada."),
-                         FeedbackInput(rating=1)):
-                result = routes.send_message(1, MessageInput(content="O que é uma lente?"))
-                routes.message_feedback(result["assistant_message_id"], vote)
-            result = routes.send_message(1, MessageInput(content="Por que o gelo flutua?"))
+            for length, rating in ((30, 1), (150, -1)):
+                for i in range(5):
+                    with self.connect_test_db() as db:
+                        db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                                   ("Por que o gelo flutua?",))
+                        aid = db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant',?)",
+                                         ("texto " * length,)).lastrowid
+                    routes.message_feedback(aid, FeedbackInput(rating=rating))
+                    if length == 30:
+                        self.assertEqual(routes.feedback_learning_status()["style"]["patterns"], [])
+            self.assertEqual(routes.feedback_learning_status()["style"]["samples"], 10)
+            result = routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
             context = model.call_args.kwargs["memory_context"]
-            self.assertIn("Ao apresentar fatos", context)
-            self.assertNotIn("Quando o usuário corrigir", context)
+            self.assertIn("Prefira uma explicação mais concisa", context)
             self.assertNotIn("SINAL DE SATISFAÇÃO", context)
-            self.assertNotIn("avaliações posteriores", context)
+            self.assertNotIn("texto texto", context)
             with self.connect_test_db() as db:
                 keys = db.execute(
-                    "SELECT lesson_key FROM assistant_feedback_learning_applications "
-                    "WHERE assistant_message_id=?", (result["assistant_message_id"],)
-                )
-                self.assertEqual([row[0] for row in keys], ["global.fact_verification"])
-            # O provedor não confirmou entrega: não registrar uma aplicação.
+                    "SELECT lesson_key FROM assistant_feedback_learning_applications WHERE assistant_message_id=?",
+                    (result["assistant_message_id"],)
+                ).fetchall()
+                self.assertEqual([row[0] for row in keys], ["style.concise"])
             model.side_effect = lambda *args, **kwargs: "Resposta sem confirmação."
-            skipped = routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
+            skipped = routes.send_message(1, MessageInput(content="Por que a Lua brilha?"))
             with self.connect_test_db() as db:
-                self.assertEqual(db.execute(
-                    "SELECT COUNT(*) FROM assistant_feedback_learning_applications "
-                    "WHERE assistant_message_id=?", (skipped["assistant_message_id"],)
-                ).fetchone()[0], 0)
-            model.side_effect = reply
-            routes.send_message(1, MessageInput(content="Na verdade, você errou. Confira."))
-            self.assertIn("Quando o usuário corrigir", model.call_args.kwargs["memory_context"])
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM assistant_feedback_learning_applications WHERE assistant_message_id=?",
+                                            (skipped["assistant_message_id"],)).fetchone()[0], 0)
+            routes.send_message(1, MessageInput(content="Por que o gelo flutua? Explique em detalhes."))
+            self.assertNotIn("Prefira uma explicação mais concisa", model.call_args.kwargs["memory_context"])
+            cfg["feedback_learning_enabled"] = "false"
+            routes.send_message(1, MessageInput(content="Por que o céu é azul?"))
+            self.assertNotIn("Prefira uma explicação mais concisa", model.call_args.kwargs["memory_context"])
 
     def test_message_feedback_route_persists_rating_and_restores_it_in_history(self):
         with self.connect_test_db() as db:
@@ -1950,112 +1947,29 @@ class MessagePersistenceTests(unittest.TestCase):
             )
         )
 
-    def test_learned_feedback_is_applied_in_a_different_conversation(self):
+    def test_legacy_feedback_is_archived_not_injected_and_survives_chat_deletion(self):
         with self.connect_test_db() as db:
-            db.execute(
-                "INSERT INTO conversations(id,title,updated_at) VALUES(2,'Nova conversa','now')"
-            )
-            db.execute(
-                "INSERT INTO messages(conversation_id,role,content) "
-                "VALUES(1,'user','Pesquise este canal do YouTube.')"
-            )
-            assistant_id = db.execute(
-                "INSERT INTO messages(conversation_id,role,content) "
-                "VALUES(1,'assistant','Resposta com vídeos de outro canal.')"
-            ).lastrowid
-
-        with patch.object(routes, "connect", self.connect_test_db):
-            routes.message_feedback(
-                assistant_id,
-                FeedbackInput(
-                    rating=-1,
-                    comment="Os vídeos são de outro canal; confira o canal correto.",
-                ),
-            )
-
-        captured = {}
-
-        def fake_local_reply(history, memory_context=None, feedback_delivery=None):
-            captured["memory_context"] = memory_context or ""
-            if feedback_delivery is not None:
-                feedback_delivery.record([{"role": "system", "content": memory_context or ""}])
-            return "Resposta de teste."
-
-        with patch.object(routes, "connect", self.connect_test_db), \
-             patch.object(routes, "get_config", return_value={"provider": "local"}), \
-             patch.object(routes, "generate_local_reply", side_effect=fake_local_reply):
-            response = routes.send_message(
-                2, MessageInput(content="Me fale sobre outro canal do YouTube.")
-            )
-
-        self.assertIn("canais homônimos", captured["memory_context"])
-        self.assertIn("vídeo pertence ao canal exato", captured["memory_context"])
-
-        with patch.object(routes, "connect", self.connect_test_db):
-            before_rating = routes.feedback_learning_status()
-            self.assertEqual(before_rating["applications"]["total"], 1)
-            routes.message_feedback(
-                response["assistant_message_id"],
-                FeedbackInput(rating=1),
-            )
-            after_rating = routes.feedback_learning_status()
-
-        self.assertEqual(after_rating["applications"]["positive"], 1)
-        self.assertEqual(after_rating["applications"]["rated"], 1)
-        lesson = next(
-            item for item in after_rating["lessons"]
-            if item["lesson_key"] == "youtube.channel_identity"
-        )
-        self.assertEqual(lesson["application_count"], 1)
-        self.assertEqual(lesson["positive_outcomes"], 1)
-
-        # Excluir tanto a conversa que originou a orientação quanto a conversa
-        # que recebeu a aplicação deve apagar o histórico bruto, não o aprendizado.
-        with patch.object(routes, "connect", self.connect_test_db):
+            db.execute("INSERT INTO conversations(id,title,updated_at) VALUES(2,'Nova conversa','now')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Pesquise este canal do YouTube.')")
+            aid = db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Resposta com vídeos de outro canal.')").lastrowid
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "local"}),
+              patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model):
+            routes.message_feedback(aid, FeedbackInput(rating=-1, comment="Os vídeos são de outro canal; confira o canal correto."))
+            self.assertTrue(routes.feedback_learning_status()["lessons"])
+            result = routes.send_message(2, MessageInput(content="Me fale sobre outro canal do YouTube."))
+            self.assertNotIn("canais homônimos", model.call_args.kwargs["memory_context"])
+            self.assertNotIn("feedback_delivery", model.call_args.kwargs)
+            routes.message_feedback(result["assistant_message_id"], FeedbackInput(rating=1))
             routes.delete_conversation(1)
-            source_deleted = routes.feedback_learning_status()
-            self.assertTrue(
-                any(
-                    item["lesson_key"] == "youtube.channel_identity"
-                    for item in source_deleted["lessons"]
-                )
-            )
             routes.delete_conversation(2)
-            after_all_chats_deleted = routes.feedback_learning_status()
-
-        self.assertEqual(after_all_chats_deleted["feedback"]["total"], 2)
-        self.assertEqual(after_all_chats_deleted["feedback"]["positive"], 1)
-        self.assertEqual(after_all_chats_deleted["feedback"]["negative"], 1)
-        preserved_lesson = next(
-            item for item in after_all_chats_deleted["lessons"]
-            if item["lesson_key"] == "youtube.channel_identity"
-        )
-        self.assertEqual(preserved_lesson["evidence_count"], 1)
-        self.assertEqual(preserved_lesson["application_count"], 1)
-        self.assertEqual(preserved_lesson["positive_outcomes"], 1)
-
-        with patch.object(routes, "connect", self.connect_test_db):
-            with routes.connect() as db:
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0],
-                    0,
-                )
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM assistant_feedback_events").fetchone()[0],
-                    0,
-                )
-                self.assertEqual(
-                    db.execute(
-                        "SELECT COUNT(*) FROM assistant_feedback_learning_evidence"
-                    ).fetchone()[0],
-                    0,
-                )
-                self.assertEqual(
-                    db.execute(
-                        "SELECT COUNT(*) FROM assistant_feedback_learning_applications"
-                    ).fetchone()[0],
-                    0,
-                )
+            status = routes.feedback_learning_status()
+            self.assertEqual(status["feedback"], {"total": 2, "positive": 1, "negative": 1})
+            self.assertEqual(status["applications"]["total"], 0)
+            self.assertTrue(status["lessons"])
+            with self.connect_test_db() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM assistant_feedback").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM assistant_feedback_events").fetchone()[0], 0)
 
     def test_message_feedback_rejects_user_messages(self):
         with self.connect_test_db() as db:

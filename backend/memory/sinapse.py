@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from backend.analysis.question_analyzer import QuestionAnalysis
+from backend.analysis.question_analyzer import QuestionAnalysis, _refers_to_latest_explanation
 from backend.core.paths import DATA_DIR
 from backend.memory import concepts, specialists
 
@@ -207,6 +207,49 @@ def contextual_candidate(question: str) -> str | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
+def inherited_operation_candidate(question: str) -> bool:
+    """Uma retomada explícita pode omitir a operação; não herde tema em pergunta independente."""
+    if len(question) > 1500 or "```" in question:
+        return False
+    words = _terms(question)
+    return bool(
+        _refers_to_latest_explanation(question)
+        and not words & set.union(*_CONTEXT_ALIASES.values(), *_CONTEXT_OPERATIONS.values())
+        and not _other_language(question, words)
+        and not words & {"postgresql", "postgres", "mysql", "mariadb", "oracle", "sqlserver", "duckdb"}
+        and not re.search(r"\bsql\s+server\b", _normalize(question))
+    )
+
+
+def _inherited_operation(question: str, history: list[dict] | None) -> tuple[str, str] | None:
+    """Recupere somente domínio/operação da última pergunta, ancorados em argumento citado."""
+    if not history or not inherited_operation_candidate(question):
+        return None
+    previous = next((m.get("content", "") for m in reversed(history) if m.get("role") == "user"), "")
+    if not isinstance(previous, str) or len(previous) > 1500 or "```" in previous:
+        return None
+    prior = _terms(previous)
+    if _other_language(previous, prior):
+        return None
+    domains = {domain for domain, aliases in _CONTEXT_ALIASES.items() if prior & aliases}
+    if len(domains) != 1:
+        return None
+    domain = next(iter(domains))
+    operations = prior & set.union(*_CONTEXT_OPERATIONS.values())
+    if len(operations) != 1 or not operations <= _CONTEXT_OPERATIONS[domain]:
+        return None
+    operation = next(iter(operations))
+    # Um identificador simples compartilhado é uma âncora mais forte que termos
+    # genéricos como "valor". Não transfira valores, código ou afirmações antigos.
+    arguments = set(re.findall(
+        rf"\b{re.escape(operation)}\s*\(\s*([a-z_][a-z0-9_]{{1,63}})\s*\)",
+        _normalize(previous),
+    )) - {"null", "true", "false", "none", "valor", "valores", "coluna", "dados"}
+    if not arguments & _terms(question):
+        return None
+    return domain, operation
+
+
 def _contextual_domain(question: str, history: list[dict] | None) -> str | None:
     """Only use adjacent user turns, never assistant assertions or old operands."""
     domain = contextual_candidate(question)
@@ -306,6 +349,12 @@ def consult(question: str, analysis: QuestionAnalysis, *,
                      or analysis.requires_current_information)):
         return Consultation()
     domain = _contextual_domain(question, history)
+    retrieval_question = question
+    if not ordinary and not domain:
+        inherited = _inherited_operation(question, history)
+        if inherited:
+            domain, operation = inherited
+            retrieval_question = f"{question} {operation}"
     if not ordinary and not domain:
         # Uma continuação pode nomear explicitamente a linguagem e a operação.
         # Nesse caso não é necessário herdar o domínio do histórico.
@@ -317,7 +366,7 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         else:
             return Consultation()
     try:
-        refs = retrieve(question, domain_hint=domain)
+        refs = retrieve(retrieval_question, domain_hint=domain)
     except ConflictingSources:
         return Consultation(verified_answer=(
             "Encontrei informações incompatíveis nas referências locais sobre este ponto. "

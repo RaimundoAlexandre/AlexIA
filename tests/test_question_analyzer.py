@@ -480,6 +480,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
 
     def test_project_correction_and_self_queries_do_not_trigger_external_search(self):
         cases = (
+            ("Para este teste fictício, meu projeto se chama Aurora e utiliza SQLite.", "project_name_declaration"),
             ("Corrigindo uma informação: o nome do projeto fictício agora é Prisma, não Farol.", "project_name_declaration"),
             ("Quem criou você e qual é a diferença entre a AlexIA e o modelo Qwen?", "identity_question"),
             ("Você consegue confirmar em qual tipo de dispositivo de armazenamento está instalada atualmente?", "runtime_information_request"),

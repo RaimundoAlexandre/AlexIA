@@ -787,6 +787,9 @@ class QuestionAnalyzerTests(unittest.TestCase):
             "Qual é o canal de atendimento da empresa?",
             "Você conhece os canais de TV por assinatura?",
             "Quais são os canais de suporte disponíveis?",
+            "Explique o canal de drenagem.",
+            "Como funciona o canal do Panamá?",
+            "Explique os canais de memória RAM.",
         )
         for question in questions:
             with self.subTest(question=question):

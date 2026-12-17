@@ -29,6 +29,27 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertEqual(result.reasoning_mode, "fast")
                 self.assertFalse(result.requires_web_search)
 
+    def test_explanation_guidance_does_not_force_familiar_analogies(self):
+        for question, required in (
+            ("Por que o sal se dissolve na água?", "processo real"),
+            ("Como funciona uma bússola?", "mecanismo real"),
+            ("O que é uma liga metálica?", "sem perder a precisão"),
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                guidance = " ".join(result.guidance)
+                self.assertTrue(result.standalone_explanation)
+                self.assertIn(required, guidance)
+                self.assertNotIn("situação familiar", guidance)
+                self.assertNotIn("comparação cotidiana", guidance)
+        history = [
+            {"role": "user", "content": "Como funciona uma bússola?"},
+            {"role": "assistant", "content": "Explicação anterior."},
+        ]
+        followup = analyze_question("E se eu estiver perto de um ímã?", history)
+        self.assertTrue(followup.requires_conversation_context)
+        self.assertIn("Não repita automaticamente", " ".join(followup.guidance))
+
     def test_short_guidance_yields_to_requested_depth_and_format(self):
         for question in (
             "Por que o espelho embaça? Explique com detalhes.",

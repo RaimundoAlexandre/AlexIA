@@ -16,6 +16,7 @@ from statistics import mean, median
 GUIDANCE = {
     "hardware": "Distinga memória física, compartilhada, unidades e interfaces. Não infira a configuração atual.",
     "windows": "Distinga comportamento padrão de configuração específica. Não presuma acesso ao PC nem execute alterações.",
+    "fisica": "Explique o mecanismo físico e as condições. Diferencie grandezas, não inverta causa e efeito.",
     "programacao": "Confira versão, efeito e retorno. Diferencie análise de execução.",
     "matematica": "Confira hipóteses e unidades. Peça dados ausentes.",
     "dados": "Confira dialeto, nulos e ordem. Não suponha o esquema real.",

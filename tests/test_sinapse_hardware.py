@@ -221,6 +221,74 @@ class MeasurementTests(unittest.TestCase):
         for row in rows:
             self.assertIn(row["answer"], before_key)
 
+    def test_integration_four_conditions_use_real_routes_and_track_delivery(self):
+        packets = []
+
+        def completion(request, timeout):
+            self.assertTrue(request.full_url.endswith("/v1/chat/completions"))
+            packets.append(json.loads(request.data))
+            return io.BytesIO(json.dumps({"choices": [{
+                "message": {"content": "Resposta simulada."}, "finish_reason": "stop"
+            }]}).encode())
+
+        def count(messages, port):
+            # Força descarte somente para o caso SQL com evidência preparada.
+            evidence = any(m["content"].startswith("SINAPSE local.") for m in messages)
+            return 4096 if evidence and "AVG" in messages[-1]["content"] else 800
+
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+              patch.object(validation.database, "DB_PATH", Path(folder) / "real.sqlite3"),
+              patch.object(hw.sinapse, "date", wraps=date) as clock,
+              patch.object(hw.local, "ensure_local_server"),
+              patch.object(hw.local, "load_local_config", return_value=dict(hw.local._DEFAULTS)),
+              patch.object(hw.local, "_count_prompt_tokens", side_effect=count),
+              patch.object(hw.local.urllib.request, "urlopen", side_effect=completion)):
+            clock.today.return_value = date(2026, 12, 17)
+            rows = validation.compare_integration(hw.local.generate_reply)
+            self.assertFalse(validation.database.DB_PATH.exists())
+
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(len(packets), 22)
+        payloads = iter(packets)
+        for i in range(0, len(rows), 4):
+            group = rows[i:i + 4]
+            self.assertEqual({(row["sinapse"], row["feedback"]) for row in group},
+                             set(validation.INTEGRATION_MODES))
+            self.assertEqual(len({row["seed"] for row in group}), 1)
+            for row in group:
+                if not row["feedback"]:
+                    self.assertEqual(row["lessons"], [])
+                if row["source"] == "sinapse":
+                    self.assertEqual(row["attempts"], [])
+                    continue
+                payload = next(payloads)
+                self.assertEqual(payload["seed"], row["seed"])
+                self.assertEqual(len(row["attempts"]), 1)
+                attempt = row["attempts"][0]
+                delivered = any(m["content"].startswith("SINAPSE local.")
+                                for m in payload["messages"])
+                self.assertEqual(attempt["delivery"] == "enviada", delivered)
+                if row["case"] in (1, 2) and row["sinapse"]:
+                    self.assertTrue(attempt["prepared"])
+                    self.assertEqual(attempt["delivery"],
+                                     "enviada" if row["case"] == 1 else "omitida")
+                else:
+                    self.assertFalse(attempt["prepared"])
+                    self.assertIsNone(attempt["delivery"])
+                self.assertNotIn("Resposta fictícia de teste", str(payload))
+                if row["case"] == 3:
+                    self.assertIn("COUNT(email)", str(payload))
+                if row["case"] == 6:
+                    self.assertIn("SSD SATA e NVMe", str(payload))
+                    self.assertNotIn("Como ordenar uma lista em Python?", str(payload))
+        report = validation.format_integration_report(rows)
+        before, key = report.split("CHAVE DE IDENTIFICAÇÃO", 1)
+        self.assertNotIn("feedback=", before)
+        self.assertEqual(key.count("feedback="), 24)
+        self.assertIn("entrega=omitida", key)
+        self.assertIn("entrega=enviada", key)
+        self.assertIn("Sem chamada ao modelo.", key)
+
     def test_validation_closes_its_server_on_generation_failure(self):
         with (patch.object(validation, "check_environment"),
               patch.object(hw.local, "ensure_local_server"),

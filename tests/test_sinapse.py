@@ -106,6 +106,8 @@ class SinapseTests(unittest.TestCase):
             "O que é uma extensão de cílios?",
             "Windows", "Qual é a origem da palavra janela?",
             "Como reiniciar uma receita?", "Como remover o mouse USB no Windows?",
+            "Se eu apagar um atalho de arquivo no Linux, o original será excluído?",
+            "Como ejetar um pendrive no Ubuntu?",
             "Pesquise agora sobre o limite de arquivo FAT32.",
             "Traduza a frase sobre SSD SATA e NVMe.",
             "Qual é o hardware do computador onde a AlexIA está executando?",

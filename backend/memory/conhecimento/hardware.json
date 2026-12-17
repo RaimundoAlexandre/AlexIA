@@ -38,6 +38,18 @@
       "source": "https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc",
       "claim": "windows.gpu.memory",
       "value": "separate"
+    },
+    {
+      "id": "ssd-interface",
+      "state": "approved",
+      "keys": [
+        "hardware_ssd_interface",
+        "ssd sata nvme"
+      ],
+      "note": "M.2 é um formato físico; SSDs M.2 podem usar SATA ou PCIe/NVMe. O encaixe físico não garante compatibilidade: confirme protocolo, tamanho e suporte no manual da placa-mãe. O desempenho depende do dispositivo e da conexão.",
+      "source": "https://www.kingston.com/en/ssd/ssd-faq",
+      "claim": "storage.m2.compatibility",
+      "value": "protocol-and-slot"
     }
   ]
 }

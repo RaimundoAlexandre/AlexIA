@@ -80,6 +80,35 @@ class SinapseTests(unittest.TestCase):
                 else:
                     self.assertEqual(value, "")
 
+    def test_contextual_references_never_certify_a_previous_operation(self):
+        def consult(q, *prior):
+            history = [{"role": "user", "content": p} for p in prior]
+            return sn.consult(q, analyze_question(q, history=history), history=history)
+        q = "O que acontece quando utilizo append() passando outra lista como argumento?"
+        result = consult(q, "Qual a diferença entre uma lista e uma tupla em Python?")
+        self.assertIn("python-listas", result.context)
+        self.assertIsNone(result.verified_answer)
+        result = consult("E se eu utilizar extend()?",
+                         "Explique listas em Python.", q)
+        self.assertIn("python-listas", result.context)
+        self.assertIsNone(result.verified_answer)
+        result = consult("Qual a diferença entre map() e filter()?",
+                         "Como transformar cada elemento de um array em JavaScript?")
+        self.assertIn("js-map", result.context)
+        self.assertIn("js-filter", result.context)
+        self.assertIsNone(result.verified_answer)
+        for prior in (
+            ("Explique listas em Python.", "Como funciona uma garrafa térmica?"),
+            ("Explique listas em Python.", "Explique append em Ruby."),
+            ("Explique listas em Python.", "Explique append em C#."),
+            ("Explique listas em Python e JavaScript.",),
+        ):
+            self.assertEqual(consult(q, *prior).context, "")
+        self.assertEqual(consult("Explique append em Ruby.", "Explique listas em Python.").context, "")
+        self.assertEqual(consult("Pesquise append.", "Explique listas em Python.").context, "")
+        self.assertIn("[1, 2, 3]", consult("O que retorna list(range(1, 4))?",
+                                       "Explique listas em Python.").verified_answer)
+
     def test_concepts_without_method_names_and_inverse_operation(self):
         join = self.context("Quero juntar todos os itens de outra lista em Python. O que uso?")
         self.assertIn("python-listas", join)

@@ -71,7 +71,7 @@ class MessagePersistenceTests(unittest.TestCase):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))
         for mode in ("local", "hybrid"):
-            with self.subTest(mode=mode), (
+            with (self.subTest(mode=mode),
                 patch.object(routes, "connect", self.connect_test_db),
                 patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode}),
                 patch.object(routes, "datetime") as clock,

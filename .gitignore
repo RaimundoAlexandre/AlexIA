@@ -37,3 +37,9 @@ data/*.sqlite3-*
 /AlexIA.exe
 /Aplicativo/Launcher/bin/
 /Aplicativo/Launcher/obj/
+
+# Estado local do executor WASI e ambientes preservados
+/Configuracoes/python_executor.json
+/Configuracoes/python_executor.json.*.tmp
+/.venv-wasi-anterior-*/
+/.venv-wasi-incompleta-*/

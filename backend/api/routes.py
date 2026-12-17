@@ -23,6 +23,9 @@ from backend.analysis.python_code_validation import (
     must_withhold_python_solution,
     validate_python_answer,
 )
+from backend.analysis.cognitive_coordinator import (
+    ResearchAction, choose_research, should_consult_sinapse,
+)
 from backend.analysis.question_analyzer import (
     analyze_question,
     build_question_analysis_context,
@@ -1433,16 +1436,11 @@ def _send_message(
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        if (
-            provider == "local"
-            and operation_mode != "hybrid"
-            and not question_analysis.external_search_prohibited
-            and (
-                question_analysis.explicit_search_requested
-                or question_analysis.requires_current_information
-            )
-            and literal_message_reply is None
-        ):
+        research_action = choose_research(
+            provider=provider, operation_mode=operation_mode, analysis=question_analysis,
+            literal_reply=literal_message_reply is not None,
+        )
+        if research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
             # local-model answer when the application is in Local mode.
             research_metadata = {
@@ -1462,13 +1460,7 @@ def _send_message(
                 )
                 if isinstance(research_metadata, dict):
                     research_metadata["notice_in_response"] = True
-        elif (
-            provider == "local"
-            and operation_mode == "hybrid"
-            and question_analysis.requires_web_search
-            and question_analysis.topic == "youtube_channel"
-            and literal_message_reply is None
-        ):
+        elif research_action == ResearchAction.YOUTUBE:
             conversation_activity.set_state(conversation_id, "web_search")
             try:
                 research_context, research_metadata = execute_research(
@@ -1487,12 +1479,7 @@ def _send_message(
                 content,
                 research_metadata,
             )
-        elif (
-            provider == "local"
-            and operation_mode == "hybrid"
-            and question_analysis.requires_web_search
-            and literal_message_reply is None
-        ):
+        elif research_action == ResearchAction.WEB:
             conversation_activity.set_state(conversation_id, "web_search")
             try:
                 research_context, research_metadata = execute_research(
@@ -1564,11 +1551,14 @@ def _send_message(
             else None
         )
         consultation = sinapse.Consultation()
-        if (sinapse_enabled and provider == "local" and not context_free
-                and literal_message_reply is None
-                and learning_capability_reply is None and research_metadata is None
-                and not referenced_message_context and not python_review_context
-                and documented_migration is None):
+        if should_consult_sinapse(
+                enabled=sinapse_enabled, provider=provider, context_free=context_free,
+                literal_reply=literal_message_reply is not None,
+                learning_reply=learning_capability_reply is not None,
+                research_attempted=research_metadata is not None,
+                referenced_context=bool(referenced_message_context),
+                python_review=bool(python_review_context),
+                documented_migration=documented_migration is not None):
             started = time.perf_counter()
             consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)

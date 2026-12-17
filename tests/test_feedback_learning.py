@@ -116,6 +116,18 @@ class FeedbackLearningTests(unittest.TestCase):
             "youtube",
         )
 
+    def test_video_hardware_and_generic_video_are_not_youtube_feedback(self):
+        for question, expected in (
+            ("Qual é a minha placa de vídeo?", "technology"),
+            ("Como funciona um canal de memória RAM?", "technology"),
+            ("Como converter um vídeo?", "general"),
+            ("Como editar vídeo em Python?", "programming"),
+            ("Você conhece o canal Curso em Vídeo?", "youtube"),
+            ("Qual placa de vídeo o canal do YouTube utiliza?", "youtube"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(detect_feedback_topic(question), expected)
+
     def test_negated_criticism_is_not_learned_as_error(self):
         for comment, expected in (
             ("Não inventou informações. Faltou um exemplo.", set()),

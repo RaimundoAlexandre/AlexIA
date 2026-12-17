@@ -236,7 +236,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .top-left{gap:5px}
   .system-telemetry{transform:scale(.94);transform-origin:right center}
   .telemetry-item{min-width:30px;padding:3px}
-  .mode-pill{max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mode-pill{max-width:108px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}

@@ -20,6 +20,10 @@ Na cópia de desenvolvimento, escolha o provedor local e marque **Configuraçõe
 | Em Python, como percorrer duas listas em paralelo? | Recupera a nota de `zip` para orientar a explicação do modelo. |
 | Como configurar notificações push em JS? | Não associa a pergunta ao método de arrays. |
 
+No topo, **SINAPSE · LOCAL** indica que o recurso está ligado. A identificação **SINAPSE · Referências locais** na resposta indica uma verificação direta com referências. Perguntas abertas podem seguir para o modelo. O log de duração registra a decisão no campo `sinapse`, sem incluir a pergunta nesse campo.
+
+A interface aguarda no mínimo um segundo entre o envio e a apresentação de uma resposta bem-sucedida, inclusive em uma nova tentativa. O tempo de processamento conta nesse intervalo. Falhas, abertura do histórico, medições da API e gravação da resposta continuam sem a pausa visual.
+
 A API indica `source=sinapse` nas respostas diretas. As referências são endereços da documentação guardados no pacote. Não houve consulta à internet durante a verificação. Desmarcar e salvar interrompe o uso do SINAPSE sem apagar histórico ou preferências.
 
 ## Decisões de arquitetura

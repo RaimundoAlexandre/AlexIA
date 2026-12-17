@@ -808,12 +808,12 @@ function createActivityIndicator() {
   return { indicator, label };
 }
 
-function stopActivityStatusPolling() {
+function stopActivityStatusPolling(keepReveal = false) {
   if (activityStatusTimer !== null) {
     window.clearInterval(activityStatusTimer);
     activityStatusTimer = null;
   }
-  if (activityRevealTimer !== null) {
+  if (!keepReveal && activityRevealTimer !== null) {
     window.clearTimeout(activityRevealTimer);
     activityRevealTimer = null;
   }
@@ -833,7 +833,7 @@ async function refreshActivityStatus(conversationId, labelElement) {
   activityStatusLoading = true;
   try {
     const status = await api(`/conversations/${conversationId}/activity`);
-    if (!labelElement.isConnected) return;
+    if (!labelElement.isConnected || labelElement.dataset.finished) return;
     const nextLabel = activityLabelFor(status);
     if (labelElement.textContent !== nextLabel) {
       labelElement.textContent = nextLabel;
@@ -848,7 +848,7 @@ async function refreshActivityStatus(conversationId, labelElement) {
 function startActivityStatusPolling(conversationId, labelElement) {
   stopActivityStatusPolling();
 
-  // Respostas rápidas não exibem um indicador que apareça e desapareça imediatamente.
+  // Suaviza a transição entre o envio e o indicador de atividade.
   activityRevealTimer = window.setTimeout(() => {
     if (labelElement?.isConnected) {
       labelElement.closest(".activity-indicator")?.classList.add("is-visible");
@@ -863,11 +863,25 @@ function startActivityStatusPolling(conversationId, labelElement) {
   );
 }
 
+const MIN_REPLY_DISPLAY_MS = 1000;
+
+async function waitForReplyDisplay(started, label) {
+  if (!label.isConnected) return;
+  const remaining = MIN_REPLY_DISPLAY_MS - (performance.now() - started);
+  if (remaining <= 0) return;
+  // A resposta já está salva. Não consultar mais o servidor durante a pausa visual.
+  stopActivityStatusPolling(true);
+  label.dataset.finished = "true";
+  label.textContent = ACTIVITY_LABELS.finalizing;
+  await new Promise(resolve => window.setTimeout(resolve, Math.ceil(remaining)));
+}
+
 async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
   const content = input.value.trim();
   if (!content || busy) return;
+  const started = performance.now();
 
   let requestConversationId = null;
   let previousMaxMessageId = 0;
@@ -914,6 +928,7 @@ async function sendMessage(event) {
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", body: JSON.stringify({ content })
     });
+    await waitForReplyDisplay(started, activity.label);
     pending.remove();
 
     // A resposta fica vinculada à conversa original. Se ela deixou de estar
@@ -983,6 +998,7 @@ async function sendMessage(event) {
 
 async function retryMessage(messageId) {
   if (busy || !activeId) return;
+  const started = performance.now();
 
   const conversationId = activeId;
   let pending = null;
@@ -1007,6 +1023,7 @@ async function retryMessage(messageId) {
       "/conversations/" + conversationId + "/messages/" + messageId + "/retry",
       { method: "POST" }
     );
+    await waitForReplyDisplay(started, activity.label);
     pending.remove();
     if (activeId === conversationId) {
       await openConversation(conversationId);
@@ -1304,6 +1321,16 @@ async function refreshFeedbackLearningStatus() {
   list.hidden = lessons.length === 0;
 }
 
+function updateProviderBadge(config) {
+  const pill = $("provider-pill");
+  const local = selectedProvider === "local";
+  const enabled = local && config.sinapse_enabled === "true";
+  pill.textContent = enabled ? "SINAPSE · LOCAL" : (local ? "MODELO LOCAL" : "DEMONSTRAÇÃO");
+  pill.title = enabled
+    ? "SINAPSE ativado. As respostas diretas identificam as referências locais."
+    : (local ? "SINAPSE desativado" : "O SINAPSE requer o modelo local.");
+}
+
 async function loadSettings() {
   const config = await api("/config");
   $("mode-select").value = config.mode || "hybrid";
@@ -1311,7 +1338,7 @@ async function loadSettings() {
   $("provider-select").value = selectedProvider;
   $("learning-enabled").checked = config.feedback_learning_enabled !== "false";
   $("sinapse-enabled").checked = config.sinapse_enabled === "true";
-  $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
+  updateProviderBadge(config);
   await refreshLocalStatus();
   await refreshResearchStatus();
   await refreshFeedbackLearningStatus();
@@ -1437,9 +1464,9 @@ $("save-settings").addEventListener("click", async () => {
       })
     });
     selectedProvider = config.provider || "demo";
-    $("provider-pill").textContent = selectedProvider === "local" ? "MODELO LOCAL" : "DEMONSTRAÇÃO";
+    updateProviderBadge(config);
     $("settings-feedback").textContent = selectedProvider === "local"
-      ? "Preferências salvas. O servidor do modelo será iniciado ao enviar a próxima mensagem."
+      ? (config.sinapse_enabled === "true" ? "Preferências salvas. SINAPSE ativado." : "Preferências salvas. SINAPSE desativado.")
       : "Preferências salvas. A AlexIA usará o provider de demonstração.";
     await refreshLocalStatus();
     await refreshFeedbackLearningStatus();

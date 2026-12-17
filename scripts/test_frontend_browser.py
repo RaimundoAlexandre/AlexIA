@@ -174,13 +174,62 @@ def run():
                         }""")
                         toggle = page.locator("#sinapse-enabled")
                         assert not toggle.is_checked()
+                        assert page.locator("#provider-pill").inner_text() == "MODELO LOCAL"
                         toggle.check()
                         page.locator("#save-settings").click()
                         page.wait_for_function("window.testSettings.sinapse_enabled === 'true'")
                         toggle.uncheck()
                         page.evaluate("loadSettings()")
                         assert toggle.is_checked()
+                        assert page.locator("#provider-pill").inner_text() == "SINAPSE · LOCAL"
+                        assert "SINAPSE ativado" in page.locator("#settings-feedback").inner_text()
                         assert not page.locator("#learning-enabled").is_checked()
+                    if width == 1366:
+                        times = page.evaluate("""async () => {
+                            const results = {};
+                            let serverMs = 0, failed = false, calls = 0;
+                            window.api = async (path, options = {}) => {
+                                if (path.endsWith('/activity')) return {state: 'analysis'};
+                                if (path === '/conversations') return [];
+                                if (path === '/conversations/8') return {messages: failed ? [] : [
+                                    {role: 'assistant', content: 'Resposta', id: 22}
+                                ]};
+                                if (options.method === 'POST') {
+                                    calls++;
+                                    if (failed) throw new Error('falha de teste');
+                                    if (serverMs) await new Promise(r => setTimeout(r, serverMs));
+                                    return {assistant_message: 'Resposta', user_message_id: 21,
+                                            assistant_message_id: 22};
+                                }
+                                throw new Error(path);
+                            };
+                            activeId = 8;
+                            for (const key of ['fast', 'slow', 'retry', 'error']) {
+                                $('messages').replaceChildren();
+                                serverMs = key === 'slow' ? 1100 : 0;
+                                failed = key === 'error';
+                                $('message-input').value = 'Teste';
+                                const start = performance.now();
+                                const job = key === 'retry' ? retryMessage(21) : sendMessage();
+                                if (key === 'fast' || key === 'retry') {
+                                    await new Promise(r => setTimeout(r, 500));
+                                    if (!busy || $('message-22') ||
+                                        !document.querySelector('.pending .activity-indicator.is-visible')) {
+                                        throw new Error('Resposta exibida antes da pausa mínima');
+                                    }
+                                }
+                                await job;
+                                results[key] = performance.now() - start;
+                                if (busy || document.querySelector('.pending') ||
+                                    (!failed && !$('message-22'))) throw new Error(key);
+                            }
+                            results.calls = calls;
+                            return results;
+                        }""")
+                        assert times["fast"] >= 999 and times["retry"] >= 999, times
+                        assert 1099 <= times["slow"] < 1950 and times["error"] < 950, times
+                        assert times["calls"] == 4, times
+                        print("PASS reply timing (ms)", times)
                     print(f"PASS settings layout {label}: actions visible, content scrolls")
                 finally:
                     page.close()

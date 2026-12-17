@@ -6,23 +6,63 @@
     {
       "id": "sqlite-count",
       "state": "approved",
-      "keys": ["count", "sqlite sqlite3"],
+      "keys": [
+        "count",
+        "sqlite sqlite3"
+      ],
       "note": "No SQLite, count(*) conta as linhas do grupo. count(coluna) considera só as linhas em que a expressão não é NULL.",
-      "source": "https://www.sqlite.org/lang_aggfunc.html"
+      "source": "https://www.sqlite.org/lang_aggfunc.html",
+      "claim": "sqlite.count.expression.nulls",
+      "value": "ignore"
     },
     {
       "id": "sqlite-ordem",
       "state": "approved",
-      "keys": ["ordem ordenar order ordenacao", "sqlite sqlite3", "resultados select consulta linhas by"],
+      "keys": [
+        "ordem ordenar order ordenacao",
+        "sqlite sqlite3",
+        "resultados select consulta linhas by"
+      ],
       "note": "No SQLite, a ordem das linhas de um SELECT sem ORDER BY é indefinida. Para desempate previsível, inclua uma chave única como último critério.",
-      "source": "https://www.sqlite.org/lang_select.html#orderby"
+      "source": "https://www.sqlite.org/lang_select.html#orderby",
+      "claim": "sqlite.order.without-order-by",
+      "value": "undefined"
     },
     {
       "id": "sqlite-bm25",
       "state": "approved",
-      "keys": ["bm25", "sqlite sqlite3 fts5"],
+      "keys": [
+        "bm25",
+        "sqlite sqlite3 fts5"
+      ],
       "note": "Na função bm25 do SQLite FTS5, valores numericamente menores indicam melhor correspondência. A ordenação crescente prioriza esses resultados.",
-      "source": "https://www.sqlite.org/fts5.html#the_bm25_function"
+      "source": "https://www.sqlite.org/fts5.html#the_bm25_function",
+      "claim": "sqlite.fts5.bm25.best",
+      "value": "lowest"
+    },
+    {
+      "id": "sqlite-avg",
+      "state": "approved",
+      "keys": [
+        "avg",
+        "sqlite sqlite3"
+      ],
+      "note": "No SQLite, avg ignora NULL e retorna NULL se não houver entradas não nulas. Texto ou BLOB sem representação numérica é interpretado como zero.",
+      "source": "https://www.sqlite.org/lang_aggfunc.html",
+      "claim": "sqlite.avg.nulls",
+      "value": "ignore"
+    },
+    {
+      "id": "sqlite-foreign",
+      "state": "approved",
+      "keys": [
+        "foreign_keys estrangeiras estrangeira",
+        "sqlite sqlite3"
+      ],
+      "note": "No SQLite, confira PRAGMA foreign_keys na conexão. Quando necessário, habilite com PRAGMA foreign_keys = ON antes de iniciar uma transação.",
+      "source": "https://www.sqlite.org/foreignkeys.html",
+      "claim": "sqlite.foreign_keys.scope",
+      "value": "connection"
     }
   ]
 }

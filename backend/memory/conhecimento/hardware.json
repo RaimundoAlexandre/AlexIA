@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-17",
+  "expires": "2027-12-17",
+  "records": [
+    {
+      "id": "binario",
+      "state": "approved",
+      "keys": [
+        "gib mib kib",
+        "gb mb kb bytes converter converta em para equivale quantos"
+      ],
+      "note": "KiB, MiB e GiB são unidades binárias de 1.024, 1.048.576 e 1.073.741.824 bytes. kB, MB e GB usam potências de 1.000.",
+      "source": "https://physics.nist.gov/cuu/Units/binary.html",
+      "claim": "units.gib.bytes",
+      "value": "1073741824"
+    },
+    {
+      "id": "decimal",
+      "state": "approved",
+      "keys": [
+        "gb mb kb",
+        "bytes converter converta em para quantos equivale"
+      ],
+      "note": "Um GB decimal equivale a um bilhão de bytes. Um MB decimal equivale a um milhão de bytes.",
+      "source": "https://physics.nist.gov/cuu/Units/binary.html",
+      "claim": "units.gb.bytes",
+      "value": "1000000000"
+    },
+    {
+      "id": "memoria-video",
+      "state": "approved",
+      "keys": [
+        "vram gpu",
+        "compartilhada dedicada compartilhado dedicado"
+      ],
+      "note": "No Windows, memória de vídeo dedicada e memória do sistema compartilhável com a GPU são medidas separadas. Não some as duas como se tudo fosse VRAM dedicada.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc",
+      "claim": "windows.gpu.memory",
+      "value": "separate"
+    }
+  ]
+}

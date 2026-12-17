@@ -6,44 +6,148 @@
     {
       "id": "python-listas",
       "state": "approved",
-      "keys": ["append extend", "python py"],
+      "keys": [
+        "append extend",
+        "python py"
+      ],
       "note": "Em listas Python, append insere o argumento como um único item. extend percorre o iterável e adiciona seus elementos individualmente. Ambos modificam a lista e retornam None.",
-      "source": "https://docs.python.org/pt-br/3/tutorial/datastructures.html"
+      "source": "https://docs.python.org/pt-br/3/tutorial/datastructures.html",
+      "claim": "python3.append.return",
+      "value": "none"
     },
     {
       "id": "python-ordenacao",
       "state": "approved",
-      "keys": ["sort sorted ordenar ordenacao", "python py", "list lista listas sort sorted"],
+      "keys": [
+        "sort sorted ordenar ordenacao",
+        "python py",
+        "list lista listas sort sorted"
+      ],
       "note": "Em Python, lista.sort() ordena a própria lista e retorna None. sorted(iterável) produz uma nova lista ordenada.",
-      "source": "https://docs.python.org/pt-br/3/tutorial/datastructures.html"
+      "source": "https://docs.python.org/pt-br/3/tutorial/datastructures.html",
+      "claim": "python3.sort.return",
+      "value": "none"
     },
     {
       "id": "python-range",
       "state": "approved",
-      "keys": ["range", "python py"],
+      "keys": [
+        "range",
+        "python py"
+      ],
       "note": "Em Python, range(início, fim, passo) exclui o fim. Para gerar os inteiros de 1 até 10, inclusive, use range(1, 11).",
-      "source": "https://docs.python.org/pt-br/3/tutorial/controlflow.html#the-range-function"
+      "source": "https://docs.python.org/pt-br/3/tutorial/controlflow.html#the-range-function",
+      "claim": "python3.range.stop",
+      "value": "exclusive"
     },
     {
       "id": "javascript-push",
       "state": "approved",
-      "keys": ["push", "javascript js"],
+      "keys": [
+        "push",
+        "javascript js"
+      ],
       "note": "Em um array JavaScript, push adiciona itens ao fim do próprio array e devolve o novo comprimento.",
-      "source": "https://developer.mozilla.org/pt-BR/docs/Web/JavaScript/Reference/Global_Objects/Array/push"
+      "source": "https://developer.mozilla.org/pt-BR/docs/Web/JavaScript/Reference/Global_Objects/Array/push",
+      "claim": "javascript.push.return",
+      "value": "length"
     },
     {
       "id": "python-sqlite",
       "state": "approved",
-      "keys": ["sqlite sqlite3", "python py", "parametros parametro placeholders placeholder execute consulta"],
+      "keys": [
+        "sqlite sqlite3",
+        "python py",
+        "parametros parametro placeholders placeholder execute consulta"
+      ],
       "note": "O sqlite3 de Python aceita marcadores ? com uma sequência ou marcadores nomeados com um dicionário. Passe os valores separadamente a execute.",
-      "source": "https://docs.python.org/pt-br/3/library/sqlite3.html#how-to-use-placeholders-to-bind-values-in-sql-queries"
+      "source": "https://docs.python.org/pt-br/3/library/sqlite3.html#how-to-use-placeholders-to-bind-values-in-sql-queries",
+      "claim": "python3.sqlite3.values",
+      "value": "bind"
     },
     {
       "id": "python-hipotenusa",
       "state": "approved",
-      "keys": ["hipotenusa hypot", "python py"],
+      "keys": [
+        "hipotenusa hypot",
+        "python py"
+      ],
       "note": "Em Python, math.hypot(a, b) calcula a norma euclidiana de duas coordenadas e pode ser usado para obter a hipotenusa a partir dos catetos.",
-      "source": "https://docs.python.org/pt-br/3/library/math.html#math.hypot"
+      "source": "https://docs.python.org/pt-br/3/library/math.html#math.hypot",
+      "claim": "math.hypotenuse",
+      "value": "euclidean-norm"
+    },
+    {
+      "id": "python-enumerate",
+      "state": "approved",
+      "keys": [
+        "enumerate",
+        "python py"
+      ],
+      "note": "enumerate produz pares de contador e elemento à medida que percorre o iterável. O contador começa em zero ou no valor indicado por start.",
+      "source": "https://docs.python.org/pt-br/3/library/functions.html#enumerate",
+      "claim": "python3.enumerate.start",
+      "value": "0"
+    },
+    {
+      "id": "python-zip",
+      "state": "approved",
+      "keys": [
+        "zip",
+        "python py"
+      ],
+      "note": "zip percorre vários iteráveis em paralelo e forma tuplas. Por padrão, para quando o mais curto acaba. Em Python 3.10 ou posterior, strict=True detecta comprimentos diferentes.",
+      "source": "https://docs.python.org/pt-br/3/library/functions.html#zip",
+      "claim": "python3.zip.default",
+      "value": "shortest"
+    },
+    {
+      "id": "python-get",
+      "state": "approved",
+      "keys": [
+        "get",
+        "dicionario dict chave"
+      ],
+      "note": "dict.get(chave, padrão) retorna o valor associado à chave ou o padrão quando ela está ausente. Sem um padrão explícito, devolve None nessa situação.",
+      "source": "https://docs.python.org/pt-br/3/library/stdtypes.html#dict.get",
+      "claim": "python3.dict.get.missing",
+      "value": "none"
+    },
+    {
+      "id": "python-input",
+      "state": "approved",
+      "keys": [
+        "input",
+        "python py"
+      ],
+      "note": "Em Python 3, input devolve uma string ao ler uma linha com sucesso. Para usar o conteúdo como inteiro, converta com int e trate entradas inválidas.",
+      "source": "https://docs.python.org/pt-br/3/library/functions.html#input",
+      "claim": "python3.input.return",
+      "value": "str"
+    },
+    {
+      "id": "js-map",
+      "state": "approved",
+      "keys": [
+        "map",
+        "javascript js"
+      ],
+      "note": "Em JavaScript, array.map cria outro array com os valores retornados pela função aplicada às posições existentes.",
+      "source": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
+      "claim": "javascript.map.action",
+      "value": "transform"
+    },
+    {
+      "id": "js-filter",
+      "state": "approved",
+      "keys": [
+        "filter",
+        "javascript js"
+      ],
+      "note": "Em JavaScript, array.filter cria um novo array com os elementos aprovados pelo teste. Objetos selecionados continuam sendo referências aos originais.",
+      "source": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/filter",
+      "claim": "javascript.filter.action",
+      "value": "select"
     }
   ]
 }

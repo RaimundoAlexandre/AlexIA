@@ -6,23 +6,51 @@
     {
       "id": "pitagoras",
       "state": "approved",
-      "keys": ["hipotenusa pitagoras", "cateto catetos triangulo calcular calcule formula teorema"],
+      "keys": [
+        "hipotenusa pitagoras",
+        "cateto catetos triangulo calcular calcule formula teorema"
+      ],
       "note": "No triângulo retângulo, com catetos a e b e hipotenusa c, vale c² = a² + b². O comprimento c é a raiz quadrada não negativa dessa soma.",
-      "source": "https://m3.ime.unicamp.br/arquivos/1291/hipotenusa-guia.pdf#page=4"
+      "source": "https://m3.ime.unicamp.br/arquivos/1291/hipotenusa-guia.pdf#page=4",
+      "claim": "math.hypotenuse",
+      "value": "euclidean-norm"
     },
     {
       "id": "mediana",
       "state": "approved",
-      "keys": ["mediana", "dados numeros valores estatistica calcular calcule python"],
+      "keys": [
+        "mediana",
+        "dados numeros valores estatistica calcular calcule python"
+      ],
       "note": "Na mediana usual de dados numéricos ordenados, toma-se o elemento central se a quantidade for ímpar ou a média aritmética dos dois centrais se for par.",
-      "source": "https://docs.python.org/pt-br/3/library/statistics.html#statistics.median"
+      "source": "https://docs.python.org/pt-br/3/library/statistics.html#statistics.median",
+      "claim": "math.median.even",
+      "value": "mean-centres"
     },
     {
       "id": "raiz-inteira",
       "state": "approved",
-      "keys": ["isqrt raiz", "inteira isqrt", "quadrada isqrt"],
+      "keys": [
+        "isqrt raiz",
+        "inteira isqrt",
+        "quadrada isqrt"
+      ],
       "note": "Para inteiro n não negativo, a raiz quadrada inteira é o maior inteiro a com a² ≤ n. Em Python 3.8 ou posterior, math.isqrt(n) faz esse cálculo.",
-      "source": "https://docs.python.org/pt-br/3/library/math.html#math.isqrt"
+      "source": "https://docs.python.org/pt-br/3/library/math.html#math.isqrt",
+      "claim": "math.integer-sqrt",
+      "value": "floor"
+    },
+    {
+      "id": "media",
+      "state": "approved",
+      "keys": [
+        "media",
+        "aritmetica numeros valores calcular calcule"
+      ],
+      "note": "A média aritmética simples divide a soma de todos os valores pela quantidade de observações. A lista precisa ter pelo menos um valor.",
+      "source": "https://docs.python.org/pt-br/3/library/statistics.html#statistics.mean",
+      "claim": "math.mean.algorithm",
+      "value": "sum-over-count"
     }
   ]
 }

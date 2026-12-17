@@ -10,9 +10,10 @@ import re
 import sqlite3
 from contextlib import closing
 from fractions import Fraction
-from statistics import median
+from statistics import mean, median
 
 GUIDANCE = {
+    "hardware": "Distinga memória física, compartilhada e unidades. Não infira a configuração atual.",
     "programacao": "Confira versão, efeito e retorno. Diferencie análise de execução.",
     "matematica": "Confira hipóteses e unidades. Peça dados ausentes.",
     "dados": "Confira dialeto, nulos e ordem. Não suponha o esquema real.",
@@ -27,6 +28,10 @@ _LEGS = re.compile(
 )
 _MEDIAN = re.compile(
     rf"{_ASK}mediana(?: de| dos numeros| dos valores)?[: ]+"
+    rf"({_INT}(?:(?:, |; ?| e ){_INT}){{1,30}})"
+)
+_MEAN = re.compile(
+    rf"{_ASK}media(?: aritmetica)?(?: de| dos numeros| dos valores)?[: ]+"
     rf"({_INT}(?:(?:, |; ?| e ){_INT}){{1,30}})"
 )
 _RANGE = re.compile(
@@ -74,6 +79,12 @@ def _mathematics(text: str, keys: set[str]) -> str | None:
         if not root**2 <= n < (root + 1)**2:
             return _CONFLICT
         return f"**{root}**, pois {root}² ≤ {n} < {root + 1}²."
+    if "media" in keys and (m := _MEAN.fullmatch(text)):
+        values = [int(v) for v in re.findall(_INT, m[1])]
+        result = Fraction(sum(values), len(values))
+        if not math.isclose(float(result), mean(values)):
+            return _CONFLICT
+        return f"**Média = {result}**. A soma dos {len(values)} valores é {sum(values)}."
     if "mediana" in keys and (m := _MEDIAN.fullmatch(text)):
         values = sorted(map(int, re.findall(_INT, m[1])))
         left, right = values[(len(values)-1)//2], values[len(values)//2]
@@ -126,10 +137,34 @@ def _database(text: str, keys: set[str]) -> str | None:
             f"`7, NULL, 7`, os resultados foram **{result[0]}** e **{result[1]}**, respectivamente.")
 
 
-_CHECKS = {"matematica": _mathematics, "programacao": _programming, "dados": _database}
+_UNITS = {"bytes": 1, "kb": 1000, "mb": 10**6, "gb": 10**9,
+          "kib": 1024, "mib": 2**20, "gib": 2**30}
+_LABELS = {"bytes": "bytes", "kb": "kB", "mb": "MB", "gb": "GB",
+           "kib": "KiB", "mib": "MiB", "gib": "GiB"}
+
+
+def _hardware(text: str, keys: set[str]) -> str | None:
+    if not keys & {"binario", "decimal"}:
+        return None
+    unit = r"(bytes|[kmg]i?b)"
+    m = re.fullmatch(rf"(?:converta |converter )?({_NUMBER}) {unit} (?:em|para) {unit}", text)
+    if not m:
+        return None
+    n, source, target = m.groups()
+    result = Fraction(int(n) * _UNITS[source], _UNITS[target])
+    if result * _UNITS[target] != int(n) * _UNITS[source]:
+        return _CONFLICT
+    value = str(result) if result.denominator == 1 else str(float(result)).replace(".", ",")
+    sign = "=" if result.denominator == 1 else "≈"
+    return f"**{n} {_LABELS[source]} {sign} {value} {_LABELS[target]}**."
+
+
+_CHECKS = {"hardware": _hardware, "matematica": _mathematics, "programacao": _programming, "dados": _database}
 
 
 def verify(original: str, normalized: str, areas: set[str], keys: set[str]) -> str | None:
+    if "hardware" in areas and re.search(r"\b[kKmMgG][iI]?b\b", original):
+        return None  # b pode representar bits. Nunca converter como bytes.
     if "python-range" in keys and any(
         token not in {"range", "list"}
         for token in re.findall(r"\b(?:list|range)(?=\()", original, flags=re.I)

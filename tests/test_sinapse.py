@@ -92,6 +92,40 @@ class SinapseTests(unittest.TestCase):
         self.assertNotIn("math.hypot", inverse)
         self.assertNotIn("math.hypot", self.context("Como achar o cateto a partir da hipotenusa em Python?"))
 
+    def test_concepts_and_units(self):
+        for question, expected in [
+            ("Python: obter posição e valor de cada item", "python-enumerate"),
+            ("Em Python, como percorrer duas listas em paralelo?", "python-zip"),
+            ("Em Python, como obter valor padrão se a chave do dicionário não existir?", "python-get"),
+            ("Como ler um número do teclado em Python?", "python-input"),
+            ("Como transformar cada elemento de um array em JavaScript?", "js-map"),
+            ("Como filtrar elementos de um array em JavaScript?", "js-filter"),
+            ("Como contar registros no SQLite?", "sqlite-count"),
+            ("Como tirar a média da coluna em SQLite?", "sqlite-avg"),
+            ("Como usar integridade referencial no SQLite?", "sqlite-foreign"),
+            ("Explique VRAM compartilhada e dedicada", "memoria-video"),
+        ]:
+            with self.subTest(question=question):
+                self.assertIn(expected, self.context(question))
+        self.assertIn("8192 MiB", self.verified("Converta 8 GiB para MiB"))
+        self.assertIn("8000 MB", self.verified("8 GB em MB"))
+        self.assertIsNone(self.verified("8 Gb em MB"))
+        self.assertIn("Média = 3", self.verified("Calcule a média de 2, 3 e 4"))
+        self.assertEqual(self.context("No Python, como percorrer uma lista?"), "")
+        self.assertEqual(self.context("O que é um arquivo zip em JavaScript?"), "")
+
+    def test_conflict_blocks_even_if_high_ranked_claim_has_a_validator(self):
+        path = self.packs / "programacao.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        original = next(row for row in data["records"] if row["id"] == "python-hipotenusa")
+        original["value"] = "versao-divergente"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        result = sn.consult("Calcule a hipotenusa em Python com catetos 3 e 4",
+                            analyze_question("Calcule a hipotenusa em Python com catetos 3 e 4"))
+        self.assertIn("incompatíveis", result.verified_answer)
+        self.assertEqual(result.context, "")
+        self.assertNotIn("Hipotenusa =", result.verified_answer)
+
     def test_unrelated_requests_do_not_open_indexes(self):
         for text in ("Oi", "Como você aprende?", "Pesquise range em Python", "Python " * 500):
             self.assertEqual(self.context(text), "")

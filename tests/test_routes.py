@@ -162,6 +162,34 @@ class MessagePersistenceTests(unittest.TestCase):
                 self.assertTrue(model.call_args.args[0][-1]["content"].startswith(question))
             search.assert_not_called()
 
+    def test_sinapse_uses_adjacent_user_questions_not_stale_indexed_topics(self):
+        from datetime import date
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value=cfg),
+            patch.object(routes.sinapse, "date", wraps=date) as clock,
+            patch.object(routes.sinapse, "INDEXES", self.db_path.parent / "indices"),
+            patch.object(routes, "execute_research") as search,
+            patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model,
+        ):
+            clock.today.return_value = date(2026, 12, 17)
+            for q in ("Qual a diferença entre lista e tupla em Python?",
+                      "O que acontece quando utilizo append() passando outra lista como argumento?",
+                      "E se eu utilizar extend()?"):
+                result = routes.send_message(1, MessageInput(content=q))
+                self.assertEqual(result["source"], "local")
+            self.assertIn("python-listas", model.call_args_list[-2].kwargs["local_evidence"])
+            self.assertIn("python-listas", model.call_args_list[-1].kwargs["local_evidence"])
+            for q in ("Como funciona o range em Python?",
+                      "Por que o céu é azul?",
+                      "Qual a função das raízes das plantas?",
+                      "O que acontece quando utilizo append()?"):
+                routes.send_message(1, MessageInput(content=q))
+            self.assertFalse(model.call_args.kwargs.get("local_evidence"))
+            search.assert_not_called()
+            self.assertEqual(model.call_count, 7)
+
     def test_sinapse_experts_direct_answer_and_personalized_path(self):
         from datetime import date
         cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}

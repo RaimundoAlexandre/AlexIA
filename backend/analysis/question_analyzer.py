@@ -206,8 +206,15 @@ def analyze_question(
             text,
         )
     )
+    # Distingue inventário do equipamento de ajuda para instalar, escolher,
+    # reparar ou melhorar um componente. Não desvia conselhos para telemetria.
+    hardware_advice = bool(re.search(
+        r"\b(?:como|posso|devo|vale a pena)\s+(?:(?:eu|voce|me|fazer para)\s+)?"
+        r"(?:instalar|trocar|escolher|comprar|aumentar|melhorar|atualizar|configurar|"
+        r"consertar|reduzir|liberar|testar|verificar|descobrir)\b", text
+    ))
     is_hardware_environment_question = (
-        hardware_environment_reference and hardware_detail
+        hardware_environment_reference and hardware_detail and not hardware_advice
     )
     learning_terms = bool(
         re.search(
@@ -228,15 +235,37 @@ def analyze_question(
             text,
         )
     )
+    # Mencionar aprendizado e "você" não identifica por si só o mecanismo
+    # interno. Exija uma relação com a própria assistente ou seu feedback.
+    own_learning_subject = bool(re.search(
+        r"\b(?:voce|alexia|assistente|sistema|qwen|seu modelo|sua ia)\s+"
+        r"(?:(?:ja|tambem|realmente|ainda|consegue|pode|continua|esta|e|foi|"
+        r"nao|vai|sera|sendo)\s+){0,4}(?:aprend\w*|treinad\w*|retreinad\w*|"
+        r"evolu\w*)\b", text
+    ))
+    feedback_reference = bool(re.search(
+        r"\b(?:feedback|avaliacoes?|correcoes?|conversas?|pesos do modelo|"
+        r"pesos do qwen|aprendizado da alexia|mecanismo de aprendizado)\b", text
+    ))
+    asks_for_teaching = bool(re.search(
+        r"\b(?:me ensine|me ensinar|me ajude a|me ajudar a|como (?:eu |posso )?"
+        r"(?:aprender|treinar|ensinar))\b", text
+    ))
     is_learning_capability_question = (
-        (learning_terms or changes_model_weights) and learning_self_reference
+        learning_self_reference and not asks_for_teaching
+        and (changes_model_weights or own_learning_subject or (learning_terms and feedback_reference))
     )
 
+    # "Agora, explique..." é uma transição discursiva, não uma data.
+    temporal_text = re.sub(
+        r"^\s*agora\s*[,;:]?\s+(?=(?:explique|descreva|mostre|resuma|"
+        r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", text
+    )
     is_current = not is_hardware_environment_question and (
         is_currency
         or bool(re.search(
             r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
-            r"ultima cotacao|preco atual)\b", text,
+            r"ultima cotacao|preco atual)\b", temporal_text,
         ))
         or (not is_alexia_model_question and bool(re.search(r"\batualmente\b", text)))
     )
@@ -354,6 +383,13 @@ def analyze_question(
         )
     )
 
+    # Referências inequívocas à explicação anterior não devem ser respondidas
+    # com um assunto inventado quando a conversa está vazia.
+    missing_referent = not history_available and bool(re.fullmatch(
+        r"\s*(?:pode explicar melhor|explica melhor|como assim|"
+        r"o que significa isso|por que isso|qual deles|qual dessas|"
+        r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
+    ))
     is_continuity = history_available and bool(_CONTINUITY.search(text))
 
     if is_preference_setting:
@@ -492,6 +528,11 @@ def analyze_question(
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
+    if missing_referent:
+        guidance.append(
+            "Não há contexto anterior disponível para identificar a referência. "
+            "Peça apenas o assunto ou trecho necessário, sem inventar uma explicação anterior."
+        )
     if external_search_prohibited:
         guidance.append(
             "O usuário proibiu pesquisa externa. Responda somente com informações locais; "

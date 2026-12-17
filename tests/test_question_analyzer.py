@@ -491,6 +491,10 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertEqual(result.intent, intent)
                 self.assertFalse(result.requires_web_search)
                 self.assertFalse(result.requires_current_information)
+        self.assertNotEqual(analyze_question("Quais fontes de energia foram mencionadas nas respostas anteriores?").intent,
+                            "research_audit")
+        self.assertEqual(analyze_question("Quais fontes consultadas nas respostas anteriores?").intent,
+                         "research_audit")
         self.assertTrue(analyze_question("Pesquise a origem do nome Prisma.").requires_web_search)
         self.assertTrue(analyze_question("Que horas são em Tóquio agora?").requires_web_search)
         self.assertTrue(analyze_question("Qual é a cotação atual do dólar?").requires_web_search)

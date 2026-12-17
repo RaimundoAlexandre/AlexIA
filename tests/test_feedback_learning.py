@@ -116,6 +116,54 @@ class FeedbackLearningTests(unittest.TestCase):
             "youtube",
         )
 
+    def test_original_question_does_not_supply_feedback_reason(self):
+        for question, category in (
+            ("Como identificar uma informação falsa?", "factual_accuracy"),
+            ("O que significa fugir da pergunta ou ficar fora do assunto?", "off_topic"),
+            ("Qual é o handle do canal correto no YouTube?", "wrong_youtube_channel"),
+        ):
+            with self.subTest(question=question):
+                _, assistant_id = self.add_turn(1, question, "Resposta.")
+                comment = "Cliquei por engano; a resposta estava correta."
+                feedback = record_feedback(self.db, assistant_id, -1, comment, category)
+                lessons = record_feedback_learning(
+                    self.db, feedback["feedback_id"], assistant_id, -1, comment, category
+                )
+                self.assertEqual(lessons, [])
+                self.assertEqual(get_feedback_learning_summary(self.db)["lessons"], [])
+
+    def test_unrelated_correction_on_youtube_does_not_teach_channel_identity(self):
+        question = "Quando o YouTube foi fundado?"
+        user_id, assistant_id = self.add_turn(1, question, "Resposta.")
+        correction = "Na verdade, você errou o ano."
+        correction_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+            (correction,),
+        ).lastrowid
+        lessons = record_explicit_correction(
+            self.db, 1, correction_id, correction,
+            [{"id": user_id, "role": "user", "content": question},
+             {"id": assistant_id, "role": "assistant", "content": "Resposta."}],
+        )
+        self.assertEqual(lessons, ["global.correction_reconciliation"])
+
+    def test_existing_rule_is_not_reported_as_learned_from_unrelated_feedback(self):
+        _, first_id = self.add_turn(1, "Qual é o canal no YouTube?", "Resposta.")
+        comment = "Você indicou o canal errado."
+        first = record_feedback(self.db, first_id, -1, comment)
+        self.assertIn("youtube.channel_identity", record_feedback_learning(
+            self.db, first["feedback_id"], first_id, -1, comment
+        ))
+        _, second_id = self.add_turn(2, "Qual é o canal no YouTube?", "Resposta.")
+        comment = "Cliquei por engano."
+        second = record_feedback(self.db, second_id, -1, comment, "wrong_youtube_channel")
+        self.assertEqual(record_feedback_learning(
+            self.db, second["feedback_id"], second_id, -1, comment, "wrong_youtube_channel"
+        ), [])
+        summary = get_feedback_learning_summary(self.db)
+        lesson = next(row for row in summary["lessons"] if row["lesson_key"] == "youtube.channel_identity")
+        self.assertEqual(lesson["evidence_count"], 1)
+
     def test_negative_feedback_comment_creates_topic_lesson_for_other_chats(self):
         _, assistant_id = self.add_turn(
             1,

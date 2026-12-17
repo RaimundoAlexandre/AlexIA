@@ -31,8 +31,10 @@ def run():
                         elif url.endswith("/assets/app.js"):
                             # Use real frontend logic, but do not connect a live local session.
                             source = (FRONTEND / "assets" / "app.js").read_text(encoding="utf-8")
-                            source = source.replace("\nconnectApplicationSession();\n",
-                                                    "\n// Session disabled for layout test.\n", 1)
+                            # Disable every session entry point, including pageshow.
+                            anchor = "function connectApplicationSession() {"
+                            assert source.count(anchor) == 1
+                            source = source.replace(anchor, anchor + " return;", 1)
                             route.fulfill(body=source, content_type="application/javascript; charset=utf-8")
                         elif url == "http://alexia.test/":
                             route.fulfill(path=str(FRONTEND / "index.html"),

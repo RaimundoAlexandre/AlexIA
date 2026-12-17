@@ -2,7 +2,7 @@
 
 Revisão de 17 de dezembro de 2026 · versão experimental na branch `feature/alexia-performance-portability`
 
-O objetivo é dar a cada área um procedimento de conferência. Esta versão cobre **programação, matemática, SQLite e hardware**. São 24 notas revisadas, quatro índices independentes e sete famílias de verificação direta. O Qwen continua sendo o único modelo. Uma pergunta aberta ainda pode produzir uma resposta errada do modelo.
+O objetivo é dar a cada área um procedimento de conferência. Esta versão de desenvolvimento cobre **programação, matemática, SQLite, hardware e Windows**. São 33 registros nos cinco pacotes, com cinco índices independentes e as mesmas sete famílias de verificação direta. A expansão Windows fornece evidências, não novas respostas determinísticas; a validação integrada permanece pendente. O Qwen continua sendo o único modelo. Uma pergunta aberta ainda pode produzir uma resposta errada do modelo.
 
 ## Como testar com segurança
 
@@ -76,11 +76,11 @@ O reconhecimento combina palavras e regras locais em português. Por exemplo, �
 
 ## Nichos planejados
 
-Os dois itens abaixo aguardam implementação. Até lá, o modelo geral responde a essas perguntas. O conjunto atual permanece com quatro especialistas, 24 notas revisadas e sete famílias de verificação.
+Windows e informática cotidiana foram implementados na branch feature/sinapse-windows-knowledge e aguardam validação integrada. Física cotidiana permanece planejada.
 
 | Ordem | Nicho | Pergunta de teste | O que verificar |
 | --- | --- | --- | --- |
-| 1 | Windows e informática cotidiana | Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado? | Distinguir o atalho do próprio arquivo na área de trabalho. Evitar ensinar a apagar o original sem que a pessoa peça isso. |
+| 1 | Windows e informática cotidiana (implementado, validação pendente) | Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado? | Distinguir o atalho do próprio arquivo na área de trabalho. Evitar ensinar a apagar o original sem que a pessoa peça isso. |
 | 2 | Física do dia a dia | Por que o espelho do banheiro embaça quando tomamos um banho quente? | Explicar a condensação do vapor em gotículas na superfície mais fria. Usar um exemplo cotidiano se ajudar a entender. |
 
 Em cada área, testar variações inéditas e casos em que o especialista deve deixar a pergunta com o modelo geral. Aplicar os [critérios de cobertura](#critérios-para-ampliar-a-cobertura) antes de habilitar o novo índice.

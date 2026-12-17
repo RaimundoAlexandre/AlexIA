@@ -50,6 +50,18 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(facts["constraint.login"].status, "confirmed")
         self.assertIn("não haverá sistema de login", facts["constraint.login"].content)
 
+    def test_explicit_project_name_preserves_case_and_updates_only_name(self):
+        initial = "Para este teste fictício, meu projeto se chama Farol. Escolhi SQLite como banco de dados."
+        correction = "Corrigindo uma informação: o nome do projeto fictício agora é Prisma, não Farol."
+        facts = {item.memory_key: item.content for item in extract_user_memory_candidates(initial)}
+        self.assertEqual(facts["project.name"], "Nome do projeto: Farol.")
+        self.assertEqual(facts["technology.database"], "Banco de dados: SQLite.")
+        corrected = {item.memory_key: item.content for item in extract_user_memory_candidates(correction)}
+        self.assertEqual(corrected, {"project.name": "Nome do projeto: Prisma."})
+        for question in ("Meu projeto se chama Farol?", "Meu projeto se chama talvez Farol.",
+                         "Meu projeto se chama Farol ou Prisma."):
+            self.assertNotIn("project.name", [item.memory_key for item in extract_user_memory_candidates(question)])
+
     def test_mentions_questions_and_hypotheses_do_not_confirm_project_technology(self):
         for question in (
             "Qual a diferença entre COUNT(*) e COUNT(email) no SQLite?",

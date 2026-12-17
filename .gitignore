@@ -32,3 +32,8 @@ Update/Backups/**
 .venv-anterior-*/
 .venv-incompleta-*/
 data/*.sqlite3-*
+
+# Artefatos locais do iniciador Windows
+/AlexIA.exe
+/Aplicativo/Launcher/bin/
+/Aplicativo/Launcher/obj/

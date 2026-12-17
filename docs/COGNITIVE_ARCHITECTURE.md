@@ -131,3 +131,24 @@ Quando o orçamento se esgota, a recuperação não inicia nova inferência e
 as salvaguardas de resposta incompleta/código inválido continuam ativas.
 Testes unitários isolados cobrem escopo, falhas, concorrência e limite.
 A validação integrada do HTTP e o limite de tempo global continuam pendentes.
+
+## Entrega incremental: composição complementar de evidências
+
+O montador de prompt permite coexistência de evidência local, memória,
+histórico e pesquisa externa quando todos cabem no orçamento existente.
+A evidência local permanece opcional: é descartada antes do histórico e
+das fontes externas. Mensagens arquivadas protegidas conservam prioridade.
+O conjunto mínimo de fontes externas e a pergunta atual continuam protegidos.
+Nenhuma ampliação da janela nem chamada adicional ao modelo foi introduzida.
+
+Regressão isolada das funções de montagem e compactação, com contador de
+orçamento simulado: 4/6 antes da correção e 6/6 após. Os testes não medem
+uso semântico das evidências pelo Qwen. O roteamento atual ainda exclui
+consultas SINAPSE em pesquisas; a ativação seletiva do envio conjunto é
+uma próxima etapa, não está implementada nesta entrega.
+
+CI: a execução 50181380404 e a nova tentativa falharam sem passos/logs
+acessíveis, com 404 BlobNotFound no download. Falhas similares já constam
+em docs/CI_RECOVERY.md e precedem esta branch, inclusive na master.
+A causa exata desta execução não pôde ser confirmada. A suíte integral
+continua pendente; não alterar cobrança ou configurações do GitHub.

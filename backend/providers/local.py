@@ -964,8 +964,9 @@ def _fit_messages_to_context(
     )
     memory_header = memory_lines[:first_record]
     memory_records = memory_lines[first_record:]
-    # Conhecimento opcional nunca substitui referências, fonte externa nem histórico.
-    if protected_context_message or research_header or not history:
+    # Evidência local e pesquisa podem coexistir se couberem. A evidência
+    # local continua opcional e é removida antes de histórico e fontes.
+    if protected_context_message or not history:
         local_evidence = ""
     remaining_history = [dict(item) for item in history]
     research_snippet_limits = (3600, 2800, 2000, 1400, 800, 400, 0)

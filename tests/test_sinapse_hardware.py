@@ -247,11 +247,13 @@ class MeasurementTests(unittest.TestCase):
             rows = validation.compare_integration(hw.local.generate_reply)
             self.assertFalse(validation.database.DB_PATH.exists())
 
-        self.assertEqual(len(rows), 24)
-        self.assertEqual(len(packets), 22)
+        mode_count = len(validation.INTEGRATION_MODES)
+        expected_rows = len(validation.INTEGRATION_CASES) * mode_count
+        self.assertEqual(len(rows), expected_rows)
+        self.assertEqual(len(packets), expected_rows - 2)  # Mediana: duas respostas diretas SINAPSE.
         payloads = iter(packets)
-        for i in range(0, len(rows), 4):
-            group = rows[i:i + 4]
+        for i in range(0, len(rows), mode_count):
+            group = rows[i:i + mode_count]
             self.assertEqual({(row["sinapse"], row["feedback"]) for row in group},
                              set(validation.INTEGRATION_MODES))
             self.assertEqual(len({row["seed"] for row in group}), 1)
@@ -281,10 +283,17 @@ class MeasurementTests(unittest.TestCase):
                 if row["case"] == 6:
                     self.assertIn("SSD SATA e NVMe", str(payload))
                     self.assertNotIn("Como ordenar uma lista em Python?", str(payload))
+                if row["case"] == 7:
+                    self.assertNotIn("Aurora", str(payload))
+                    self.assertNotIn("Escolhi SQLite como banco de dados", str(payload))
+                if row["case"] == 8:
+                    self.assertIn("SSD SATA e NVMe", str(payload))
+                    self.assertNotIn("Por que o céu é azul?", str(payload))
+        self.assertIsNone(next(payloads, None))
         report = validation.format_integration_report(rows)
         before, key = report.split("CHAVE DE IDENTIFICAÇÃO", 1)
         self.assertNotIn("feedback=", before)
-        self.assertEqual(key.count("feedback="), 24)
+        self.assertEqual(key.count("feedback="), expected_rows)
         self.assertIn("entrega=omitida", key)
         self.assertIn("entrega=enviada", key)
         self.assertIn("Sem chamada ao modelo.", key)

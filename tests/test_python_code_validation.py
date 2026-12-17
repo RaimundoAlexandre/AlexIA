@@ -58,6 +58,20 @@ class PythonValidationTests(unittest.TestCase):
         answer = "Python é uma linguagem de programação."
         self.assertEqual(annotate_python_answer(answer, validate_python_answer(answer)), answer)
 
+    def test_validation_footer_is_idempotent_and_not_reused_as_evidence(self):
+        code = block("print(1)")
+        current = validate_python_answer(code, "Python 3.11")
+        old = annotate_python_answer(code, validate_python_answer(code, "Python 3.10"))
+        updated = annotate_python_answer(old, current)
+        self.assertEqual(updated, annotate_python_answer(code, current))
+        self.assertEqual(annotate_python_answer(updated, current), updated)
+        bad = block("print(undefined_name)") + old[len(code):]
+        result = annotate_python_answer(bad, validate_python_answer(bad))
+        self.assertIn("pontos de atenção", result)
+        self.assertNotIn("Nenhum problema detectado", result)
+        inside = chr(96)*3 + "text" + old[len(code):]
+        self.assertEqual(annotate_python_answer(inside, validate_python_answer(inside)), inside)
+
     def test_syntax_and_scope_errors(self):
         for code in ("if True\n    print(1)", "return 1", "break"):
             with self.subTest(code=code):

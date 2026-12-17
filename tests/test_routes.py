@@ -380,7 +380,7 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn(good, result["assistant_message"])
         self.assertIn("revalidado", result["assistant_message"])
 
-    def test_python_repair_preserves_sinapse_evidence_and_feedback(self):
+    def test_python_repair_preserves_sinapse_evidence(self):
         fence = chr(96) * 3
         question = "Crie um código Python completo para ordenar uma lista."
         bad = f"{fence}python\nprint(numeros)\n{fence}"

@@ -2422,6 +2422,25 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Não consigo confirmar", result["assistant_message"])
         self.assertIsNone(result["research_metadata"])
 
+    def test_no_external_search_is_respected_in_hybrid_and_local_modes(self):
+        for mode in ("hybrid", "local"):
+            for question in (
+                "Você conhece o canal Curso em Vídeo? Sem pesquisa externa.",
+                "Não pesquise. Qual é a cotação do dólar hoje?",
+                "Compare o 14-Bis com o Demoiselle sem consultar a internet.",
+            ):
+                with self.subTest(mode=mode, question=question):
+                    with (
+                        patch.object(routes, "connect", self.connect_test_db),
+                        patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode}),
+                        patch.object(routes, "execute_research") as research,
+                        patch.object(routes, "generate_local_reply", return_value="Resposta local de teste.") as model,
+                    ):
+                        result = routes.send_message(1, MessageInput(content=question))
+                    research.assert_not_called()
+                    model.assert_called_once()
+                    self.assertIsNone(result["research_metadata"])
+
     def test_hybrid_youtube_rejects_unverifiable_channel_url(self):
         metadata = {
             "status": "ok",

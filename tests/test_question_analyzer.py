@@ -511,6 +511,24 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertFalse(result.requires_web_search)
 
 
+    def test_explicit_no_search_overrides_automatic_research(self):
+        for question in (
+            "Não pesquise. Qual é a cotação do dólar hoje?",
+            "Você conhece o canal Curso em Vídeo? Sem pesquisa externa.",
+            "Compare o 14-Bis com o Demoiselle sem consultar a internet.",
+            "Pesquise a origem da LEGO, mas não consulte a internet.",
+            "Qual é o preço agora? Use somente conhecimento interno.",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertTrue(result.external_search_prohibited)
+                self.assertFalse(result.requires_web_search)
+                self.assertFalse(result.explicit_search_requested)
+                self.assertIn("PESQUISA EXTERNA=PROIBIDA PELO USUÁRIO",
+                              build_question_analysis_context(result))
+        self.assertTrue(analyze_question("Qual é a cotação do dólar hoje?").requires_web_search)
+        self.assertTrue(analyze_question("Você conhece o canal Curso em Vídeo?").requires_web_search)
+
     def test_portability_question_gets_application_root_guidance(self):
         result = analyze_question(
             "Se o SSD receber uma letra diferente em outro computador, "

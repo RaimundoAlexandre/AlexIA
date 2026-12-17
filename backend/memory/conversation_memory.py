@@ -103,7 +103,7 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     clauses = re.split(r"[.;\n]+", text)
     affirmative = [
         clause for clause in clauses
-        if not re.search(r"\b(?:nao|talvez|se|hipotese|sugestao|poderia|avaliar)\b", clause)
+        if not re.search(r"\b(?:nao|talvez|hipotese|sugestao|poderia|avaliar)\b|^\s*se\b|\be se\b", clause)
         and re.search(r"\b(?:quero|planejando|decidi|escolhi|escolhemos|vou usar|vamos usar|"
                       r"confirmo|aprovo|meu projeto|nosso projeto)\b", clause)
     ]
@@ -126,7 +126,12 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
            for clause in affirmative):
         add("technology.backend", "technology", "Back-end: Python.")
 
-    if any(re.search(r"\bsqlite\b", clause) and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
+    if any(re.search(
+            r"\b(?:sqlite\s+como\s+banco de dados|banco de dados\s*(?:e|:|sera)\s*sqlite|"
+            r"(?:escolhi|escolhemos|decidi usar|vou usar|vamos usar|quero usar|confirmo|"
+            r"aprovo|usa|utiliza|utilizamos|utilizo)\s+(?:o\s+)?sqlite|"
+            r"(?:aplicacao|aplicativo|app)\s+web.{0,150}\bsqlite)\b", clause)
+           and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
            for clause in affirmative):
         add("technology.database", "technology", "Banco de dados: SQLite.")
 

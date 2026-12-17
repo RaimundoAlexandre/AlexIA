@@ -59,8 +59,8 @@ class IncrementalTests(unittest.TestCase):
             analysis = analyze_question(q, past)
             window = turn_index.load_history(self.db, 1, q)
             self.assertLessEqual(len(window.selected), 6)
-            self.assertEqual(select_relevant_history(window.selected, analysis),
-                             select_relevant_history(past, analysis))
+            self.assertEqual(select_relevant_history(window.selected, analysis, current_question=q),
+                             select_relevant_history(past, analysis, current_question=q))
 
     def test_reference_chain_uses_adjacent_turns_not_old_general_topic(self):
         self.turn("Por que o céu é azul?", "Explicação sobre o céu.")

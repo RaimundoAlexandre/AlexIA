@@ -138,6 +138,14 @@ A avaliação manual anterior classificou 54 respostas integralmente corretas, 2
 
 **Critério de encerramento antes de avançar:** revisar fluxos de classificação, contexto, evidências, memória, avaliações, verificação, pesquisa, concorrência, persistência, segurança, inicialização/encerramento e portabilidade. Identificar defeitos de lógica reproduzíveis, corrigir com regressões específicas e preservar funcionalidades já aprovadas. Distinguir defeitos da aplicação, limitações do modelo e funcionalidades não implementadas. Continuam pendentes a verificação semântica, erros factuais e contradições, exemplos de código, pesquisa externa e qualidade real do Qwen; não iniciar treinamento, novos nichos ou otimização geral por conveniência antes de concluir as correções prioritárias. Não presumir aprovação de uma auditoria integral pela passagem dos testes simulados.
 
+### Revalidação da memória e próxima avaliação manual (17/12/2026)
+
+A regressão no benchmark de memória da CI 50065788468 foi causada pela rejeição de uma declaração afirmativa de planejamento futuro ("O back-end da aplicação será desenvolvido em Python e usará SQLite."). A regra foi corrigida, preservando a distinção entre declaração e pergunta; o benchmark original foi mantido e um teste específico foi acrescentado.
+
+CI [50066243481](https://github.com/RaimundoAlexandre/AlexIA/actions/runs/50066243481), revisão 3b3438132fdd6ca89b572d8ebb9d1d91fcd160ad: 517 testes gerais aprovados, 10.000/10.000 casos de robustez (9.760 textos distintos), 1.000/1.000 casos de escala SINAPSE, benchmark de pipeline aprovado, Windows e interface Chromium aprovados. Laboratório WASI não executado; avisos de descontinuação do Node.js/punycode não resolvidos nesta etapa. Nenhuma dessas métricas substitui avaliação semântica do Qwen real.
+
+Próxima validação solicitada: 50 mensagens manuais em cinco blocos temáticos, incluindo memória explícita e hipóteses, correções de projeto fictício, retomada após reinicialização, SINAPSE em continuidade, unidades e incerteza, identidade/telemetria, comparação conceitual em modo híbrido e pesquisa externa. Preservar a ordem dos turnos, registrar modo e revisão instalados, copiar respostas e fontes e distinguir testes extras. Uma conversa antiga com falsa confirmação só pode ser reavaliada manualmente se ainda existir; a regressão automatizada já exercita um registro legado controlado sem apagar dados. Não exigir manipulação do banco pessoal. A aprovação da CI permite iniciar a avaliação manual, mas não encerra a auditoria geral nem prova eficácia de aprendizado/qualidade neural.
+
 ## Próximas etapas
 - Auditoria de segurança, concorrência e integridade de dados (base concluída; revisões contínuas conforme novos recursos).
 - Processamento incremental e mais generalista da memória.

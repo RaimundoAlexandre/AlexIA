@@ -115,8 +115,8 @@ EXTRA = (
         ("Por que o metal conduz calor?", "local", (), "Transporte de energia."),
         ("Como funciona um isolamento térmico?", "local", (), "Reduz transferência de calor."),
         ("E se eu usar água gelada?", "followup", (), "Retomar isolamento."),
-        ("O que é um arquipélago?", "local", (), "Conjunto de ilhas."),
-        ("Pode explicar melhor?", "followup", (), "Retomar arquipélago."),
+        ("O que caracteriza um arquipélago?", "local", (), "Conjunto de ilhas."),
+        ("Explica melhor?", "followup", (), "Retomar arquipélago."),
         ("oii", "social", (), "Somente saudação."),
     )),
     ("Ortografia, instruções mistas e fora do escopo", (

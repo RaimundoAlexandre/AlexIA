@@ -522,7 +522,36 @@ def diagnostic_text(report: PythonValidation) -> str:
     )
 
 
+# O modelo pode repetir uma nota de validação recebida no histórico. Essa
+# nota é metadado da aplicação, não evidência de uma nova conferência.
+_SUCCESS_FOOTER = re.compile(
+    r"\n\n\*Validação estática \(Python 3\.\d{1,2}\): "
+    r"(?:Nenhum problema detectado nas verificações disponíveis|Código revisado e revalidado)"
+    r"\. Código não executado\.\*\s*\Z"
+)
+
+
+def strip_validation_footer(answer: str) -> str:
+    """Remove apenas notas de sucesso conhecidas no fim, fora de blocos de código."""
+    while match := _SUCCESS_FOOTER.search(answer):
+        fence = None
+        for line in answer[:match.start()].splitlines():
+            marker = _FENCE.fullmatch(line)
+            if marker is None:
+                continue
+            if fence is None:
+                fence = marker.group(1)
+            elif (marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence)
+                  and not marker.group(2).strip()):
+                fence = None
+        if fence is not None:
+            break
+        answer = answer[:match.start()]
+    return answer
+
+
 def annotate_python_answer(answer: str, report: PythonValidation, *, repaired: bool = False) -> str:
+    answer = strip_validation_footer(answer)
     if not report.blocks:
         return answer
     if report.context_blocks:

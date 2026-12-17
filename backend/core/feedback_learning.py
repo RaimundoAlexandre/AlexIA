@@ -1019,9 +1019,9 @@ def get_applicable_feedback_lessons(
         """,
         (topic,),
     ).fetchall()
-    # Filtre antes de registrar aplicações. Uma nova dúvida não está
-    # corrigindo a resposta anterior só porque tem o mesmo tema genérico.
-    if standalone_explanation and not _is_explicit_correction(current_question):
+    # A existência de histórico ou de uma referência à resposta anterior não
+    # transforma uma nova pergunta em correção. Exija sinal na mensagem atual.
+    if not _is_explicit_correction(current_question):
         rows = [row for row in rows if row["lesson_key"] != "global.correction_reconciliation"]
     return [dict(row) for row in rows]
 

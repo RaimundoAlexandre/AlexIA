@@ -681,6 +681,16 @@ class LocalProviderTests(unittest.TestCase):
             }])
         )
 
+    def test_runtime_context_for_self_model_and_available_memory(self):
+        model_question = [{"role": "user", "content":
+                           "Quaal modelo de IA vc está utilizando atualmente?\n/no_think"}]
+        memory_question = [{"role": "user", "content":
+                            "Quanta memória RAM e VRAM estão disponíveis neste momento?\n/no_think"}]
+        self.assertTrue(_needs_runtime_context(model_question))
+        self.assertFalse(_needs_hardware_context(model_question))
+        self.assertTrue(_needs_runtime_context(memory_question))
+        self.assertTrue(_needs_hardware_context(memory_question))
+
     def test_runtime_context_preserves_local_model_question_with_typo(self):
         for question in ("quaal modelo de IA a AlexIA utiliza atualmente?",
                          "Quaal é o modelo da AlexIA?"):

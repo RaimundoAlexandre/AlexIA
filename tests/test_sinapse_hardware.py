@@ -157,6 +157,45 @@ class MeasurementTests(unittest.TestCase):
         for criterion in validation.CRITERIA:
             self.assertIn(criterion, report)
 
+    def test_sampling_pairs_change_only_presence_penalty_and_preserve_config(self):
+        packets = []
+
+        def completion(request, timeout):
+            self.assertTrue(request.full_url.endswith("/v1/chat/completions"))
+            packets.append(json.loads(request.data))
+            return io.BytesIO(json.dumps({"choices": [{
+                "message": {"content": f"Resposta simulada {len(packets)}."},
+                "finish_reason": "stop",
+            }]}).encode())
+
+        config = dict(hw.local._DEFAULTS)
+        original = config.copy()
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+              patch.object(validation.database, "DB_PATH", Path(folder) / "real.sqlite3"),
+              patch.object(hw.local, "ensure_local_server"),
+              patch.object(hw.local, "load_local_config", return_value=config),
+              patch.object(hw.local, "_count_prompt_tokens", return_value=800),
+              patch.object(hw.local.urllib.request, "urlopen", side_effect=completion)):
+            rows = validation.compare_sampling(hw.local.generate_reply)
+            self.assertFalse(validation.database.DB_PATH.exists())
+        self.assertEqual(config, original)
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(len(packets), 24)
+        for index in range(0, 24, 2):
+            first, second = packets[index:index + 2]
+            self.assertEqual({first["presence_penalty"], second["presence_penalty"]}, {0.5, 1.5})
+            self.assertEqual(
+                {k: v for k, v in first.items() if k != "presence_penalty"},
+                {k: v for k, v in second.items() if k != "presence_penalty"},
+            )
+            self.assertEqual(rows[index]["seed"], rows[index + 1]["seed"])
+        report = validation.format_sampling_report(rows)
+        before_key, key = report.split("CHAVE DE IDENTIFICAÇÃO", 1)
+        self.assertNotIn("presence_penalty=", before_key)
+        self.assertEqual(key.count("presence_penalty="), 24)
+        for row in rows:
+            self.assertIn(row["answer"], before_key)
+
     def test_validation_closes_its_server_on_generation_failure(self):
         with (patch.object(validation, "check_environment"),
               patch.object(hw.local, "ensure_local_server"),

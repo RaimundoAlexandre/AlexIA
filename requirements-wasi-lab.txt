@@ -1,0 +1,3 @@
+# Comparison only; not installed by AlexIA.
+wasi-python[run]==0.1.8
+wasmtime==51.0.0

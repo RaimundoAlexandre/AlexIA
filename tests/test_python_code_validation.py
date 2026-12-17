@@ -5,6 +5,7 @@ from pathlib import Path
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
     may_repair_python,
+    must_withhold_python_solution,
     validate_python_answer,
 )
 
@@ -87,6 +88,20 @@ class PythonValidationTests(unittest.TestCase):
         self.assertTrue(may_repair_python("Analise e apresente uma versão corrigida.", validate_python_answer(labeled)))
         self.assertFalse(may_repair_python("Corrija o código.", validate_python_answer(bad + "\n" + block("print(1)"))))
         self.assertFalse(may_repair_python("Corrija o código.", validate_python_answer(chr(96) * 3 + "python\nprint(1)")))
+
+    def test_delivery_guard_independent_of_retry_eligibility(self):
+        question = "Crie um código Python 3.99 e explique."
+        report = validate_python_answer(block("print(unknown_name)"), question)
+        self.assertEqual({issue.kind for issue in report.issues}, {"name", "unverified"})
+        self.assertFalse(may_repair_python(question, report))
+        self.assertTrue(must_withhold_python_solution(question, report))
+        unknown_only = validate_python_answer(block("print(1)"), question)
+        self.assertFalse(must_withhold_python_solution(question, unknown_only))
+        ambiguous = validate_python_answer(block("print(unknown_name)") + "\n" + block("print(1)"))
+        self.assertFalse(may_repair_python("Corrija o código.", ambiguous))
+        self.assertTrue(must_withhold_python_solution("Corrija o código.", ambiguous))
+        self.assertFalse(must_withhold_python_solution("Explique um erro proposital.", report))
+        self.assertFalse(must_withhold_python_solution("Analise o código sem corrigir.", report))
 
     def test_preserves_examples_and_reports_limits(self):
         source = block("if True\n    pass")

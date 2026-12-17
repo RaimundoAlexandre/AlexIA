@@ -291,15 +291,9 @@ def _request_prose(question: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", " ".join(lines).casefold()) if not unicodedata.combining(c))
 
 
-def may_repair_python(question: str, report: PythonValidation) -> bool:
-    """One repair for a requested working solution, not an intentional example."""
+def requests_working_python_solution(question: str) -> bool:
+    """Recognize a requested working deliverable independently of validation."""
     text = _request_prose(question)
-    if (
-        not report.issues
-        or not (report.blocks == 1 or report.context_blocks == tuple(range(1, report.blocks)) and report.blocks > 1)
-        or any(x.kind == "unverified" for x in report.issues)
-    ):
-        return False
     if re.search(r"\b(?:proposital\w*|intencional\w*|intentionally|deliberately|exemplo de erro|example of an error|sem corrigir|nao corrija|nao altere|do not (?:fix|correct)|without (?:fixing|correcting))\b", text):
         return False
     # An explicit request for a corrected deliverable is compatible with an explanation.
@@ -311,13 +305,33 @@ def may_repair_python(question: str, report: PythonValidation) -> bool:
     return bool(re.search(r"\b(?:crie|gere|escreva|implemente|desenvolva|faca|create|write|generate|implement)\b", text))
 
 
+def may_repair_python(question: str, report: PythonValidation) -> bool:
+    """Retry only a sufficiently clear, fully analyzable failing solution."""
+    return (
+        bool(report.issues)
+        and (report.blocks == 1 or (
+            report.blocks > 1 and report.context_blocks == tuple(range(1, report.blocks))
+        ))
+        and all(issue.kind != "unverified" for issue in report.issues)
+        and requests_working_python_solution(question)
+    )
+
+
+def must_withhold_python_solution(question: str, report: PythonValidation) -> bool:
+    """Do not publish a known failing requested solution even if retry is unavailable."""
+    return (
+        any(issue.kind != "unverified" for issue in report.issues)
+        and requests_working_python_solution(question)
+    )
+
+
 def failed_python_solution(report: PythonValidation) -> str:
     """Do not publish a known-invalid solution with contradictory success claims."""
     return (
         "**Não foi possível validar uma solução Python correta.**\n\n"
         "A versão proposta contém problemas detectados pela análise estática:\n"
         + diagnostic_text(report)
-        + "\n\nO código defeituoso não foi apresentado como solução. "
+        + "\n\nO código com diagnósticos pendentes não foi apresentado como solução validada. "
         "Não houve execução. Você pode solicitar uma nova tentativa."
     )
 

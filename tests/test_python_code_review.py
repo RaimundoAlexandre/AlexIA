@@ -25,6 +25,9 @@ class PythonReviewTests(unittest.TestCase):
         self.assertIn("repetem o texto", context)
         self.assertIn("f-string sintaticamente válida", context)
         self.assertNotIn("Nome 'numero' sem definição", context)
+        self.assertIn("docs.python.org/3/library/stdtypes.html#common-sequence-operations", context)
+        self.assertIn("docs.python.org/3/library/exceptions.html#NameError", context)
+        self.assertIn("docs.python.org/3/reference/lexical_analysis.html#f-strings", context)
 
     def test_other_syntax_and_names(self):
         context = review("def calcular(x)\n    return x + desconhecido")

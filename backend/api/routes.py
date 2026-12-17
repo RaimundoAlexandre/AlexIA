@@ -15,6 +15,7 @@ from backend.analysis.python_code_validation import (
     diagnostic_text,
     failed_python_solution,
     may_repair_python,
+    must_withhold_python_solution,
     validate_python_answer,
 )
 from backend.analysis.question_analyzer import (
@@ -1317,9 +1318,8 @@ def _send_message(
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False
-            needs_working_solution = may_repair_python(content, report)
             if (
-                needs_working_solution
+                may_repair_python(content, report)
                 and generation_lease is not None
                 and research_metadata is None
                 and not referenced_message_context
@@ -1359,7 +1359,7 @@ def _send_message(
                 )
                 # A requested working solution with concrete unresolved errors
                 # must not be stored or delivered as if it worked.
-                if needs_working_solution and report.issues:
+                if must_withhold_python_solution(content, report):
                     answer = failed_python_solution(report)
                 else:
                     answer = annotate_python_answer(answer, report, repaired=repaired)

@@ -82,21 +82,21 @@ def _semantic_facts(tree: ast.Module) -> list[str]:
     ops = {type(node.op) for node in nodes if isinstance(node, ast.BinOp)}
     facts: list[str] = []
     if "input" in calls:
-        facts.append("A função nativa input() retorna str; int() converte texto numérico válido e pode levantar ValueError.")
+        facts.append("A função nativa input() retorna str; int() converte texto numérico válido e pode levantar ValueError. Referência: https://docs.python.org/3/library/functions.html#input")
     if ast.Mult in ops:
-        facts.append("str * int e int * str são operações válidas: repetem o texto. Não diagnostique TypeError só por essa combinação; pode ser erro lógico se o objetivo for multiplicação numérica.")
+        facts.append("str * int e int * str são operações válidas: repetem o texto. Não diagnostique TypeError só por essa combinação; pode ser erro lógico se o objetivo for multiplicação numérica. Referência: https://docs.python.org/3/library/stdtypes.html#common-sequence-operations")
     if ast.Add in ops:
-        facts.append("str + str concatena; str + int não faz conversão implícita e levanta TypeError. Verifique os tipos antes de concluir.")
+        facts.append("str + str concatena; str + int não faz conversão implícita e levanta TypeError. Verifique os tipos antes de concluir. Referência: https://docs.python.org/3/reference/expressions.html#binary-arithmetic-operations")
     if ast.Div in ops or ast.FloorDiv in ops:
-        facts.append("Com operandos inteiros, / produz float e // produz divisão pelo piso; não são equivalentes.")
+        facts.append("Com operandos inteiros, / produz float e // produz divisão pelo piso; não são equivalentes. Referência: https://docs.python.org/3/reference/expressions.html#binary-arithmetic-operations")
     if "range" in calls:
-        facts.append("range() nativo exclui o limite final; seus elementos são inteiros.")
+        facts.append("range() nativo exclui o limite final; seus elementos são inteiros. Referência: https://docs.python.org/3/library/stdtypes.html#ranges")
     if any(isinstance(node, ast.JoinedStr) for node in nodes):
-        facts.append("A AST reconhece f-string sintaticamente válida na cópia analisada. Nome inexistente dentro de chaves é problema de resolução de nome, não de sintaxe da f-string.")
+        facts.append("A AST reconhece f-string sintaticamente válida na cópia analisada. Nome inexistente dentro de chaves é problema de resolução de nome, não de sintaxe da f-string. Referência: https://docs.python.org/3/reference/lexical_analysis.html#f-strings")
     if any(isinstance(node, ast.Compare) and any(isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops) for node in nodes):
-        facts.append("is/is not verificam identidade de objetos; ==/!= comparam igualdade, não são equivalentes.")
+        facts.append("is/is not verificam identidade de objetos; ==/!= comparam igualdade, não são equivalentes. Referência: https://docs.python.org/3/reference/expressions.html#is-not")
     if any(isinstance(node, ast.Subscript) for node in nodes):
-        facts.append("Sequências nativas usam índices a partir de zero e aceitam índices negativos válidos; índices fora dos limites podem levantar IndexError.")
+        facts.append("Sequências nativas usam índices a partir de zero e aceitam índices negativos válidos; índices fora dos limites podem levantar IndexError. Referência: https://docs.python.org/3/library/stdtypes.html#common-sequence-operations")
     return facts[:6]
 
 
@@ -126,7 +126,7 @@ def build_python_review_context(question: str) -> str:
         return ""
     result = [
         "ANÁLISE ESTÁTICA DO CÓDIGO ORIGINAL (evidências locais, não execução):",
-        "Diferencie erro comprovado, risco condicional e comportamento válido. Não invente erros de indentação, operadores ou formatação. Não afirme que o código foi executado. Diagnósticos são parciais; respeite o objetivo do usuário.",
+        "Diferencie erro comprovado, risco condicional e comportamento válido. Não invente erros de indentação, operadores ou formatação. Não afirme que o código foi executado nem garanta sua execução. Use as referências locais para fundamentar a explicação. Diagnósticos são parciais; respeite o objetivo do usuário.",
     ]
     facts: list[str] = []
     for index, (source, closed, _) in enumerate(blocks, 1):
@@ -161,8 +161,10 @@ def build_python_review_context(question: str) -> str:
         for fact in _semantic_facts(tree):
             if fact not in facts:
                 facts.append(fact)
+    if any("Nome " in line and "sem definição acessível" in line for line in result):
+        facts.insert(0, "Nome não resolvido pode causar NameError; não confunda com erro de sintaxe. Referência: https://docs.python.org/3/library/exceptions.html#NameError")
     if facts:
-        result.append("Semântica oficial aplicável (tipos nativos, se não redefinidos):")
+        result.append("Semântica oficial aplicável (resumos locais, tipos nativos se não redefinidos; respeite a versão solicitada; não alegue consulta online):")
         result.extend(facts[:6])
     # Preserve whole lines, no truncated diagnostic or source injection.
     bounded: list[str] = []

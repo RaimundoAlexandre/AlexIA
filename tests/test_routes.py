@@ -189,6 +189,18 @@ class MessagePersistenceTests(unittest.TestCase):
             row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
             self.assertEqual(row["content"], result["assistant_message"])
 
+    def test_known_invalid_solution_is_withheld_even_when_retry_is_unavailable(self):
+        fence = chr(96) * 3
+        bad = f"{fence}python\nprint(unknown_name)\n{fence}\nO código funciona."
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value=bad) as model:
+            result = routes.send_message(1, MessageInput(content="Crie um código Python 3.99 e explique."))
+        model.assert_called_once()
+        self.assertIn("Não foi possível validar", result["assistant_message"])
+        self.assertIn("unknown_name", result["assistant_message"])
+        self.assertNotIn("O código funciona.", result["assistant_message"])
+
     def test_python_validation_failed_repair_preserves_diagnostic(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

@@ -9,9 +9,11 @@ from backend.core.feedback_learning import ensure_feedback_learning_schema
 
 
 @contextmanager
-def connect():
-    ensure_directories()
-    db = sqlite3.connect(DB_PATH, timeout=15)
+def connect(path=None):
+    if path is None:
+        ensure_directories()
+        path = DB_PATH
+    db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     try:
@@ -24,8 +26,8 @@ def connect():
         db.close()
 
 
-def initialize_database() -> None:
-    with connect() as db:
+def initialize_database(path=None) -> None:
+    with connect(path) as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS conversations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

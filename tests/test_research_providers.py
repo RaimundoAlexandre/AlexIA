@@ -1052,7 +1052,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("meu CPF", query["q"][0])
 
     def test_google_search_is_disabled_by_default_even_when_key_exists(self):
-        with patch.object(providers, "_gemini_key", return_value="fake-key"), \
+        with patch.object(providers, "_tavily_key", return_value=""), \
+             patch.object(providers, "_gemini_key", return_value="fake-key"), \
              patch.object(providers, "_gemini_search_enabled", return_value=False), \
              patch.object(providers.urllib.request, "urlopen") as mocked:
             context, metadata = providers.execute_research(
@@ -1066,11 +1067,15 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("desativada", metadata["notice"])
 
     def test_missing_google_key_is_reported_without_failing_local_response(self):
-        with patch.object(providers, "_gemini_key", return_value=""):
+        with patch.object(providers, "_tavily_key", return_value=""), \
+             patch.object(providers, "_gemini_key", return_value=""), \
+             patch.object(providers, "_gemini_search_enabled", return_value=False), \
+             patch.object(providers.urllib.request, "urlopen") as mocked:
             context, metadata = providers.execute_research(
                 "Pesquise no Google sobre Python",
                 topic="general",
             )
+        mocked.assert_not_called()
         self.assertEqual(metadata["status"], "not_configured")
         self.assertIn("não foi concluída", context)
 

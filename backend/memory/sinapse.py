@@ -198,7 +198,7 @@ def _other_language(value: str, words: set[str]) -> bool:
 
 def contextual_candidate(question: str) -> str | None:
     """Only an operation without an explicit language may inherit a domain."""
-    if len(question) > 1500 or "```" in question:
+    if len(question) > 1500 or "```" in question or "list(range(" in question:
         return None
     words = _terms(question)
     if words & set.union(*_CONTEXT_ALIASES.values()) or _other_language(question, words):

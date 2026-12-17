@@ -540,7 +540,10 @@ class LocalProviderTests(unittest.TestCase):
         for prompt in (_SYSTEM_PROMPT, _EXPLANATION_SYSTEM_PROMPT):
             with self.subTest(prompt=prompt[:60]):
                 self.assertIn("conceito ou mecanismo", prompt.lower())
-                self.assertIn("reduzir, impedir e eliminar", prompt.lower())
+                self.assertIn("distinções pertinentes à pergunta", prompt.lower())
+                self.assertNotIn("reduzir, impedir e eliminar", prompt.lower())
+                self.assertIn("direção de causa e efeito", prompt.lower())
+                self.assertIn("cálculos", prompt.lower())
                 self.assertIn("grafia", prompt.lower())
                 self.assertIn("concordância", prompt.lower())
                 self.assertIn("opciona", prompt.lower())

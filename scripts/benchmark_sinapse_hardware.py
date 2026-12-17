@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import stat
 from pathlib import Path
 from datetime import datetime
 import socket
@@ -29,6 +32,52 @@ QUESTIONS = (
     "Explique memória de vídeo dedicada e compartilhada.",
     "Calcule a hipotenusa com catetos 3 e 4 em Python.",
 )
+
+
+def storage(root):
+    """Tamanho lógico local. Não segue links, junções ou pastas externas."""
+    total = skipped = 0
+    stack = [root]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        if (stat.S_ISLNK(info.st_mode)
+                                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                            skipped += 1
+                        elif stat.S_ISDIR(info.st_mode):
+                            stack.append(entry.path)
+                        elif stat.S_ISREG(info.st_mode):
+                            total += info.st_size
+                    except OSError:
+                        skipped += 1
+        except OSError:
+            skipped += 1
+    try:
+        free = shutil.disk_usage(root).free
+    except OSError:
+        free = None
+    return {"installation_bytes": total, "skipped_entries": skipped,
+            "budget_bytes": 40_000_000_000, "drive_free_bytes": free,
+            "reserve_bytes": 18_000_000_000,
+            "within_budget": None if skipped else total <= 40_000_000_000,
+            "drive_reserve_ok": None if free is None else free >= 18_000_000_000}
+
+
+def reserve(rows, ram_total, gpu_total):
+    """Sinaliza pressão durante os pares. Uma leitura ausente não vale como aprovação."""
+    result = {"reference_percent": 20}
+    for name, key, total in (("ram", "min_host_available_mib", ram_total),
+                             ("vram", "min_gpu_free_mib", gpu_total)):
+        values = [r[key] for r in rows if r[key] is not None]
+        low = min(values) if total and values else None
+        result[name + "_min_free_percent"] = round(100*low/total, 2) if low is not None else None
+        result[name + "_below_target"] = (
+            True if low is not None and low*5 < total else
+            False if low is not None and len(values) == len(rows) else None)
+    return result
 
 
 def sample():
@@ -152,6 +201,9 @@ def measure(repeats):
     time.sleep(2)
     report["after_close"] = sample()
     report["confirmed_exit"] = owned is not None and owned.poll() is not None
+    report["reserve"] = reserve(rows, report["ram_total_mib"], report["before"]["gpu_total_mib"])
+    # Levantamento de arquivos apenas no ensaio voluntário, depois das medições.
+    report["storage"] = storage(ROOT)
     return report
 
 
@@ -166,4 +218,14 @@ if __name__ == "__main__":
         raise SystemExit(f"Medição não concluída. {exc}") from exc
     path = LOGS_DIR / datetime.now().strftime("sinapse-hardware-%Y%m%d-%H%M%S.json")
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    for name in ("ram", "vram"):
+        minimum = report["reserve"][name + "_min_free_percent"]
+        if minimum is not None:
+            print(f"{name.upper()} livre mínima nos pares: {minimum}% (referência de 20%).")
+    disk = report["storage"]
+    print(f"Instalação: {disk['installation_bytes']/1e9:.2f} GB (orçamento de 40 GB).")
+    if disk["skipped_entries"]:
+        print("Leitura parcial. Links, junções ou entradas inacessíveis ficaram de fora.")
+    if disk["drive_free_bytes"] is not None:
+        print(f"Unidade: {disk['drive_free_bytes']/1e9:.2f} GB livres (referência de 18 GB).")
     print("Relatório local salvo em", path)

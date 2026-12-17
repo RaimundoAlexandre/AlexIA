@@ -722,6 +722,54 @@ class FeedbackLearningTests(unittest.TestCase):
             0,
         )
 
+    def test_revoked_lesson_with_application_does_not_return_after_restart(self):
+        _, source_id = self.add_turn(1, "Pesquise o YouTube.", "Resposta.")
+        comment = "Você indicou o canal errado."
+        negative = record_feedback(self.db, source_id, -1, comment)
+        record_feedback_learning(self.db, negative["feedback_id"], source_id, -1, comment)
+        _, applied_id = self.add_turn(2, "Pesquise outro canal no YouTube.", "Resposta.")
+        record_feedback_learning_application(self.db, applied_id, ["youtube.channel_identity"])
+        positive = record_feedback(self.db, source_id, 1)
+        record_feedback_learning(self.db, positive["feedback_id"], source_id, 1)
+        self.assertEqual(get_feedback_learning_summary(self.db)["lessons"], [])
+        for _ in range(2):
+            ensure_feedback_learning_schema(self.db)
+            summary = get_feedback_learning_summary(self.db)
+            self.assertEqual(summary["lessons"], [])
+            self.assertEqual(summary["applications"]["total"], 1)
+            self.assertNotIn("canais homônimos", build_feedback_context(self.db, "Pesquise o YouTube."))
+            self.assertEqual(self.db.execute(
+                "SELECT COUNT(*) FROM assistant_feedback_learning_signals WHERE source_key LIKE 'legacy:%'"
+            ).fetchone()[0], 0)
+
+    def test_restart_preserves_original_feedback_topic(self):
+        _, source_id = self.add_turn(1, "Como funciona uma lista em Python?", "Resposta.")
+        comment = "Você inventou informações."
+        negative = record_feedback(self.db, source_id, -1, comment)
+        record_feedback_learning(self.db, negative["feedback_id"], source_id, -1, comment)
+        for _ in range(2):
+            ensure_feedback_learning_schema(self.db)
+            signal = self.db.execute(
+                "SELECT topic FROM assistant_feedback_learning_signals WHERE source_key=?",
+                (f"feedback:{negative['feedback_id']}",),
+            ).fetchone()
+            self.assertEqual(signal["topic"], "programming")
+
+    def test_first_legacy_migration_still_recovers_orphaned_lesson(self):
+        self.db.execute("DROP TABLE assistant_feedback_learning_signal_lessons")
+        self.db.execute("DROP TABLE assistant_feedback_learning_signals")
+        lesson = LESSON_CATALOG["global.fact_verification"]
+        self.db.execute(
+            "INSERT INTO assistant_feedback_lessons(lesson_key,scope,instruction) VALUES(?,?,?)",
+            ("global.fact_verification", lesson["scope"], lesson["instruction"]),
+        )
+        ensure_feedback_learning_schema(self.db)
+        ensure_feedback_learning_schema(self.db)
+        rows = get_feedback_learning_summary(self.db)["lessons"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["lesson_key"], "global.fact_verification")
+        self.assertEqual(rows[0]["evidence_count"], 1)
+
     def test_learning_schema_migration_is_idempotent_and_preserves_positive_votes(self):
         _, assistant_id = self.add_turn(
             1, "Pergunta simples.", "Resposta."

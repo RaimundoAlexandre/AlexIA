@@ -205,6 +205,35 @@ class ConversationMemoryTests(unittest.TestCase):
         context = build_memory_context(self.db, 2, [], "Olá.")
         self.assertEqual(context, "")
 
+    def test_independent_question_does_not_receive_unrelated_project_memory(self):
+        original = "Meu projeto se chama Aurora. Escolhi SQLite como banco de dados."
+        source_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+            (original,),
+        ).lastrowid
+        persist_memory_from_history(self.db, 1, [], source_id, original)
+        context = build_memory_context(
+            self.db, 1, [], "Por que o céu é azul?", incremental=True, relevant_only=True,
+        )
+        self.assertEqual(context, "")
+        context = build_memory_context(
+            self.db, 1, [], "Qual o nome do meu projeto?", incremental=True, relevant_only=True,
+        )
+        self.assertIn("Aurora", context)
+        self.assertIn("SQLite", context)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0], 2)
+
+    def test_memory_with_source_from_another_conversation_is_not_delivered(self):
+        self.db.execute("INSERT INTO conversations(id,title) VALUES(2,'Outra')")
+        source_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(2,'user','Meu projeto se chama Segredo.')"
+        ).lastrowid
+        self.db.execute(
+            "INSERT INTO conversation_memory(conversation_id,memory_key,category,content,origin,status,source_message_id) "
+            "VALUES(1,'project.name','project','Nome do projeto: Segredo.','user','confirmed',?)", (source_id,)
+        )
+        self.assertEqual(build_memory_context(self.db, 1, [], "Qual meu projeto?"), "")
+
     def test_explicit_framework_choice_replaces_pending_state(self):
         pending = extract_user_memory_candidates(
             "Ainda não escolhi entre Flask e FastAPI."

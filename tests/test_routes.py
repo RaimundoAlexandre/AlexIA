@@ -1611,6 +1611,22 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual({item["conversation_id"] for item in results}, {1, 2})
         self.assertTrue(all("snippet" in item for item in results))
 
+    def test_search_paginates_and_filters_without_duplicate_ids(self):
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO conversations(id,title) VALUES(2,'Outra')")
+            for n in range(61):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                           (f"Busca comum {n}",))
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(2,'user','Busca comum')")
+        with patch.object(routes, "connect", self.connect_test_db):
+            first = routes.search_messages("busca comum", conversation_id=1)
+            second = routes.search_messages("busca comum", conversation_id=1, before_id=first[-1]["id"])
+            self.assertEqual((len(first), len(second)), (50, 11))
+            self.assertEqual(len({r["id"] for r in first+second}), 61)
+            self.assertTrue(all(r["conversation_id"] == 1 for r in first+second))
+            with self.assertRaises(HTTPException):
+                routes.search_messages("busca", before_id=0)
+
     def test_search_rejects_queries_shorter_than_two_characters(self):
         with patch.object(routes, "connect", self.connect_test_db):
             with self.assertRaises(HTTPException) as caught:

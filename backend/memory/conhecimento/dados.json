@@ -10,7 +10,7 @@
         "count",
         "sqlite sqlite3"
       ],
-      "note": "No SQLite, count(*) conta as linhas do grupo. count(coluna) considera só as linhas em que a expressão não é NULL.",
+      "note": "No SQLite, count(*) conta linhas. count(coluna) conta valores não NULL, incluindo strings vazias, zero e duplicatas. Com 7, '', NULL, 7, as contagens são 4 e 3. Para testar NULL use IS NULL, não IN (..., NULL).",
       "source": "https://www.sqlite.org/lang_aggfunc.html",
       "claim": "sqlite.count.expression.nulls",
       "value": "ignore"

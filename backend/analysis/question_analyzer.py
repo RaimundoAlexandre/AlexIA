@@ -166,20 +166,12 @@ def analyze_question(
     )
 
     is_current = not is_hardware_environment_question and (
-        is_currency or any(
-            term in text
-            for term in (
-                "neste momento",
-                "em tempo real",
-                "agora",
-                "hoje",
-                "atualmente",
-                "mais recente",
-                "ultima cotacao",
-                "preco atual",
-            )
-            if term != "atualmente" or not is_alexia_model_question
-        )
+        is_currency
+        or bool(re.search(
+            r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
+            r"ultima cotacao|preco atual)\b", text,
+        ))
+        or (not is_alexia_model_question and bool(re.search(r"\batualmente\b", text)))
     )
     search_command = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"

@@ -8,6 +8,12 @@ from backend.analysis.question_analyzer import (
 
 
 class QuestionAnalyzerTests(unittest.TestCase):
+    def test_embedded_agora_is_not_a_request_for_live_information(self):
+        analysis = analyze_question("Como aplicar o teorema de Pitágoras?")
+        self.assertFalse(analysis.requires_current_information)
+        self.assertFalse(analysis.requires_web_search)
+        self.assertTrue(analyze_question("Qual é o preço agora?").requires_current_information)
+
     def test_recognizes_youtube_channel_question_without_explicit_youtube_word(self):
         result = analyze_question("Você conhece o canal Curso em Vídeo?")
 

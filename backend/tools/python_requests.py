@@ -95,28 +95,42 @@ def answer(code: str, *, authorized: bool, local_provider: bool, retry: bool = F
     return "\n\n".join(parts)
 
 
+def _pasted_program(source: str) -> bool:
+    """Conservative UI shortcut. Never infer a program from parts of a conversation."""
+    if (not 0 < len(source) <= python_executor.MAX_SOURCE
+            or not re.search(r"(?m)^[ \t]*(?:async[ \t]+)?(?:def|class)\s+|\b(?:print|input)\s*\(", source)):
+        return False
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return False
+    # A trailing word (e.g. "Explique") can parse as a standalone Python name.
+    if any(isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Name) for stmt in tree.body):
+        return False
+    return any(isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+               for stmt in tree.body) or any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        and n.func.id in ("print", "input") for n in ast.walk(tree)
+    )
+
+
 def console_source(question: str) -> str | None:
-    """Recognize short test requests in the UI. Never execute these on the host."""
+    """Prepare a single block for a click in the UI. Never execute on the host."""
+    question = question.strip()
     match = re.match(
         r"(?i)^(?:testa|teste|testar|executa|execute|roda|rode)\s+"
-        r"(?:(?:este|esse|o|meu)\s+)?c[oó]digo\s*[:,?]?\s*\n(?P<source>[\s\S]+)$",
+        r"(?:(?:este|esse|o|meu)\s+)?c[oó]digo[ \t]*[:,?]?\s*\n(?P<source>[\s\S]+)$",
         question,
     )
-    if match:
-        source = match["source"].strip()
-        if _FENCE.fullmatch(source):
-            return extract("Execute Python: " + source)
-        if re.search(r"(?m)^\s*(?:```|~~~)", source):
-            return ""
-        if len(source) > python_executor.MAX_SOURCE:
-            return ""
-        try:
-            tree = ast.parse(source)
-        except (SyntaxError, ValueError, RecursionError):
-            return None
-        if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-               and n.func.id in ("print", "input") for n in ast.walk(tree)):
-            return source
+    source = match["source"].strip() if match else question
+    if _FENCE.fullmatch(source):
+        code = extract("Execute Python: " + source)
+        return code if code or match else None
+    if match and (len(source) > python_executor.MAX_SOURCE or
+                  re.search(r"(?m)^\s*(?:```|~~~)", source)):
+        return ""
+    if _pasted_program(source):
+        return source
     return extract(re.sub(r"(?i)^test(?:a|e|ar)\s+", "Execute ", question))
 
 

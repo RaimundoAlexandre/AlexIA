@@ -232,6 +232,7 @@ function renderMarkdown(container, markdown) {
     const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)\s*$/);
     if (fence) {
       const codeLines = [];
+      const margin = Math.min(3, line.indexOf(fence[1]));
       i++;
       while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) codeLines.push(lines[i++]);
       const closed = i < lines.length;
@@ -239,7 +240,12 @@ function renderMarkdown(container, markdown) {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
       if (fence[2]) code.className = "language-" + fence[2].replace(/[^\w+-]/g, "");
-      code.textContent = codeLines.join("\n");
+      // Match the static validator without stripping the body of a function.
+      code.textContent = codeLines.map(value => {
+        let offset = 0;
+        while (offset < margin && value[offset] === " ") offset++;
+        return value.slice(offset);
+      }).join("\n");
       pre.appendChild(code);
       container.appendChild(pre);
       if (closed && /^(python|py)$/i.test(fence[2]) && code.textContent.length <= 16000) {

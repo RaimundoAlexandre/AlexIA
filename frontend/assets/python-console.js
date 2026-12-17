@@ -83,6 +83,8 @@ window.pythonConsole = (() => {
       const memory = new SharedArrayBuffer(8 + 2048);
       const header = new Int32Array(memory, 0, 2);
       let worker, timer;
+      const previousLabel = run.textContent;
+      let started = false;
       const job = { block, stop: () => finish("Execução interrompida.") };
       active = job;
       run.textContent = "Parar";
@@ -101,7 +103,7 @@ window.pythonConsole = (() => {
         input.value = "";
         input.onkeydown = null;
         run.classList.remove("running");
-        run.textContent = "Reexecutar";
+        run.textContent = started ? "Reexecutar" : previousLabel;
         if (message) output.textContent = message;
         if (!output.textContent) output.textContent = "Sem saída.";
       }
@@ -137,6 +139,7 @@ window.pythonConsole = (() => {
           if (data.ready) {
             output.textContent = "";
             worker.postMessage({ source, buffer: memory });
+            started = true;
             computing();
           }
           if (typeof data.output === "string") output.append(data.output);

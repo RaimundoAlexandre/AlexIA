@@ -11,6 +11,28 @@ from backend.tools import browser_python as bp, python_requests as req
 
 
 class BrowserPythonTests(unittest.TestCase):
+    def test_pasted_python_stays_one_program_in_browser_only(self):
+        program = ("def sum(a, b):\n    return (a + b)\n\n"
+                   "a = int(input('Enter 1st number: '))\n"
+                   "b = int(input('Enter 2nd number: '))\n\n"
+                   "print(f'Sum of {a} and {b} is {sum(a, b)}')")
+        for code in (program, "print('Olá, mundo!')", "def dobro(n):\n    return 2*n",
+                     "# exemplo\n" + program, "for i in range(3):\n    print(i)"):
+            for text in (code, "```python\n" + code + "\n```", "~~~py\n" + code + "\n~~~"):
+                with self.subTest(text=text):
+                    self.assertEqual(req.console_source(text), code)
+                    self.assertIsNone(req.extract(text))
+                    self.assertEqual(req.console_answer(code, authorized=True),
+                                     "```python\n" + code + "\n```")
+
+    def test_not_a_standalone_program(self):
+        for text in ("5 + 3", "bom dia", "print", "print(1) funciona?", "print(1)\nExplique",
+                     "O que faz este código?\n```python\nprint(123)\n```",
+                     "```python\nprint(1)\n```\n```python\nprint(2)\n```",
+                     "```js\nprint(3)\n```", "print(1)\n" + "#"*16001, "input de dados"):
+            with self.subTest(text=text[:80]):
+                self.assertIsNone(req.console_source(text))
+
     def test_print_and_interactive_example_preserve_source(self):
         code = "a = int(input('1: '))\nb = int(input('2: '))\nprint(a + b)"
         for prompt in ("testa esse codigo,\n", "execute código Python:\n", "Rode o seguinte Python:\n"):

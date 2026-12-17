@@ -16,9 +16,7 @@ from backend.core import database
 from backend.main import app
 from backend.tools import browser_python
 
-EXAMPLE = """# Online Python - IDE, Editor, Compiler, Interpreter
-
-def sum(a, b):
+EXAMPLE = """def sum(a, b):
     return (a + b)
 
 a = int(input('Enter 1st number: '))
@@ -37,7 +35,7 @@ def check(browser):
     page.on("console", lambda msg: print(msg.text[:300]) if msg.type == "error" else None)
     page.goto(ORIGIN)
     page.wait_for_function("() => sessionIsActive && selectedProvider === 'local'")
-    page.locator("#message-input").fill("testa esse codigo,\n" + EXAMPLE)
+    page.locator("#message-input").fill(EXAMPLE)
     page.locator("#send-button").click()
     block = page.locator(".py-block").last
     run = block.locator(".py-run")
@@ -46,9 +44,17 @@ def check(browser):
     expect(run).to_be_visible(timeout=10000)
     page.wait_for_function("() => !busy")
     assert not any("/python-runtime/" in url for url in requests)
+    expect(page.locator(".py-block")).to_have_count(1)
     assert block.locator("code").text_content() == EXAMPLE
+    assert "unexpected indent" not in page.locator(".message.assistant").inner_text()
     expect(block.locator(".py-terminal")).to_be_hidden()
-    for a, b in [(10, 20), (-7, 3), (0, 0)]:
+    # Simulate preparing the runtime after the tab is already open.
+    with tempfile.TemporaryDirectory() as absent, patch.object(
+            browser_python, "folder", return_value=Path(absent) / "not-yet-prepared"):
+        run.click()
+        expect(output).to_contain_text("Preparar_Modo_Offline.bat")
+        expect(run).to_have_text("Executar")
+    for a, b in [(5, 3), (10, 20), (-7, 3), (0, 0)]:
         start = time.monotonic()
         run.click()
         expect(entry).to_be_visible(timeout=16000)
@@ -66,6 +72,13 @@ def check(browser):
         result = output.text_content()
         print(repr(result))
         assert result == f"Enter 1st number: {a}\nEnter 2nd number: {b}\nSum of {a} and {b} is {a+b}\n"
+
+    page.evaluate("text => addMessage('assistant', text)",
+                  "1. Soma\n\n   ```python\n   def f(n):\n       return n + 1\n   print(f(4))\n   ```")
+    assert block.locator("code").text_content() == "def f(n):\n    return n + 1\nprint(f(4))"
+    run.click()
+    expect(run).to_have_text("Reexecutar", timeout=22000)
+    assert output.text_content() == "5\n"
 
     def snippet(source):
         page.evaluate("text => addMessage('assistant', text)", "```python\n" + source + "\n```")

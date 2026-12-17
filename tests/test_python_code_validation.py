@@ -17,6 +17,15 @@ def block(code, language="python"):
 
 
 class PythonValidationTests(unittest.TestCase):
+    def test_markdown_list_prefix_is_not_python_indentation(self):
+        text = "1. Soma\n\n   ```python\n   def f(x):\n       return x + 1\n   print(f(2))\n   ```"
+        self.assertTrue(validate_python_answer(text).passed)
+        self.assertTrue(validate_python_answer("  ~~~py\n print(1)\n  ~~~").passed)
+        for code in (block("   print(1)"), "   ```python\n       print(1)\n   ```",
+                     "   ```python\n   def f():\n   return 3\n   ```"):
+            report = validate_python_answer(code)
+            self.assertEqual(report.issues[0].kind, "syntax")
+
     def test_independent_numeric_examples_repair_only_known_imports(self):
         question = "Calcule uma média em Python."
         prefix = block("import statistics\nprint(statistics.mean([2, 4]))") + "\n"

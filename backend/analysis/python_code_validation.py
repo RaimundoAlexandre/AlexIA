@@ -84,6 +84,7 @@ def _python_blocks(answer: str, *, openings: list[int] | None = None):
         if fence is None:
             if match:
                 fence, language = match.group(1), match.group(2).strip()
+                margin = match.start(1)
                 body = []
                 if openings is not None and _PYTHON.fullmatch(language):
                     openings.append(line_number)
@@ -98,7 +99,11 @@ def _python_blocks(answer: str, *, openings: list[int] | None = None):
             fence = None
             body = []
         elif _PYTHON.fullmatch(language):
-            body.append(line)
+            # Only remove the Markdown opening fence's margin, not Python indentation.
+            start = 0
+            while start < margin and line[start:start + 1] == " ":
+                start += 1
+            body.append(line[start:])
     if fence and _PYTHON.fullmatch(language):
         yield "\n".join(body), False, final
 

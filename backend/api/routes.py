@@ -41,7 +41,7 @@ from backend.core.feedback_learning import (
 )
 from backend.core.activity import conversation_activity
 from backend.core.tab_sessions import tab_sessions
-from backend.tools import python_executor, python_requests
+from backend.tools import browser_python, python_executor, python_requests
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
@@ -512,6 +512,17 @@ class PythonExecutionInput(BaseModel):
     code: str = Field(min_length=1, max_length=python_executor.MAX_SOURCE)
 
 
+@router.get("/tools/python/console")
+def browser_python_status(request: Request):
+    if not tab_sessions.is_active_token(request.headers.get("x-alexia-session")):
+        raise HTTPException(423, "Abra o console na aba ativa.")
+    if get_config().get("provider") != "local":
+        raise HTTPException(403, "Selecione o provedor local para executar Python.")
+    if not browser_python.folder().is_dir():
+        raise HTTPException(503, "Abra Preparar_Modo_Offline.bat uma vez para instalar o console local.")
+    return {"worker": f"/python-runtime/{browser_python.VERSION}/worker.js"}
+
+
 @router.get("/tools/python/status")
 def python_execution_status():
     return python_executor.status()
@@ -871,6 +882,9 @@ def send_message(conversation_id: int, payload: MessageInput, request: Request =
                 provider=provider,
                 generation_lease=generation_lease,
                 feedback_learning_enabled=feedback_learning_enabled,
+                browser_console=(
+                    request is not None and request.headers.get("x-alexia-python") == "console"
+                ),
                 python_execution_authorized=(
                     request is not None
                     and tab_sessions.is_active_token(request.headers.get("x-alexia-session"))
@@ -1104,12 +1118,14 @@ def _send_message(
     operation_mode: str = "local",
     sinapse_enabled: bool = False,
     python_execution_authorized: bool = False,
+    browser_console: bool = False,
 ):
     pipeline_started = time.perf_counter()
     phase_started = pipeline_started
     phase_durations: dict[str, float] = {}
     content = payload.content.strip()
-    execution_request = python_requests.extract(content)
+    execution_request = (python_requests.console_source(content) if browser_console
+                         else python_requests.extract(content))
     feedback_delivery: FeedbackDelivery | None = None
     preference_persisted = False
     research_metadata: dict | None = None
@@ -1212,14 +1228,19 @@ def _send_message(
     # à gravação inicial deve deixar a pergunta marcada como failed.
     try:
         if execution_request is not None:
-            # An explicit request carrying its own code is consent for that
-            # code only. Never derive executable code from history or Qwen.
+            # Route only the code in this request, never a previous message or model output.
             conversation_activity.set_state(conversation_id, "analysis")
-            answer = python_requests.answer(
-                execution_request, authorized=python_execution_authorized,
-                local_provider=provider == "local" and generation_lease is not None,
-                retry=retry_message_id is not None,
-            )
+            is_local = provider == "local" and generation_lease is not None
+            if browser_console:
+                # The browser still requires a click. No input/output is posted back.
+                answer = python_requests.console_answer(
+                    execution_request, authorized=python_execution_authorized and is_local
+                )
+            else:
+                answer = python_requests.answer(
+                    execution_request, authorized=python_execution_authorized,
+                    local_provider=is_local, retry=retry_message_id is not None,
+                )
             conversation_activity.set_state(conversation_id, "finalizing")
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")

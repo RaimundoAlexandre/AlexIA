@@ -28,6 +28,9 @@ def run():
                         elif url.endswith("/assets/alexia-logo.svg"):
                             route.fulfill(path=str(FRONTEND / "assets" / "alexia-logo.svg"),
                                           content_type="image/svg+xml")
+                        elif url.endswith("/assets/python-console.js"):
+                            route.fulfill(path=str(FRONTEND / "assets" / "python-console.js"),
+                                          content_type="application/javascript; charset=utf-8")
                         elif url.endswith("/assets/app.js"):
                             # Use real frontend logic, but do not connect a live local session.
                             source = (FRONTEND / "assets" / "app.js").read_text(encoding="utf-8")

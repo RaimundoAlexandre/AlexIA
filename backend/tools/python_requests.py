@@ -93,3 +93,36 @@ def answer(code: str, *, authorized: bool, local_provider: bool, retry: bool = F
     if result["truncated"]:
         parts.append("A saída foi limitada pelo executor.")
     return "\n\n".join(parts)
+
+
+def console_source(question: str) -> str | None:
+    """Recognize short test requests in the UI. Never execute these on the host."""
+    match = re.match(
+        r"(?i)^(?:testa|teste|testar|executa|execute|roda|rode)\s+"
+        r"(?:(?:este|esse|o|meu)\s+)?c[oó]digo\s*[:,?]?\s*\n(?P<source>[\s\S]+)$",
+        question,
+    )
+    if match:
+        source = match["source"].strip()
+        if _FENCE.fullmatch(source):
+            return extract("Execute Python: " + source)
+        if re.search(r"(?m)^\s*(?:```|~~~)", source):
+            return ""
+        if len(source) > python_executor.MAX_SOURCE:
+            return ""
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError):
+            return None
+        if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+               and n.func.id in ("print", "input") for n in ast.walk(tree)):
+            return source
+    return extract(re.sub(r"(?i)^test(?:a|e|ar)\s+", "Execute ", question))
+
+
+def console_answer(code: str, *, authorized: bool) -> str:
+    if not authorized:
+        return "A execução de Python requer o provedor local e a aba ativa."
+    if not code or re.search(r"(?m)^\s*(?:```|~~~)", code):
+        return "Envie um único bloco de código identificado como Python."
+    return "```python\n" + code + "\n```"

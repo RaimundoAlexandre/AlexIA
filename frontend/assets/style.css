@@ -822,3 +822,20 @@ body {
   .brand { padding-bottom:8px; }
   .side-label { margin-top:10px; }
 }
+
+/* Console local de trechos Python */
+.py-block{margin:12px 0;overflow:hidden;border:1px solid #3a3a3a;border-radius:14px;background:#151515;color:#ececec}
+.py-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;background:#252525;padding:8px 10px;font-size:13px;line-height:1.4}
+.py-title{margin:0 auto 0 5px;font-weight:600}
+.py-bar button{font:inherit;background:none;color:#bdbdbd;border:0;border-radius:8px;cursor:pointer;padding:6px 10px}
+.py-bar button:hover,.py-bar button[aria-pressed="true"]{background:#3b3b3b;color:white}
+.py-bar .py-run{background:#ededed;color:#151515;font-weight:600;margin-left:4px}
+.py-bar .py-run::before{display:inline-block;content:"";border:5px solid transparent;border-left:8px solid currentColor;vertical-align:-1px}
+.py-bar .py-run.running::before{border:0;background:currentColor;width:9px;height:9px;margin-right:6px}
+.py-block [hidden]{display:none!important}
+.message-body .py-block pre,.py-terminal{background:#151515;color:#eee;margin:0;border:0;border-radius:0;padding:15px 17px;max-height:50vh;overflow:auto}
+.message-body .py-block code,.py-terminal,.py-input{font:14px/1.65 Consolas,Monaco,monospace;color:#ececec}
+.py-terminal{white-space:pre-wrap;overflow-wrap:anywhere;min-height:68px}
+.py-input{background:transparent;border:0;border-bottom:1px solid #799cc1;border-radius:0;width:16ch;max-width:100%;padding:0;outline:none;color:#a9d5ff}
+.py-comment{color:#9da7ae}.py-string{color:#a5d6a7}.py-call{color:#89c3ff}.py-number{color:#ffcc91}.py-keyword{color:#d8a6ff}
+@media(max-width:550px){.py-title{display:none}.py-bar{padding:6px;gap:1px}.py-bar button{padding:6px;font-size:12px}.py-bar .py-run{margin-left:auto}}

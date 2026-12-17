@@ -24,6 +24,7 @@ try {
 }
 
 function updateSessionOverlay(title, message, detail = "") {
+  window.pythonConsole?.stop();
   $("session-title").textContent = title;
   $("session-message").textContent = message;
   $("session-detail").textContent = detail;
@@ -242,35 +243,7 @@ function renderMarkdown(container, markdown) {
       pre.appendChild(code);
       container.appendChild(pre);
       if (closed && /^(python|py)$/i.test(fence[2]) && code.textContent.length <= 16000) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "primary-button";
-        button.textContent = "Executar Python (experimental)";
-        button.hidden = true;
-        const output = document.createElement("pre");
-        output.hidden = true;
-        container.append(button, output);
-        api("/tools/python/status").then(status => {
-          button.hidden = !status.available;
-        }).catch(() => {});
-        button.addEventListener("click", async () => {
-          if (!window.confirm("Executar este código no ambiente WASI experimental?")) return;
-          button.disabled = true;
-          output.hidden = false;
-          output.textContent = "Executando...";
-          try {
-            const data = await api("/tools/python/run", {
-              method: "POST", body: JSON.stringify({code: code.textContent})
-            });
-            output.textContent = [data.stdout, data.stderr,
-              data.trapped ? "Interrompido: " + data.trapped : "Código de saída: " + data.exit_code,
-              data.truncated ? "Saída limitada." : ""].filter(Boolean).join("\n");
-          } catch (error) {
-            output.textContent = error.message;
-          } finally {
-            button.disabled = false;
-          }
-        });
+        if (code.textContent.trim()) window.pythonConsole?.decorate(pre, code);
       }
       continue;
     }
@@ -779,6 +752,7 @@ async function openConversation(id) {
   const data = await api(`/conversations/${id}`);
   if (requestId !== conversationNavigationRequest) return;
   activeId = id;
+  window.pythonConsole?.stop();
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
   data.messages.forEach((m, index) => {
@@ -906,7 +880,7 @@ async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
   const content = input.value.trim();
-  if (!content || busy) return;
+  if (!content || busy || window.pythonConsole?.running) return;
   const started = performance.now();
 
   let requestConversationId = null;
@@ -952,7 +926,7 @@ async function sendMessage(event) {
     startActivityStatusPolling(requestConversationId, activity.label);
 
     const result = await api(`/conversations/${requestConversationId}/messages`, {
-      method: "POST", body: JSON.stringify({ content })
+      method: "POST", headers: {"X-Alexia-Python": "console"}, body: JSON.stringify({ content })
     });
     await waitForReplyDisplay(started, activity.label);
     pending.remove();
@@ -1023,7 +997,7 @@ async function sendMessage(event) {
 }
 
 async function retryMessage(messageId) {
-  if (busy || !activeId) return;
+  if (busy || !activeId || window.pythonConsole?.running) return;
   const started = performance.now();
 
   const conversationId = activeId;
@@ -1453,6 +1427,7 @@ $("delete-chat").addEventListener("click", async () => {
     await api(`/conversations/${conversationId}`, { method: "DELETE" });
     if (activeId === conversationId) {
       activeId = null;
+      window.pythonConsole?.stop();
       $("messages").replaceChildren();
       showWelcome(true);
     }
@@ -1517,6 +1492,7 @@ $("save-settings").addEventListener("click", async () => {
         sinapse_enabled: $("sinapse-enabled").checked
       })
     });
+    window.pythonConsole?.stop();
     selectedProvider = config.provider || "demo";
     updateProviderBadge(config);
     $("settings-feedback").textContent = selectedProvider === "local"

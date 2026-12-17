@@ -12,7 +12,7 @@ Com **Modelo local** selecionado, abra **Configurações → SINAPSE · Conhecim
 
 O iniciador reaproveita o ambiente instalado. Para levar dependências na unidade portátil, execute `.\Preparar_Modo_Offline.bat` com conexão e depois `.\Iniciar_AlexIA.bat --offline` no PowerShell. O modo offline desse comando controla a instalação dos pacotes. O modelo e o runtime devem estar disponíveis no computador de destino.
 
-O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` compara o uso de recursos com e sem o recurso. O laboratório opcional de Python usa `.\Preparar_Executor_Python.bat` e não faz parte da abertura do chat.
+O [guia do SINAPSE](docs/SINAPSE.md) traz perguntas de teste, limites de cobertura e orientações de restauração. Com a AlexIA fechada, `.\.venv\Scripts\python.exe scripts\benchmark_sinapse_hardware.py` compara o uso de recursos com e sem o recurso. Para usar [Código e Console](docs/PYTHON_EXECUTOR.md), prepare uma vez com `Preparar_Modo_Offline.bat` e clique em **Executar** no bloco Python. A preparação só do console aceita a opção `--python`.
 
 ## Identidade e identificação do ambiente
 

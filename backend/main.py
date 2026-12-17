@@ -2,7 +2,8 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException, Response
+from backend.tools import browser_python
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from starlette.responses import JSONResponse
@@ -102,4 +103,37 @@ async def validate_mutation_origin(request: Request, call_next):
 
 @app.get("/")
 def home():
-    return FileResponse(FRONTEND_DIR / "index.html")
+    return FileResponse(FRONTEND_DIR / "index.html", headers={
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+    })
+
+
+@app.get("/python-runtime/{version}/{name}", include_in_schema=False)
+def python_runtime(version: str, name: str, request: Request):
+    """Serve only the pinned distribution. The worker cannot fetch chat endpoints."""
+    if version != browser_python.VERSION or request.url.hostname not in ("127.0.0.1", "localhost"):
+        raise HTTPException(404)
+    if name == "worker.js":
+        port = request.url.port or 80
+        prefix = f"http://{request.url.hostname}:{port}/python-runtime/{version}/"
+        return FileResponse(FRONTEND_DIR / "python-worker.js", media_type="text/javascript",
+                            headers={
+                                "Cache-Control": "no-store",
+                                "Cross-Origin-Resource-Policy": "same-origin",
+                                "Cross-Origin-Embedder-Policy": "require-corp",
+                                "Content-Security-Policy": (
+                                    "default-src 'none'; worker-src 'none'; "
+                                    f"script-src 'wasm-unsafe-eval' {prefix}; connect-src {prefix}"
+                                ),
+                            })
+    try:
+        data = browser_python.checked_file(browser_python.folder(), name)
+    except (OSError, ValueError):
+        raise HTTPException(404, "Recurso do console indisponível.") from None
+    media = {"mjs": "text/javascript", "wasm": "application/wasm", "zip": "application/zip",
+             "json": "application/json"}
+    return Response(data, media_type=media[name.rsplit(".", 1)[1]], headers={
+        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "private, max-age=31536000, immutable",
+    })

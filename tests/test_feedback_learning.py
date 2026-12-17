@@ -237,6 +237,31 @@ class FeedbackLearningTests(unittest.TestCase):
         self.assertIn("global.correction_reconciliation", lessons)
         context = build_feedback_context(self.db, "Outra pesquisa de canal no YouTube")
         self.assertIn("canais homônimos", context)
+        self.assertNotIn("Quando o usuário corrigir", context)
+        correction_context = build_feedback_context(
+            self.db, "Na verdade, você identificou o canal errado."
+        )
+        self.assertIn("Quando o usuário corrigir", correction_context)
+
+    def test_followup_without_correction_does_not_receive_reconciliation_rule(self):
+        _, aid = self.add_turn(1, "O que é uma bússola?", "Resposta.")
+        comment = "Você errou. Informação errada."
+        feedback = record_feedback(self.db, aid, -1, comment)
+        record_feedback_learning(self.db, feedback["feedback_id"], aid, -1, comment)
+        for question, standalone in (
+            ("Como funciona uma garrafa térmica?", True),
+            ("E se eu colocar água gelada nela, também funciona?", False),
+            ("Pode explicar melhor?", False),
+        ):
+            with self.subTest(question=question):
+                context = build_feedback_context(
+                    self.db, question, standalone_explanation=standalone
+                )
+                self.assertIn("Ao apresentar fatos", context)
+                self.assertNotIn("Quando o usuário corrigir", context)
+        context = build_feedback_context(
+            self.db, "Na verdade, a explicação anterior está errada.", standalone_explanation=False
+        )
         self.assertIn("Quando o usuário corrigir", context)
 
     def test_correction_is_not_attached_to_an_older_answer(self):

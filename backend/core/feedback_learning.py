@@ -12,6 +12,8 @@ import sqlite3
 import unicodedata
 from typing import Any
 
+from backend.analysis.question_analyzer import is_non_youtube_channel_context
+
 
 MAX_EVIDENCE_PER_LESSON = 100
 
@@ -92,18 +94,11 @@ def detect_feedback_topic(value: str) -> str:
     has_explicit_youtube = any(
         marker in text for marker in ("youtube", "youtu.be", "youtube.com")
     )
-    is_non_youtube_channel = bool(
-        re.search(
-            r"\b(?:canal|canais)\s+(?:de\s+)?"
-            r"(?:atendimento|suporte|vendas|comunicacao|tv|televisao)\b",
-            text,
-        )
-    )
+    is_non_youtube_channel = is_non_youtube_channel_context(text)
     # "Placa de vídeo" e vídeo em geral não identificam uma plataforma.
     # Exija o nome explícito ou sinais de uma consulta de canal.
     if has_explicit_youtube or (
         not is_non_youtube_channel
-        and not re.search(r"\b(?:canal|canais)\s+(?:de\s+)?(?:memoria|audio|radio|rede|usb)\b", text)
         and re.search(r"\b(?:canal|canais|handle|inscritos)\b", text)
     ):
         return "youtube"

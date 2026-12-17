@@ -552,9 +552,12 @@ def analyze_question(
             "física da unidade, que não deve ser presumida."
         )
     elif topic in ("currency", "current_information"):
-        guidance.append(
-            "A pergunta depende de informação atual. Consulte uma fonte atualizada somente se uma ferramenta de pesquisa estiver realmente disponível; informe fonte e horário quando consultados. Sem consulta, declare a limitação e não invente números, datas ou fontes."
-        )
+        if not external_search_prohibited:
+            guidance.append(
+                "A pergunta depende de informação atual. Consulte uma fonte atualizada somente se uma ferramenta de pesquisa estiver realmente disponível; informe fonte e horário quando consultados. Sem consulta, declare a limitação e não invente números, datas ou fontes."
+            )
+        else:
+            guidance.append("Sem pesquisa autorizada, não afirme conhecer números ou fatos atuais não confirmados.")
     elif topic == "logic":
         guidance.append(
             "Resolva a questão a partir das premissas efetivamente dadas. Verifique cada dedução contra todas as condições; "

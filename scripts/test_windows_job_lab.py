@@ -10,6 +10,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import subprocess
 import sys
+import time
 import unittest
 
 import psutil
@@ -155,7 +156,12 @@ def launch_fixed(job, case):
 def cleanup(proc):
     if proc.poll() is None:
         proc.kill()
-    proc.communicate(timeout=5)
+    try:
+        proc.wait(timeout=5)
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows Job Objects only")
@@ -183,17 +189,25 @@ class WindowsJobLabTests(unittest.TestCase):
         with LabJob() as job:
             proc = launch_fixed(job, "tree")
             try:
-                with self.assertRaises(subprocess.TimeoutExpired) as error:
-                    proc.communicate("GO\n", timeout=2)
-                output = error.exception.output or b""
-                if isinstance(output, bytes):
-                    output = output.decode("utf-8")
-                descendant = psutil.Process(int(output.strip()))
+                proc.stdin.write("GO\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+                parent = psutil.Process(proc.pid)
+                deadline = time.monotonic() + 5.0
+                descendants = []
+                while time.monotonic() < deadline:
+                    self.assertIsNone(proc.poll(), "Trusted parent exited before spawning its child.")
+                    descendants = parent.children()
+                    if descendants:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(len(descendants), 1, "Expected exactly one descendant.")
+                descendant = descendants[0]
                 self.assertTrue(descendant.is_running())
                 self.assertEqual(descendant.ppid(), proc.pid)
                 # Close the last handle; OS must terminate both processes.
                 job.close()
-                proc.communicate(timeout=5)
+                proc.wait(timeout=5)
                 descendant.wait(timeout=5)
                 self.assertFalse(descendant.is_running())
             finally:

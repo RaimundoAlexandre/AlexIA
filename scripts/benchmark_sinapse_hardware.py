@@ -111,7 +111,7 @@ def peaks(samples):
     return result
 
 
-def run_case(q, enabled, generate):
+def run_case(q, enabled, generate, *, sampling_seed=None):
     analysis = analyze_question(q)
     marker = "/think" if analysis.reasoning_mode == "thinking" else "/no_think"
     history = [{"role": "user", "content": q + "\n" + marker}]
@@ -120,10 +120,12 @@ def run_case(q, enabled, generate):
     advice = sinapse.consult(q, analysis) if enabled else sinapse.Consultation()
     lookup_ms = round((time.perf_counter() - started)*1000, 3)
     answer = advice.verified_answer or generate(
-        history, memory_context=memory, local_evidence=advice.context)
+        history, memory_context=memory, local_evidence=advice.context,
+        sampling_seed=sampling_seed)
     if not answer.strip():
         raise ValueError("Resposta vazia")
-    return {"enabled": enabled, "direct": bool(advice.verified_answer),
+    return {"question": q, "answer": answer, "seed": sampling_seed,
+            "enabled": enabled, "direct": bool(advice.verified_answer),
             "lookup_ms": lookup_ms, "chars": len(answer),
             "seconds": round(time.perf_counter() - started, 4)}
 
@@ -138,6 +140,8 @@ def run_pair_test(generate, repeats):
     rows = []
     for turn in range(repeats):
         for i, question in enumerate(QUESTIONS):
+            # Mesma semente no par; variar entre perguntas e rodadas.
+            seed = 1234 + turn * len(QUESTIONS) + i
             # Inverter quem começa para reduzir o efeito do cache de prefixos.
             for enabled in ((False, True) if (turn+i)%2 == 0 else (True, False)):
                 samples = [sample()]
@@ -145,7 +149,7 @@ def run_pair_test(generate, repeats):
                 thread = threading.Thread(target=monitor, args=(stop, samples), daemon=True)
                 thread.start()
                 try:
-                    row = run_case(question, enabled, generate)
+                    row = run_case(question, enabled, generate, sampling_seed=seed)
                 finally:
                     stop.set()
                     thread.join(timeout=5)
@@ -179,7 +183,9 @@ def measure(repeats):
     report = {"before": sample(), "ram_total_mib": round(psutil.virtual_memory().total/MIB),
               "logical_processors": psutil.cpu_count(), "context_size": cfg["context_size"],
               "gpu_layers_configured": cfg["gpu_layers"], "repeats": repeats,
-              "limits": ("Mede respostas fixas, sem histórico nem pesquisa. RSS por processo e "
+              "limits": ("Mede respostas fixas, sem histórico nem pesquisa. A semente solicitada é igual em cada par; "
+                         "respostas diretas não usam amostragem. O texto é salvo localmente para avaliação, "
+                         "sem nota automática de qualidade. RSS por processo e "
                          "VRAM global amostrada, sem atribuição exclusiva à AlexIA. "
                          "Picos entre amostras podem passar despercebidos.")}
     try:

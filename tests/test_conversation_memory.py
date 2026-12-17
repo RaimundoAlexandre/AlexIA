@@ -88,6 +88,23 @@ class ConversationMemoryTests(unittest.TestCase):
         fictional = {item.memory_key: item for item in extract_user_memory_candidates(
             "Para este teste fictício, meu projeto se chama Aurora e utiliza SQLite.")}
         self.assertEqual(fictional["technology.database"].status, "confirmed")
+        self.assertEqual(fictional["project.name"].content, "Nome do projeto: Aurora.")
+
+    def test_framework_alternatives_and_hypotheses_are_not_confirmed(self):
+        for statement in (
+            "Quero usar Flask ou FastAPI.",
+            "Talvez eu escolha Flask.",
+            "Se eu escolhi FastAPI, o projeto continua.",
+            "Quero usar Flask e FastAPI.",
+        ):
+            with self.subTest(statement=statement):
+                facts = {item.memory_key: item for item in extract_user_memory_candidates(statement)}
+                item = facts.get("technology.backend_framework")
+                self.assertTrue(item is None or item.status != "confirmed")
+        for statement in ("Escolhi Flask.", "Escolho FastAPI.", "Decidi usar FastAPI."):
+            with self.subTest(statement=statement):
+                facts = {item.memory_key: item for item in extract_user_memory_candidates(statement)}
+                self.assertEqual(facts["technology.backend_framework"].status, "confirmed")
 
     def test_explicit_future_project_declaration_preserves_benchmark_facts(self):
         facts = {item.memory_key: item for item in extract_user_memory_candidates(

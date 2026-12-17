@@ -95,6 +95,43 @@ def _explanation_guidance(text: str) -> str:
     )
 
 
+def declared_project_name(question: str) -> str | None:
+    """Nome declarado pelo usuário, não uma hipótese nem uma consulta pública."""
+    first = question.strip().splitlines()[0] if question.strip() else ""
+    first = re.split(r"[.;]", first, maxsplit=1)[0].strip()
+    name = r"([\w][\w-]*(?: [\w][\w-]*){0,3})"
+    match = re.fullmatch(
+        r"(?:para este teste fict[ií]cio,\s*)?(?:meu|nosso|o) projeto(?: fict[ií]cio)? se chama " + name,
+        first, re.IGNORECASE,
+    ) or re.fullmatch(
+        r"(?:corrigindo(?: uma informa[cç][aã]o)?:\s*)?o nome do (?:meu |nosso )?projeto(?: fict[ií]cio)? "
+        r"agora [eé] " + name + r",\s*n[aã]o " + name, first, re.IGNORECASE,
+    )
+    if not match:
+        return None
+    value = match.group(1)
+    if len(value) > 80 or re.search(r"\b(?:talvez|poderia|seria|ou|se)\b", _normalize(value)):
+        return None
+    return value
+
+
+def is_local_storage_question(question: str) -> bool:
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(re.fullmatch(
+        r"(?:(?:voce|vc) consegue confirmar |(?:voce|vc) sabe )?"
+        r"(?:em qual|em que) tipo de (?:dispositivo de )?armazenamento "
+        r"(?:(?:a alexia|voce|vc) )?esta instalada(?: atualmente| agora)?", text
+    ))
+
+
+def is_self_identity_question(question: str) -> bool:
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(re.fullmatch(
+        r"(?:quem criou voce|quem te criou|quem criou a alexia)"
+        r"(?: e qual (?:e )?a diferenca entre a alexia e o modelo qwen)?", text
+    ))
+
+
 def analyze_question(
     question: str,
     history: list[dict[str, Any]] | None = None,
@@ -107,6 +144,9 @@ def analyze_question(
     raw_question = question if isinstance(question, str) else ""
     text = _normalize(raw_question)
     history_available = bool(history)
+    project_name = declared_project_name(raw_question)
+    own_identity = is_self_identity_question(raw_question)
+    own_storage = is_local_storage_question(raw_question)
 
     # Uma saudação isolada é uma interação social independente. Exigir a
     # mensagem inteira evita capturar uma saudação seguida de outra tarefa.
@@ -313,7 +353,8 @@ def analyze_question(
         r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
         r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
     )
-    is_current = not (is_hardware_environment_question or is_alexia_model_question) and (
+    is_current = not (is_hardware_environment_question or is_alexia_model_question
+                      or own_identity or own_storage or project_name) and (
         is_currency
         or bool(re.search(
             r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
@@ -422,7 +463,7 @@ def analyze_question(
             )
         )
     )
-    is_identity = is_alexia_model_question or is_alexia_architecture_question or any(
+    is_identity = own_identity or is_alexia_model_question or is_alexia_architecture_question or any(
         phrase in text
         for phrase in (
             "quem e voce",
@@ -444,7 +485,16 @@ def analyze_question(
     ))
     is_continuity = history_available and bool(_CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question))
 
-    if is_preference_setting:
+    if project_name and not is_explicit_search:
+        intent = "project_name_declaration"
+        topic = "general"
+    elif own_identity and not is_explicit_search:
+        intent = "identity_question"
+        topic = "identity"
+    elif own_storage and not is_explicit_search:
+        intent = "runtime_information_request"
+        topic = "runtime_environment"
+    elif is_preference_setting:
         intent = "preference_setting"
         topic = "user_preferences"
     elif is_learning_capability_question:
@@ -501,6 +551,7 @@ def analyze_question(
         and not is_identity
         and not is_preference_setting
         and not is_logic
+        and not project_name
         and any(re.search(pattern, text) for pattern in objective_fact_patterns)
     )
 
@@ -580,6 +631,10 @@ def analyze_question(
     guidance: list[str] = [
         "Responda ao pedido efetivo, diferencie fatos confirmados de inferências e não invente detalhes."
     ]
+    if project_name and not is_explicit_search:
+        guidance.append("Reconheça a declaração mais recente de nome do projeto; preserve as outras decisões. Não pesquise uma informação fornecida pelo próprio usuário.")
+    if own_storage:
+        guidance.append("Informe somente o que o contexto local confirma. Se o tipo físico não foi identificado, declare isso; a letra da unidade não é prova.")
     if missing_referent:
         guidance.append(
             "Não há contexto anterior disponível para identificar a referência. "

@@ -278,6 +278,20 @@ class SinapseTests(unittest.TestCase):
         self.assertIsNone(self.verified("Explique COUNT(*) e COUNT(x + 1) no SQLite"))
         self.assertIsNone(self.verified("Pesquise COUNT(*) e COUNT(x) no SQLite"))
 
+    def test_sqlite_empty_string_is_counted_and_null_is_not(self):
+        answer = self.verified("Qual a diferença entre COUNT(*) e COUNT(email) no SQLite?")
+        self.assertIn("string vazia", answer)
+        self.assertIn("`COUNT(*)` será 4", answer)
+        self.assertIn("`COUNT(email)` será 3", answer)
+        self.assertIn("strings vazias", self.context("O que COUNT(email) conta no SQLite?"))
+        with closing(sqlite3.connect(":memory:")) as db:
+            count = db.execute("WITH t(x) AS (VALUES (7),(''),(NULL),(7)) "
+                               "SELECT count(*),count(x) FROM t").fetchone()
+            self.assertEqual(count, (4, 3))
+            filtered = db.execute("WITH t(x) AS (VALUES (7),(''),(NULL),(7)) "
+                                  "SELECT count(*) FROM t WHERE x IN (7,'',NULL)").fetchone()
+            self.assertEqual(filtered, (3,))
+
     def test_sql_price_example_distinguishes_zero_from_missing_price(self):
         answer = self.verified("No SQLite, qual a diferença entre COUNT(*) e COUNT(preco)?")
         self.assertIn("**3 produtos**", answer)

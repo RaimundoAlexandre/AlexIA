@@ -41,7 +41,7 @@ from backend.core.feedback_learning import (
 )
 from backend.core.activity import conversation_activity
 from backend.core.tab_sessions import tab_sessions
-from backend.tools import python_executor
+from backend.tools import python_executor, python_requests
 from backend.memory.conversation_memory import (
     build_memory_context,
     persist_memory_from_history,
@@ -847,7 +847,7 @@ def delete_conversation(conversation_id: int):
 
 
 @router.post("/conversations/{conversation_id}/messages")
-def send_message(conversation_id: int, payload: MessageInput):
+def send_message(conversation_id: int, payload: MessageInput, request: Request = None):
     with _conversation_operation(conversation_id, "generation"), \
          _tracked_conversation_activity(conversation_id):
         config = get_config()
@@ -871,6 +871,10 @@ def send_message(conversation_id: int, payload: MessageInput):
                 provider=provider,
                 generation_lease=generation_lease,
                 feedback_learning_enabled=feedback_learning_enabled,
+                python_execution_authorized=(
+                    request is not None
+                    and tab_sessions.is_active_token(request.headers.get("x-alexia-session"))
+                ),
                 operation_mode=str(config.get("mode", "local")),
                 sinapse_enabled=str(config.get("sinapse_enabled", "false")).lower() == "true",
             )
@@ -1099,11 +1103,13 @@ def _send_message(
     feedback_learning_enabled: bool = True,
     operation_mode: str = "local",
     sinapse_enabled: bool = False,
+    python_execution_authorized: bool = False,
 ):
     pipeline_started = time.perf_counter()
     phase_started = pipeline_started
     phase_durations: dict[str, float] = {}
     content = payload.content.strip()
+    execution_request = python_requests.extract(content)
     feedback_delivery: FeedbackDelivery | None = None
     preference_persisted = False
     research_metadata: dict | None = None
@@ -1132,10 +1138,11 @@ def _send_message(
                 (conversation_id, "user", content),
             )
             user_message_id = cursor.lastrowid
-            preference_persisted = persist_explicit_user_preference(
-                db, user_message_id, content
-            )
-            if feedback_learning_enabled:
+            if execution_request is None:
+                preference_persisted = persist_explicit_user_preference(
+                    db, user_message_id, content
+                )
+            if feedback_learning_enabled and execution_request is None:
                 record_explicit_correction(
                     db,
                     conversation_id,
@@ -1184,10 +1191,12 @@ def _send_message(
                 )
 
             content = saved["content"]
+            execution_request = python_requests.extract(content)
             user_message_id = retry_message_id
-            preference_persisted = persist_explicit_user_preference(
-                db, user_message_id, content
-            )
+            if execution_request is None:
+                preference_persisted = persist_explicit_user_preference(
+                    db, user_message_id, content
+                )
             window = turn_index.load_history(db, conversation_id, content, retry_message_id)
             history = window.selected
             db.execute(
@@ -1202,6 +1211,46 @@ def _send_message(
     # A preparação do contexto também fica protegida. Qualquer falha posterior
     # à gravação inicial deve deixar a pergunta marcada como failed.
     try:
+        if execution_request is not None:
+            # An explicit request carrying its own code is consent for that
+            # code only. Never derive executable code from history or Qwen.
+            conversation_activity.set_state(conversation_id, "analysis")
+            answer = python_requests.answer(
+                execution_request, authorized=python_execution_authorized,
+                local_provider=provider == "local" and generation_lease is not None,
+                retry=retry_message_id is not None,
+            )
+            conversation_activity.set_state(conversation_id, "finalizing")
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE messages SET generation_status='completed',generation_error=NULL "
+                    "WHERE id=? AND conversation_id=?", (user_message_id, conversation_id),
+                )
+                assistant_message_id = db.execute(
+                    "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+                    (conversation_id, "assistant", answer),
+                ).lastrowid
+                # Retain earlier pending memory work, but do not promote code
+                # or untrusted program output into structured facts/preferences.
+                persist_memory_from_history(
+                    db, conversation_id, window.delta, user_message_id, "",
+                    incremental=bool(window.checkpoint),
+                )
+                turn_index.advance(db, conversation_id, window, user_message_id,
+                                   content, assistant_message_id)
+                db.execute(
+                    "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
+                    (conversation_id,),
+                )
+            logger.info("Pedido explícito de Python concluído; total_ms=%.2f",
+                        (time.perf_counter() - pipeline_started) * 1000)
+            return {
+                "user_message": content, "user_message_id": user_message_id,
+                "assistant_message": answer, "assistant_message_id": assistant_message_id,
+                "provider": provider, "source": "application", "research_metadata": None,
+            }
+
         with connect() as db:
             literal_message_reply = build_literal_message_reply(
                 db, conversation_id, content

@@ -23,6 +23,7 @@ from backend.analysis.python_code_validation import (
     must_withhold_python_solution,
     validate_python_answer,
 )
+from backend.analysis.response_validation import normalize_citation_text
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
@@ -972,30 +973,10 @@ def _normalize_research_citations(
         ):
             source_numbers.setdefault(source_id, number)
 
-    valid_references = 0
-    removed_references = 0
-    citation_pattern = re.compile(
-        r"\[\[SRC:([A-Za-z0-9_-]{1,32})\]\]"
-        r"|\[(\d{1,3})\]"
+    normalized, valid_references, removed_references = normalize_citation_text(
+        answer, source_numbers
     )
-
-    def replace_reference(match: re.Match[str]) -> str:
-        nonlocal valid_references, removed_references
-        source_id = match.group(1)
-        if source_id:
-            number = source_numbers.get(source_id)
-            if number is not None:
-                valid_references += 1
-                return f"[{number}]"
-        # A bare [N] is no longer trusted: the model must return the source token
-        # copied from the evidence record so the server can resolve it safely.
-        removed_references += 1
-        return ""
-
-    normalized = citation_pattern.sub(replace_reference, answer)
     if removed_references:
-        normalized = re.sub(r"[ \t]{2,}", " ", normalized)
-        normalized = re.sub(r"\s+([,.;!?])", r"\1", normalized)
         research_metadata["citation_notice"] = (
             "Algumas referências geradas não correspondiam aos identificadores "
             "das fontes apresentadas e foram removidas. Consulte os links abaixo."

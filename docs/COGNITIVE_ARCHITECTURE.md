@@ -192,3 +192,22 @@ Adicionada regressão integrada com HTTP simulado, ainda não executada.
 A CI continua falhando sem diagnóstico acessível; execução integral e
 impacto no tokenizer/Qwen real pendentes. Não se declara melhoria
 semântica ou ganho de latência sem benchmark.
+
+
+## Entrega incremental: validação proporcional de citações
+
+A validação de identificadores de pesquisa passa por um módulo específico,
+sem inferência adicional. Preserva integralmente blocos delimitados por
+crases ou tis, inclusive incompletos, e trechos inline delimitados por
+crases. Citações desconhecidas e referências numéricas legadas continuam
+sendo removidas do texto comum. Não colapsa espaços ou quebras de linha
+globalmente; altera apenas o espaço adjacente ao marcador descartado.
+Marcadores dentro de código não contam como referências verificadas.
+A validação comprova associação dos identificadores às fontes disponíveis,
+não a veracidade de cada afirmação. Não é um parser Markdown completo:
+código sem delimitação e formatos ambíguos ainda exigem atenção.
+
+Dez testes isolados do módulo executados em Python 3.13 e aprovados.
+Adicionada uma regressão da rota existente; execução integral pendente.
+Preservados o contrato dos metadados, tratamento de avisos e respostas
+legadas, validação estática Python, avaliações e limites de geração.

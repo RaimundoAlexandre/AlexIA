@@ -938,6 +938,22 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertIn("foram removidas", metadata["citation_notice"])
 
+    def test_research_citation_validation_preserves_delimited_code(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [{"citation_id": "S01", "citation_number": 1}],
+            "model_source_ids": ["S01"],
+        }
+        fence = chr(96) * 3
+        code = f"{fence}python\nlista = [7]\nif lista[0]:\n    print('[[SRC:S99]]  x')\n{fence}"
+        answer = f"Use {chr(96)}lista[0]{chr(96)} [[SRC:S01]]. [8]\n\n{code}"
+        expected = f"Use {chr(96)}lista[0]{chr(96)} [1].\n\n{code}"
+        self.assertEqual(routes._normalize_research_citations(answer, metadata), expected)
+        self.assertEqual(metadata["citation_integrity"], {
+            "status": "references_removed", "valid_references": 1, "removed_references": 1,
+        })
+
     def test_research_citation_validation_warns_when_model_returns_no_citations(self):
         metadata = {
             "status": "ok",

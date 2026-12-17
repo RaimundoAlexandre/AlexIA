@@ -36,32 +36,69 @@ class PythonValidation:
     blocks: int
     target: str
     issues: tuple[CodeIssue, ...]
+    context_blocks: tuple[int, ...] = ()
 
     @property
     def passed(self) -> bool:
         return self.blocks > 0 and not self.issues
 
 
+_FINAL_CODE_TITLE = re.compile(
+    r"(?:codigo(?: python)? (?:final|corrigido|completo|revisado)|"
+    r"versao (?:final|corrigida|completa|revisada)(?: do codigo(?: python)?)?|"
+    r"corrected (?:python )?code|final (?:python )?code|complete (?:python )?code)"
+)
+
+
+def _heading_kind(line: str) -> bool | None:
+    """Recognize explicit standalone headings; prose is not a scope signal."""
+    text = line.strip()
+    markdown = re.fullmatch(r"#{1,6}\s+(.+?)\s*#*", text)
+    bold = re.fullmatch(r"(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?", text)
+    if markdown:
+        text = markdown.group(1)
+    elif bold:
+        text = bold.group(1)
+    elif not text.endswith(":"):
+        return None
+    text = text.strip().strip("*_").strip().rstrip(":").strip().strip("*_").strip()
+    normalized = "".join(
+        char for char in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.combining(char)
+    )
+    if _FINAL_CODE_TITLE.fullmatch(normalized):
+        return True
+    # Only headings, not arbitrary prose ending in a colon, reset section scope.
+    return False if markdown or bold else None
+
+
 def _python_blocks(answer: str):
-    """Follow fence boundaries, including non-Python fences; no nested scanning."""
+    """Extract fenced blocks and explicit scope labels without nested scanning."""
     fence = None
     language = ""
     body = []
+    pending_final = False
+    final = False
     for line in answer.splitlines():
         match = _FENCE.fullmatch(line)
         if fence is None:
             if match:
                 fence, language = match.group(1), match.group(2).strip()
                 body = []
+                final, pending_final = pending_final, False
+            else:
+                heading = _heading_kind(line)
+                if heading is not None:
+                    pending_final = heading
         elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
             if _PYTHON.fullmatch(language):
-                yield "\n".join(body), True
+                yield "\n".join(body), True, final
             fence = None
             body = []
         elif _PYTHON.fullmatch(language):
             body.append(line)
     if fence and _PYTHON.fullmatch(language):
-        yield "\n".join(body), False
+        yield "\n".join(body), False, final
 
 
 def _target_version(question: str) -> tuple[int | None, str]:
@@ -190,16 +227,23 @@ def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
             return PythonValidation(1, target, (CodeIssue(1, 0, "unverified", "Resposta excede o limite da análise estática."),))
         return PythonValidation(0, "", ())
     issues: list[CodeIssue] = []
-    count = 0
-    for count, (code, closed) in enumerate(_python_blocks(answer), 1):
-        if count > MAX_BLOCKS:
-            issues.append(CodeIssue(count, 0, "unverified", "Limite de blocos atingido."))
-            break
+    blocks = list(_python_blocks(answer))
+    count = len(blocks)
+    if count > MAX_BLOCKS:
+        return PythonValidation(count, target, (CodeIssue(MAX_BLOCKS + 1, 0, "unverified", "Limite de blocos atingido; análise incompleta."),))
+    # A unique, explicitly labeled final solution at the end separates examples
+    # from the delivered program. Never infer scope merely from block position.
+    context_blocks: tuple[int, ...] = ()
+    if count > 1 and blocks[-1][2] and sum(final for _, _, final in blocks) == 1:
+        context_blocks = tuple(range(1, count))
+    for index, (code, closed, _) in enumerate(blocks, 1):
+        if index in context_blocks:
+            continue
         if len(issues) >= MAX_ISSUES:
-            issues.append(CodeIssue(count, 0, "unverified", "Limite de diagnósticos atingido; análise incompleta."))
+            issues.append(CodeIssue(index, 0, "unverified", "Limite de diagnósticos atingido; análise incompleta."))
             break
         if not closed or not code.strip() or len(code) > MAX_BLOCK_CHARS:
-            issues.append(CodeIssue(count, 0, "unverified", "Bloco vazio, incompleto ou acima do limite de análise."))
+            issues.append(CodeIssue(index, 0, "unverified", "Bloco vazio, incompleto ou acima do limite de análise."))
             continue
         try:
             with warnings.catch_warnings():
@@ -208,27 +252,27 @@ def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
                 # compile verifies scope restrictions too; the resulting code object is discarded.
                 compile(tree, "<alexia-python>", "exec", dont_inherit=True)
         except SyntaxError as exc:
-            issues.append(CodeIssue(count, exc.lineno or 0, "syntax", "Erro de sintaxe ou de estrutura: " + str(exc.msg)[:160].replace("\n", " ")))
+            issues.append(CodeIssue(index, exc.lineno or 0, "syntax", "Erro de sintaxe ou de estrutura: " + str(exc.msg)[:160].replace("\n", " ")))
             continue
         except (ValueError, TypeError, RecursionError, MemoryError, OverflowError):
-            issues.append(CodeIssue(count, 0, "unverified", "Não foi possível analisar o bloco com segurança."))
+            issues.append(CodeIssue(index, 0, "unverified", "Não foi possível analisar o bloco com segurança."))
             continue
         if minor is None or minor > sys.version_info.minor or minor < 7:
-            issues.append(CodeIssue(count, 0, "unverified", "Não foi possível confirmar a gramática da versão solicitada."))
+            issues.append(CodeIssue(index, 0, "unverified", "Não foi possível confirmar a gramática da versão solicitada."))
         elif minor != sys.version_info.minor:
             try:
                 ast.parse(code, feature_version=(3, minor))
             except SyntaxError as exc:
-                issues.append(CodeIssue(count, exc.lineno or 0, "version", f"Gramática incompatível com {target}: {str(exc.msg)[:120]}."))
+                issues.append(CodeIssue(index, exc.lineno or 0, "version", f"Gramática incompatível com {target}: {str(exc.msg)[:120]}."))
             except (ValueError, TypeError, RecursionError, MemoryError, OverflowError, AssertionError):
-                issues.append(CodeIssue(count, 0, "unverified", f"Verificação de gramática para {target} indisponível."))
-        for issue in (*_name_issues(tree, count), *_pillow_issues(tree, question, count), *_obvious_type_issues(tree, count)):
+                issues.append(CodeIssue(index, 0, "unverified", f"Verificação de gramática para {target} indisponível."))
+        for issue in (*_name_issues(tree, index), *_pillow_issues(tree, question, index), *_obvious_type_issues(tree, index)):
             if len(issues) >= MAX_ISSUES:
-                issues.append(CodeIssue(count, 0, "unverified", "Limite de diagnósticos atingido."))
+                issues.append(CodeIssue(index, 0, "unverified", "Limite de diagnósticos atingido."))
                 break
             if issue not in issues:
                 issues.append(issue)
-    return PythonValidation(count, target, tuple(issues))
+    return PythonValidation(count, target, tuple(issues), context_blocks)
 
 
 def may_repair_python(question: str, report: PythonValidation) -> bool:
@@ -251,6 +295,21 @@ def diagnostic_text(report: PythonValidation) -> str:
 def annotate_python_answer(answer: str, report: PythonValidation, *, repaired: bool = False) -> str:
     if not report.blocks:
         return answer
+    if report.context_blocks:
+        scope = f"código final (bloco {report.blocks})"
+        context_note = f"Trechos anteriores ({len(report.context_blocks)}) não validados como programas independentes."
+        if report.issues:
+            return (
+                f"**Validação estática — {scope}: pontos de atenção.**\n"
+                + diagnostic_text(report)
+                + f"\n\n{context_note} Código não executado.\n\n"
+                + answer
+            )
+        return answer + (
+            f"\n\n*Validação estática ({report.target}) — {scope}: "
+            f"nenhum problema detectado nas verificações disponíveis. "
+            f"{context_note} Código não executado.*"
+        )
     if report.issues:
         return (
             "**Validação estática Python — pontos de atenção:**\n"

@@ -81,6 +81,55 @@ class PythonValidationTests(unittest.TestCase):
         oversized = block("x = 1\n" * 5000)
         self.assertEqual(validate_python_answer(oversized).issues[0].kind, "unverified")
 
+    def test_explanatory_snippets_do_not_fail_explicit_final_solution(self):
+        answer = "\n\n".join((
+            "### **1. Erro de sintaxe**\n" + block("for i in range(1, 11)"),
+            "### **2. Erro lógico**\n" + block("resultado = numero * i"),
+            "### **3. Nome incorreto**\n" + block('print(f"{numero} x {i} = {resutado}")'),
+            "### **Versão corrigida do código**\n" + block(
+                'numero = int(input("Digite um número: "))\n'
+                'for i in range(1, 11):\n    resultado = numero * i\n'
+                '    print(f"{numero} x {i} = {resultado}")'
+            ),
+        ))
+        report = validate_python_answer(answer)
+        self.assertTrue(report.passed, report)
+        self.assertEqual(report.blocks, 4)
+        self.assertEqual(report.context_blocks, (1, 2, 3))
+        annotated = annotate_python_answer(answer, report)
+        self.assertTrue(annotated.startswith(answer))
+        self.assertIn("código final (bloco 4)", annotated)
+        self.assertIn("não validados como programas independentes", annotated)
+        self.assertNotIn("pontos de atenção", annotated)
+
+    def test_bad_final_code_is_not_hidden_by_explanations(self):
+        answer = block("if True\n    pass") + "\n\n**Código corrigido:**\n" + block("print(resutado)")
+        report = validate_python_answer(answer)
+        self.assertFalse(report.passed)
+        self.assertEqual(report.context_blocks, (1,))
+        self.assertEqual({x.block for x in report.issues}, {2})
+        self.assertIn("pontos de atenção", annotate_python_answer(answer, report))
+
+    def test_no_final_label_does_not_skip_earlier_blocks(self):
+        answer = block("print(undefined)") + "\n\n### Outro exemplo\n" + block("print(1)")
+        report = validate_python_answer(answer)
+        self.assertFalse(report.passed)
+        self.assertFalse(report.context_blocks)
+        self.assertEqual(report.issues[0].block, 1)
+
+    def test_multiple_final_labels_keep_all_blocks_in_scope(self):
+        answer = "### Código final\n" + block("print(undefined)") + "\n\n### Código corrigido\n" + block("print(1)")
+        report = validate_python_answer(answer)
+        self.assertFalse(report.passed)
+        self.assertFalse(report.context_blocks)
+
+    def test_unclosed_final_block_does_not_pass(self):
+        answer = block("if True\n    pass") + "\n\n### Código corrigido\n" + chr(96) * 3 + "python\nprint(1)"
+        report = validate_python_answer(answer)
+        self.assertFalse(report.passed)
+        self.assertEqual(report.issues[0].block, 2)
+        self.assertEqual(report.issues[0].kind, "unverified")
+
     def test_multiple_blocks_and_tilde_fence(self):
         answer = block("print(1)") + "\n~~~py\nprint(2)\n~~~"
         self.assertEqual(validate_python_answer(answer).blocks, 2)

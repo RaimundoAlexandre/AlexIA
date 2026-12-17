@@ -94,6 +94,23 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertTrue(result["assistant_message"].endswith(bad))
         self.assertIn("Erro de sintaxe", result["assistant_message"])
 
+    def test_python_review_response_validates_explicit_final_code_not_teaching_fragments(self):
+        fence = chr(96) * 3
+        answer = (
+            f"### Erro original\n{fence}python\nfor i in range(1, 11)\n{fence}\n\n"
+            f"### Trecho explicativo\n{fence}python\nresultado = numero * i\n{fence}\n\n"
+            f"### **Versão corrigida do código**\n{fence}python\n"
+            f"numero = int(input())\nfor i in range(1, 11):\n    print(numero * i)\n{fence}"
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value=answer) as model:
+            result = routes.send_message(1, MessageInput(content="Analise os erros do código e apresente a versão corrigida."))
+        model.assert_called_once()
+        self.assertTrue(result["assistant_message"].startswith(answer))
+        self.assertIn("código final (bloco 3)", result["assistant_message"])
+        self.assertNotIn("pontos de atenção", result["assistant_message"])
+
     def test_python_validation_failed_repair_preserves_diagnostic(self):
         fence = chr(96) * 3
         bad = f"{fence}python\nif True\n    print(1)\n{fence}"

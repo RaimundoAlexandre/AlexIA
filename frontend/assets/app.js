@@ -1067,12 +1067,14 @@ function openSearch() {
 }
 
 function closeSearch() {
+  ++searchRequest;
   $("search-panel").classList.add("hidden");
 }
 
 async function runMessageSearch(event) {
   event?.preventDefault();
   const query = $("search-input").value.trim();
+  const conversationId = $("search-current-only").checked ? activeId : null;
   const results = $("search-results");
   const requestId = ++searchRequest;
   results.replaceChildren();
@@ -1080,13 +1082,22 @@ async function runMessageSearch(event) {
     results.textContent = "Digite pelo menos 2 caracteres para pesquisar.";
     return;
   }
+  if ($("search-current-only").checked && !conversationId) {
+    results.textContent = "Abra uma conversa para pesquisar somente nela.";
+    return;
+  }
   results.textContent = "Pesquisando no histórico local...";
+  async function page(beforeId = null) {
   try {
-    const matches = await api(`/search?q=${encodeURIComponent(query)}`);
+    const params = new URLSearchParams({q: query});
+    if (conversationId !== null) params.set("conversation_id", conversationId);
+    if (beforeId !== null) params.set("before_id", beforeId);
+    const matches = await api("/search?" + params.toString());
     if (requestId !== searchRequest) return;
-    results.replaceChildren();
+    if (beforeId === null) results.replaceChildren();
     if (!matches.length) {
-      results.textContent = "Nenhuma mensagem encontrada.";
+      if (beforeId === null) results.textContent = "Nenhuma mensagem encontrada.";
+      else results.append("Fim dos resultados.");
       return;
     }
     for (const match of matches) {
@@ -1104,9 +1115,25 @@ async function runMessageSearch(event) {
       });
       results.appendChild(button);
     }
+    if (matches.length === 50) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "search-result";
+      more.textContent = "Mais resultados";
+      more.addEventListener("click", () => {
+        more.remove();
+        page(matches[matches.length - 1].id);
+      }, {once: true});
+      results.appendChild(more);
+    }
   } catch (error) {
-    if (requestId === searchRequest) results.textContent = `Erro na pesquisa: ${error.message}`;
+    if (requestId === searchRequest) {
+      if (beforeId === null) results.textContent = `Erro na pesquisa: ${error.message}`;
+      else results.append(`Erro ao carregar mais: ${error.message}`);
+    }
   }
+  }
+  await page();
 }
 
 function formatResourceMemory(value) {

@@ -50,6 +50,47 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(facts["constraint.login"].status, "confirmed")
         self.assertIn("não haverá sistema de login", facts["constraint.login"].content)
 
+    def test_mentions_questions_and_hypotheses_do_not_confirm_project_technology(self):
+        for question in (
+            "Qual a diferença entre COUNT(*) e COUNT(email) no SQLite?",
+            "O que é SQLite",
+            "Quero estudar SQLite.",
+            "Meu projeto contém um artigo sobre SQLite.",
+            "Não quero usar SQLite.",
+            "Quero usar SQLite ou PostgreSQL.",
+            "Se eu escolhi SQLite, o que acontece",
+            "Python é usado no servidor?",
+            "Quero saber o que é uma aplicação web.",
+        ):
+            with self.subTest(question=question):
+                facts = {item.memory_key: item for item in extract_user_memory_candidates(question)}
+                self.assertNotIn("technology.database", facts)
+                self.assertNotIn("technology.backend", facts)
+                self.assertNotIn("project.platform", facts)
+        chosen = {item.memory_key: item for item in extract_user_memory_candidates(
+            "Decidi usar SQLite. Escolhi JavaScript para o front-end.")}
+        self.assertEqual(chosen["technology.database"].status, "confirmed")
+        self.assertIn("JavaScript", chosen["technology.frontend"].content)
+        self.assertNotIn("HTML", chosen["technology.frontend"].content)
+        self.assertNotIn("CSS", chosen["technology.frontend"].content)
+        fictional = {item.memory_key: item for item in extract_user_memory_candidates(
+            "Para este teste fictício, meu projeto se chama Aurora e utiliza SQLite.")}
+        self.assertEqual(fictional["technology.database"].status, "confirmed")
+
+    def test_legacy_false_confirmation_is_not_delivered_but_original_is_preserved(self):
+        from backend.memory.conversation_memory import MemoryCandidate, _upsert_candidate
+        question = "O que é SQLite?"
+        source_id = self.db.execute(
+            "INSERT INTO messages(conversation_id, role, content) VALUES(1, 'user', ?)",
+            (question,),
+        ).lastrowid
+        _upsert_candidate(self.db, 1, source_id, MemoryCandidate(
+            "technology.database", "technology", "Banco de dados: SQLite.", "confirmed"))
+        self.assertEqual(build_memory_context(self.db, 1, [], "Qual banco escolhi?", incremental=True), "")
+        self.assertEqual(self.db.execute("SELECT content FROM messages WHERE id=?", (source_id,)).fetchone()[0],
+                         question)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0], 1)
+
     def test_unapproved_frontend_and_framework_remain_pending(self):
         message = (
             "Eu não escolhi HTML, CSS ou JavaScript para o front-end. "

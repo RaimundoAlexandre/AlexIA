@@ -11,6 +11,7 @@ on:
       - "scripts/test_execution_lab.py"
       - "scripts/benchmark_execution_lab.py"
       - "scripts/test_windows_job_lab.py"
+      - "scripts/appcontainer_lab.cpp"
       - "requirements-execution-lab.txt"
       - ".github/workflows/execution-lab.yml"
 
@@ -72,3 +73,23 @@ jobs:
         run: python scripts/benchmark_execution_lab.py
       - name: Verify Windows Job Object resource and process lifetime limits
         run: python scripts/test_windows_job_lab.py
+      - name: Build and test fixed native AppContainer probe
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "MSVC build tools not found" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $build = Join-Path $env:RUNNER_TEMP "alexia-appcontainer-build"
+          New-Item -ItemType Directory -Path $build -ErrorAction Stop | Out-Null
+          $source = Join-Path $env:GITHUB_WORKSPACE "scripts\appcontainer_lab.cpp"
+          Push-Location $build
+          try {
+            $command = 'call "' + $vcvars + '" && cl /nologo /EHsc /W4 /MT /std:c++17 "' + $source + '" /Fe:appcontainer_lab.exe'
+            & cmd.exe /d /c $command
+            if ($LASTEXITCODE -ne 0) { throw "Native probe compilation failed" }
+            & .\appcontainer_lab.exe
+            if ($LASTEXITCODE -ne 0) { throw "AppContainer isolation check failed" }
+          } finally {
+            Pop-Location
+          }

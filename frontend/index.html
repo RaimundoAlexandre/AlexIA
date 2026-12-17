@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#171717"><title>AlexIA</title>
-<link rel="stylesheet" href="/assets/style.css?v=20261216-settings-scroll1">
+<link rel="stylesheet" href="/assets/style.css?v=20261216-settings-scroll2">
 </head>
 <body>
 <div class="app">
@@ -89,7 +89,8 @@
   </div>
   <div id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="settings-card">
-      <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button">✕</button></div>
+      <div class="settings-heading"><h2 id="settings-title">Configurações</h2><button id="close-settings" class="icon-button" type="button" aria-label="Fechar configurações">✕</button></div>
+      <div id="settings-content" class="settings-content" tabindex="0" role="region" aria-label="Preferências da AlexIA">
       <label>Modo de operação<select id="mode-select"><option value="local">Local</option><option value="hybrid">Híbrido</option></select></label>
       <label>Provedor preferencial<select id="provider-select">
         <option value="demo">Demonstração</option><option value="local">Modelo local (llama.cpp)</option>
@@ -117,8 +118,11 @@
         <code>AUTORIZO PESQUISA EXTERNA:</code>.
         OpenAI e Claude ainda não estão integrados.
       </p>
-      <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
-      <p id="settings-feedback" class="feedback" aria-live="polite"></p>
+      </div>
+      <div id="settings-footer" class="settings-footer">
+        <button id="save-settings" class="primary-button" type="button">Salvar preferências</button>
+        <p id="settings-feedback" class="feedback" aria-live="polite"></p>
+      </div>
     </div>
   </div>
 </div>

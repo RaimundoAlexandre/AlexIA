@@ -65,3 +65,12 @@ jobs:
       - name: Check frontend JavaScript syntax
         working-directory: ${{ env.PROJECT_DIR }}
         run: node --check frontend/assets/app.js
+
+      - name: Test responsive settings in Chromium
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f scripts/test_frontend_browser.py ]; then
+            python -m pip install playwright==1.56.0
+            python -m playwright install --with-deps chromium
+            python scripts/test_frontend_browser.py
+          fi

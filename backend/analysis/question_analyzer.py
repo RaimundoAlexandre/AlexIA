@@ -946,7 +946,7 @@ def select_relevant_history(
         if previous_analysis.topic != analysis.topic:
             continue
         if (not analysis.requires_conversation_context and current_question
-                and (analysis.standalone_explanation and previous_analysis.standalone_explanation
+                and (analysis.standalone_explanation
                      or analysis.topic in {"programming", "technical_advice", "logic"})
                 and _different_subjects(previous, current_question)):
             return []

@@ -33,6 +33,39 @@ from backend.providers.local import (
 
 
 class LocalProviderTests(unittest.TestCase):
+    def test_sinapse_delivery_log_tracks_actual_prompt_without_private_text(self):
+        evidence = "SINAPSE referência local exclusiva do teste"
+        question = "Como usar range em Python?\n/no_think"
+        for discard in (False, True):
+            with self.subTest(discard=discard):
+                def count(messages, port):
+                    present = any(m["content"] == evidence for m in messages)
+                    return 4096 if discard and present else 500
+
+                response = BytesIO(json.dumps({
+                    "choices": [{"message": {"content": "Resposta."},
+                                 "finish_reason": "stop"}]
+                }).encode())
+                with (
+                    patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+                    patch("backend.providers.local.ensure_local_server"),
+                    patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+                    patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post,
+                    self.assertLogs(level="INFO") as logs,
+                ):
+                    self.assertEqual(generate_reply(
+                        [{"role": "user", "content": question}],
+                        local_evidence=evidence,
+                    ), "Resposta.")
+                post.assert_called_once()
+                messages = json.loads(post.call_args.args[0].data)["messages"]
+                self.assertEqual(any(m["content"] == evidence for m in messages), not discard)
+                logged = "\n".join(logs.output)
+                status = "omitida" if discard else "enviada"
+                self.assertIn(f"SINAPSE: evidência na geração aceita={status}", logged)
+                self.assertNotIn(evidence, logged)
+                self.assertNotIn(question, logged)
+
     def test_initial_profile_is_configurable(self):
         self.assertEqual(_DEFAULTS["context_size"], 4096)
         self.assertEqual(_DEFAULTS["gpu_layers"], -1)

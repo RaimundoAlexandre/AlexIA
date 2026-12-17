@@ -211,6 +211,13 @@ def run():
                                 $('message-input').value = 'Teste';
                                 const start = performance.now();
                                 const job = key === 'retry' ? retryMessage(21) : sendMessage();
+                                if (key === 'slow') {
+                                    await new Promise(r => setTimeout(r, 500));
+                                    const status = document.querySelector('.pending .activity-indicator.is-visible .activity-label');
+                                    if (status?.textContent !== 'Pensando...') {
+                                        throw new Error('O indicador de análise não exibiu Pensando...');
+                                    }
+                                }
                                 if (key === 'fast' || key === 'retry') {
                                     await new Promise(r => setTimeout(r, 500));
                                     if (!busy || $('message-22') ||

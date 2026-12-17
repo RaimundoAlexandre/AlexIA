@@ -783,7 +783,7 @@ const ACTIVITY_LABELS = Object.freeze({
   preparing: "Preparando sua pergunta...",
   memory_lookup: "Consultando a memória da conversa...",
   knowledge_lookup: "Consultando a memória de conhecimento...",
-  analysis: "Analisando as informações...",
+  analysis: "Pensando...",
   finalizing: "Organizando a resposta...",
   web_search: "Pesquisando na internet...",
   source_compare: "Comparando informações entre fontes...",

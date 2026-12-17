@@ -81,12 +81,11 @@ def _explanation_guidance(text: str) -> str:
         focus = ("Comece pela consequência. Se couber, diga sim ou não e explique por quê. "
                  "Evite instruções não pedidas.")
     elif text.startswith(("por que ", "porque ", "por qual motivo ")):
-        focus = ("Ligue a causa ao efeito em ordem simples. "
-                 "Use uma comparação cotidiana só se ela esclarecer o fenômeno.")
+        focus = "Ligue a causa ao efeito em ordem simples, explicando o processo real."
     elif text.startswith(("o que e ", "o que sao ", "o que significa ", "pra que serve ", "para que serve ")):
-        focus = "Explique o significado em linguagem comum. Um exemplo familiar pode ajudar."
+        focus = "Explique o significado em linguagem comum, sem perder a precisão."
     elif text.startswith(("como funciona ", "como funcionam ")):
-        focus = "Explique como funciona a partir de uma situação familiar, sem enumerar detalhes periféricos."
+        focus = "Explique como funciona pelo mecanismo real e pelas condições relevantes, sem detalhes periféricos."
     else:
         return ""
     return (
@@ -596,7 +595,7 @@ def analyze_question(
         guidance.append(
             "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
-            "mensagem anterior."
+            "mensagem anterior. Não repita automaticamente uma explicação anterior: confirme a coerência do mecanismo e das ressalvas."
         )
     if requires_web_search:
         guidance.append(

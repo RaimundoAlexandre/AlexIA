@@ -586,7 +586,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("Criador da aplicação AlexIA: Raimundo Alexandre", context)
         self.assertIn("Qwen3-8B-Q4_K_M.gguf", context)
         self.assertIn("Alibaba", context)
-        self.assertIn("E:/AlexIA", context)
+        self.assertIn(str(Path("E:/AlexIA")), context)
         self.assertIn("127.0.0.1:8081", context)
         self.assertIn("Tipo físico da unidade de armazenamento: não identificado", context)
         self.assertIn("não conclua que é pendrive", context.lower())

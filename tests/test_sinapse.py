@@ -80,6 +80,43 @@ class SinapseTests(unittest.TestCase):
                 else:
                     self.assertEqual(value, "")
 
+    def test_windows_and_storage_references_are_local_and_bounded(self):
+        cases = {
+            "Se eu apagar um atalho da área de trabalho, o arquivo original também será apagado?": "windows-atalho",
+            "Mudar a extensão de um arquivo converte seu formato?": "windows-extensao",
+            "Qual o limite de tamanho de um arquivo FAT32?": "windows-fat32",
+            "Preciso ejetar o pendrive antes de desconectar?": "windows-ejecao",
+            "Qual a diferença entre reiniciar e desligar o Windows?": "windows-reinicio",
+            "Como funciona o arquivo de paginação do Windows?": "windows-paginacao",
+            "Devo desfragmentar um SSD no Windows?": "windows-otimizacao",
+            "Qual é a diferença entre SSD SATA e NVMe?": "ssd-interface",
+            "Todo SSD M.2 é compatível com qualquer placa-mãe?": "ssd-interface",
+        }
+        for question, key in cases.items():
+            with self.subTest(question=question):
+                refs = sn.retrieve(question, today=DAY)
+                self.assertIn(key, {ref.key for ref in refs})
+                result = sn.consult(question, analyze_question(question))
+                self.assertIn(key, result.context)
+                self.assertLessEqual(len(result.context), sn.MAX_CHARS)
+                self.assertIsNone(result.verified_answer)
+                self.assertLessEqual(len(refs), sn.MAX_RECORDS)
+        for question in (
+            "Qual é o atalho de teclado para excluir um arquivo?",
+            "O que é uma extensão de cílios?",
+            "Windows", "Qual é a origem da palavra janela?",
+            "Como reiniciar uma receita?", "Como remover o mouse USB no Windows?",
+            "Pesquise agora sobre o limite de arquivo FAT32.",
+            "Traduza a frase sobre SSD SATA e NVMe.",
+            "Qual é o hardware do computador onde a AlexIA está executando?",
+        ):
+            with self.subTest(question=question):
+                result = sn.consult(question, analyze_question(question))
+                self.assertEqual(result.context, "")
+                self.assertIsNone(result.verified_answer)
+        self.assertFalse(sn.retrieve("Qual o limite de tamanho de um arquivo FAT32?",
+                                     today=date(2027, 12, 17)))
+
     def test_contextual_references_never_certify_a_previous_operation(self):
         def consult(q, *prior):
             history = [{"role": "user", "content": p} for p in prior]

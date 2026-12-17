@@ -83,6 +83,35 @@ class MessagePersistenceTests(unittest.TestCase):
             row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
             self.assertEqual(row["content"], result["assistant_message"])
 
+    def test_documented_migration_preserves_dimensions_without_model_generation(self):
+        fence = chr(96) * 3
+        source = (
+            "from PIL import Image, ImageDraw, ImageFont\n"
+            "imagem = Image.new('RGB', (800, 600), 'white')\n"
+            "desenho = ImageDraw.Draw(imagem)\n"
+            "fonte = ImageFont.truetype('arial.ttf', 24)\n"
+            "largura, altura = desenho.textsize('Olá, mundo!', font=fonte)\n"
+            "desenho.text((100, 100), 'Olá, mundo!', font=fonte, fill='black')\n"
+            "imagem.save('resultado.png')"
+        )
+        question = (
+            "Analise o código abaixo e verifique sua compatibilidade com Pillow 10.0. "
+            "Identifique os métodos incompatíveis, apresente uma versão corrigida e explique as alterações.\n"
+            f"{fence}python\n{source}\n{fence}"
+        )
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply") as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        model.assert_not_called()
+        self.assertIn("largura = _alexia_bbox[2] - _alexia_bbox[0]", result["assistant_message"])
+        self.assertIn("altura = _alexia_bbox[3] - _alexia_bbox[1]", result["assistant_message"])
+        self.assertIn("imagem.save('resultado.png')", result["assistant_message"])
+        self.assertIn("Código não executado", result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
     def test_pillow_invalid_bbox_is_repaired_with_both_diagnostics(self):
         fence = chr(96) * 3
         prefix = (
@@ -94,7 +123,7 @@ class MessagePersistenceTests(unittest.TestCase):
         question = (
             "Analise o código abaixo e verifique sua compatibilidade com Pillow 10.0. "
             "Identifique os métodos incompatíveis, apresente uma versão corrigida e explique as alterações.\n"
-            f"{fence}python\n{prefix}largura, altura = desenho.textsize('Olá', font=fonte)\n{fence}"
+            f"{fence}python\n{prefix}largura, altura = desenho.textsize('Olá', font=fonte) # medir\n{fence}"
         )
         bad = f"{fence}python\n{prefix}a, b = desenho.textbbox(text='Olá', font=fonte)\n{fence}"
         good = (
@@ -124,7 +153,7 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         question = (
             "Analise a compatibilidade com Pillow 10.0 e apresente uma versão corrigida.\n"
-            f"{fence}python\n{prefix}w, h = canvas.textsize('Olá', font=font)\n{fence}"
+            f"{fence}python\n{prefix}w, h = canvas.textsize('Olá', font=font) # medir\n{fence}"
         )
         bad = f"{fence}python\n{prefix}w, h = canvas.textlength('Olá', font=font)\n{fence}"
         good = (

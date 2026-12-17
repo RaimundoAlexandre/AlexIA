@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.analysis.python_code_review import build_python_review_context
+from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
     annotate_python_answer,
     diagnostic_text,
@@ -1264,6 +1265,15 @@ def _send_message(
             {"role": "user", "content": model_user_content}
         ]
 
+        documented_migration = (
+            build_documented_migration(content)
+            if provider == "local"
+                and literal_message_reply is None
+                and learning_capability_reply is None
+                and research_metadata is None
+                and not referenced_message_context
+            else None
+        )
         if literal_message_reply is not None:
             answer = literal_message_reply
         elif learning_capability_reply is not None:
@@ -1272,6 +1282,9 @@ def _send_message(
             answer = youtube_research_reply
         elif research_failure_reply is not None:
             answer = research_failure_reply
+        elif documented_migration is not None:
+            conversation_activity.set_state(conversation_id, "analysis")
+            answer = documented_migration
         elif provider == "local":
             local_model_used = True
             if generation_lease is None:

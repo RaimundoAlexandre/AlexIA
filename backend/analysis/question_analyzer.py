@@ -132,6 +132,17 @@ def is_self_identity_question(question: str) -> bool:
     ))
 
 
+def is_research_audit_question(question: str) -> bool:
+    """Consulta retrospectiva de proveniência, não um novo pedido de pesquisa."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(
+        re.search(r"\b(?:respostas? anteriores?|perguntas? anteriores?|nesta conversa)\b", text)
+        and re.search(r"\b(?:pesquisa externa|pesquisas externas|fontes|pesquisa na internet)\b", text)
+        and re.search(r"\b(?:quais|qual|realmente|foram obtidas|consultou|vieram)\b", text)
+        and not re.search(r"\b(?:pesquise|busque|procure|consulte agora)\b", text)
+    )
+
+
 def analyze_question(
     question: str,
     history: list[dict[str, Any]] | None = None,
@@ -166,6 +177,15 @@ def analyze_question(
             reasoning_mode="fast",
             guidance=("Retribua apenas a saudação de modo natural e breve. "
                       "Não retome assuntos anteriores sem solicitação.",),
+        )
+
+    if is_research_audit_question(raw_question):
+        return QuestionAnalysis(
+            intent="research_audit", topic="research_provenance",
+            requires_conversation_context=False, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Use exclusivamente os metadados de pesquisas registradas nesta conversa.",),
         )
 
     # Data/hora civil do próprio computador são informações locais verificáveis.

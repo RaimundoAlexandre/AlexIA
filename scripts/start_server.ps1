@@ -8,10 +8,26 @@ $stopScript = Join-Path $PSScriptRoot "stop_server.ps1"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
-$existingHealth = $null
-try {
-    $existingHealth = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 2
-} catch {}
+function Get-AlexIAHealth {
+    # Evita aguardar o timeout de conexao do Windows quando a porta ainda nao abriu.
+    try {
+        $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        if ($network.GetActiveTcpListeners().Port -notcontains 8765) { return $null }
+    } catch {
+        # Sem a lista de portas, consultar a API diretamente.
+    }
+    try {
+        return Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 2
+    } catch {
+        return $null
+    }
+}
+
+$existingHealth = Get-AlexIAHealth
+if ($existingHealth -and $existingHealth.app -ne "AlexIA") {
+    Write-Error "A porta 8765 esta ocupada por outro aplicativo."
+    exit 1
+}
 
 if ($existingHealth -and $existingHealth.status -eq "ok") {
     if ($existingHealth.lifecycle_protocol -eq "tabs-v1") {
@@ -60,12 +76,13 @@ $proc = Start-Process -FilePath $python `
     -RedirectStandardError (Join-Path $logs "server-error.log")
 
 $ready = $false
-for ($i = 0; $i -lt 40; $i++) {
-    Start-Sleep -Milliseconds 500
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+while ($clock.Elapsed.TotalSeconds -lt 25) {
+    Start-Sleep -Milliseconds 100
     if ($proc.HasExited) { break }
     try {
-        $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 2
-        if ($health.status -eq "ok" -and $health.lifecycle_protocol -eq "tabs-v1") {
+        $health = Get-AlexIAHealth
+        if ($health.app -eq "AlexIA" -and $health.status -eq "ok" -and $health.lifecycle_protocol -eq "tabs-v1") {
             $ready = $true
             break
         }
@@ -73,7 +90,7 @@ for ($i = 0; $i -lt 40; $i++) {
 }
 
 if ($ready) {
-    Start-Process $url
+    if ($env:ALEXIA_TEST_NO_BROWSER -ne "1") { Start-Process $url }
     Write-Host "AlexIA iniciada em $url"
     exit 0
 }

@@ -41,11 +41,20 @@ jobs:
   tests:
     name: Python tests and frontend syntax
     runs-on: ubuntu-24.04
-    env:
-      PROJECT_DIR: ${{ ((github.ref == 'refs/heads/feature/sinapse' || github.ref == 'refs/heads/feature/alexia-performance-portability') || github.head_ref == 'fix/composer-focus-outline' || github.ref == 'refs/heads/fix/composer-focus-outline' || github.head_ref == 'feature/python-code-validation' || github.ref == 'refs/heads/feature/python-code-validation' || github.head_ref == 'refactor/stable-alexia-install-root' || github.head_ref == 'fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/refactor/stable-alexia-install-root' || github.ref == 'refs/heads/fix/settings-panel-responsive-scroll' || github.ref == 'refs/heads/master') && '.' || 'AlexIA_0.3' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Find application in the current or legacy layout
+        run: |
+          if [ -f backend/main.py ] && [ -f requirements.txt ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f AlexIA_0.3/backend/main.py ]; then
+            echo "PROJECT_DIR=AlexIA_0.3" >> "$GITHUB_ENV"
+          else
+            echo "Cannot find AlexIA" >&2
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -82,7 +91,7 @@ jobs:
           fi
 
   sinapse-windows:
-    if: (github.ref == 'refs/heads/feature/sinapse' || github.ref == 'refs/heads/feature/alexia-performance-portability')
+    if: contains(fromJSON('["feature/sinapse","feature/alexia-performance-portability"]'), github.head_ref || github.ref_name)
     name: SINAPSE Windows (SQLite and routing)
     runs-on: windows-latest
     timeout-minutes: 10
@@ -95,6 +104,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_sinapse.py -v
       - run: python -m unittest discover -s tests -p test_routes.py -k sinapse -v
       - run: python scripts/benchmark_sinapse.py
+      - run: python scripts/benchmark_incremental.py
       - run: python -m unittest discover -s tests -p test_sinapse_hardware.py -v
       - run: python -m unittest discover -s tests -p test_incremental_history.py -v
       - run: python -m unittest discover -s tests -p test_restore.py -v
@@ -108,6 +118,9 @@ jobs:
           python -I scripts\bootstrap.py --offline || exit /b 1
           python -I scripts\bootstrap.py --offline || exit /b 1
           .venv\Scripts\python.exe -c "import fastapi, psutil, uvicorn, pyflakes" || exit /b 1
+
+      - name: Time first launch through the Windows entry point and close via active session
+        run: python scripts/test_windows_startup.py
 
   prepare-wasi:
     if: github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')

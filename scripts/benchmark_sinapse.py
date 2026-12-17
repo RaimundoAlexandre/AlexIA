@@ -83,6 +83,7 @@ def lookup(folder):
         ("programacao", "Como funciona range em Python?", 1),
         ("matematica", "Calcule a mediana dos dados.", 1),
         ("dados", "Como funciona COUNT no SQLite?", 1),
+        ("hardware", "Explique VRAM compartilhada e dedicada.", 1),
         ("duas_areas", "Como calcular a hipotenusa em Python?", 2),
         ("sem_assunto", "Bom dia!", 0),
         ("sem_evidencia", "O que é um gerador em Python?", 0),

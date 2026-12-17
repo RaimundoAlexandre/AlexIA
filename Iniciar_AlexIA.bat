@@ -6,7 +6,7 @@ where python >nul 2>nul
 if errorlevel 1 (
   echo Python 3.10 ou superior nao foi encontrado no PATH.
   echo Instale Python e marque "Add Python to PATH".
-  pause
+  if not defined CI pause
   exit /b 1
 )
 echo [AlexIA] Verificando a migracao da pasta antiga...
@@ -26,5 +26,5 @@ exit /b 0
 :erro
 echo.
 echo Nao foi possivel iniciar a AlexIA. Consulte a pasta Logs.
-pause
+if not defined CI pause
 exit /b 1

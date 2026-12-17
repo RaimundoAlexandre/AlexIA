@@ -63,7 +63,18 @@ class RobustnessCorpusTests(TestCase):
                                                      "pesquisa externa")
                                     self.assertFalse(metadata.get("sources"), "fontes externas")
                                     self.assertIsNone(metadata.get("provider"), "provedor externo")
-                                if source == "local":
+                                if metadata is not None:
+                                    # O aviso sem geração é correto para consulta atual
+                                    # remota, não para uma dúvida local ou conceitual.
+                                    self.assertEqual(base, "Que horas são em Tóquio agora?",
+                                                     "bloqueio indevido de pergunta local")
+                                    self.assertEqual(source, "local")
+                                    model.assert_not_called()
+                                    self.assertIn("No modo Local, a AlexIA não consulta a internet.",
+                                                  result["assistant_message"])
+                                    self.assertIn("não vou apresentar referências",
+                                                  result["assistant_message"])
+                                elif source == "local":
                                     model.assert_called_once()
                                     prompt = model.call_args.args[0]
                                     self.assertEqual(prompt[-1]["content"].rsplit("\n", 1)[0], question,
@@ -94,8 +105,7 @@ class RobustnessCorpusTests(TestCase):
                                                           "resultado determinístico incorreto")
                                 elif kind in ("date", "time"):
                                     self.assertIn(source, ("application", "local"))
-                                    if index < 15:
-                                        self.assertEqual(source, "application", "relógio local não acionado")
+                                    self.assertEqual(source, "application", "relógio local não acionado")
                                 elif kind == "application":
                                     self.assertIn(source, ("application", "local"))
                                     if index == 0:
@@ -111,7 +121,7 @@ class RobustnessCorpusTests(TestCase):
                                     self.assertEqual(tuple(saved[-1]), ("assistant", result["assistant_message"]))
                             except Exception as exc:
                                 # Contabilizar casos, não número de asserções.
-                                key = f"{kind}: {str(exc).splitlines()[-1][:140]}"
+                                key = f"{kind}: {type(exc).__name__}: {str(exc).splitlines()[-1][:140]} | base={base}"
                                 failures[key] += 1
                                 examples.setdefault(key, (label, index, question, criterion))
                             previous = question

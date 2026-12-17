@@ -95,6 +95,19 @@ jobs:
       - run: python -m unittest discover -s tests -p test_sinapse.py -v
       - run: python -m unittest discover -s tests -p test_routes.py -k sinapse -v
       - run: python scripts/benchmark_sinapse.py
+      - run: python -m unittest discover -s tests -p test_sinapse_hardware.py -v
+      - run: python -m unittest discover -s tests -p test_incremental_history.py -v
+      - run: python -m unittest discover -s tests -p test_restore.py -v
+      - run: python -m unittest discover -s tests -p test_bootstrap.py -v
+      - run: python -m unittest discover -s tests -p test_routes.py -k test_search -v
+      - name: Prepare wheels and reinstall without the package index
+        shell: cmd
+        run: |
+          call Preparar_Modo_Offline.bat || exit /b 1
+          set PIP_NO_INDEX=1
+          python -I scripts\bootstrap.py --offline || exit /b 1
+          python -I scripts\bootstrap.py --offline || exit /b 1
+          .venv\Scripts\python.exe -c "import fastapi, psutil, uvicorn, pyflakes" || exit /b 1
 
   prepare-wasi:
     if: github.ref == 'refs/heads/feature/alexia-performance-portability' && contains(github.event.head_commit.message, '[wasi]')

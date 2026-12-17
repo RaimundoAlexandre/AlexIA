@@ -1255,7 +1255,7 @@ function stopResourceMonitoring() {
 }
 
 function startResourceMonitoring() {
-  if (resourceTimer !== null) return;
+  if (!sessionIsActive || document.visibilityState === "hidden" || resourceTimer !== null) return;
   refreshSystemResources();
   resourceTimer = window.setInterval(refreshSystemResources, 5000);
 }
@@ -1586,7 +1586,8 @@ async function initializeApplication() {
 connectApplicationSession();
 
 document.addEventListener("visibilitychange", () => {
-  if (sessionIsActive && document.visibilityState === "visible") refreshSystemResources();
+  if (document.visibilityState === "hidden") stopResourceMonitoring();
+  else if (sessionIsActive) startResourceMonitoring();
 });
 window.addEventListener("pagehide", () => {
   stopResourceMonitoring();

@@ -436,3 +436,44 @@ alguém editar os pacotes em execução. Uma futura publicação de
 conhecimento deve aplicar a auditoria à coleção candidata completa
 antes da troca dos arquivos e tratar concorrência, atomicidade e
 recuperação; ainda não existe esse publicador automático.
+
+
+## Entrega incremental: ensaio de persistência e recuperação SQLite
+
+O fluxo de finalização existente agrupa resposta, memória e avanço do
+índice de turnos em uma transação. A inicialização recupera mensagens
+pendentes como falhas; o ensaio verify_database.py testa cópias e
+migrações. Não alterar journal_mode, synchronous ou a persistência de
+produção sem comparar a segurança e o desempenho nos volumes de destino.
+
+Novo ensaio independente: `python scripts/benchmark_sqlite_recovery.py
+--iterations 1000`. A opção `--directory` seleciona o volume onde serão
+criados os bancos sintéticos temporários. Compara DELETE e WAL com
+synchronous=FULL, usando uma transação por conjunto de solicitação,
+resposta e memória. Um subprocesso termina por os._exit(73) antes ou
+depois de confirmar uma transação de 96 solicitações, 96 respostas e
+96 registros de memória. Confere integralmente estados e conteúdo
+recuperados, integrity_check e foreign_key_check; erro ou modo de
+journal diferente do solicitado interrompe o ensaio. Os bancos de teste
+são removidos ao final; não abre nem modifica o banco da AlexIA.
+
+Quatro testes automatizados do ensaio passaram em Linux, Python 3.13.5,
+SQLite 3.46.1. O benchmark separado de 1.000 transações por modo também
+passou em todos os quatro cenários de interrupção (antes/depois de commit
+em DELETE/WAL). Resultados exploratórios, uma rodada, ordem DELETE e WAL:
+
+| Modo | Mediana (ms) | p95 (ms) | Bytes abertos no fim da carga | Bytes fechados |
+| --- | ---: | ---: | ---: | ---: |
+| DELETE | 1,0928 | 1,4573 | 897024 | 897024 |
+| WAL | 0,2233 | 0,6907 | 4951568 | 897024 |
+
+A leitura de espaço inclui os arquivos auxiliares presentes no fim da
+carga; não mede pico nem amplificação física de escrita. WAL apresentou
+menor latência neste ambiente, mas maior espaço ocupado durante a sessão.
+Não equivale a validação em Windows, NTFS, FAT32, exFAT, SSD ou pendrive;
+encerrar um subprocesso não simula perda de energia ou desconexão física.
+O esquema é sintético, não a transação real do backend. Ainda faltam
+ensaios com a aplicação completa, ordem alternada/repetições, dispositivos
+reais, falhas de E/S e recuperação de publicação de conhecimentos.
+Nenhuma configuração de produção foi modificada, e estes testes
+intermediários não contam como casos da bateria final de 10.000.

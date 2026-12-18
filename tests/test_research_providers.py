@@ -1555,6 +1555,37 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
         self.assertNotIn("kiquo.com", [source["url"] for source in selected])
 
+    def test_public_place_single_search_prefers_institutional_and_independent_sources(self):
+        query = "Conhece a cidade de Aracati, CE?"
+        payload = {"results": [
+            {"title":"Aracati", "url":"https://cidades.ibge.gov.br/brasil/ce/aracati/panorama",
+             "content":"Aracati é um município do Ceará.", "score":0.9},
+            {"title":"Aracati", "url":"https://pt.wikipedia.org/wiki/Aracati",
+             "content":"Aracati é um município brasileiro do Ceará.", "score":0.8},
+            {"title":"Aracatu", "url":"https://pt.wikipedia.org/wiki/Aracatu",
+             "content":"Aracatu é um município da Bahia.", "score":0.99},
+        ], "usage":{"credits":1}}
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+            context, metadata = providers.execute_research(query, topic="general")
+        request.assert_called_once()
+        body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["include_domains"], ["ibge.gov.br", "gov.br", "wikipedia.org"])
+        self.assertEqual(body["include_domains_mode"], "prefer")
+        self.assertEqual(metadata["status"], "ok")
+        self.assertEqual([source["url"] for source in metadata["sources"]],
+                         ["https://cidades.ibge.gov.br/brasil/ce/aracati/panorama", "https://pt.wikipedia.org/wiki/Aracati"])
+        self.assertIn("[[SRC:S01]]", context)
+
+    def test_public_place_relevance_requires_name_and_explicit_state(self):
+        query = "Conhece a cidade de Itu, SP?"
+        self.assertTrue(providers._research_source_matches_query(
+            {"title":"Itu", "url":"https://example.org/itu", "snippet":"Município de São Paulo."}, query))
+        self.assertFalse(providers._research_source_matches_query(
+            {"title":"Institucional", "url":"https://example.org/institucional", "snippet":"São Paulo."}, query))
+        self.assertFalse(providers._research_source_matches_query(
+            {"title":"Itu", "url":"https://example.org/itu", "snippet":"Município do Ceará."}, query))
+
     def test_historical_query_discourse_does_not_penalize_relevant_page(self):
         query = "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE."
         relevant = {"title": "Aracati", "url": "https://example.org/aracati",

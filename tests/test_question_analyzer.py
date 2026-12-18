@@ -597,6 +597,40 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertFalse(result.requires_web_search)
                 self.assertFalse(result.requires_current_information)
 
+    def test_source_followup_is_not_a_new_research_topic(self):
+        for question in (
+            "Faltou a fonte das informações, fatos históricos precisam das fontes.",
+            "Ainda n vi a fonte dos fatos, EX: mcdonald.com.",
+            "Mais uma coisa essas informações precisam da fonte dos fatos que vc esta apresentando.",
+            "De onde você tirou essas informações?",
+            "Quais foram as fontes?",
+            "Me mostre as fontes da última resposta.",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.intent, "source_followup")
+                self.assertFalse(result.requires_web_search)
+        for question in (
+            "Quais são as fontes de energia?",
+            "Pesquise fontes sobre a cidade de Aracati.",
+            "Mostre as fontes de alimentação compatíveis.",
+            "Quais fontes consultadas nas respostas anteriores?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).intent, "source_followup")
+
+    def test_public_place_lookup_requires_evidence_without_capturing_fiction(self):
+        for question in ("Conhece a cidade de Aracati, CE?", "Você conhece o município de Itu?",
+                         "Me fale um pouco sobre a cidade de Salvador."):
+            with self.subTest(question=question):
+                analysis = analyze_question(question)
+                self.assertTrue(analysis.requires_factual_evidence)
+                self.assertTrue(analysis.requires_web_search)
+        for question in ("Conhece a cidade fictícia de Aurora?", "Conhece a cidade onde moro?",
+                         "Conhece a cidade que mencionei?", "Conhece a cidade do meu livro?"):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_factual_evidence)
+
     def test_specific_history_requires_evidence_without_capturing_fiction_or_personal_projects(self):
         for question in (
             "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE",

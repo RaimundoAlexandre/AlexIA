@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
+from backend.analysis.research_intent import public_place_subject
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
 
@@ -1538,7 +1539,7 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
 
 _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
     "agora", "curiosidade", "curiosidades", "historica", "historicas", "historico", "historicos",
-    "fato", "fatos", "faca", "seu", "sua",
+    "fato", "fatos", "faca", "seu", "sua", "conhece", "sabe",
     "fale", "conte", "diga", "the", "what", "who", "when", "where", "which", "how", "was", "were",
     "are", "is", "does", "did", "tell", "show", "explain", "please",
     "pesquise", "pesquisar", "pesquisa", "procure", "busque", "encontre",
@@ -1572,6 +1573,30 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         return False
 
     normalized_query = _normalized_search_text(query)
+    location = public_place_subject(normalized_query)
+    if location:
+        name, state = location
+        # Exact locality tokens avoid, for example, matching a short city name
+        # as a substring of an unrelated institutional page.
+        name_words = re.findall(r"\w+", name)
+        page_words = " ".join(re.findall(r"\w+", page_text))
+        if not name_words or not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words):
+            return False
+        states = {
+            "ac": "acre", "al": "alagoas", "ap": "amapa", "am": "amazonas", "ba": "bahia",
+            "ce": "ceara", "df": "distrito federal", "es": "espirito santo", "go": "goias",
+            "ma": "maranhao", "mt": "mato grosso", "ms": "mato grosso do sul", "mg": "minas gerais",
+            "pa": "para", "pb": "paraiba", "pr": "parana", "pe": "pernambuco", "pi": "piaui",
+            "rj": "rio de janeiro", "rn": "rio grande do norte", "rs": "rio grande do sul",
+            "ro": "rondonia", "rr": "roraima", "sc": "santa catarina", "sp": "sao paulo",
+            "se": "sergipe", "to": "tocantins",
+        }
+        if state in states:
+            location_text = page_words + " " + (parsed.hostname or "").replace(".", " ")
+            if not any(re.search(r"\b" + re.escape(term) + r"\b", location_text)
+                       for term in (state, states[state])):
+                return False
+        return True
     subject_terms = [
         term for term in _research_query_terms(query)
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
@@ -1876,6 +1901,8 @@ def search_tavily(
     explicit_official_request = _query_requests_official_source(safe_query)
     official_domains = list(_suggest_official_domains(safe_query)) if reference_research else []
     preferred_domains = list(official_domains)
+    if reference_research and public_place_subject(_normalized_search_text(safe_query)):
+        preferred_domains.extend(domain for domain in ("ibge.gov.br", "gov.br") if domain not in preferred_domains)
     if reference_research and "wikipedia.org" not in preferred_domains:
         preferred_domains.append("wikipedia.org")
 

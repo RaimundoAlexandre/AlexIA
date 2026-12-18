@@ -206,6 +206,20 @@ def run():
                     assert sources.locator("img").count() == 0
                     for card in cards.all():
                         assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'recorded-sources-test';
+                        document.getElementById('messages').append(wrapper);
+                        appendResearchMetadata(wrapper, {
+                            status: 'recorded_sources', provider: 'Tavily Search',
+                            sources: [{url:'https://example.org/historia?ano=1950',title:'História'}]
+                        });
+                    }""")
+                    recorded = page.locator("#recorded-sources-test .message-research")
+                    assert recorded.locator(".message-research-heading").inner_text() == "Fontes registradas · resposta anterior"
+                    assert recorded.locator(".message-research-card").get_attribute("href") == "https://example.org/historia?ano=1950"
+                    assert recorded.locator(".message-research-domain").inner_text() == "https://example.org/historia?ano=1950"
+                    page.evaluate("document.getElementById('recorded-sources-test').remove()")
                     # Qwen may emit a Markdown list rather than research metadata.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

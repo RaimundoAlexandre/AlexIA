@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request
+from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
@@ -207,6 +207,33 @@ def is_research_audit_question(question: str) -> bool:
     )
 
 
+def is_source_followup_question(question: str) -> bool:
+    """Requests for provenance of an answer, not a new topical search."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    if re.search(r"\b(?:pesquise|busque|procure|consulte agora)\b", text):
+        return False
+    text = re.sub(r"^(?:e |mais uma coisa[, :]*)", "", text, count=1)
+    if re.fullmatch(
+        r"(?:quais? (?:foram|sao|e|foi) (?:a |as )?fontes?|"
+        r"(?:me )?(?:mostre|mande|envie|passe|cite) (?:os links d[ae]s? |as? )?fontes?|"
+        r"(?:e )?as fontes)"
+        r"(?: (?:que (?:voce|vc) (?:consultou|usou|utilizou)|consultadas|utilizadas|"
+        r"da (?:ultima )?resposta|das informacoes|dos fatos))?(?:,? (?:pf|por favor))?", text
+    ):
+        return True
+    if re.fullmatch(
+        r"de onde (?:(?:voce|vc) )?(?:tirou|obteve|retirou) "
+        r"(?:essas|estas|as) (?:informacoes|dados|fatos)(?:,? (?:pf|por favor))?", text
+    ):
+        return True
+    return bool(re.match(
+        r"^(?:(?:faltou|faltaram|(?:ainda )?(?:nao|n) vi) (?:a |as )?fontes?"
+        r"|(?:essas|estas) informacoes precisam d[ae]s? fontes?)"
+        r"(?: (?:das informacoes|dos fatos|da resposta|consultadas|utilizadas))"
+        r"(?:$|[ ,.:;])", text
+    ))
+
+
 def is_non_youtube_channel_context(text: str) -> bool:
     """Identifica sentidos não relacionados à plataforma; não decide casos ambíguos."""
     return bool(re.search(
@@ -326,6 +353,15 @@ def analyze_question(
             requires_web_search=False, explicit_search_requested=False,
             preference_scope=None, reasoning_mode="fast",
             guidance=("Use exclusivamente os metadados de pesquisas registradas nesta conversa.",),
+        )
+
+    if is_source_followup_question(raw_question):
+        return QuestionAnalysis(
+            intent="source_followup", topic="research_provenance",
+            requires_conversation_context=False, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Recupere somente as fontes registradas da resposta pertinente.",),
         )
 
     # Data/hora civil do próprio computador são informações locais verificáveis.
@@ -753,7 +789,7 @@ def analyze_question(
     requires_factual_evidence = (
         topic == "general" and not is_identity and not is_preference_setting
         and not is_logic and not project_name and not own_project_name_query
-        and historical_detail_request(text)
+        and (historical_detail_request(text) or public_place_fact_request(text))
     )
     is_objective_fact_lookup = (
         topic == "general"
@@ -992,7 +1028,7 @@ def analyze_question(
         )
     if requires_factual_evidence:
         guidance.append(
-            "Para este pedido de detalhe histórico, use apenas fatos sustentados pelas evidências "
+            "Para este pedido factual específico, use apenas fatos sustentados pelas evidências "
             "efetivamente recebidas. Vincule cada fato à fonte correspondente com seu identificador; "
             "não acrescente datas, nomes ou curiosidades de memória. Se a evidência não responder, declare a limitação."
         )

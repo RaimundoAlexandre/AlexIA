@@ -83,3 +83,31 @@ def historical_detail_request(text: str) -> bool:
         and _HISTORICAL_DETAIL.search(query)
         and not _NON_PUBLIC_HISTORY.search(query)
     )
+
+
+_PLACE_LOOKUP = re.compile(
+    r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|conte|diga) (?:um pouco )?sobre|"
+    r"o que (?:(?:voce|vc) )?sabe sobre) (?:a |o )?"
+    r"(?:cidade|municipio) (?:de |do |da )?(?P<place>[^?!;]{2,100})[?!.]*$"
+)
+
+
+def public_place_subject(text: str) -> tuple[str, str] | None:
+    """Explicit locality name and optional Brazilian state abbreviation."""
+    match = _PLACE_LOOKUP.fullmatch(request_frame(text))
+    if not (
+        match and not _NON_PUBLIC_HISTORY.search(text)
+        and not re.search(r"\b(?:onde moro|em que moro|que mencionei|que falei|"
+                          r"do meu livro|no meu livro|da minha historia|fictici[oa]|"
+                          r"imaginari[oa]|inventad[oa])\b", text)
+        and not re.match(r"(?:onde|que|qual|esta|essa|aquela)\b", match.group("place"))
+    ):
+        return None
+    place = match.group("place").strip(" .")
+    parts = re.split(r"\s*[,–-]\s*(?=[a-z]{2}$)", place, maxsplit=1)
+    name, state = parts[0], parts[1] if len(parts) == 2 else ""
+    return (name, state) if name else None
+
+
+def public_place_fact_request(text: str) -> bool:
+    return public_place_subject(text) is not None

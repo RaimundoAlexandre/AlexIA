@@ -186,6 +186,58 @@ class MessagePersistenceTests(unittest.TestCase):
             model.assert_not_called()
             research.assert_not_called()
 
+    def test_source_followup_returns_only_adjacent_recorded_sources(self):
+        import json
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra','now')")
+            for cid, question, metadata in (
+                (1, "Assunto antigo", {"status": "ok", "sources": [{"url": "https://example.org/antiga"}]}),
+                (1, "Pesquisa pública", {"status": "ok", "provider": "Tavily Search", "sources": [
+                    {"url": "https://example.org/historia", "title": "História", "citation_number": 1},
+                    {"url": "https://example.com/fonte", "title": "Referência", "citation_number": 2},
+                    {"url": "https://example.org/oculta", "shown_to_model": False},
+                    {"url": "javascript:alert(1)"}, {"url": "https://localhost/privado"},
+                ]}),
+                (2, "Outro chat", {"status": "ok", "sources": [{"url": "https://example.org/privada"}]}),
+            ):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?, 'user', ?)", (cid, question))
+                db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(?, 'assistant', ?, ?)",
+                           (cid, "Afirmação do modelo com link inventado https://example.net/falso", json.dumps(metadata)))
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply", return_value="Link inventado") as model):
+            for question in (
+                "faltou a fonte das informações, fatos históricos precisam das fontes",
+                "ainda n vi a fonte dos fatos, EX: mcdonald.com.",
+                "De onde você tirou essas informações?",
+            ):
+                result = routes.send_message(1, MessageInput(content=question))
+                self.assertEqual(result["source"], "application")
+                self.assertEqual(result["research_metadata"]["status"], "recorded_sources")
+                self.assertEqual([s["url"] for s in result["research_metadata"]["sources"]],
+                                 ["https://example.org/historia", "https://example.com/fonte"])
+            model.assert_not_called()
+            research.assert_not_called()
+
+    def test_source_followup_does_not_reuse_old_research_after_topic_change(self):
+        import json
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Pesquisa antiga')")
+            db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(1,'assistant','Resposta',?)",
+                       (json.dumps({"status":"ok", "sources":[{"url":"https://example.org/antiga"}]}),))
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Outro assunto')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Sem pesquisa')")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply", return_value="Inventado") as model):
+            result = routes.send_message(1, MessageInput(content="Quais foram as fontes?"))
+            self.assertIn("não há", result["assistant_message"].lower())
+            self.assertEqual(result["research_metadata"]["sources"], [])
+            model.assert_not_called()
+            research.assert_not_called()
+
     def test_local_clock_uses_system_time_without_model_or_web(self):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))
@@ -2615,6 +2667,19 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", captured["memory_context"])
         self.assertIs(captured["research_metadata"], result["research_metadata"])
         self.assertIn("1940", result["assistant_message"])
+
+    def test_public_place_lookup_researches_instead_of_guessing(self):
+        questions = ("conhece a cidade de Aracati, CE?", "Você conhece o município de Itu, SP?")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_relevant_sources", "sources": []})) as research,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for question in questions:
+                reply = routes.send_message(1, MessageInput(content=question))
+                self.assertNotIn("FATO INVENTADO", reply["assistant_message"])
+                self.assertIn("fontes", reply["assistant_message"])
+            self.assertEqual(research.call_count, len(questions))
+            model.assert_not_called()
 
     def test_historical_detail_never_invents_when_sources_fail(self):
         questions = (

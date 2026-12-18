@@ -369,3 +369,44 @@ fonte irrelevante, citação inválida e ano inventado com citação válida.
 A conferência orgânica permanece pendente. Retomadas pedindo fontes
 de respostas anteriores serão tratadas no próximo item, sem enviar
 a transcrição nem fatos não verificados ao provedor.
+
+## Rodada orgânica: recuperação de fontes e identificação de localidades
+
+O pedido retrospectivo "faltou a fonte das informações" e variantes
+("ainda n vi a fonte dos fatos", "de onde você tirou essas informações?")
+não eram reconhecidos como recuperação de proveniência. O Qwen
+podia inventar bibliografias. Agora a rota lê a resposta concluída
+imediatamente anterior no SQLite, valida seus links HTTPS registrados
+e preserva a referência explícita ao ID original quando o pedido
+é repetido. Não atravessa assunto distinto, resposta pendente nem
+conversa diferente. Links do texto gerado não são promovidos a fontes;
+registros truncados fora do prompt não são recuperados como evidência.
+A interface identifica "Fontes registradas · resposta anterior" e
+exibe o endereço completo clicável. Se não há registro utilizável,
+a AlexIA admite a falta, sem fabricar links nem repetir pesquisa.
+Uma nova pesquisa deve ser solicitada; ela não verificaria
+retroativamente o texto anterior apenas por encontrar links.
+Nenhum histórico ou dado pessoal é enviado nessa recuperação.
+
+Novo teste orgânico: "conhece a cidade de Aracati, CE?" ainda
+acionava geração sem a proteção de detalhes históricos porque era
+uma consulta geral de localidade. A família de pedidos explícitos
+sobre cidades/municípios nomeados passa à rota de evidências no
+modo Híbrido. A busca mantém uma chamada Basic, com preferência
+não exclusiva por IBGE, portais governamentais e Wikipédia. O
+filtro exige o nome inteiro da localidade e, quando informada como
+sigla separada por pontuação, evidência da UF correspondente.
+Preserva a proteção de privacidade, proibição de pesquisa, escopo
+local e as verificações de citações/anos da rodada anterior.
+Não é um cadastro de fatos sobre Aracati, nem garantia semântica
+da resposta gerada. Não se consultaram serviços reais.
+
+Antes: as regressões de recuperação de fontes e consulta de
+localidade falhavam com resposta simulada do Qwen. Depois:
+285 testes Python seletivos passaram, incluindo filtro de links
+privados/inválidos, isolamento e retomada, ausência de fontes,
+controle de localidade semelhante e preferência institucional por
+uma única busca simulada. Sintaxe JavaScript aprovada e teste de
+navegador isolado passou em 9 resoluções, inclusive no painel de
+links registrados. Validação orgânica com o Qwen e fontes reais
+permanece pendente.

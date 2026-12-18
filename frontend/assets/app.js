@@ -808,7 +808,9 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   heading.className = "message-research-heading";
   // Uma página principal aparece como "Fonte"; pesquisas com várias páginas
   // mantêm o título plural e a origem do serviço.
-  heading.textContent = !isYouTubeResearch && visibleSources.length === 1
+  const isRecordedSources = metadata.status === "recorded_sources";
+  heading.textContent = isRecordedSources ? "Fontes registradas · resposta anterior"
+    : !isYouTubeResearch && visibleSources.length === 1
     ? "Fonte"
     : isYouTubeResearch
       ? "Fontes consultadas · YouTube"
@@ -870,7 +872,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     title.textContent = visibleSources.length > 1 ? "[" + displayNumber + "] " + sourceTitle : sourceTitle;
     const domain = document.createElement("span");
     domain.className = "message-research-domain";
-    domain.textContent = url.hostname + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
+    domain.textContent = (isRecordedSources ? url.href : url.hostname) + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
     details.append(title, domain);
     const arrow = document.createElement("span");
     arrow.className = "message-research-external";

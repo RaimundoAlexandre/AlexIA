@@ -6,6 +6,7 @@ import unicodedata
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -1019,7 +1020,7 @@ def _normalize_research_citations(
 
 
 
-def _historical_answer_has_evidence(answer: str, metadata: dict) -> bool:
+def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
     """Minimum citation integrity and literal year check, not semantic proof."""
     integrity = metadata.get("citation_integrity") or {}
     if not integrity.get("valid_references") or integrity.get("removed_references"):
@@ -1183,6 +1184,95 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
     return None
 
 
+def _stored_research_metadata(value):
+    try:
+        parsed = json.loads(value) if value else None
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _recorded_source_links(metadata):
+    """Only stored, public HTTPS links; no DNS lookup or new external request."""
+    if metadata.get("status") not in {"ok", "insufficient_sources", "primary_source_missing"}:
+        return []
+    sources = metadata.get("sources")
+    if not isinstance(sources, list):
+        return []
+    result, seen = [], set()
+    for source in sources:
+        if not isinstance(source, dict) or source.get("shown_to_model") is False:
+            continue
+        url = source.get("url")
+        if (not isinstance(url, str) or len(url) > 2048 or url in seen
+                or re.search(r"[\s<>\\\x00-\x1f\x7f]", url)):
+            continue
+        try:
+            parsed = urlsplit(url)
+            if (parsed.scheme != "https" or parsed.username is not None
+                    or parsed.password is not None or parsed.port not in (None, 443)):
+                continue
+            public_hostname(parsed.hostname)
+        except (TypeError, ValueError):
+            continue
+        # The frontend renders metadata as text and safe HTTPS anchors.
+        item = {"url": url, "title": str(source.get("title") or parsed.hostname)[:200]}
+        number = source.get("citation_number")
+        if type(number) is int and number > 0:
+            item["citation_number"] = number
+        for field in ("source_role", "kind"):
+            if isinstance(source.get(field), str):
+                item[field] = source[field][:60]
+        result.append(item)
+        seen.add(url)
+        if len(result) >= 4:
+            break
+    return result
+
+
+def _build_source_followup_reply(db, conversation_id: int, before: int):
+    """Resolve the adjacent answer or its explicit provenance reference."""
+    rows = db.execute(
+        "SELECT id,role,generation_status,research_metadata FROM messages "
+        "WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT 2",
+        (conversation_id, before),
+    ).fetchall()
+    if (len(rows) != 2 or rows[0]["role"] != "assistant" or rows[1]["role"] != "user"
+            or rows[0]["generation_status"] != "completed" or rows[1]["generation_status"] != "completed"):
+        return "Não há uma resposta anterior concluída nesta conversa para recuperar as fontes.", None
+    anchor = rows[0]
+    metadata = _stored_research_metadata(anchor["research_metadata"])
+    if metadata.get("status") == "recorded_sources":
+        original_id = metadata.get("original_message_id")
+        if type(original_id) is not int or not 0 < original_id < anchor["id"]:
+            return "Não há uma referência válida à resposta original nesta conversa.", None
+        anchor = db.execute(
+            "SELECT id,role,generation_status,research_metadata FROM messages "
+            "WHERE id=? AND conversation_id=? AND role='assistant' AND generation_status='completed'",
+            (original_id, conversation_id),
+        ).fetchone()
+        if anchor is None:
+            return "A resposta original não está mais disponível nesta conversa.", None
+        metadata = _stored_research_metadata(anchor["research_metadata"])
+        if metadata.get("status") == "recorded_sources":
+            return "Não consegui confirmar a referência à resposta original.", None
+    links = _recorded_source_links(metadata)
+    recorded = {
+        "status": "recorded_sources", "original_message_id": anchor["id"],
+        "original_status": metadata.get("status"), "sources": links, "notice_in_response": True,
+        "provider": metadata.get("provider"),
+    }
+    if not links:
+        return ("Não há fontes externas verificáveis registradas para essa resposta. "
+                "Não posso atribuir links ou fatos a uma pesquisa que não foi confirmada. "
+                "Posso fazer uma nova pesquisa sobre o assunto se você solicitar."), recorded
+    if metadata.get("status") != "ok":
+        return ("Estes são os links registrados na pesquisa anterior, mas não foram suficientes "
+                "para confirmar a resposta. Nenhuma nova pesquisa foi realizada."), recorded
+    return ("Aqui estão os links registrados na pesquisa da resposta anterior. "
+            "Não fiz uma nova pesquisa; os registros não comprovam, por si sós, cada afirmação."), recorded
+
+
 def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
     """Relatório limitado aos registros reais desta conversa, sem inferir fontes."""
     rows = db.execute(
@@ -1212,6 +1302,8 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
             count = len(sources) if isinstance(sources, list) else 0
             if status == "ok" and count:
                 detail = f"pesquisa com resultado registrado ({count} fonte(s)); o registro não prova cada afirmação."
+            elif status == "recorded_sources":
+                detail = "recuperação de fontes registradas; nenhuma nova pesquisa executada."
             elif status in {"local_only", "privacy_blocked", "disabled", "not_configured"}:
                 detail = "pesquisa não executada (modo, privacidade ou configuração)."
             else:
@@ -1473,6 +1565,10 @@ def _send_message(
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
+            if question_analysis.intent == "source_followup" and literal_message_reply is None:
+                research_audit_reply, research_metadata = _build_source_followup_reply(
+                    db, conversation_id, user_message_id
+                )
             context_free = is_greeting or direct_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
@@ -1744,7 +1840,7 @@ def _send_message(
                     "not_configured": "A pesquisa externa não está configurada.",
                     "quota_exhausted": "O limite de pesquisa foi atingido.",
                     "rate_limited": "A pesquisa está temporariamente limitada.",
-                }.get(status, "Não encontrei fontes suficientes para confirmar esse detalhe histórico.")
+                }.get(status, "Não encontrei fontes suficientes para confirmar essas informações.")
                 answer = reason + " Não vou apresentar informações sem confirmação como fatos."
             else:
                 answer = research_failure_reply
@@ -1754,7 +1850,7 @@ def _send_message(
         elif use_verified_answer:
             answer = consultation.verified_answer
         elif question_analysis.requires_factual_evidence and not research_succeeded:
-            answer = ("Não consegui confirmar esse detalhe histórico com fontes verificáveis "
+            answer = ("Não consegui confirmar essas informações com fontes verificáveis "
                       "sem pesquisa externa. Prefiro não apresentar uma informação incerta como fato.")
         elif provider == "local":
             local_model_used = True
@@ -1811,7 +1907,7 @@ def _send_message(
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
             if (local_model_used and question_analysis.requires_factual_evidence
-                    and research_succeeded and not _historical_answer_has_evidence(answer, research_metadata)):
+                    and research_succeeded and not _factual_answer_has_evidence(answer, research_metadata)):
                 research_metadata["factual_evidence_status"] = "withheld"
                 answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
                           "confiável às evidências disponíveis. Consulte as fontes abaixo; "

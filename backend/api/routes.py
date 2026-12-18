@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
 from backend.memory import sinapse, turn_index
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
@@ -1117,11 +1118,7 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
 def _mark_generation_failed(message_id: int, error: str) -> None:
     detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
     with connect() as db:
-        db.execute(
-            "UPDATE messages SET generation_status='failed',generation_error=? "
-            "WHERE id=? AND role='user'",
-            (detail, message_id),
-        )
+        mark_pending_failed(db, message_id, detail)
 
 
 def _send_message(
@@ -1263,14 +1260,12 @@ def _send_message(
             conversation_activity.set_state(conversation_id, "finalizing")
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    "UPDATE messages SET generation_status='completed',generation_error=NULL "
-                    "WHERE id=? AND conversation_id=?", (user_message_id, conversation_id),
+                assistant_message_id = insert_completed_reply(
+                    db, conversation_id, user_message_id, answer,
                 )
-                assistant_message_id = db.execute(
-                    "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
-                    (conversation_id, "assistant", answer),
-                ).lastrowid
+                if assistant_message_id is None:
+                    raise HTTPException(status_code=409,
+                                        detail="A solicitação não está mais pendente.")
                 # Retain earlier pending memory work, but do not promote code
                 # or untrusted program output into structured facts/preferences.
                 persist_memory_from_history(
@@ -1724,24 +1719,13 @@ def _send_message(
                     detail="A conversa foi excluída antes de a resposta ser salva.",
                 )
 
-            db.execute(
-                "UPDATE messages SET generation_status='completed',"
-                "generation_error=NULL WHERE id=? AND conversation_id=?",
-                (user_message_id, conversation_id),
+            assistant_message_id = insert_completed_reply(
+                db, conversation_id, user_message_id, answer,
+                json.dumps(research_metadata, ensure_ascii=False) if research_metadata else None,
             )
-            assistant_cursor = db.execute(
-                "INSERT INTO messages(conversation_id,role,content,research_metadata) "
-                "VALUES(?,?,?,?)",
-                (
-                    conversation_id,
-                    "assistant",
-                    answer,
-                    json.dumps(research_metadata, ensure_ascii=False)
-                    if research_metadata
-                    else None,
-                ),
-            )
-            assistant_message_id = assistant_cursor.lastrowid
+            if assistant_message_id is None:
+                raise HTTPException(status_code=409,
+                                    detail="A solicitação não está mais pendente.")
             if local_model_used and feedback_delivery is not None:
                 record_feedback_learning_application(
                     db,

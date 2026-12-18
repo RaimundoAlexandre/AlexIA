@@ -477,3 +477,31 @@ ensaios com a aplicação completa, ordem alternada/repetições, dispositivos
 reais, falhas de E/S e recuperação de publicação de conhecimentos.
 Nenhuma configuração de produção foi modificada, e estes testes
 intermediários não contam como casos da bateria final de 10.000.
+
+
+## Entrega incremental: transições de estado na finalização
+
+Os caminhos comum e de execução Python compartilham a inserção da
+resposta dentro da transação BEGIN IMMEDIATE já existente. O novo
+módulo exige transação ativa, mensagem de origem da conversa indicada,
+papel user e estado pending. Se a atualização condicional não afetar
+uma linha, nenhuma resposta é inserida e a rota devolve conflito 409
+(no caminho comum, conversa ausente continua 404). Falhas só alteram
+mensagens ainda pendentes, evitando rebaixar uma resposta confirmada
+ou substituir o diagnóstico de uma falha anterior. Retry continua
+precisando reativar a mensagem explicitamente, conforme fluxo existente.
+O módulo não confirma transações: memória, eventos, índice de turnos
+e atualização da conversa permanecem na transação do chamador.
+
+Sete testes executados em Python 3.13.5 com SQLite real em memória,
+incluindo falha de inserção por trigger, quatro pontos de rollback
+sintético, metadados, duplicidade, estado e origem. Todos aprovados.
+Duas regressões de rota adicionadas (a primeira testa falhas após
+gravação real de memória e de turnos, recuperação por retry e erro
+tardio; a segunda testa mudança de estado durante geração).
+A execução destas regressões integradas ainda está pendente. A
+proteção da transação não elimina toda falha de transporte ou de
+diagnóstico após commit; o cliente ainda pode receber erro embora
+a resposta esteja gravada. Não altera avaliações, configuração
+SQLite, esquema, política de preferências ou dados originais.
+Não conta para a bateria final de 10.000 casos.

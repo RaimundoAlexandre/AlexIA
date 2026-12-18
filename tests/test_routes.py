@@ -1113,6 +1113,75 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(message["generation_status"], "failed")
         self.assertEqual(message["generation_error"], "Falha na nova geração")
 
+    def test_finalization_rolls_back_real_memory_and_index_on_failure_and_retry(self):
+        for step in ("memory", "turn"):
+            with self.subTest(step=step):
+                with self.connect_test_db() as db:
+                    cid = db.execute("INSERT INTO conversations(title) VALUES('Teste de rollback')").lastrowid
+                target = routes if step == "memory" else routes.turn_index
+                name = "persist_memory_from_history" if step == "memory" else "advance"
+                real = getattr(target, name)
+
+                def fail_after(*args, **kwargs):
+                    real(*args, **kwargs)
+                    raise RuntimeError("Falha de finalização injetada")
+
+                with (patch.object(routes, "connect", self.connect_test_db),
+                      patch.object(routes, "get_config", return_value={"provider": "demo"}),
+                      patch.object(routes, "generate_demo_reply", return_value="Resposta"),
+                      patch.object(target, name, side_effect=fail_after)):
+                    with self.assertRaisesRegex(RuntimeError, "injetada"):
+                        routes.send_message(cid, MessageInput(content="Meu projeto se chama Farol."))
+
+                with self.connect_test_db() as db:
+                    rows = db.execute(
+                        "SELECT id,role,generation_status FROM messages WHERE conversation_id=?",
+                        (cid,),
+                    ).fetchall()
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual((rows[0]["role"], rows[0]["generation_status"]), ("user", "failed"))
+                    mid = rows[0]["id"]
+                    for table in ("conversation_memory", "conversation_memory_events",
+                                  "memory_turns", "memory_progress"):
+                        self.assertEqual(db.execute(f"SELECT count(*) FROM {table} WHERE conversation_id=?",
+                                                    (cid,)).fetchone()[0], 0)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+                with (patch.object(routes, "connect", self.connect_test_db),
+                      patch.object(routes, "get_config", return_value={"provider": "demo"}),
+                      patch.object(routes, "generate_demo_reply", return_value="Resposta recuperada")):
+                    result = routes.retry_message(cid, mid)
+                    routes._mark_generation_failed(mid, "Falha de diagnóstico tardia")
+                self.assertEqual(result["user_message_id"], mid)
+                with self.connect_test_db() as db:
+                    rows = db.execute(
+                        "SELECT role,generation_status FROM messages WHERE conversation_id=? ORDER BY id",
+                        (cid,),
+                    ).fetchall()
+                    self.assertEqual([tuple(row) for row in rows], [("user", "completed"), ("assistant", "completed")])
+                    self.assertEqual(db.execute("SELECT count(*) FROM memory_progress WHERE conversation_id=?",
+                                                (cid,)).fetchone()[0], 1)
+                    self.assertGreater(db.execute("SELECT count(*) FROM conversation_memory WHERE conversation_id=?",
+                                                  (cid,)).fetchone()[0], 0)
+
+    def test_finalization_rejects_request_whose_state_changed_during_generation(self):
+        def cancel_during_generation(_content):
+            with self.connect_test_db() as db:
+                db.execute("UPDATE messages SET generation_status='failed',generation_error='Interrompida' "
+                           "WHERE conversation_id=1 AND role='user'")
+            return "Resposta que não deve ser salva"
+
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "demo"}),
+              patch.object(routes, "generate_demo_reply", side_effect=cancel_during_generation)):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Mensagem em processamento"))
+        self.assertEqual(caught.exception.status_code, 409)
+        with self.connect_test_db() as db:
+            rows = db.execute("SELECT role,generation_status,generation_error FROM messages").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [("user", "failed", "Interrompida")])
+
     def test_successful_demo_response_persists_both_messages(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "demo"}), \

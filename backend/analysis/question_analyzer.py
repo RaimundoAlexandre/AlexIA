@@ -7,6 +7,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from backend.analysis.conversation_requests import local_intent
+
 
 @dataclass(frozen=True)
 class QuestionAnalysis:
@@ -222,10 +224,23 @@ def analyze_question(
     # A pergunta original e eventuais expressões técnicas permanecem intactas.
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
+    direct = local_intent(clock_text, raw_question)
+    if direct:
+        return QuestionAnalysis(
+            intent=direct, topic="local_reply",
+            requires_conversation_context=direct == "recall_speaker",
+            requires_current_information=False, requires_web_search=False,
+            explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
+            guidance=("Use apenas informações locais confirmadas para este pedido.",),
+        )
     if re.fullmatch(r"(?:(?:que|qe) dia (?:e )?hoje|qua{1,2}l (?:e )?a data de hoje|"
                     r"qua{1,2}l (?:e )?o dia de hoje|qua{1,2}l (?:e )?a data atual|data de hoje)", clock_text):
         clock_intent = "local_date_request"
-    elif re.fullmatch(r"(?:(?:que|qe) horas (?:sao|e)(?: agora)?|"
+    elif re.fullmatch(r"(?:multiplique (?:o )?ano atual pel[ao] (?:hora inteira|hora atual|hora)"
+                      r"(?:,? (?:valor em int|em inteiro|como inteiro))?|"
+                      r"(?:calcule )?(?:o )?ano atual (?:vezes|x|\*) (?:a )?hora inteira)", clock_text):
+        clock_intent = "local_year_times_hour"
+    elif re.fullmatch(r"(?:(?:e )?(?:que|qe) horas(?: (?:sao|e))?(?: agora)?|"
                       r"qua{1,2}l (?:e )?o horario atual|qua{1,2}l (?:e )?a hora atual|"
                       r"qua{1,2}l (?:e )?a hora agora|hora atual)", clock_text):
         clock_intent = "local_time_request"

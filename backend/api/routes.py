@@ -28,6 +28,7 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
+from backend.analysis.conversation_requests import declared_name, speaker_reply
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
@@ -1060,6 +1061,39 @@ def _strip_redundant_web_sources(
     return answer
 
 
+def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning):
+    intent = analysis.intent
+    if intent == "acknowledgement":
+        return "Que bom que achou interessante!"
+    if intent == "farewell":
+        return "Até a próxima! Bom descanso."
+    if intent == "app_version":
+        return f"A versão da AlexIA em execução é {health()['version']}."
+    if intent == "app_capabilities":
+        if provider != "local":
+            access = "Estou no modo de demonstração, com respostas simuladas."
+        elif mode == "hybrid":
+            access = ("No modo Híbrido, posso pesquisar na internet quando os serviços estão "
+                      "configurados e a consulta é permitida.")
+        else:
+            access = "No modo Local, respondo sem consultar a internet."
+        state = "ativado" if learning and provider == "local" else "desativado"
+        return (f"Posso explicar temas, resumir textos e ajudar com programação. {access} "
+                f"O aprendizado por avaliações está {state}. As avaliações não alteram os pesos "
+                "do modelo. Posso cometer erros, especialmente em informações recentes ou sem fontes.")
+    if intent == "local_gpu":
+        gpu = get_system_resources().get("gpu") or {}
+        name = gpu.get("name")
+        if gpu.get("available") and isinstance(name, str) and name.strip():
+            return f"A placa de vídeo detectada neste computador é {name.strip()}."
+        return "Não consegui identificar a placa de vídeo pelo monitoramento local."
+    if intent == "introduce_speaker":
+        return f"Prazer, {declared_name(content)}!"
+    if intent == "recall_speaker":
+        return speaker_reply(db, conversation_id, before)
+    return None
+
+
 def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
     """Relatório limitado aos registros reais desta conversa, sem inferir fontes."""
     rows = db.execute(
@@ -1314,19 +1348,26 @@ def _send_message(
                 ).fetchall()
                 sinapse_history = [dict(row) for row in reversed(recent)]
             is_greeting = question_analysis.intent == "greeting"
-            local_clock_reply = None
+            direct_reply = (
+                _conversation_reply(question_analysis, content, db, conversation_id, user_message_id,
+                                    provider, operation_mode, feedback_learning_enabled)
+                if question_analysis.topic == "local_reply" and literal_message_reply is None else None
+            )
             if question_analysis.topic == "local_clock":
                 now = datetime.now().astimezone()
-                if question_analysis.intent == "local_date_request":
-                    local_clock_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
+                if question_analysis.intent == "local_year_times_hour":
+                    direct_reply = (f"{now.year} × {now.hour} = {now.year * now.hour}. "
+                                    f"Usei a hora inteira do relógio local ({now:%H:%M}).")
+                elif question_analysis.intent == "local_date_request":
+                    direct_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
                 else:
-                    local_clock_reply = f"Agora são {now:%H:%M} (horário local do computador)."
+                    direct_reply = f"Agora são {now:%H:%M} (horário local do computador)."
             research_audit_reply = (
                 _build_research_audit_reply(db, conversation_id, user_message_id)
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
-            context_free = is_greeting or local_clock_reply is not None or research_audit_reply is not None
+            context_free = is_greeting or direct_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
                 if literal_message_reply is None
@@ -1557,8 +1598,8 @@ def _send_message(
         )
         if literal_message_reply is not None:
             answer = literal_message_reply
-        elif local_clock_reply is not None:
-            answer = local_clock_reply
+        elif direct_reply is not None:
+            answer = direct_reply
         elif research_audit_reply is not None:
             answer = research_audit_reply
         elif learning_capability_reply is not None:
@@ -1834,7 +1875,7 @@ def _send_message(
         "source": (
             "sinapse" if use_verified_answer else
             "application"
-            if learning_capability_reply is not None or local_clock_reply is not None or research_audit_reply is not None
+            if learning_capability_reply is not None or direct_reply is not None or research_audit_reply is not None
             else "sqlite" if literal_message_reply is not None
             else provider
         ),

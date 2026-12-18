@@ -271,3 +271,28 @@ Auditoria adicional: pesquisa web já possui cache de 128 entradas por
 900 segundos, favicon possui cache limitado próprio e a memória usa
 índices incrementais. A política de chaves e validade da pesquisa
 precisa de revisão antes de introduzir um cache global.
+
+
+## Entrega incremental: isolamento e validade do cache de pesquisa
+
+Reaproveita o cache volátil de evidências externas (128 entradas, 900 segundos
+para consultas elegíveis), separando as chaves pelo provedor, texto com caixa
+preservada, tópico, modalidade de identificação de canal e modelo Google,
+conforme aplicável. Consultas classificadas como currency/current_information
+e consultas explicitamente autorizadas não leem nem gravam cache.
+Resultados vazios não são armazenados. Expiração não é renovada por leitura;
+inserções removem entradas expiradas e não expulsam uma entrada diferente
+ao substituir a mesma chave. Cópias independentes protegem dados aninhados
+contra alterações posteriores dos consumidores. Não há cache de resposta
+completa, persistência, nova dependência ou chamada adicional ao Qwen.
+
+Sete testes unitários do cache executados em Python 3.13.5 e aprovados.
+Quatro regressões dos provedores com transporte simulado adicionadas;
+execução integrada ainda pendente. A validade é uma política de reuso,
+não uma confirmação factual nem classificação temporal universal.
+Repetição de consultas atuais pode consumir mais cota de pesquisa;
+não modifica configuração, credenciais, cobrança ou escolha de provedor.
+O limite é por entradas, não um teto medido de bytes; custo de cópias e
+memória deve ser avaliado nos benchmarks. Privacidade permanece sujeita
+ao detector existente, sem garantia de reconhecimento de todos os dados
+pessoais. A interface de teste _CACHE.clear() permanece disponível.

@@ -31,6 +31,62 @@ class ResearchProviderTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
+    def test_cache_separates_tavily_topics_and_bypasses_current_results(self):
+        result = providers.ResearchResult(
+            "Tavily Search", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            for topic in ("general", "general", "programming", "programming",
+                          "currency", "currency", "current_information", "current_information"):
+                providers.search_tavily("Python", topic=topic)
+        self.assertEqual(request.call_count, 6)
+        self.assertEqual(len(providers._CACHE), 2)
+
+    def test_authorized_research_bypasses_existing_cache_and_does_not_store(self):
+        result = providers.ResearchResult(
+            "Tavily Search", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            providers.search_tavily("Python")
+            providers.search_tavily("AUTORIZO PESQUISA EXTERNA: Python")
+            providers.search_tavily("AUTORIZO PESQUISA EXTERNA: consulta privada")
+            cached = providers.search_tavily("Python")
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(len(providers._CACHE), 1)
+        self.assertEqual(cached.cache_status, "cache")
+
+    def test_empty_tavily_result_does_not_prevent_new_attempt(self):
+        result = providers.ResearchResult("Tavily Search", "Python", "")
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            providers.search_tavily("Python")
+            providers.search_tavily("Python")
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(len(providers._CACHE), 0)
+
+    def test_google_cache_distinguishes_model_and_bypasses_current_topic(self):
+        result = providers.ResearchResult(
+            "Google Search (Gemini Grounding)", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_gemini_key", return_value="test"),
+              patch.object(providers, "_gemini_search_enabled", return_value=True),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_google_result", return_value=result)):
+            with patch.dict(os.environ, {"GEMINI_SEARCH_MODEL": "model-a"}):
+                providers.search_google("Python")
+                providers.search_google("Python")
+            with patch.dict(os.environ, {"GEMINI_SEARCH_MODEL": "model-b"}):
+                providers.search_google("Python")
+                providers.search_google("Python", topic="current_information")
+                providers.search_google("Python", topic="current_information")
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual(len(providers._CACHE), 2)
+
     def test_private_data_is_detected_without_blocking_generic_cpf_questions(self):
         self.assertTrue(providers.query_contains_personal_data(
             "Meu CPF é 123.456.789-09"

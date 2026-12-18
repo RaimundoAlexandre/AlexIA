@@ -5,12 +5,9 @@ No credential value or raw HTTP error body is returned to the frontend or logs.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import threading
-import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -20,11 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.paths import ROOT_DIR
+from backend.research.cache import ResearchCache, cache_allowed, cache_key
 
-_CACHE: dict[str, tuple[float, "ResearchResult"]] = {}
-_CACHE_LOCK = threading.Lock()
-_CACHE_TTL_SECONDS = 900
-_CACHE_LIMIT = 128
+_CACHE = ResearchCache()
 _REQUEST_TIMEOUT_SECONDS = 45
 _MAX_QUERY_CHARS = 700
 _MAX_SOURCES = 8
@@ -261,34 +256,6 @@ def _normalized_search_text(value: str) -> str:
         char for char in decomposed if not unicodedata.combining(char)
     )
     return " ".join(without_accents.casefold().split())
-
-
-def _cache_key(provider: str, query: str) -> str:
-    digest = hashlib.sha256(query.casefold().encode("utf-8")).hexdigest()
-    return f"{provider}:{digest}"
-
-
-def _cache_get(key: str) -> ResearchResult | None:
-    now = time.monotonic()
-    with _CACHE_LOCK:
-        item = _CACHE.get(key)
-        if item is None:
-            return None
-        created_at, result = item
-        if now - created_at > _CACHE_TTL_SECONDS:
-            _CACHE.pop(key, None)
-            return None
-        return result
-
-
-def _cache_put(key: str, result: ResearchResult, *, sensitive: bool = False) -> None:
-    if sensitive:
-        return
-    with _CACHE_LOCK:
-        if len(_CACHE) >= _CACHE_LIMIT:
-            oldest = min(_CACHE, key=lambda item: _CACHE[item][0])
-            _CACHE.pop(oldest, None)
-        _CACHE[key] = (time.monotonic(), result)
 
 
 def _request_json(
@@ -603,8 +570,10 @@ def search_youtube_channels(query: str) -> ResearchResult:
     safe_query = locator["query"] if locator else prepared_query
     direct_lookup = locator is not None
 
-    cache_key = _cache_key("youtube", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
+    key_scope = locator["filter"] if locator else "display_name"
+    research_key = cache_key("youtube", safe_query, key_scope)
+    cache_enabled = cache_allowed("youtube_channel", authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -713,7 +682,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
                 ),
             },
         )
-        _cache_put(cache_key, result, sensitive=authorized)
+        if cache_enabled:
+            _CACHE.put(research_key, result)
         return result
 
     if not direct_lookup:
@@ -757,7 +727,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
                     "notice": str(exc),
                 },
             )
-            _cache_put(cache_key, result, sensitive=authorized)
+            if cache_enabled:
+                _CACHE.put(research_key, result)
             return result
 
     validated_sources: list[dict[str, str]] = []
@@ -896,7 +867,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
             ),
         },
     )
-    _cache_put(cache_key, result, sensitive=authorized)
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 def _safe_url(value: Any) -> str | None:
@@ -1840,8 +1812,9 @@ def search_tavily(
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    cache_key = _cache_key("tavily", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
+    research_key = cache_key("tavily", safe_query, topic)
+    cache_enabled = cache_allowed(topic, authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -1899,13 +1872,14 @@ def search_tavily(
     )
     extracted = _extract_tavily_result(response, safe_query)
     result = replace(extracted, search_queries=(search_query,))
-    _cache_put(cache_key, result, sensitive=authorized)
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 
 
 
-def search_google(query: str) -> ResearchResult:
+def search_google(query: str, *, topic: str = "general") -> ResearchResult:
     """Use Gemini Interactions with Google's own Search tool and source metadata."""
     key = _gemini_key()
     if not key:
@@ -1920,15 +1894,15 @@ def search_google(query: str) -> ResearchResult:
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    cache_key = _cache_key("google", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
-    if cached:
-        return replace(cached, cache_status="cache")
-
     model = (
         os.getenv("GEMINI_SEARCH_MODEL", "gemini-3.8-flash").strip()
         or "gemini-3.8-flash"
     )
+    research_key = cache_key("google", safe_query, topic, model)
+    cache_enabled = cache_allowed(topic, authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
+    if cached:
+        return replace(cached, cache_status="cache")
     payload = {
         "model": model,
         "input": (
@@ -1955,7 +1929,8 @@ def search_google(query: str) -> ResearchResult:
         raise ResearchError(
             "A pesquisa Google não retornou fontes verificáveis para esta consulta."
         )
-    _cache_put(cache_key, result, sensitive=authorized)
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 
@@ -2010,7 +1985,7 @@ def execute_research(
                 )
                 if authorized:
                     google_query = "AUTORIZO PESQUISA EXTERNA: " + google_query
-                result = _youtube_fallback_channels(search_google(google_query))
+                result = _youtube_fallback_channels(search_google(google_query, topic=topic))
             if result is None:
                 if youtube_error is not None:
                     raise youtube_error
@@ -2032,7 +2007,7 @@ def execute_research(
                 # billable provider automatically.
                 result = search_tavily(search_input, topic=topic)
             elif _gemini_search_enabled():
-                result = search_google(search_input)
+                result = search_google(search_input, topic=topic)
             elif _gemini_key():
                 raise ResearchError(
                     "A chave Tavily não está configurada e a pesquisa Google/Gemini "

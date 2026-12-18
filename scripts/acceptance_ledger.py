@@ -115,6 +115,15 @@ class AcceptanceLedger:
             if cursor.rowcount != 1:
                 raise ValueError("Caso não iniciado ou tentativa incompatível")
 
+    def block_unstarted(self, family, diagnostic):
+        """Record a missing prerequisite without simulating attempts or latency."""
+        if family not in QUOTAS or not _token(diagnostic):
+            raise ValueError("Bloqueio inválido")
+        with closing(self._connect()) as db, db:
+            return db.execute("UPDATE cases SET status='blocked',diagnostic=? "
+                              "WHERE family=? AND status='not_run' AND attempts=0",
+                              (diagnostic, family)).rowcount
+
     def mark_interrupted(self):
         """Only call after verifying the worker has stopped; no automatic reset."""
         with closing(self._connect()) as db, db:
@@ -137,7 +146,7 @@ class AcceptanceLedger:
         for case_id, family, status, attempts, duration, diagnostic in rows:
             counts[status] += 1
             families[family][status] += 1
-            if duration is not None:
+            if duration is not None and status not in ("skipped", "blocked"):
                 times.append(duration)
             records.append(dict(id=case_id, family=family, status=status, attempts=attempts,
                                 duration_ms=duration, diagnostic=diagnostic))

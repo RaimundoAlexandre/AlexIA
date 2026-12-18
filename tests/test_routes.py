@@ -2681,6 +2681,33 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual(research.call_count, len(questions))
             model.assert_not_called()
 
+    def test_single_vetted_source_yields_cited_answer_with_limitation(self):
+        def research(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Prefeitura | https://example.org/municipio | Fato documentado em 1950.",
+                    {"status": "insufficient_sources", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Prefeitura", "url": "https://example.org/municipio", "snippet": "Fato documentado em 1950."}],
+                     "model_source_ids": ["S01"]})
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research) as search,
+              patch.object(routes, "generate_local_reply", side_effect=["Fato documentado em 1950. [[SRC:S01]]", "Fato inventado em 1597. [[SRC:S01]]"])):
+            first = routes.send_message(1, MessageInput(content="Me fale sobre a cidade de Aracati, CE."))
+            self.assertIn("Fato documentado em 1950. [1]", first["assistant_message"])
+            self.assertIn("sem confirmação independente", first["assistant_message"])
+            second = routes.send_message(1, MessageInput(content="conhece Fortaleza?"))
+            self.assertNotIn("1597", second["assistant_message"])
+            self.assertEqual(search.call_args.args[0], "Me fale sobre a cidade de Fortaleza")
+
+    def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
+        metadata = {
+            "citation_integrity": {"valid_references": [1], "removed_references": []},
+            "model_source_ids": ["S01"],
+            "sources": [{"citation_id": "S01", "title": "História", "snippet": "Evento em 1950.",
+                         "model_evidence": "História | Trecho anterior."}],
+        }
+        self.assertFalse(routes._factual_answer_has_evidence("Evento em 1950. [1]", metadata))
+
     def test_historical_detail_never_invents_when_sources_fail(self):
         questions = (
             "agora me fale uma curiosidade histórica sobre a cidade de Aracati - ce",

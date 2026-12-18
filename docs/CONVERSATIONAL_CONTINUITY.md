@@ -410,3 +410,26 @@ uma única busca simulada. Sintaxe JavaScript aprovada e teste de
 navegador isolado passou em 9 resoluções, inclusive no painel de
 links registrados. Validação orgânica com o Qwen e fontes reais
 permanece pendente.
+
+### Correção após novo teste orgânico: pesquisa de localidades
+
+O teste real mostrou recusa com uma fonte confiável, erro na janela
+de contexto e consulta informal de Fortaleza sem verificação.
+A seleção continua preferindo duas fontes; uma única fonte com
+trecho utilizável permite síntese citada e ressalva explícita de
+ausência de confirmação independente. A fonte primária solicitada
+continua obrigatória. Nenhuma fonte validada ainda resulta em recusa
+segura. A compactação agora avança mesmo que os primeiros limites
+não alterem os trechos, removendo instruções redundantes antes de
+reduzir evidências. Se necessário, a geração de pesquisa reserva
+400 tokens de saída para recuperar espaço de prompt, sem aumentar
+a janela de 4096 e sem uma geração adicional nesse ajuste.
+A verificação de anos considera os trechos efetivamente enviados.
+Perguntas informais com nome único e inicial maiúscula herdam o
+tema geográfico somente de uma sequência curta de perguntas de
+localidade, sem listas fixas de cidades ou envio do histórico.
+A consulta ao provedor mantém o alvo atual explicitamente como
+cidade; o texto original do usuário permanece intacto.
+Validação automatizada seletiva, sem consultas reais à internet;
+a qualidade da síntese e a latência real ainda dependem de teste
+orgânico com o Qwen.

@@ -1027,7 +1027,8 @@ def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
         return False
     visible_ids = metadata.get("model_source_ids") or []
     evidence = " ".join(
-        str(source.get("title") or "") + " " + str(source.get("snippet") or "")
+        str(source.get("model_evidence") if "model_evidence" in source
+            else str(source.get("title") or "") + " " + str(source.get("snippet") or ""))
         for source in metadata.get("sources", [])
         if isinstance(source, dict) and source.get("citation_id") in visible_ids
         and source.get("shown_to_model") is not False
@@ -1721,7 +1722,7 @@ def _send_message(
             conversation_activity.set_state(conversation_id, "web_search")
             try:
                 research_context, research_metadata = execute_research(
-                    content,
+                    question_analysis.public_place_query or content,
                     topic=question_analysis.topic,
                 )
             except Exception:
@@ -1741,6 +1742,23 @@ def _send_message(
                 if isinstance(research_metadata, dict)
                 else None
             )
+            # A vetted single source is useful evidence, not independent
+            # corroboration. Never relax the requirement for a requested primary source.
+            if (
+                isinstance(research_metadata, dict)
+                and research_metadata.get("status") == "insufficient_sources"
+                and isinstance(sources, list) and len(sources) == 1
+                and isinstance(sources[0], dict)
+                and sources[0].get("citation_id") in (research_metadata.get("model_source_ids") or [])
+                and str(sources[0].get("snippet") or "").strip()
+                and sources[0].get("shown_to_model") is not False
+                and not (research_metadata.get("primary_source_required")
+                         and not research_metadata.get("primary_source_found"))
+                and "PESQUISA EXTERNA VERIFICÁVEL" in research_context
+            ):
+                research_metadata["status"] = "ok"
+                research_metadata["single_source"] = True
+                research_metadata["minimum_source_total"] = 1
             research_succeeded = (
                 isinstance(research_metadata, dict)
                 and research_metadata.get("status") == "ok"
@@ -1906,12 +1924,15 @@ def _send_message(
         if isinstance(research_metadata, dict):
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
-            if (local_model_used and question_analysis.requires_factual_evidence
+            if (local_model_used and (question_analysis.requires_factual_evidence
+                    or research_metadata.get("single_source"))
                     and research_succeeded and not _factual_answer_has_evidence(answer, research_metadata)):
                 research_metadata["factual_evidence_status"] = "withheld"
                 answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
                           "confiável às evidências disponíveis. Consulte as fontes abaixo; "
                           "não vou apresentar detalhes sem confirmação.")
+            elif research_succeeded and research_metadata.get("single_source"):
+                answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()

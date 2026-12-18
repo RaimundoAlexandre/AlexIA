@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request
+from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
@@ -34,6 +34,7 @@ class QuestionAnalysis:
     clock_date_offset: int = 0
     clock_date_words: bool = False
     requires_factual_evidence: bool = False
+    public_place_query: str | None = None
 
 
 def _normalize(value: str) -> str:
@@ -786,10 +787,11 @@ def analyze_question(
         r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
         r"^\s*(?:compare|comparar)\b",
     )
+    place_query = contextual_place_query(raw_question, history)
     requires_factual_evidence = (
         topic == "general" and not is_identity and not is_preference_setting
         and not is_logic and not project_name and not own_project_name_query
-        and (historical_detail_request(text) or public_place_fact_request(text))
+        and (historical_detail_request(text) or public_place_fact_request(text) or place_query is not None)
     )
     is_objective_fact_lookup = (
         topic == "general"
@@ -1062,6 +1064,7 @@ def analyze_question(
         standalone_explanation=bool(explanation) and intent == "general_question",
         external_search_prohibited=external_search_prohibited,
         requires_factual_evidence=requires_factual_evidence,
+        public_place_query=place_query if requires_factual_evidence else None,
     )
 
 

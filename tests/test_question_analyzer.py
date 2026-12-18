@@ -631,6 +631,18 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_factual_evidence)
 
+    def test_bare_place_followups_use_recent_geographic_context(self):
+        history = [{"role": "user", "content": "Me fale sobre a cidade de Aracati, CE."}]
+        for question in ("conhece Fortaleza?", "me fale um pouco sobre Fortaleza e pf, resuma."):
+            analysis = analyze_question(question, history=history)
+            self.assertTrue(analysis.requires_factual_evidence)
+            self.assertTrue(analysis.requires_web_search)
+            self.assertEqual(analysis.public_place_query, "Me fale sobre a cidade de Fortaleza")
+            history.append({"role": "user", "content": question})
+        self.assertFalse(analyze_question("Conhece Maria?").requires_factual_evidence)
+        history.append({"role": "user", "content": "Como criar uma função Python?"})
+        self.assertFalse(analyze_question("Conhece Maria?", history=history).requires_factual_evidence)
+
     def test_specific_history_requires_evidence_without_capturing_fiction_or_personal_projects(self):
         for question in (
             "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE",

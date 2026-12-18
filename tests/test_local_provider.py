@@ -1082,6 +1082,25 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(messages[-1]["content"], current_question)
 
 
+    def test_context_budget_keeps_compacting_when_initial_limits_are_noops(self):
+        heading = "PESQUISA EXTERNA VERIFICÁVEL."
+        sources = [
+            "- [[SRC:S01]] Prefeitura | https://example.org/a | " + "Fato documentado. " * 100,
+            "- [[SRC:S02]] Enciclopédia | https://example.org/b | " + "Segundo fato verificável. " * 70,
+        ]
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context="\n".join([heading, *sources]),
+            history=[{"role": "user", "content": "Fale sobre a cidade."}],
+            context_size=1100, max_tokens=100, safety_margin=100,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+        prompt = messages[0]["content"]
+        self.assertIn("[[SRC:S01]]", prompt)
+        self.assertIn("[[SRC:S02]]", prompt)
+        self.assertIn("Fato documentado.", prompt)
+        self.assertIn("Segundo fato verificável.", prompt)
+
     def test_context_budget_reports_when_even_one_research_source_cannot_fit(self):
         current_question = "Pesquise quem foi Santos Dumont."
         research_header = (

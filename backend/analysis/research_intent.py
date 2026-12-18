@@ -6,6 +6,7 @@ explicit search and privacy policy remain separate in the coordinator.
 Inputs are normalized by the caller; the original message is never rewritten.
 """
 import re
+import unicodedata
 
 _DISCOURSE = re.compile(r"^(?:(?:agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
 _QUERY = re.compile(
@@ -111,3 +112,36 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
 
 def public_place_fact_request(text: str) -> bool:
     return public_place_subject(text) is not None
+
+
+# Bare names are ambiguous without an established topic. Infer a locality
+# only in a short, uninterrupted sequence of explicitly geographic questions.
+_BARE_PLACE = re.compile(
+    r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|conte|diga) (?:um pouco )?sobre)"
+    r" (?P<place>[^\W\d_]+)(?:\s+(?:e )?(?:pf|por favor)[, ]*resuma)?[?!.]*$",
+    re.IGNORECASE,
+)
+
+
+def contextual_place_query(question: str, history: list[dict] | None) -> str | None:
+    def normalize(value: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", value)
+                       if not unicodedata.combining(c))
+
+    def bare(value: str):
+        match = _BARE_PLACE.fullmatch(normalize(value).strip())
+        if match and match.group("place")[0].isupper():
+            return match.group("place")
+        return None
+
+    name = bare(question)
+    if not name:
+        return None
+    recent = [str(item.get("content") or "") for item in (history or [])
+              if item.get("role") == "user"][-3:]
+    for previous in reversed(recent):
+        if public_place_subject(normalize(previous).casefold()):
+            return "Me fale sobre a cidade de " + name
+        if not bare(previous):
+            break
+    return None

@@ -2236,7 +2236,12 @@ def execute_research(
                 metadata,
             )
 
-        if official_source_found:
+        if len(selected_sources) == 1:
+            context_lines.append(
+                "Há somente uma fonte validada. Responda apenas com os fatos que o trecho "
+                "sustenta; não afirme confirmação independente."
+            )
+        elif official_source_found:
             context_lines.append(
                 "A primeira fonte é uma página temática do domínio correspondente à entidade. "
                 "Trate-a como fonte oficial principal e use a segunda fonte independente para "
@@ -2351,7 +2356,7 @@ def execute_research(
             metadata["notice"] = (
                 f"A pesquisa encontrou apenas {len(display_sources)} fonte confiável e distinta. "
                 "São necessárias duas fontes para apresentar a resposta como pesquisa corroborada. "
-                "Não complete a resposta com conhecimento prévio ou fontes fracas."
+                "Use apenas o que a fonte sustenta, sem alegar confirmação independente."
             )
             context_lines.append(metadata["notice"])
         return "\n".join(context_lines), metadata

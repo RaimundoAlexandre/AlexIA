@@ -240,3 +240,13 @@ test("bold edit of a colored word preserves both formatting layers", () => {
   assert.equal(span.textContent, "Jesus");
   assert.equal(walk(span).filter(n => n.tagName === "STRONG").length, 1);
 });
+
+test("partial emphasis on one colored word preserves spelling and selected edge", () => {
+  for (const [body, expected] of [["**D**inossauro", "D"], ["Dinossaur**o**", "o"]]) {
+    const root = render("[color=red]" + body + "[/color]");
+    const span = spans(root)[0];
+    assert.equal(span.className, "message-color-red");
+    assert.equal(span.textContent, "Dinossauro");
+    assert.deepEqual(walk(span).filter(n => n.tagName === "STRONG").map(n => n.textContent), [expected]);
+  }
+});

@@ -291,6 +291,46 @@ class ConversationContinuityTests(unittest.TestCase):
                          "```text-art-custom-blue\n" + artifact.body + "\n```")
         self.assertEqual(apply_display_edit("Novo assunto.", artifact), "Novo assunto.")
 
+    def test_informal_drawing_transition_and_new_subject(self):
+        self.send("Mostre um emoji de gato", "🐱")
+        for question, shape in (
+            ("hum, agora quero que desenhe um coração em texto", "coracao"),
+            ("bem, então desenhe um círculo em ASCII", "circulo"),
+        ):
+            result, model, web = self.send(question)
+            model.assert_not_called()
+            web.assert_not_called()
+            self.assertEqual(result["assistant_message"], render_drawing(Drawing(shape)))
+        result, model, web = self.send("hum, quero uma história sobre um coração", "História.")
+        model.assert_called_once()
+        web.assert_not_called()
+
+    def test_same_word_after_praise_and_partial_emphasis(self):
+        self.send("preciso que vc faça o nome Dinossauro com a cor verde", "[color=green]Dinossauro[/color]")
+        self.send("agora em negrito mantendo a cor")
+        self.send("ficou bom", "Que bom!")
+        for question, expected in (
+            ("faça o mesmo nome agora em vermelho", "[color=red]**Dinossauro**[/color]"),
+            ("agora deixe em negrito somente a letra inicial", "[color=red]**D**inossauro[/color]"),
+            ("agora aultima letra", "[color=red]Dinossaur**o**[/color]"),
+            ("e azul?", "[color=blue]Dinossaur**o**[/color]"),
+        ):
+            result, model, web = self.send(question)
+            model.assert_not_called()
+            web.assert_not_called()
+            self.assertEqual(result["assistant_message"], expected)
+        self.send("Agora fale sobre computadores", "Computadores.")
+        self.send("ficou bom", "Que bom.")
+        _, model, web = self.send("faça o mesmo nome agora em vermelho")
+        model.assert_called_once()
+        web.assert_not_called()
+
+    def test_feedback_about_research_preserves_application_model_distinction(self):
+        self.send("O projeto é você, AlexIA.", "Entendido.")
+        _, model, web = self.send("quero sua opinião, muitas vezes quando falamos vc tenta acessar a internet sem motivo")
+        web.assert_not_called()
+        self.assertIn("em modo Híbrido a AlexIA pode pesquisar", model.call_args.kwargs["memory_context"])
+
     def test_explicit_current_information_still_uses_research(self):
         self.send("Quero conversar sobre desenhos.", "Claro.")
         _, _, web = self.send("Qual a previsão do tempo agora?")

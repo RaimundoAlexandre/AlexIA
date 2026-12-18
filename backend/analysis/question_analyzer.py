@@ -860,6 +860,12 @@ def analyze_question(
         if explanation:
             guidance.append(explanation)
 
+    if (not requires_web_search and re.search(r"\b(?:vc|voce|sua|seu)\b", text)
+            and re.search(r"\b(?:internet|pesquisas? externas?|busca na web)\b", text)):
+        guidance.append(
+            "Separe o modelo local da aplicação: em modo Híbrido a AlexIA pode pesquisar externamente; "
+            "em modo Local não. Não negue um relato do usuário sobre pesquisas anteriores nem invente data de corte."
+        )
     if topic == "general" and not requires_web_search and not text_art:
         guidance.append(
             "Em relatos pessoais, acolha sem fingir sentimentos. Em confirmações, não repita a resposta nem ofereça ajuda automaticamente."
@@ -871,6 +877,9 @@ def analyze_question(
             "emojis como substituto. Em uma correção, mude a tentativa ou peça uma referência específica."
         )
     if is_continuity:
+        guidance.append(
+            "Resolva referências pelo último assunto pertinente antes de pedir esclarecimento. Se o usuário pedir opinião sobre o que acabou de dizer, responda diretamente."
+        )
         guidance.append(
             "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "

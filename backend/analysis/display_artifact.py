@@ -30,6 +30,10 @@ _STYLE = re.compile(
     r"(?:\s*(?:,|e)?\s*(?:mantendo|mantenha|sem mudar|sem alterar)\s+(?:a )?cor)?$"
 )
 _EDIT_PREFIX = "ALEXIA_DISPLAY_EDIT "
+_ACKNOWLEDGEMENT = re.compile(r"(?:ficou (?:bom|boa|otimo|otima|perfeito|perfeita)|(?:muito )?bom|otimo|perfeito|legal|gostei|obrigad[oa])$")
+_SAME_WORD = re.compile(r"^(?:fac[ao]|faz|repita|escreva|deixe|coloque) (?:o mesmo (?:nome|texto)|a mesma palavra)(?: agora)? (.+)$")
+_PARTIAL_BOLD = re.compile(r"^(?:(?:deixe|coloque|faca|ponha) )?(?:em negrito )?(?:somente |apenas |so )?(?:a ?)?(?:letra (?:inicial|final)|(?:primeira|ultima) letra)(?: em negrito)?$")
+
 
 
 def _valid_art(body: str) -> bool:
@@ -59,6 +63,10 @@ class DisplayArtifact:
             body = "**" + body + "**"
         elif self.style == "italic":
             body = "*" + body + "*"
+        elif self.style == "bold_first":
+            body = "**" + body[0] + "**" + body[1:]
+        elif self.style == "bold_last":
+            body = body[:-1] + "**" + body[-1] + "**"
         return "[color=" + self.color + "]" + body + "[/color]" if self.color else body
 
 
@@ -91,6 +99,10 @@ def active_display_artifact(history) -> DisplayArtifact | None:
     body, style = match[2], None
     if body.startswith("**") and body.endswith("**"):
         body, style = body[2:-2], "bold"
+    elif (partial := re.fullmatch(r"\*\*([^*])\*\*([^*]+)", body)) and (partial[1] + partial[2]).isalpha():
+        body, style = partial[1] + partial[2], "bold_first"
+    elif (partial := re.fullmatch(r"([^*]+)\*\*([^*])\*\*", body)) and (partial[1] + partial[2]).isalpha():
+        body, style = partial[1] + partial[2], "bold_last"
     elif body.startswith("*") and body.endswith("*"):
         body, style = body[1:-1], "italic"
     # Deliberately one literal span; no re-parsing complex Markdown or links.
@@ -123,19 +135,28 @@ def display_reply(question: str, history) -> str | None:
     if reference:
         return reference.render()
     artifact = active_display_artifact(history)
+    command = _DISCOURSE.sub("", _without_courtesy_suffix(_normalized(question)))
+    same_word = _SAME_WORD.fullmatch(command)
+    # A single explicitly positive acknowledgement is transparent only to
+    # an explicit same-word request; do not skip a general conversation turn.
+    if artifact is None and same_word and (pair := _last_pair(history)) and _ACKNOWLEDGEMENT.fullmatch(_normalized(pair[0])):
+        artifact = active_display_artifact(history[:-2])
     if artifact is None:
         return None
-    change = parse_drawing_change(question)
+    change = parse_drawing_change(same_word[1] if same_word and artifact.kind == "inline" else question)
     if change and change.change_color and change.rows is None and change.outline is None:
         return replace(artifact, color=change.color).render()
     if artifact.kind != "inline":
         return None
-    match = _STYLE.fullmatch(_DISCOURSE.sub("", _without_courtesy_suffix(_normalized(question))))
+    if (artifact.body.isalpha() and len(artifact.body) > 1 and _PARTIAL_BOLD.fullmatch(command)
+            and ("negrito" in command or artifact.style in {"bold", "bold_first", "bold_last"})):
+        return replace(artifact, style="bold_first" if ("inicial" in command or "primeira" in command) else "bold_last").render()
+    match = _STYLE.fullmatch(command)
     if not match:
         return None
     style = {"negrito": "bold", "italico": "italic"}.get(match["style"])
     # Removing one style must not remove a different style.
-    if match["style"] == "sem negrito" and artifact.style != "bold":
+    if match["style"] == "sem negrito" and artifact.style not in {"bold", "bold_first", "bold_last"}:
         style = artifact.style
     elif match["style"] == "sem italico" and artifact.style != "italic":
         style = artifact.style

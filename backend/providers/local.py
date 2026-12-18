@@ -755,9 +755,9 @@ _COLOR_FORMAT_GUIDANCE = (
     "diretamente no texto ou na célula da tabela. Cores aceitas: red, blue, green, "
     "yellow, orange, purple, pink, cyan, teal, lime, white, gray, success, warning, "
     "error, info, muted. Não use HTML, códigos ANSI, emojis como substituto nem "
-    "blocos de código para colorir. Feche cada trecho separadamente; não aninhe cores "
+    "blocos de código para colorir. Feche com [/color], nunca [/color=red]; não aninhe cores "
     "nem atravesse células ou blocos Markdown. Use cores somente conforme o pedido. "
-    "Se perguntarem se consegue, explique a distinção entre gerar texto e renderizá-lo na interface."
+    "Marcadores de cor são da mensagem, não do console Python. O console é texto simples: não imprima marcadores ou ANSI nele nem prometa cores."
 )
 
 

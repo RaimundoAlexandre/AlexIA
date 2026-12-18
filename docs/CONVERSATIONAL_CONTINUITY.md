@@ -113,3 +113,39 @@ abrange apenas os módulos/suítes materializados, com modelo e web
 simulados. Não houve teste com GGUF real, validação visual em navegador
 ou medição nova de recursos no PC alvo. O diagnóstico dos 11 resultados
 preexistentes e a aprovação prática seguem pendentes.
+
+## Terceira rodada de regressão: transições informais e estilo parcial
+
+O teste manual seguinte manteve a sequência de emojis de animais e
+criou uma história sem relatar chamadas web indevidas. Ainda houve
+esclarecimento desnecessário em pergunta imediatamente referencial,
+negação incorreta da possibilidade de pesquisa pela aplicação, perda de
+uma história após vários assuntos, e falhas na revisão de código.
+Não se declara aprovação da compreensão geral.
+
+O prefixo discursivo "hum, agora" impedia a gramática fechada de
+reconhecer o pedido explícito de desenho. Interjeições comuns passam
+a ser aceitas sem relaxar as restrições do alvo e dos parâmetros.
+Um trecho colorido de uma única palavra pode receber negrito inicial
+ou final, preservando a cor e o texto; uma solicitação explícita de
+repetir o mesmo nome/palavra pode atravessar uma confirmação positiva
+adjacente. Não se atravessam assuntos independentes. Letras combinantes
+e múltiplos trechos não são tratados como uma palavra editável por essa
+operação. O renderer existente suporta os dois casos sem HTML livre.
+
+O contexto de continuidade orienta resolver referências pelo diálogo
+antes de pedir esclarecimento. Ao discutir buscas da própria aplicação,
+orienta distinguir modo Local/Híbrido do modelo. Na formatação de cores,
+o prompt distingue a mensagem do console Python (atualmente texto
+simples): não imprimir marcadores de mensagem nem prometer cores do
+console. Não foi implementada renderização colorida no console nessa
+rodada. A validação estática Python também não garante o comportamento
+ou o alinhamento visual de uma saída; testar funcionalmente é diferente.
+
+408 testes Python disponíveis: 397 aprovados, mesmos 10 resultados
+reprovados e 1 erro da base de 405; 21/21 testes de continuidade e
+53/53 testes Node (inclui edição parcial). Não houve teste com Qwen
+real, navegador ou hardware alvo. As próximas mudanças estruturais
+devem investigar recuperação seletiva de artefatos/assuntos distantes,
+orçamento real de tokens e revisões de código com evidência do
+comportamento esperado, antes de expandir regras de frase. 

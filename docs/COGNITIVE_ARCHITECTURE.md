@@ -395,3 +395,44 @@ ainda depende da extração conservadora existente, e divergências em
 texto livre não são automaticamente consolidadas. A auditoria de
 conflitos de conhecimentos entre áreas SINAPSE e o protocolo de
 persistência portátil permanecem etapas posteriores.
+
+
+## Entrega incremental: auditoria global de afirmações SINAPSE
+
+A seleção em tempo de resposta só compara referências recuperadas das
+áreas escolhidas. Para detectar divergências fora dessa seleção sem
+aumentar a latência do atendimento, acrescenta-se uma auditoria global
+offline dos pacotes configurados. Compara identificadores canônicos
+iguais, valores e intervalos de validade [revisão, expiração). Valores
+iguais em áreas diferentes são compatíveis; versões com intervalos não
+sobrepostos não configuram conflito temporal. Agrupa referências
+equivalentes e informa as alternativas divergentes, respectivas fontes,
+áreas, IDs e período de sobreposição. Registros não aprovados não entram
+na comparação. Pacotes inválidos, ausentes e JSONs de áreas ainda não
+configuradas impedem aprovação do relatório.
+
+Executar na raiz: `python scripts/audit_sinapse_knowledge.py`.
+A opção `--packs` permite verificar uma coleção candidata antes de
+qualquer publicação. Retorno 0 se consistente, 1 se houver erro ou
+conflito. O processo é somente leitura e não cria índices, não consulta
+a internet nem chama o Qwen. A suíte unittest também contém um teste
+da coleção distribuída, sem exigir a execução manual desse comando.
+
+Nove testes isolados da auditoria foram executados com arquivos reais
+temporários em Python 3.13.5, usando a validação estrutural do projeto;
+todos passaram. Uma conferência independente dos seis JSONs no GitHub
+identificou 40 registros aprovados, 39 afirmações canônicas e nenhum
+par de valores conflitantes em períodos sobrepostos. A propriedade
+math.hypotenuse é compartilhada por matemática e programação com valor
+euclidean-norm. Nenhum pacote foi modificado. O teste integrado da
+coleção distribuída e a execução integral da suíte ainda estão pendentes.
+Não constitui confirmação factual do conteúdo ou descoberta de
+contradições semânticas entre identificadores diferentes.
+
+A auditoria não altera o caminho de execução das consultas. Mantém
+isolamento de áreas indisponíveis e a verificação de conflitos já
+existente no atendimento. Não bloqueia automaticamente a aplicação se
+alguém editar os pacotes em execução. Uma futura publicação de
+conhecimento deve aplicar a auditoria à coleção candidata completa
+antes da troca dos arquivos e tratar concorrência, atomicidade e
+recuperação; ainda não existe esse publicador automático.

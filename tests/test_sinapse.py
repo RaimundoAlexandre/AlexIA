@@ -267,6 +267,13 @@ class SinapseTests(unittest.TestCase):
         self.assertEqual({ref.key for ref in refs}, {"media"})
         self.assertIn("A média é **3**", self.verified("Calcule a média de 2, 3 e 4"))
 
+    def test_bundled_pack_collection_has_no_overlapping_canonical_conflicts(self):
+        from backend.memory.knowledge_audit import audit_collection
+        result = audit_collection(self.packs, sn.ROUTES)
+        self.assertTrue(result["ok"], json.dumps(result, ensure_ascii=False))
+        self.assertGreater(result["approved_records"], 0)
+        self.assertFalse(self.indexes.exists())
+
     def test_conflict_blocks_even_if_high_ranked_claim_has_a_validator(self):
         path = self.packs / "programacao.json"
         data = json.loads(path.read_text(encoding="utf-8"))

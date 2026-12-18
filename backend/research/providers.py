@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
 
@@ -1365,26 +1366,6 @@ _OFFICIAL_DOMAIN_GENERIC_TERMS = {
     "the", "our", "official", "source", "sources", "primary",
 }
 
-# Domínios conhecidos evitam adivinhar endereços de marcas pouco conhecidas.
-# A preferência da Tavily é suave: os demais resultados continuam disponíveis.
-_OFFICIAL_DOMAIN_ALIASES = (
-    (("lego",), "lego.com"),
-    (("mcdonald", "mcdonalds"), "mcdonalds.com"),
-    (("python",), "python.org"),
-    (("nasa",), "nasa.gov"),
-    (("apple",), "apple.com"),
-    (("microsoft",), "microsoft.com"),
-    (("google",), "google.com"),
-    (("ibm",), "ibm.com"),
-    (("sony",), "sony.com"),
-    (("nintendo",), "nintendo.com"),
-    (("samsung",), "samsung.com"),
-    (("openai",), "openai.com"),
-    (("nike",), "nike.com"),
-    (("adidas",), "adidas.com"),
-    (("toyota",), "toyota.com"),
-)
-
 _TRUSTED_INDEPENDENT_PUBLISHERS = (
     "wikipedia.org",
     "britannica.com",
@@ -1494,7 +1475,7 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
 
 
 _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
-    "the", "what", "who", "when", "where", "which", "how", "was", "were",
+    "fale", "conte", "diga", "the", "what", "who", "when", "where", "which", "how", "was", "were",
     "are", "is", "does", "did", "tell", "show", "explain", "please",
     "pesquise", "pesquisar", "pesquisa", "procure", "busque", "encontre",
     "compare", "comparar", "comparando", "comparacao", "comparação",

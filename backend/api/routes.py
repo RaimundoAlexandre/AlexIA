@@ -28,6 +28,7 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
+from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
@@ -1067,6 +1068,18 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         return "Que bom que achou interessante!"
     if intent == "farewell":
         return "Até a próxima! Bom descanso."
+    if intent == "site_request":
+        previous = db.execute(
+            "SELECT content FROM messages WHERE conversation_id=? AND id<? AND role='user' "
+            "AND generation_status='completed' ORDER BY id DESC LIMIT 2", (conversation_id, before))
+
+        def normalize(text):
+            return " ".join(_search_text(text).split()).rstrip(" ?!.")
+
+        url = known_site(normalize(content), (normalize(row[0]) for row in previous))
+        if url:
+            return f"O site cadastrado na AlexIA é {url}"
+        return "Não consegui identificar um site oficial com segurança. Qual é o nome da empresa ou do serviço?"
     if intent == "app_version":
         return f"A versão da AlexIA em execução é {health()['version']}."
     if intent == "app_capabilities":

@@ -85,3 +85,26 @@ class ConversationRequests(unittest.TestCase):
         self.assertIn("pesos", answer)
         self.assertNotEqual(analyze_question("Qual a versão atual do Python?").topic, "local_reply")
 
+
+    def test_links_use_known_domains_only_in_the_same_chat(self):
+        self.cfg["mode"] = "local"
+        for text in ("Me fale sobre a empresa Microsoft", "resuma pf"):
+            routes.send_message(1, routes.MessageInput(content=text))
+        self.model.reset_mock()
+        self.assertIn("microsoft.com", self.local("vc teria o link?"))
+        self.assertNotIn("microsoft.com", self.local("vc teria o link?", 2))
+        self.assertIn("binance.com", self.local("me forneça o link da Binance"))
+        self.assertNotIn("https://", self.local("Me forneça o link da Empresaficticia"))
+        self.assertNotIn("https://", self.local("vc teria o link?"))
+        self.assertNotEqual(analyze_question("Me forneça o link do canal Python no YouTube").topic, "local_reply")
+        self.assertTrue(analyze_question("Me fale sobre a empresa Microsoft").requires_web_search)
+        self.assertFalse(analyze_question("Me fale sobre a empresa do meu irmão").requires_web_search)
+
+    def test_dollar_value_is_a_currency_request(self):
+        q = "qual o valor do dolar hoje"
+        self.assertEqual(analyze_question(q).topic, "currency")
+        routes.send_message(1, routes.MessageInput(content=q))
+        self.search.assert_called_once_with(q, topic="currency")
+        self.model.assert_not_called()
+        self.assertFalse(analyze_question("Qual o valor do dólar hoje? Não pesquise.").requires_web_search)
+

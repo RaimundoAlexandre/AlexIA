@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.analysis.conversation_requests import local_intent
+from backend.analysis.known_sites import SUMMARY, company_site, site_target
 
 
 @dataclass(frozen=True)
@@ -225,10 +226,12 @@ def analyze_question(
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
     direct = local_intent(clock_text, raw_question)
+    if site_target(clock_text) is not None:
+        direct = "site_request"
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct == "recall_speaker",
+            requires_conversation_context=direct in ("recall_speaker", "site_request"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -293,7 +296,10 @@ def analyze_question(
         re.fullmatch(r"(?:qua{1,2}l|que) (?:e )?(?:o )?modelo(?: de ia| de inteligencia artificial)? "
                      r"(?:voce|vc) (?:usa|utiliza|esta usando|esta utilizando)(?: atualmente| agora)?", clock_text)
     )
-    is_currency = any(
+    is_currency = bool(re.fullmatch(
+        r"(?:qual (?:e )?(?:o )?)?(?:valor|preco) (?:atual )?do dolar(?: (?:hoje|agora|em reais))?",
+        clock_text,
+    )) or any(
         term in text
         for term in (
             "cotacao do dolar",
@@ -614,7 +620,7 @@ def analyze_question(
         and not is_logic
         and not project_name
         and not own_project_name_query
-        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
+        and (company_site(clock_text) is not None or any(re.search(pattern, text) for pattern in objective_fact_patterns))
     )
 
     reasoning_markers = (
@@ -888,7 +894,7 @@ def _implicit_previous_choice(text: str) -> bool:
 
 def _refers_to_latest_explanation(question: str) -> bool:
     text = " ".join(_normalize(question).split())
-    if _implicit_previous_choice(text):
+    if SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
         return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"

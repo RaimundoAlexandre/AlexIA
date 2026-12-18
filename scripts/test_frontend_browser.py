@@ -218,7 +218,8 @@ def run():
                     recorded = page.locator("#recorded-sources-test .message-research")
                     assert recorded.locator(".message-research-heading").inner_text() == "Fontes registradas · resposta anterior"
                     assert recorded.locator(".message-research-card").get_attribute("href") == "https://example.org/historia?ano=1950"
-                    assert recorded.locator(".message-research-domain").inner_text() == "https://example.org/historia?ano=1950"
+                    assert recorded.locator(".message-research-domain").inner_text() == "example.org"
+                    assert recorded.locator(".message-research-card").get_attribute("title") == "https://example.org/historia?ano=1950"
                     page.evaluate("document.getElementById('recorded-sources-test').remove()")
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');
@@ -240,6 +241,17 @@ def run():
                     for card in grouped.locator(".message-research-card").all():
                         assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
                     page.evaluate("document.getElementById('place-sources-test').remove()")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'single-source-format-test';
+                        document.getElementById('messages').append(wrapper);
+                        renderMarkdown(wrapper, '**Fonte:** [Prefeitura de Fortaleza](https://www.fortaleza.ce.gov.br/a-cidade)');
+                    }""")
+                    standalone = page.locator("#single-source-format-test .message-research-card")
+                    assert standalone.count() == 1
+                    assert standalone.get_attribute("href") == "https://www.fortaleza.ce.gov.br/a-cidade"
+                    assert page.locator("#single-source-format-test .message-research-heading").inner_text() == "Links sugeridos"
+                    page.evaluate("document.getElementById('single-source-format-test').remove()")
                     # Qwen may emit a Markdown list rather than research metadata.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

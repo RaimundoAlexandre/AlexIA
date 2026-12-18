@@ -459,6 +459,28 @@ function formatSuggestedLinks(list) {
   return section;
 }
 
+// A standalone "Fonte: [title](url)" is a suggested link, not proof of
+// consultation. Give it the same compact card shape without claiming verification.
+function formatStandaloneSourceParagraph(paragraph) {
+  const links = Array.from(paragraph.querySelectorAll("a"));
+  if (links.length !== 1) return paragraph;
+  const link = links[0];
+  if (link.parentElement !== paragraph) return paragraph;
+  const prefix = Array.from(paragraph.childNodes).slice(0, Array.from(paragraph.childNodes).indexOf(link))
+    .map(node => node.textContent).join("").trim();
+  const after = Array.from(paragraph.childNodes).slice(Array.from(paragraph.childNodes).indexOf(link) + 1)
+    .map(node => node.textContent).join("").trim();
+  if (!/^(?:🔗\s*)?fontes?(?:\s+(?:oficial|adicional))?\s*:\s*$/i.test(prefix) || after) return paragraph;
+  let url;
+  try { url = new URL(link.href); } catch { return paragraph; }
+  if (url.protocol !== "https:" || url.origin === window.location.origin || link.target !== "_blank") return paragraph;
+  const list = document.createElement("ul");
+  const item = document.createElement("li");
+  item.appendChild(link);
+  list.appendChild(item);
+  return formatSuggestedLinks(list);
+}
+
 function renderMarkdown(container, markdown) {
   const lines = String(markdown ?? "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -574,7 +596,7 @@ function renderMarkdown(container, markdown) {
     // Invalid/incomplete block markers must never stall the render loop.
     if (!paragraphLines.length) paragraphLines.push(lines[i++]);
     appendInline(paragraph, paragraphLines.join(" "));
-    container.appendChild(paragraph);
+    container.appendChild(formatStandaloneSourceParagraph(paragraph));
   }
 }
 
@@ -887,7 +909,8 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     title.textContent = visibleSources.length > 1 ? "[" + displayNumber + "] " + sourceTitle : sourceTitle;
     const domain = document.createElement("span");
     domain.className = "message-research-domain";
-    domain.textContent = (isRecordedSources ? url.href : url.hostname) + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
+    domain.textContent = url.hostname + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
+    link.title = url.href;
     details.append(title, domain);
     const arrow = document.createElement("span");
     arrow.className = "message-research-external";

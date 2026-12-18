@@ -134,7 +134,7 @@ def municipality_index() -> dict[str, tuple[str, ...]]:
 
 _NAMED_LOOKUP = re.compile(
     r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?"
-    r"(?:conhece|(?:me )?(?:fale|falar|conte|contar|diga|dizer) "
+    r"(?:conhece|conhecer|(?:pesquise|pesquisar|busque|procure|saber) sobre|(?:me )?(?:fale|falar|conte|contar|diga|dizer) "
     r"(?:(?:um pouco |(?:um |uma )?(?:fato|curiosidade)(?: historico| historica| interessante)? )?sobre)|"
     r"o que (?:(?:voce|vc) )?sabe sobre) (?P<place>[^?!;]{2,100})[?!.]*$"
 )
@@ -143,7 +143,7 @@ _NAMED_LOOKUP = re.compile(
 def place_summary_request(text: str) -> bool:
     text = normalize_place_text(text)
     return bool(
-        re.search(r"\b(?:as (?:duas|2) cidades|(?:duas|2) cidades (?:citadas|mencionadas|anteriores))\b", text)
+        re.search(r"\b(?:(?:as|essas|estas|aquelas) (?:duas|2) cidades|(?:duas|2) cidades (?:citadas|mencionadas|anteriores))\b", text)
         and re.search(r"\b(?:resumo|resuma|fontes|referi|mencionando|compare|comparacao)\b", text)
         or re.search(r"\bfontes por cidade\b", text)
     )
@@ -151,6 +151,10 @@ def place_summary_request(text: str) -> bool:
 
 def place_format_request(text: str) -> bool:
     text = normalize_place_text(text)
+    if re.fullmatch(r"(?:(?:por favor|pf)[, ]+)?(?:deixe|deixar|torne|faca|refaca|reformate|organize) "
+                    r"(?:a |essa |esta )?(?:apresentacao|formatacao|resposta|resumo) "
+                    r"(?:mais )?(?:bonita|bonito|organizada|organizado|visual|clara|claro)(?:[,. ]+(?:por favor|pf))?[?!.]*", text):
+        return True
     return bool(re.search(r"\bfontes\b", text)
                 and not re.search(r"\bfontes? de (?:energia|alimentacao|agua|renda)\b", text)
                 and re.search(r"\b(?:exagero|menos|reduza|reduzir|somente|apenas|bonita|bonito|suficiente)\b", text))
@@ -159,6 +163,8 @@ def place_format_request(text: str) -> bool:
 def public_place_subject(text: str) -> tuple[str, str] | None:
     """Explicit locality or standalone municipality + state; strip qualifiers."""
     query = request_frame(text).strip(" ?!.")
+    query = re.sub(r"^(?:(?:eu )?(?:quero|gostaria|preciso) que (?:(?:voce|vc) )?)", "", query)
+    query = re.sub(r"^(?:(?:eu )?gostaria de )(?=(?:saber|conhecer|me falar))", "", query)
     explicit = _PLACE_LOOKUP.fullmatch(query)
     named = _NAMED_LOOKUP.fullmatch(query)
     match = explicit or named

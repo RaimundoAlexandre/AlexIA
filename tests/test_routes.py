@@ -263,15 +263,38 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertNotIn("Fontes:", repaired["assistant_message"])
             self.assertEqual(repaired["research_metadata"]["sources"][0]["url"], "https://example.org/aracati")
 
+    def test_explicit_official_page_correction_uses_research_and_cards(self):
+        official = "https://www.fortaleza.ce.gov.br/a-cidade"
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','pesquise sobre Fortaleza')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Resposta antiga')")
+        metadata = {"status": "insufficient_sources", "provider": "Tavily Search",
+                    "model_source_ids": ["S01"], "sources": [
+                        {"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                         "title": "A Cidade", "url": official, "snippet": "Fortaleza é a capital do Ceará."}]}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=(
+                  "PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] A Cidade | " + official + " | Fortaleza é a capital do Ceará.", metadata)) as search,
+              patch.object(routes, "generate_local_reply", return_value=(
+                  "Fortaleza é a capital do Ceará. [[SRC:S01]]\n\nFonte: [Site oficial](" + official + ")"))):
+            result = routes.send_message(1, MessageInput(content="o primeiro link não faz sentido algum o link oficial: " + official))
+            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official)
+            self.assertIn("Fortaleza é a capital do Ceará. [1]", result["assistant_message"])
+            self.assertNotIn("Fonte: ", result["assistant_message"])
+            self.assertEqual(result["research_metadata"]["place_target"], ["fortaleza", "ce"])
+            self.assertEqual(result["research_metadata"]["sources"][0]["url"], official)
+
     def test_place_state_short_query_never_generates_without_sources(self):
         with (patch.object(routes, "connect", self.connect_test_db),
               patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
               patch.object(routes, "execute_research", return_value=("", {"status": "no_results", "sources": []})) as search,
               patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
-            for message in ("conhece a cidade Aracati também no ceara?", "Aracati, CE"):
+            for message in ("conhece a cidade Aracati também no ceara?", "Aracati, CE",
+                            "quero que me fale um pouco sobre a Cidade de Fortaleza CE"):
                 result = routes.send_message(1, MessageInput(content=message))
                 self.assertNotIn("FATO INVENTADO", result["assistant_message"])
-            self.assertEqual(search.call_count, 2)
+            self.assertEqual(search.call_count, 3)
             model.assert_not_called()
 
     def test_two_city_summary_uses_user_subjects_and_reuses_evidence(self):
@@ -283,7 +306,7 @@ class MessagePersistenceTests(unittest.TestCase):
                 db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)", (q,))
                 meta = {"status": "ok", "provider": "Tavily Search", "model_source_ids": ["S01", "S02"],
                         "sources": [{"citation_id": f"S{i:02d}", "citation_number": i, "shown_to_model": True,
-                                     "url": f"https://example.org/{city.lower()}/{i}", "title": city,
+                                     "url": f"https://example{i}.org/{city.lower()}/{i}", "title": city,
                                      "snippet": f"{city} é um município do Ceará."} for i in (1,2)]}
                 db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(1,'assistant',?,?)",
                            ("São Luís é outra cidade não solicitada.", json.dumps(meta)))
@@ -295,7 +318,8 @@ class MessagePersistenceTests(unittest.TestCase):
               patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
               patch.object(routes, "execute_research") as search,
               patch.object(routes, "generate_local_reply", side_effect=generate)):
-            for q in ("faça um resumo sobre as duas cidades e não deixe as fontes de fora",
+            for q in ("faça um breve resumo sobre essas duas cidades e inclua as fontes das informações",
+                      "deixe a apresentação mais bonita",
                       "que exagero de fontes, duas ou trez ja seriam o suficiente",
                       "deixe essa apresentação mais bonita e somente duas fontes por cidade por favor"):
                 result = routes.send_message(1, MessageInput(content=q))

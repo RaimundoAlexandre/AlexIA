@@ -31,7 +31,7 @@ from backend.analysis.response_validation import (
 )
 from backend.analysis.known_sites import known_site
 from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
-                                               place_format_request, municipality_index)
+                                               place_format_request, place_summary_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
@@ -93,7 +93,9 @@ from backend.providers.generation_guard import (
     GenerationLease,
     local_generation_gate,
 )
-from backend.research.providers import execute_research, get_research_status
+from backend.research.providers import (execute_research, get_research_status,
+                                        safe_requested_place_page, place_overview_source,
+                                        query_contains_personal_data, _publisher_key)
 from backend.research.favicons import fetch_favicon, public_hostname
 
 logger = logging.getLogger(__name__)
@@ -1373,14 +1375,21 @@ def _place_summary_plan(db, conversation_id: int, before: int):
             if metadata.get("place_groups"):
                 candidates = [item for item in metadata.get("sources", [])
                               if isinstance(item, dict) and item.get("place_key") == key]
-            elif public_place_subject(normalize_place_text(row["question"] or "")) == (name, state):
+            elif (metadata.get("place_target") == [name, state]
+                  or public_place_subject(normalize_place_text(row["question"] or "")) == (name, state)):
                 candidates = metadata.get("sources") or []
             else:
                 continue
             valid_urls = {item["url"] for item in _recorded_source_links(metadata)}
-            cached = [item for item in candidates if isinstance(item, dict)
-                      and item.get("url") in valid_urls and str(item.get("snippet") or "").strip()][:2]
-            if cached:
+            for item in candidates:
+                if (isinstance(item, dict) and item.get("url") in valid_urls
+                        and str(item.get("snippet") or "").strip()
+                        and place_overview_source(item, query)
+                        and not any(_publisher_key(old["url"]) == _publisher_key(item["url"]) for old in cached)):
+                    cached.append(item)
+                if len(cached) == 2:
+                    break
+            if len(cached) == 2:
                 break
         plan.append({"key": key, "label": label, "query": query, "cached": cached})
     return plan
@@ -1515,6 +1524,8 @@ def _send_message(
     research_metadata: dict | None = None
     research_succeeded = False
     source_retry_query: str | None = None
+    requested_page: str | None = None
+    page_correction_reply: str | None = None
     place_summary_plan = []
     youtube_research_reply: str | None = None
     research_failure_reply: str | None = None
@@ -1694,12 +1705,41 @@ def _send_message(
                     (conversation_id, user_message_id),
                 ).fetchall()
                 sinapse_history = [dict(row) for row in reversed(recent)]
+            # An explicit link correction is a new, scoped research task. Never
+            # let Qwen claim it read a page from a URL in the conversation.
+            normalized_content = normalize_place_text(content)
+            if re.search(r"\b(?:link|site|fonte) oficial\b", normalized_content) and "https://" in content:
+                urls = re.findall(r"https://[^\s<>]+", content)
+                candidate = safe_requested_place_page(urls[0].rstrip(".,;)")) if len(urls) == 1 else None
+                previous = db.execute(
+                    "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+                    (conversation_id, user_message_id),
+                ).fetchone()
+                target = (public_place_subject(normalize_place_text(previous["content"]))
+                          if previous else None)
+                if (candidate and target and not question_analysis.external_search_prohibited
+                        and not query_contains_personal_data(content)
+                        and not analyze_question(previous["content"]).external_search_prohibited):
+                    requested_page = candidate
+                    name, state = target
+                    source_retry_query = "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+                    question_analysis = analyze_question(source_retry_query)
+                else:
+                    page_correction_reply = ("Não consegui confirmar o município ou a página indicada. "
+                                             "Informe o município e um endereço institucional HTTPS público, sem dados pessoais.")
             if question_analysis.intent != "place_summary" and place_format_request(content):
                 prior = db.execute(
                     "SELECT research_metadata FROM messages WHERE conversation_id=? AND role='assistant' "
                     "AND id<? ORDER BY id DESC LIMIT 1", (conversation_id, user_message_id),
                 ).fetchone()
-                if prior and _stored_research_metadata(prior["research_metadata"]).get("place_groups"):
+                prior_user = db.execute(
+                    "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+                    (conversation_id, user_message_id),
+                ).fetchone()
+                if ((prior and _stored_research_metadata(prior["research_metadata"]).get("place_groups"))
+                        or (prior_user and place_summary_request(prior_user["content"]))):
                     question_analysis = analyze_question("Resuma as duas cidades com fontes" +
                         (" sem pesquisar" if question_analysis.external_search_prohibited else ""))
             if question_analysis.intent == "place_summary":
@@ -1710,6 +1750,8 @@ def _send_message(
                                     provider, operation_mode, feedback_learning_enabled, history=history)
                 if question_analysis.topic == "local_reply" and literal_message_reply is None else None
             )
+            if page_correction_reply:
+                direct_reply = page_correction_reply
             if question_analysis.intent == "place_summary" and not place_summary_plan:
                 direct_reply = "Quais são as duas cidades que você quer resumir? Informe os nomes para eu consultar as fontes corretas."
             place = public_place_subject(normalize_place_text(content))
@@ -1905,6 +1947,10 @@ def _send_message(
             try:
                 if place_summary_plan:
                     research_context, research_metadata = _execute_place_summary(place_summary_plan)
+                elif requested_page:
+                    research_context, research_metadata = execute_research(
+                        source_retry_query, topic="general", requested_page=requested_page,
+                    )
                 else:
                     research_context, research_metadata = execute_research(
                         source_retry_query or question_analysis.public_place_query or content,
@@ -1955,6 +2001,9 @@ def _send_message(
                 normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
             )):
                 research_metadata["factual_place"] = True
+                target = public_place_subject(normalize_place_text(source_retry_query or question_analysis.public_place_query or content))
+                if target:
+                    research_metadata["place_target"] = list(target)
 
             if question_analysis.topic == "youtube_video":
                 youtube_research_reply = _video_reply(research_metadata)
@@ -2120,6 +2169,8 @@ def _send_message(
 
         if isinstance(research_metadata, dict):
             if research_succeeded:
+                answer = re.sub(r"(?im)^[ \t]*(?:\*\*)?(?:🔗[ \t]*)?fontes?(?:[ \t]+(?:adicional|oficial))?:"
+                                r"(?:\*\*)?[ \t]*[^\n]*$", "", answer).rstrip()
                 answer = re.sub(
                     r"(?im)^[ \t]*(?:\*\*)?fontes?:(?:\*\*)?[ \t]*"
                     r"(?:\[\[SRC:S\d{2}\]\]|\[\d+\]|[ ,;])+$", "", answer

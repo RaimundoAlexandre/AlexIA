@@ -651,7 +651,8 @@ class QuestionAnalyzerTests(unittest.TestCase):
     def test_catalogue_recognizes_natural_place_requests(self):
         for q in ("pode me falar sobre Fortaleza?", "me fale sobre Aracati CE",
                   "conhece Fortaleza?", "me conte um fato interessante sobre Aracati",
-                  "poderia me falar sobre Ponta Grossa?", "me fale sobre São João del Rei"):
+                  "poderia me falar sobre Ponta Grossa?", "me fale sobre São João del Rei",
+                  "quero que me fale um pouco sobre a Cidade de Fortaleza CE", "pesquise sobre Fortaleza"):
             with self.subTest(question=q):
                 result = analyze_question(q)
                 self.assertTrue(result.requires_factual_evidence)
@@ -659,6 +660,8 @@ class QuestionAnalyzerTests(unittest.TestCase):
         for q in ("cade as fontes?", "cade as fontes das informações"):
             self.assertEqual(analyze_question(q).intent, "source_followup")
         self.assertEqual(analyze_question("faça um resumo sobre as duas cidades e não deixe as fontes de fora").intent,
+                         "place_summary")
+        self.assertEqual(analyze_question("faça um breve resumo sobre essas duas cidades e inclua as fontes das informações").intent,
                          "place_summary")
         self.assertEqual(analyze_question("deixe essa apresentação mais bonita e somente duas fontes por cidade por favor").intent,
                          "place_summary")

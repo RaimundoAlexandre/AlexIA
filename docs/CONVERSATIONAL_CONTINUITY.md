@@ -489,3 +489,40 @@ Foi adicionada regressão visual ao script existente, mas a
 execução do navegador ficou bloqueada por ausência do binário
 Chromium no ambiente; validação visual e funcionamento com
 Qwen/Tavily reais continuam pendentes.
+
+### Quarto teste orgânico: página institucional indicada e aparência das fontes
+
+As construções "quero que me fale um pouco sobre a Cidade de
+Fortaleza CE", "pesquise sobre Fortaleza" e "essas duas cidades"
+agora entram nos fluxos de evidências apropriados. Corrigir a
+apresentação ("deixe a apresentação mais bonita") reaproveita o
+contexto de resumo, inclusive quando a resposta anterior não
+gravou metadados; não pede ao modelo que acrescente fatos
+usando uma resposta anterior não verificada.
+
+A pesquisa geral de municípios privilegia páginas panorâmicas
+do domínio municipal correspondente à UF, sem fixar URLs de
+cidades no código. Documentos estreitos de manejo de fauna,
+licitações, contratos e semelhantes são descartados para uma
+apresentação geral. A correção explícita com uma URL institucional
+pública HTTPS, vinculada ao município da pergunta adjacente,
+executa uma consulta Tavily delimitada à página e aceita somente
+o endereço correspondente com conteúdo aproveitável. Se a busca
+não devolver a página, não afirma tê-la consultado. Não há acesso
+direto a URL arbitrária, não se envia o texto histórico, não
+se altera a configuração de cota e não se adiciona um provedor.
+Os resultados corrigidos podem ser reaproveitados nos resumos.
+
+O painel de cartões aprovado foi mantido. Fontes verificadas
+não devem ter rodapé de links duplicado gerado pelo modelo.
+Links de origem não verificada em parágrafos isolados "Fonte:"
+ganham o mesmo formato compacto, com rótulo de verificação
+não confirmada; nunca se transformam em fonte consultada.
+Links registrados mostram domínio e título, preservando o URL
+integral no destino clicável. Títulos recebidos do serviço
+são normalizados para texto, sem tags HTML literais.
+259 testes Python seletivos e sintaxe JS aprovados.
+A regressão visual foi atualizada, mas permanece sem execução
+porque o Chromium do ambiente não está disponível. A busca
+real na página indicada e a qualidade do Qwen ainda dependem
+de validação orgânica.

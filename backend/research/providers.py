@@ -957,7 +957,7 @@ def _safe_url(value: Any) -> str | None:
 
 def _display_source_title(title: Any, url: str) -> str:
     """Replace provider titles that are only a raw URL with an honest document label."""
-    candidate = " ".join(str(title or "").split()).strip()
+    candidate = " ".join(re.sub(r"</?[A-Za-z][^>]*>", "", html.unescape(str(title or ""))).split()).strip()
     normalized_url = str(url or "").strip()
     if candidate and candidate.rstrip("/") != normalized_url.rstrip("/"):
         return candidate[:240]
@@ -1514,6 +1514,61 @@ def _source_quality_tier(source: dict[str, Any]) -> int:
 
 
 
+def _municipal_domain_matches(source: dict[str, Any], name: str, state: str) -> bool:
+    if state not in BRAZILIAN_STATES:
+        return False
+    host = _source_host(source).removeprefix("www.")
+    slug = re.sub(r"[^a-z0-9]", "", name)
+    # Match municipal domains, not unrelated state departments or lookalike domains.
+    return bool(slug and (host == f"{slug}.{state}.gov.br"
+                or host.endswith(f".{slug}.{state}.gov.br")))
+
+
+def place_overview_source(source: dict[str, Any], query: str) -> bool:
+    """Reject narrow administrative or technical documents for a general city overview."""
+    place = public_place_subject(_normalized_search_text(query))
+    if not place:
+        return True
+    query_text = _normalized_search_text(query)
+    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor)\b", query_text):
+        return True
+    parsed = urllib.parse.urlparse(str(source.get("url") or ""))
+    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + parsed.path.replace("-", " ").replace("_", " "))
+    return not bool(re.search(
+        r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
+        r"termo de referencia|diario oficial|contrato administrativo|resgate de fauna|"
+        r"relatorio de impacto ambiental|estudo de impacto ambiental)\b", descriptor))
+
+
+def safe_requested_place_page(value: str) -> str | None:
+    """Only public institutional HTTPS pages without credentials or query secrets."""
+    url = _safe_url(value)
+    if not url:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname or ""
+        if (not host.endswith(".gov.br") or parsed.username is not None or parsed.password is not None
+                or parsed.port not in (None, 443) or parsed.query or parsed.fragment
+                or not parsed.path.strip("/") or re.search(r"[\s<>\\]", url)):
+            return None
+    except ValueError:
+        return None
+    return url
+
+
+def _same_requested_page(url: str, requested: str) -> bool:
+    try:
+        a, b = urllib.parse.urlparse(url), urllib.parse.urlparse(requested)
+        return (a.scheme == b.scheme == "https" and a.hostname and b.hostname
+                and a.hostname.removeprefix("www.") == b.hostname.removeprefix("www.")
+                and a.path.rstrip("/") == b.path.rstrip("/")
+                and not a.query and not a.fragment and a.username is None and a.password is None
+                and a.port in (None,443))
+    except (ValueError, AttributeError):
+        return False
+
+
 def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     """Accept only explicitly configured first-party domains for known entities.
 
@@ -1526,6 +1581,9 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     except ValueError:
         return False
     normalized_query = _normalized_search_text(query)
+    location = public_place_subject(normalized_query)
+    if location and _municipal_domain_matches(source, *location):
+        return True
     for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
         if publisher != official_domain:
             continue
@@ -1580,7 +1638,10 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         # as a substring of an unrelated institutional page.
         name_words = re.findall(r"\w+", name)
         page_words = " ".join(re.findall(r"\w+", page_text))
-        if not name_words or not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words):
+        if not place_overview_source(source, query):
+            return False
+        if not name_words or (not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words)
+                              and not _municipal_domain_matches(source, name, state)):
             return False
         states = BRAZILIAN_STATES
         if state in states:
@@ -1687,6 +1748,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         "standard", "specification", "regulation", "policy", "research",
         "study", "report", "statistics", "dataset", "biography", "profile",
         "support", "safety", "security", "press", "news", "event",
+        "a cidade", "o municipio", "municipio", "conheca",
     )
     return any(marker in path or marker in title for marker in topical_markers)
 
@@ -1858,6 +1920,7 @@ def search_tavily(
     query: str,
     *,
     topic: str = "general",
+    requested_page: str | None = None,
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
@@ -1876,7 +1939,9 @@ def search_tavily(
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    research_key = cache_key("tavily", safe_query, topic)
+    if requested_page and not safe_requested_place_page(requested_page):
+        raise ResearchError("O endereço indicado não é uma página institucional HTTPS válida.")
+    research_key = cache_key("tavily", safe_query, topic, requested_page or "")
     cache_enabled = cache_allowed(topic, authorized)
     cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
@@ -1899,10 +1964,14 @@ def search_tavily(
     if reference_research and "wikipedia.org" not in preferred_domains:
         preferred_domains.append("wikipedia.org")
 
-    if public_place:
+    if requested_page:
+        parsed = urllib.parse.urlparse(requested_page)
+        search_query = " ".join((safe_query, "site:" + parsed.hostname + parsed.path))
+        preferred_domains = [parsed.hostname]
+    elif public_place:
         name, state = public_place
         focus = ("município história patrimônio" if re.search(r"\b(?:curiosidade|fato|historia)\b", _normalized_search_text(safe_query))
-                 else "município informações gerais")
+                 else "município prefeitura informações gerais localização")
         search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
     elif reference_research:
         search_terms = " site oficial fonte oficial fonte primária official source primary source"
@@ -1944,6 +2013,9 @@ def search_tavily(
     )
     extracted = _extract_tavily_result(response, safe_query)
     result = replace(extracted, search_queries=(search_query,))
+    if requested_page:
+        result = replace(result, sources=tuple(source for source in result.sources
+                                              if _same_requested_page(source["url"], requested_page)))
     if cache_enabled:
         _CACHE.put(research_key, result)
     return result
@@ -2010,6 +2082,7 @@ def execute_research(
     question: str,
     *,
     topic: str,
+    requested_page: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Research only the current public query; do not forward conversation history."""
     query, authorized = _authorized_query(question)
@@ -2079,7 +2152,10 @@ def execute_research(
                 # Tavily is the default general web provider. A quota or service
                 # error is returned to the user; never fall back to a potentially
                 # billable provider automatically.
-                result = search_tavily(search_input, topic=topic)
+                result = (search_tavily(search_input, topic=topic, requested_page=requested_page)
+                          if requested_page else search_tavily(search_input, topic=topic))
+            elif requested_page:
+                raise ResearchError("A consulta da página indicada requer a pesquisa Tavily configurada.")
             elif _gemini_search_enabled():
                 result = search_google(search_input, topic=topic)
             elif _gemini_key():
@@ -2093,6 +2169,9 @@ def execute_research(
                     "Configure TAVILY_API_KEY para ativar a pesquisa na internet."
                 )
 
+        if requested_page:
+            result = replace(result, sources=tuple(item for item in result.sources
+                                                   if _same_requested_page(item.get("url", ""), requested_page)))
         metadata = result.metadata()
         if metadata["status"] == "no_results":
             # Preserve the dedicated YouTube response flow and its existing wording.

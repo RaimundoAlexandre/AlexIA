@@ -1589,8 +1589,42 @@ class ResearchProviderTests(unittest.TestCase):
               patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
             providers.execute_research("conhece a cidade Aracati também no Ceará?", topic="general")
         body = json.loads(request.call_args.args[0].data.decode("utf-8"))
-        self.assertEqual(body["query"], "aracati ceara município informações gerais")
+        self.assertEqual(body["query"], "aracati ceara município prefeitura informações gerais localização")
         request.assert_called_once()
+
+    def test_place_overview_prefers_municipal_page_over_specialist_report(self):
+        query = "quero que me fale um pouco sobre a Cidade de Fortaleza CE"
+        sources = (
+            {"title": "PLANO DE MANEJO DE FAUNA SILVESTRE", "url": "https://urbanismoemeioambiente.fortaleza.ce.gov.br/plano.pdf",
+             "snippet": "Fortaleza, Ceará, contém vegetação litorânea.", "score": .98},
+            {"title": "A Cidade", "url": "https://www.fortaleza.ce.gov.br/a-cidade",
+             "snippet": "Fortaleza é a capital do Ceará.", "score": .70},
+            {"title": "Fortaleza", "url": "https://pt.wikipedia.org/wiki/Fortaleza",
+             "snippet": "Fortaleza é um município do Ceará.", "score": .88},
+        )
+        selected, _ = providers._select_research_sources(sources, query)
+        self.assertEqual([item["url"] for item in selected], [sources[1]["url"], sources[2]["url"]])
+        self.assertEqual(selected[0]["source_role"], "official_entity_domain")
+
+    def test_requested_municipal_page_is_scoped_and_exact(self):
+        official = "https://www.fortaleza.ce.gov.br/a-cidade"
+        for returned in (official, "https://www.fortaleza.ce.gov.br/agenda"):
+            with self.subTest(returned=returned):
+                payload = {"results":[{"title": "<u>A Cidade</u>", "url": returned, "content": "Fortaleza é a capital do Ceará.", "score": .9}]}
+                with (patch.object(providers, "_tavily_key", return_value="test"),
+                      patch.object(providers, "cache_allowed", return_value=False),
+                      patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+                    context, metadata = providers.execute_research("Me fale sobre a cidade de Fortaleza, CE",
+                                                                   topic="general", requested_page=official)
+                request.assert_called_once()
+                body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+                self.assertIn("site:www.fortaleza.ce.gov.br/a-cidade", body["query"])
+                if returned == official:
+                    self.assertEqual(metadata["sources"][0]["title"], "A Cidade")
+                    self.assertEqual(metadata["sources"][0]["url"], official)
+                else:
+                    self.assertEqual(metadata["sources"], [])
+                    self.assertEqual(metadata["status"], "no_results")
 
     def test_public_place_relevance_requires_name_and_explicit_state(self):
         query = "Conhece a cidade de Itu, SP?"

@@ -184,6 +184,52 @@ class ConversationContinuityTests(unittest.TestCase):
             self.assertIn("Não consigo confirmar", result["assistant_message"])
             self.assertNotIn("Alibaba", result["assistant_message"])
 
+    def test_explicit_archived_artifact_recall_does_not_mix_unrelated_turns(self):
+        self.config["sinapse_enabled"] = "true"
+        self.send("Crie uma história sobre um farol.", "A luz de Marina guiava os barcos.")
+        self.send("Escreva um poema sobre o mar.", "Versos da maré.")
+        self.send("Crie uma história sobre uma floresta.", "SEGREDO_OUTRO_CHAT", cid=2)
+        for i in range(6):
+            self.send(f"Assunto independente {i}.", f"Resposta independente {i}.")
+        for question, expected, excluded in (
+            ("Você lembra da história que você criou?", "A luz de Marina", "Versos da maré"),
+            ("Pode retomar o poema que escreveu?", "Versos da maré", "A luz de Marina"),
+        ):
+            result, model, web = self.send(question)
+            model.assert_called_once()
+            web.assert_not_called()
+            context = model.call_args.kwargs.get("referenced_message_context", "")
+            self.assertIn(expected, context)
+            self.assertNotIn(excluded, context)
+            self.assertNotIn("SEGREDO_OUTRO_CHAT", context)
+            self.assertNotIn("Assunto independente", str(model.call_args.args[0]))
+        _, model, web = self.send("Crie uma nova história sobre o mar.")
+        model.assert_called_once()
+        web.assert_not_called()
+        self.assertFalse(model.call_args.kwargs.get("referenced_message_context"))
+
+    def test_archived_artifact_recall_abstains_when_missing_or_ambiguous(self):
+        self.send("Crie uma história sobre outra cidade.", "OUTRO_CHAT", cid=2)
+        _, model, web = self.send("Lembra da história que criou?")
+        web.assert_not_called()
+        context = model.call_args.kwargs["referenced_message_context"]
+        self.assertIn("Nenhum pedido", context)
+        self.assertNotIn("OUTRO_CHAT", context)
+        with connect(self.path) as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content,generation_status) "
+                       "VALUES(1,'user','Crie uma história sobre um navio.','failed')")
+        self.send("Crie uma história sobre um parque.", "HISTORIA_PARQUE")
+        _, model, web = self.send("Lembra da história que criou?")
+        self.assertIn("HISTORIA_PARQUE", model.call_args.kwargs["referenced_message_context"])
+        self.assertNotIn("navio", model.call_args.kwargs["referenced_message_context"])
+        self.send("Crie uma história sobre uma praça.", "HISTORIA_PRACA")
+        _, model, web = self.send("Lembra da história que criou?")
+        context = model.call_args.kwargs["referenced_message_context"]
+        web.assert_not_called()
+        self.assertIn("mais de um pedido", context)
+        self.assertNotIn("HISTORIA_PRACA", context)
+        self.assertNotIn("HISTORIA_PARQUE", context)
+
     def test_recent_window_is_contiguous_bounded_and_isolated(self):
         for i in range(12):
             self.send(f"Assunto independente {i}.", f"Resposta {i}.")

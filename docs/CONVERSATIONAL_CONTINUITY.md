@@ -169,3 +169,22 @@ A validação global não está concluída: foi observada interferência de esta
 de encerramento entre suítes independentes; os testes de desenho passaram
 quando isolados. A validação orgânica com o modelo e o hardware reais fica
 para o usuário. Não houve mudança de modelo, dependências ou arquitetura.
+
+## Retomada explícita de artefatos anteriores
+
+A janela recente não alcançava uma obra depois de seis assuntos
+independentes. A retomada explícita de uma história, conto, poema ou
+crônica pode agora consultar até 200 mensagens da conversa corrente,
+anteriores à pergunta, em busca de um pedido de criação e sua resposta
+adjacente concluída. Uma única correspondência é entregue pelo canal
+protegido de referências do SQLite, fora da sequência recente. Não
+há consulta externa, nova dependência ou geração adicional. Se não
+houver correspondência segura, houver várias ou o par superar 2400
+caracteres, o contexto informa a limitação; não escolhe arbitrariamente.
+
+Não é busca semântica universal, não identifica revisões compostas e
+não comprova que a resposta antiga efetivamente contenha uma obra:
+o modelo deve conferir o registro. Regressão reproduzida antes da
+mudança; depois, 23 testes de continuidade e 11 de recuperação por ID
+passaram com modelo simulado, incluindo isolamento de chats e ambiguidade.
+A aprovação do comportamento com Qwen real fica para testes orgânicos.

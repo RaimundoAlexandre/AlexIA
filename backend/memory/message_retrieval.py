@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from typing import Any
 
 _REFERENCE_CUE = re.compile(
@@ -229,3 +230,74 @@ def build_requested_message_context(
         )
 
     return "\n".join(parts), total_characters
+
+
+# A retomada explícita de uma obra é diferente de uma nova criação ou de
+# um pronome sem alvo. Não inferir artefatos de toda pergunta curta.
+_ARTIFACT_TYPES = r"historia|conto|poema|cronica"
+_ARTIFACT_RECALL = re.compile(
+    r"(?:(?:vc|voce) )?(?:lembra|se lembra|recorda)(?: de| da| do) "
+    r"(?:(?:a|o|aquela|aquele) )?(?P<remember>" + _ARTIFACT_TYPES + r")"
+    r"(?: que (?:(?:vc|voce) )?(?:criou|escreveu|gerou|fez))?"
+    r"|(?:(?:pode|podemos|quero) )?(?:retomar|voltar (?:a|ao)|continuar) "
+    r"(?:(?:a|o|aquela|aquele) )?(?P<resume>" + _ARTIFACT_TYPES + r")"
+    r"(?: que (?:(?:vc|voce) )?(?:criou|escreveu|gerou|fez))?"
+)
+_ARTIFACT_CREATE = re.compile(
+    r"(?:(?:por favor|vc pode|voce pode|pode|quero que (?:vc|voce)) )?"
+    r"(?:crie|criar|escreva|escrever|gere|gerar|faca|fazer|invente|inventar|conte|contar)"
+    r"(?: (?:para|pra) mim,?)? (?:um|uma|o|a|novo|nova) "
+    r"(?P<kind>" + _ARTIFACT_TYPES + r")\b"
+)
+_ARTIFACT_LOOKBACK_MESSAGES = 200
+_ARTIFACT_MAX_CHARACTERS = 2400
+
+
+def _normalized(text: str) -> str:
+    return " ".join("".join(c for c in unicodedata.normalize("NFKD", text)
+                            if not unicodedata.combining(c)).casefold().split()).strip(" ?!.")
+
+
+def build_archived_artifact_context(db, conversation_id: int, question: str, before: int) -> tuple[str, int]:
+    """Retrieve one explicit creative request and its adjacent completed reply.
+
+    Never insert it into the recent dialogue or search other conversations.
+    Ambiguous, absent or oversized candidates don't become invented memories.
+    """
+    match = _ARTIFACT_RECALL.fullmatch(_normalized(question))
+    if match is None:
+        return "", 0
+    kind = match["remember"] or match["resume"]
+    rows = list(db.execute(
+        "SELECT id,role,generation_status,substr(content,1,?) AS content FROM messages "
+        "WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT ?",
+        (_ARTIFACT_MAX_CHARACTERS + 1, conversation_id, before, _ARTIFACT_LOOKBACK_MESSAGES),
+    ))
+    candidates = []
+    for answer, request in zip(rows, rows[1:]):
+        if (request["role"] != "user" or answer["role"] != "assistant"
+                or request["generation_status"] != "completed"
+                or answer["generation_status"] != "completed"):
+            continue
+        creation = _ARTIFACT_CREATE.match(_normalized(request["content"]))
+        if creation and creation["kind"] == kind:
+            candidates.append((request, answer))
+    heading = "RETOMADA EXPLÍCITA DE ARTEFATO DO HISTÓRICO"
+    if len(candidates) != 1:
+        reason = ("Há mais de um pedido de criação compatível. Peça que o usuário identifique qual."
+                  if candidates else
+                  "Nenhum pedido de criação compatível foi localizado na janela consultada. "
+                  "Informe a limitação e peça uma referência; não diga que a obra não existe.")
+        return heading + "\n" + reason, 0
+    request, answer = candidates[0]
+    if len(request["content"]) + len(answer["content"]) > _ARTIFACT_MAX_CHARACTERS:
+        return (heading + f"\nA possível resposta está na mensagem #{answer['id']}, mas excede "
+                "o limite desta retomada. Informe isso sem inventar o texto.", 0)
+    # Preserve source provenance and the same protected prompt path used by
+    # explicit ID references, including its token-budget and trust boundaries.
+    context, size = build_requested_message_context(
+        db, conversation_id, f"mensagens #{request['id']} #{answer['id']}"
+    )
+    return (heading + "\nConfira se a resposta recuperada contém a obra ou apenas "
+            "um esclarecimento. Não afirme que foi criada se não estiver no registro.\n" + context,
+            size)

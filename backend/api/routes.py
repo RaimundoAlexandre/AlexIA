@@ -71,6 +71,7 @@ from backend.memory.user_preferences import (
 from backend.memory.message_retrieval import (
     build_literal_message_reply,
     build_requested_message_context,
+    build_archived_artifact_context,
 )
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.system.resources import get_system_resources
@@ -1398,6 +1399,15 @@ def _send_message(
                 )
             else:
                 referenced_message_context, referenced_message_characters = "", 0
+            archived_artifact_context = ""
+            if (provider == "local" and literal_message_reply is None
+                    and not referenced_message_context):
+                archived_artifact_context, archived_size = build_archived_artifact_context(
+                    db, conversation_id, content, user_message_id
+                )
+                if archived_artifact_context:
+                    referenced_message_context = archived_artifact_context
+                    referenced_message_characters = archived_size
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
             # A seleção temática pode conter lacunas. A herança de domínio
@@ -1459,7 +1469,7 @@ def _send_message(
             # Saudações não precisam de fatos, propostas ou trechos anteriores.
             # A persistência da memória e do histórico continua normal.
             memory_context = (
-                "" if context_free else build_memory_context(
+                "" if context_free or archived_artifact_context else build_memory_context(
                     db, conversation_id, window.delta, content, incremental=bool(window.checkpoint),
                     relevant_only=(
                         not question_analysis.requires_conversation_context
@@ -1542,7 +1552,7 @@ def _send_message(
 
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
-            literal_reply=literal_message_reply is not None,
+            literal_reply=literal_message_reply is not None or bool(archived_artifact_context),
         )
         if research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
@@ -1637,7 +1647,7 @@ def _send_message(
         phase_durations["external_research_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        selected_history = select_relevant_history(
+        selected_history = [] if archived_artifact_context else select_relevant_history(
             history, question_analysis, current_question=content
         )
         model_user_content = content

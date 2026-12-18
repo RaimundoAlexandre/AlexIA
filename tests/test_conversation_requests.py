@@ -108,3 +108,56 @@ class ConversationRequests(unittest.TestCase):
         self.model.assert_not_called()
         self.assertFalse(analyze_question("Qual o valor do dólar hoje? Não pesquise.").requires_web_search)
 
+
+    def test_video_request_returns_only_matching_videos_and_reuses_result(self):
+        from urllib.parse import parse_qs, urlsplit
+        from backend.research import providers
+        question = 'Procure pra mim um vídeo de música com esse trecho, "chuva no jardim"'
+        self.assertEqual(analyze_question(question).topic, "youtube_video")
+        self.assertEqual(analyze_question("Pesquise o canal Curso em Vídeo no YouTube").topic, "youtube_channel")
+        self.assertNotEqual(analyze_question("Como editar um vídeo do YouTube?").topic, "youtube_channel")
+        self.assertNotEqual(analyze_question("Procure um vídeo no Vimeo sobre música.").topic, "youtube_video")
+        self.assertFalse(analyze_question("Não pesquise um vídeo no YouTube.").requires_web_search)
+        item = {"id": {"kind": "youtube#video", "videoId": "Exemplo_001"},
+                "snippet": {"title": "Chuva no jardim", "channelTitle": "Banda"}}
+        payload = {"items": [item, item, dict(item, id={"channelId": "UC123"}),
+                             dict(item, id={"videoId": "bad?x=1"}),
+                             dict(item, id={"videoId": "Exemplo_002"}, snippet={"title": "Futebol"})]}
+        self.search.side_effect = providers.execute_research
+        with (patch.object(providers, "_request_json", return_value=payload) as send,
+              patch.object(providers, "_youtube_key", return_value="test"),
+              patch.object(providers, "_CACHE", providers.ResearchCache())):
+            result = routes.send_message(1, routes.MessageInput(content=question))
+            self.assertEqual(send.call_count, 1)
+            params = parse_qs(urlsplit(send.call_args.args[0]).query)
+            self.assertEqual(params["type"], ["video"])
+            self.assertIn("chuva no jardim", params["q"][0])
+            self.assertEqual(len(result["research_metadata"]["sources"]), 1)
+            self.assertIn("watch?v=Exemplo_001", result["assistant_message"])
+            self.search.reset_mock()
+            text = "Obviamente eu estava falando de um video do youtube"
+            self.assertIn("watch?v=Exemplo_001", self.local(text))
+            self.assertNotIn("watch?v=", self.local(text, 2))
+            self.assertEqual(send.call_count, 1)
+
+    def test_video_privacy_no_match_and_local_mode(self):
+        from backend.research import providers
+        self.search.side_effect = providers.execute_research
+        with (patch.object(providers, "_request_json", return_value={"items": []}) as send,
+              patch.object(providers, "_youtube_key", return_value="test"),
+              patch.object(providers, "_CACHE", providers.ResearchCache())):
+            def ask(q):
+                return routes.send_message(1, routes.MessageInput(content=q))
+            private = ask("Procure um vídeo no YouTube sobre teste@example.invalid")
+            self.assertEqual(private["research_metadata"]["status"], "privacy_blocked")
+            send.assert_not_called()
+            result = ask('Pesquise um vídeo do YouTube sobre "chuva e sol"')
+            self.assertEqual(result["research_metadata"]["status"], "no_results")
+            self.assertNotIn("watch?v=", result["assistant_message"])
+            self.assertEqual(send.call_count, 1)
+            self.cfg["mode"] = "local"
+            local = ask("Procure um vídeo do YouTube sobre jardinagem.")
+            self.assertEqual(local["research_metadata"]["status"], "local_only")
+            self.assertEqual(send.call_count, 1)
+            self.model.assert_not_called()
+

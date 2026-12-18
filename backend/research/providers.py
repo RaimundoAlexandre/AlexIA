@@ -5,6 +5,7 @@ No credential value or raw HTTP error body is returned to the frontend or logs.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -13,7 +14,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
@@ -557,6 +557,68 @@ def _youtube_channel_page_verification(channel_id: str) -> bool | None:
         return None
 
     return _parse_youtube_channel_verification(html, channel_id)
+
+
+def search_youtube_videos(query: str) -> ResearchResult:
+    """Return candidate videos only. Search snippets cannot verify the audio."""
+    safe, authorized = _prepare_query(query)
+    if not safe:
+        raise ResearchError("Consulta bloqueada ou vazia.")
+    quoted = re.search(r'["“]([^"”\n]{2,150})["”]', safe)
+    terms = re.sub(r"^(?:(?:para|pra) mim )?(?:no youtube )?(?:(?:um|o|uns|os) )?"
+                   r"v[ií]deos?\b(?: (?:do|no) youtube)?(?: (?:sobre|de))?\s*", "", safe, flags=re.I)
+    terms = re.sub(r"\s+no youtube$", "", terms, flags=re.I).strip()
+    if quoted:
+        terms = re.sub(r"\bcom (?:esse|este|o) trecho\s*[:,]?\s*", "", terms, flags=re.I)
+    if not terms:
+        raise ResearchError("Faltou o assunto do vídeo.")
+    key = _youtube_key()
+    if not key:
+        raise ResearchError("A pesquisa de vídeos não está configurada.")
+    identifier = cache_key("youtube", terms, "video")
+    allowed = cache_allowed("youtube_video", authorized)
+    cached = _CACHE.get(identifier) if allowed else None
+    if cached:
+        return replace(cached, cache_status="cache")
+    params = urllib.parse.urlencode({"part": "snippet", "type": "video", "q": terms, "maxResults": 5,
+                                     "relevanceLanguage": "pt", "safeSearch": "moderate", "key": key})
+    data = _request_json("https://youtube.googleapis.com/youtube/v3/search?" + params)
+    results = {}
+    target = quoted[1] if quoted else terms
+    words = set(_research_query_terms(target))
+    phrase = " ".join(re.findall(r"\w+", _normalized_search_text(target)))
+    items = data.get("items")
+    if not isinstance(items, list):
+        raise ResearchError("A pesquisa de vídeos retornou dados inesperados.")
+    for item in items[:5]:
+        if not isinstance(item, dict):
+            continue
+        ref, snippet = item.get("id"), item.get("snippet")
+        if not isinstance(ref, dict) or not isinstance(snippet, dict) or ref.get("kind") != "youtube#video":
+            continue
+        video = ref.get("videoId")
+        if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video) or video in results:
+            continue
+        title = snippet.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        title = " ".join(html.unescape(title).split())[:240]
+        excerpt = html.unescape(str(snippet.get("description") or ""))[:1000]
+        tokens = re.findall(r"\w+", _normalized_search_text(title + " " + excerpt))
+        if quoted or not words:
+            if not phrase or f" {phrase} " not in " " + " ".join(tokens) + " ":
+                continue
+        elif len(words.intersection(tokens)) < 0.6 * len(words):
+            continue
+        results[video] = {"kind": "youtube_video", "video_id": video, "title": title,
+                          "url": "https://www.youtube.com/watch?v=" + video, "domain": "youtube.com",
+                          "snippet": excerpt}
+        if len(results) == 3:
+            break
+    result = ResearchResult("YouTube", terms, "Candidatos pelo título ou descrição.", tuple(results.values()))
+    if allowed:
+        _CACHE.put(identifier, result)
+    return result
 
 
 def search_youtube_channels(query: str) -> ResearchResult:
@@ -1947,6 +2009,8 @@ def execute_research(
         "AUTORIZO PESQUISA EXTERNA: " + query if authorized else query
     )
     try:
+        if topic == "youtube_video":
+            return "", search_youtube_videos(search_input).metadata()
         if topic == "youtube_channel":
             safe_query, _ = _prepare_query(search_input, youtube=True)
             result = None
@@ -2276,8 +2340,9 @@ def execute_research(
             if "não está configurada" in error_text or "configure " in error_text
             else "error"
         )
-        provider_name = "YouTube Data API" if topic == "youtube_channel" else "Tavily Search"
-        if topic != "youtube_channel" and _gemini_search_enabled() and not _tavily_key():
+        youtube_topic = topic in ("youtube_channel", "youtube_video")
+        provider_name = "YouTube Data API" if youtube_topic else "Tavily Search"
+        if not youtube_topic and _gemini_search_enabled() and not _tavily_key():
             provider_name = "Google Search (Gemini Grounding)"
         metadata = {
             "status": status,

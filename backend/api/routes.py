@@ -1062,12 +1062,40 @@ def _strip_redundant_web_sources(
     return answer
 
 
+def _video_reply(metadata):
+    if not isinstance(metadata, dict) or metadata.get("status") != "ok":
+        return None
+    links = []
+    for source in metadata.get("sources") or []:
+        if not isinstance(source, dict) or source.get("kind") != "youtube_video":
+            continue
+        video = source.get("video_id")
+        if isinstance(video, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+            links.append("https://www.youtube.com/watch?v=" + video)
+    if links:
+        return ("Possíveis vídeos pelo título ou pela descrição. Não conferi o áudio.\\n\\n"
+                + "\\n\\n".join(links[:3]))
+    return None
+
+
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning):
     intent = analysis.intent
     if intent == "acknowledgement":
         return "Que bom que achou interessante!"
     if intent == "farewell":
         return "Até a próxima! Bom descanso."
+    if intent == "video_followup":
+        previous = db.execute(
+            "SELECT role,research_metadata FROM messages WHERE conversation_id=? AND id<? "
+            "ORDER BY id DESC LIMIT 1", (conversation_id, before)).fetchone()
+        if previous and previous[0] == "assistant" and previous[1]:
+            try:
+                reply = _video_reply(json.loads(previous[1]))
+            except (ValueError, TypeError, RecursionError):
+                reply = None
+            if reply:
+                return reply
+        return "Entendi, você procura um vídeo do YouTube. Qual trecho ou título devo buscar?"
     if intent == "site_request":
         previous = db.execute(
             "SELECT content FROM messages WHERE conversation_id=? AND id<? AND role='user' "
@@ -1546,7 +1574,16 @@ def _send_message(
                 and bool(sources)
                 and bool(research_context)
             )
-            if research_succeeded:
+            if question_analysis.topic == "youtube_video":
+                youtube_research_reply = _video_reply(research_metadata)
+                if not youtube_research_reply:
+                    if research_metadata and research_metadata.get("status") == "no_results":
+                        youtube_research_reply = "Não encontrei um vídeo que corresponda ao pedido. Tem outro trecho ou o nome do artista?"
+                    else:
+                        youtube_research_reply = _build_research_failure_reply(research_metadata)
+                    if isinstance(research_metadata, dict):
+                        research_metadata["notice_in_response"] = True
+            elif research_succeeded:
                 memory_context = "\n\n".join(
                     part for part in (memory_context, research_context) if part
                 )

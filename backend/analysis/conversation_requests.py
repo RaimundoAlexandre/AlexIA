@@ -29,6 +29,9 @@ def local_intent(text, raw):
         return "app_version"
     if re.fullmatch(r"quais (?:sao )?(?:as )?suas (?:limitacoes|capacidades)", text):
         return "app_capabilities"
+    if re.fullmatch(r"(?:obviamente )?(?:eu )?(?:estava falando|falei|quis dizer|me referia) "
+                    r"(?:(?:de|a) )?(?:um |o )?video (?:do|no) youtube", text):
+        return "video_followup"
     if declared_name(raw):
         return "introduce_speaker"
     if re.fullmatch(r"(?:(?:(?:vc|voce) )?(?:me conhece|sabe quem eu sou|lembra (?:de mim|do meu nome))"

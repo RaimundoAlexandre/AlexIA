@@ -231,7 +231,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_speaker", "site_request"),
+            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -262,9 +262,7 @@ def analyze_question(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
     has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
-    explicit_youtube_reference = "youtube" in text and any(
-        term in text for term in ("canal", "canais", "video")
-    )
+    explicit_youtube_reference = "youtube" in text and has_channel_reference
     implicit_youtube_request = has_channel_reference and bool(
         re.search(
             r"\b(?:conhece|conhecer|me\s+fale|fale|me\s+conte|conte|"
@@ -451,6 +449,14 @@ def analyze_question(
         or bool(search_command or search_request)
         or text.startswith("fontes atualizadas")
     )
+    # The requested object matters. A channel named "Curso em Vídeo" and
+    # instructions for editing a video are not requests for a video search.
+    is_video_search = (is_explicit_search
+                       and not re.search(r"\b(?:vimeo|tiktok|instagram|facebook|dailymotion)\b", clock_text)
+                       and bool(re.search(
+        r"\b(?:pesquise|procure|busque|encontre|localize)(?: (?:pra|para) mim)?"
+        r"(?: no youtube)?(?: (?:um|o|uns|os))? videos?\b", clock_text
+    )))
     is_portability = any(
         term in text
         for term in (
@@ -567,6 +573,9 @@ def analyze_question(
     elif is_learning_capability_question:
         intent = "capability_question"
         topic = "learning_capabilities"
+    elif is_video_search:
+        intent = "video_search"
+        topic = "youtube_video"
     elif is_youtube:
         intent = "knowledge_question"
         topic = "youtube_channel"

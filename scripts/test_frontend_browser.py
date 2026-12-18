@@ -285,6 +285,9 @@ def run():
                         print("PASS feedback categories", label)
                     if width == 1366:
                         times = page.evaluate("""async () => {
+                            // The WebSocket is disabled for this fixture. Simulate an
+                            // active tab so HTTP recovery can consult persisted history.
+                            sessionIsActive = true;
                             const results = {};
                             let serverMs = 0, failed = false, calls = 0;
                             window.api = async (path, options = {}) => {

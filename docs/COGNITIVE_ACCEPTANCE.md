@@ -66,3 +66,55 @@ lista de falhas e causas, correções efetuadas, limitações e recomendação
 de aprovação ou nova rodada. Os testes manuais permanecem ao final.
 O executor, o corpus final e a execução de 10.000 casos serão desenvolvidos
 e validados na etapa de aceitação; este documento não afirma execução.
+
+
+## Infraestrutura incremental de registro
+
+O módulo scripts/acceptance_ledger.py contém o registro SQLite exclusivo
+de uma execução de testes. Não é importado pela aplicação e não acessa
+o banco pessoal, serviços externos nem o modelo. Cada caso possui ID,
+família, cenário, entradas e identificador de oráculo. A distribuição
+final exige exatamente as nove quotas acima, totalizando 10.000 casos.
+IDs repetidos e cenários com entradas idênticas na mesma família são
+recusados, ainda que seus IDs ou oráculos sejam diferentes. A ordem dos
+casos não altera o hash SHA-256 do manifesto.
+
+A retomada exige o mesmo commit informado, manifesto, ambiente,
+configuração e semente; a definição persistida de cada caso também é
+conferida. Usar uma pasta exclusiva de teste. O registro não substitui
+a verificação independente do commit real, árvore limpa, modelo e
+ambiente pelos executores futuros. Não armazenar credenciais nem dados
+pessoais no manifesto ou na configuração. A criação é exclusiva e
+não inicializa por cima de um arquivo existente.
+
+Estados separados: not_run, running, passed, failed, error, skipped,
+blocked e interrupted. A reivindicação de um caso é condicional e
+atômica; o resultado só é aceito para a tentativa em execução.
+A recuperação de casos interrompidos é explícita e só pode ocorrer
+depois de confirmar que os executores pararam. Resultados de tentativas
+antigas são recusados. A nova tentativa não aumenta a quantidade de
+casos distintos; preserva a contagem de tentativas, não um histórico
+detalhado de todas as tentativas. Falhas, erros e casos bloqueados não
+podem ser reclassificados por repetição no mesmo registro.
+
+O relatório fornece contagens por estado e família, registro por caso,
+duração, número de tentativas e código de diagnóstico curto, mediana e
+p95 das durações informadas. O agregado não deve ser usado isoladamente
+para comparar tarefas heterogêneas. O indicador all_cases_passed
+significa somente que todos os casos do manifesto foram registrados
+como aprovados; em um manifesto pequeno não implica aceitação final.
+O módulo é um registro, não um oráculo: não prova que os casos foram
+executados, que a configuração declarada é verdadeira nem que a resposta
+está correta. A execução real e a evidência dos oráculos, incluindo
+a distinção entre Qwen real e simulação, precisam ser implementadas nos
+adaptadores. Não há ainda CLI, exportação CSV, coleta CPU/RAM/VRAM,
+verificação integral de integridade do registro ou recuperação de uma
+inicialização interrompida. O custo de gravações deve ser medido antes
+de executar no dispositivo portátil.
+
+Dez testes unitários executados em Python 3.13.5, Linux, com SQLite
+real e diretórios descartáveis: 10/10 aprovados. Um deles valida um
+manifesto sintético de 10.000 identificadores, sem executar 10.000
+tarefas da AlexIA. A quantidade de casos finais executados permanece
+zero. A próxima etapa é implementar corpus e executores com oráculos
+independentes, exportação dos resultados e verificação dos pré-requisitos.

@@ -634,7 +634,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("no máximo duas fontes distintas", prompt)
         self.assertIn("wikipédia", prompt)
         self.assertIn("[[src:snn]]", prompt)
-        self.assertIn('"fonte:" ou "fontes:"', prompt)
+        self.assertIn("não crie uma lista final de fontes", prompt)
         self.assertIn("só desenvolva uma explicação longa quando o usuário pedir", prompt)
 
     def test_system_prompt_requires_memory_evidence_verification(self):

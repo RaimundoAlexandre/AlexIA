@@ -238,6 +238,42 @@ class MessagePersistenceTests(unittest.TestCase):
             model.assert_not_called()
             research.assert_not_called()
 
+    def test_place_source_correction_researches_original_target_without_fake_provenance(self):
+        def found(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Prefeitura | https://example.org/aracati | Fato documentado.",
+                    {"status": "ok", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Prefeitura", "url": "https://example.org/aracati", "snippet": "Fato documentado."}],
+                     "model_source_ids": ["S01"]})
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Aracati, CE')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Resposta local não verificada')")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=found) as search,
+              patch.object(routes, "generate_local_reply", return_value="Fato documentado. [[SRC:S01]]\n\nFontes: [[SRC:S01]]") as model):
+            audit = routes.send_message(1, MessageInput(content="e as fontes da informação?"))
+            self.assertIn("Não há fontes externas", audit["assistant_message"])
+            search.assert_not_called()
+            model.assert_not_called()
+            repaired = routes.send_message(1, MessageInput(content="na verdade vc é que tem que apresentar as fontes, exatamente como fez com a capital do CE"))
+            self.assertEqual(search.call_args.args[0], "Me fale sobre a cidade de aracati, CE")
+            self.assertIn("nova pesquisa", repaired["assistant_message"])
+            self.assertIn("Fato documentado. [1]", repaired["assistant_message"])
+            self.assertNotIn("Fontes:", repaired["assistant_message"])
+            self.assertEqual(repaired["research_metadata"]["sources"][0]["url"], "https://example.org/aracati")
+
+    def test_place_state_short_query_never_generates_without_sources(self):
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_results", "sources": []})) as search,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for message in ("conhece a cidade Aracati também no ceara?", "Aracati, CE"):
+                result = routes.send_message(1, MessageInput(content=message))
+                self.assertNotIn("FATO INVENTADO", result["assistant_message"])
+            self.assertEqual(search.call_count, 2)
+            model.assert_not_called()
+
     def test_local_clock_uses_system_time_without_model_or_web(self):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))

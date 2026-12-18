@@ -1577,6 +1577,21 @@ class ResearchProviderTests(unittest.TestCase):
                          ["https://cidades.ibge.gov.br/brasil/ce/aracati/panorama", "https://pt.wikipedia.org/wiki/Aracati"])
         self.assertIn("[[SRC:S01]]", context)
 
+    def test_place_qualifier_and_bare_state_target_same_municipality(self):
+        source = {"title": "Aracati", "url": "https://aracati.ce.gov.br/omunicipio.php",
+                  "snippet": "Informações sobre o município de Aracati."}
+        for query in ("conhece a cidade Aracati também no ceara?", "Aracati, CE"):
+            self.assertTrue(providers._research_source_matches_query(source, query))
+            self.assertFalse(providers._research_source_matches_query(
+                {"title": "Aracati", "url": "https://example.org/aracati", "snippet": "Município da Bahia."}, query))
+        payload = {"results":[{"title": "Aracati", "url": source["url"], "content": source["snippet"], "score": .9}]}
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+            providers.execute_research("conhece a cidade Aracati também no Ceará?", topic="general")
+        body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["query"], "aracati ceara município informações gerais")
+        request.assert_called_once()
+
     def test_public_place_relevance_requires_name_and_explicit_state(self):
         query = "Conhece a cidade de Itu, SP?"
         self.assertTrue(providers._research_source_matches_query(

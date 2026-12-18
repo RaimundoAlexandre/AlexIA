@@ -30,6 +30,7 @@ from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
 from backend.analysis.known_sites import known_site
+from backend.analysis.research_intent import public_place_subject
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
@@ -44,6 +45,7 @@ from backend.analysis.cognitive_coordinator import (
 )
 from backend.analysis.question_analyzer import (
     analyze_question,
+    is_source_research_correction,
     build_question_analysis_context,
     select_relevant_history,
 )
@@ -1274,6 +1276,33 @@ def _build_source_followup_reply(db, conversation_id: int, before: int):
             "Não fiz uma nova pesquisa; os registros não comprovam, por si sós, cada afirmação."), recorded
 
 
+
+def _public_place_source_retry(db, conversation_id: int, recorded: dict | None) -> str | None:
+    """Resolve only the original question linked by the adjacent provenance record."""
+    if not isinstance(recorded, dict) or recorded.get("sources"):
+        return None
+    original_id = recorded.get("original_message_id")
+    if type(original_id) is not int:
+        return None
+    row = db.execute(
+        "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+        "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+        (conversation_id, original_id),
+    ).fetchone()
+    if row is None:
+        return None
+    original = str(row["content"] or "")
+    if analyze_question(original).external_search_prohibited:
+        return None
+    normalized = "".join(c for c in unicodedata.normalize("NFKD", original.casefold())
+                         if not unicodedata.combining(c))
+    place = public_place_subject(normalized)
+    if not place:
+        return None
+    name, state = place
+    return "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+
+
 def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
     """Relatório limitado aos registros reais desta conversa, sem inferir fontes."""
     rows = db.execute(
@@ -1360,6 +1389,7 @@ def _send_message(
     preference_persisted = False
     research_metadata: dict | None = None
     research_succeeded = False
+    source_retry_query: str | None = None
     youtube_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
@@ -1570,6 +1600,14 @@ def _send_message(
                 research_audit_reply, research_metadata = _build_source_followup_reply(
                     db, conversation_id, user_message_id
                 )
+                if is_source_research_correction(content):
+                    source_retry_query = _public_place_source_retry(
+                        db, conversation_id, research_metadata
+                    )
+                    if source_retry_query:
+                        question_analysis = analyze_question(source_retry_query)
+                        research_audit_reply = None
+                        research_metadata = None
             context_free = is_greeting or direct_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
@@ -1722,7 +1760,7 @@ def _send_message(
             conversation_activity.set_state(conversation_id, "web_search")
             try:
                 research_context, research_metadata = execute_research(
-                    question_analysis.public_place_query or content,
+                    source_retry_query or question_analysis.public_place_query or content,
                     topic=question_analysis.topic,
                 )
             except Exception:
@@ -1792,7 +1830,7 @@ def _send_message(
         selected_history = [] if archived_artifact_context else select_relevant_history(
             history, question_analysis, current_question=content
         )
-        model_user_content = content
+        model_user_content = source_retry_query or content
         if provider == "local" and literal_message_reply is None:
             # Qwen3 follows the latest /think or /no_think switch in the user prompt.
             # This marker exists only in the transient model request, never in SQLite.
@@ -1801,7 +1839,7 @@ def _send_message(
                 if question_analysis.reasoning_mode == "thinking"
                 else "/no_think"
             )
-            model_user_content = f"{content.rstrip()}\n{mode_marker}"
+            model_user_content = f"{model_user_content.rstrip()}\n{mode_marker}"
         model_history = selected_history + [
             {"role": "user", "content": model_user_content}
         ]
@@ -1922,6 +1960,11 @@ def _send_message(
             answer = generate_demo_reply(content)
 
         if isinstance(research_metadata, dict):
+            if research_succeeded:
+                answer = re.sub(
+                    r"(?im)^[ \t]*(?:\*\*)?fontes?:(?:\*\*)?[ \t]*"
+                    r"(?:\[\[SRC:S\d{2}\]\]|\[\d+\]|[ ,;])+$", "", answer
+                ).rstrip()
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
             if (local_model_used and (question_analysis.requires_factual_evidence
@@ -1933,6 +1976,9 @@ def _send_message(
                           "não vou apresentar detalhes sem confirmação.")
             elif research_succeeded and research_metadata.get("single_source"):
                 answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"
+            if (source_retry_query and research_succeeded
+                    and research_metadata.get("factual_evidence_status") != "withheld"):
+                answer = "Em uma nova pesquisa sobre o município:\n\n" + answer
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()

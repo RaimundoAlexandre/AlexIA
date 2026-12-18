@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
-from backend.analysis.research_intent import public_place_subject
+from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
 
@@ -1582,15 +1582,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         page_words = " ".join(re.findall(r"\w+", page_text))
         if not name_words or not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words):
             return False
-        states = {
-            "ac": "acre", "al": "alagoas", "ap": "amapa", "am": "amazonas", "ba": "bahia",
-            "ce": "ceara", "df": "distrito federal", "es": "espirito santo", "go": "goias",
-            "ma": "maranhao", "mt": "mato grosso", "ms": "mato grosso do sul", "mg": "minas gerais",
-            "pa": "para", "pb": "paraiba", "pr": "parana", "pe": "pernambuco", "pi": "piaui",
-            "rj": "rio de janeiro", "rn": "rio grande do norte", "rs": "rio grande do sul",
-            "ro": "rondonia", "rr": "roraima", "sc": "santa catarina", "sp": "sao paulo",
-            "se": "sergipe", "to": "tocantins",
-        }
+        states = BRAZILIAN_STATES
         if state in states:
             location_text = page_words + " " + (parsed.hostname or "").replace(".", " ")
             if not any(re.search(r"\b" + re.escape(term) + r"\b", location_text)
@@ -1901,12 +1893,16 @@ def search_tavily(
     explicit_official_request = _query_requests_official_source(safe_query)
     official_domains = list(_suggest_official_domains(safe_query)) if reference_research else []
     preferred_domains = list(official_domains)
-    if reference_research and public_place_subject(_normalized_search_text(safe_query)):
+    public_place = public_place_subject(_normalized_search_text(safe_query)) if reference_research else None
+    if public_place:
         preferred_domains.extend(domain for domain in ("ibge.gov.br", "gov.br") if domain not in preferred_domains)
     if reference_research and "wikipedia.org" not in preferred_domains:
         preferred_domains.append("wikipedia.org")
 
-    if reference_research:
+    if public_place:
+        name, state = public_place
+        search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), "município informações gerais")))
+    elif reference_research:
         search_terms = " site oficial fonte oficial fonte primária official source primary source"
         if explicit_official_request:
             search_terms += " official company history institutional page"

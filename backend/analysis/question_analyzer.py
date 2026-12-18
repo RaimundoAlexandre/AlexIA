@@ -208,6 +208,17 @@ def is_research_audit_question(question: str) -> bool:
     )
 
 
+def is_source_research_correction(question: str) -> bool:
+    """Explicit request to supply missing evidence, not merely ask provenance."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(re.fullmatch(
+        r"(?:na verdade[, ]+)?(?:(?:voce|vc) (?:e que )?)?"
+        r"(?:tem que|precisa|deve) (?:me )?(?:apresentar|mostrar|fornecer|citar) "
+        r"(?:as? )?fontes?(?:[, ]+(?:exatamente )?como (?:voce |vc )?fez com .{1,80})?",
+        text,
+    ))
+
+
 def is_source_followup_question(question: str) -> bool:
     """Requests for provenance of an answer, not a new topical search."""
     text = " ".join(_normalize(question).split()).strip(" ?!.")
@@ -219,13 +230,15 @@ def is_source_followup_question(question: str) -> bool:
         r"(?:me )?(?:mostre|mande|envie|passe|cite) (?:os links d[ae]s? |as? )?fontes?|"
         r"(?:e )?as fontes)"
         r"(?: (?:que (?:voce|vc) (?:consultou|usou|utilizou)|consultadas|utilizadas|"
-        r"da (?:ultima )?resposta|das informacoes|dos fatos))?(?:,? (?:pf|por favor))?", text
+        r"da (?:ultima )?resposta|da informacao|das informacoes|dos fatos))?(?:,? (?:pf|por favor))?", text
     ):
         return True
     if re.fullmatch(
         r"de onde (?:(?:voce|vc) )?(?:tirou|obteve|retirou) "
         r"(?:essas|estas|as) (?:informacoes|dados|fatos)(?:,? (?:pf|por favor))?", text
     ):
+        return True
+    if is_source_research_correction(question):
         return True
     return bool(re.match(
         r"^(?:(?:faltou|faltaram|(?:ainda )?(?:nao|n) vi) (?:a |as )?fontes?"

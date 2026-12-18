@@ -433,3 +433,27 @@ cidade; o texto original do usuário permanece intacto.
 Validação automatizada seletiva, sem consultas reais à internet;
 a qualidade da síntese e a latência real ainda dependem de teste
 orgânico com o Qwen.
+
+### Segundo teste orgânico: qualificador geográfico e pedido de fontes
+
+A consulta "conhece a cidade Aracati também no ceara?" incorporava
+indevidamente o qualificador ao nome pesquisado. O analisador
+separa estados por extenso ou sigla e reconhece também a forma
+isolada "Aracati, CE". A pesquisa geral de município usa uma
+consulta curta em português, com as mesmas preferências de domínio,
+sem aumentar a quantidade de chamadas. O filtro exige nome e UF
+quando informada, sem cadastrar cidades. Declarações pessoais
+não são interpretadas como consultas de município.
+
+"e as fontes da informação?" agora recupera exclusivamente os
+metadados do turno anterior. Uma correção explícita solicitando
+apresentação das fontes, quando não houver registros, pode iniciar
+nova pesquisa do município identificado na pergunta original,
+sem reutilizar fontes da capital nem enviar o histórico. A nova
+pesquisa é identificada como tal e respeita modo Local e proibição
+de pesquisa. Não atribui retroativamente evidência à resposta antiga.
+O prompt evita estatísticas não solicitadas e lista de fontes
+duplicada; o painel segue com os links consultados e citações inline.
+Uma referência isolada na lista final não serve como evidência
+de uma afirmação. Testes simulados: 253 aprovados; validação real
+ainda pendente.

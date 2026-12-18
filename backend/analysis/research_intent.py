@@ -93,21 +93,51 @@ _PLACE_LOOKUP = re.compile(
 )
 
 
+# Brazilian state names are qualifiers, not part of a municipality name.
+BRAZILIAN_STATES = {
+    "ac": "acre", "al": "alagoas", "ap": "amapa", "am": "amazonas", "ba": "bahia",
+    "ce": "ceara", "df": "distrito federal", "es": "espirito santo", "go": "goias",
+    "ma": "maranhao", "mt": "mato grosso", "ms": "mato grosso do sul", "mg": "minas gerais",
+    "pa": "para", "pb": "paraiba", "pr": "parana", "pe": "pernambuco", "pi": "piaui",
+    "rj": "rio de janeiro", "rn": "rio grande do norte", "rs": "rio grande do sul",
+    "ro": "rondonia", "rr": "roraima", "sc": "santa catarina", "sp": "sao paulo",
+    "se": "sergipe", "to": "tocantins",
+}
+_STATE_BY_NAME = {name: code for code, name in BRAZILIAN_STATES.items()}
+_STATE_SUFFIX = re.compile(
+    r"\s*(?:[,–-]\s*|\s+(?:tambem\s+)?(?:no|na|em|do|da)\s+)"
+    r"(?P<state>" + "|".join(sorted([*BRAZILIAN_STATES, *_STATE_BY_NAME], key=len, reverse=True)) + r")$"
+)
+_PLACE_NAME = re.compile(r"[a-z]+(?:[ '-][a-z]+){0,7}")
+
+
 def public_place_subject(text: str) -> tuple[str, str] | None:
-    """Explicit locality name and optional Brazilian state abbreviation."""
-    match = _PLACE_LOOKUP.fullmatch(request_frame(text))
-    if not (
-        match and not _NON_PUBLIC_HISTORY.search(text)
-        and not re.search(r"\b(?:onde moro|em que moro|que mencionei|que falei|"
-                          r"do meu livro|no meu livro|da minha historia|fictici[oa]|"
-                          r"imaginari[oa]|inventad[oa])\b", text)
-        and not re.match(r"(?:onde|que|qual|esta|essa|aquela)\b", match.group("place"))
+    """Explicit locality or standalone municipality + state; strip qualifiers."""
+    query = request_frame(text).strip(" ?!.")
+    match = _PLACE_LOOKUP.fullmatch(query)
+    if (
+        _NON_PUBLIC_HISTORY.search(text)
+        or re.search(r"\b(?:onde moro|em que moro|que mencionei|que falei|"
+                     r"do meu livro|no meu livro|da minha historia|fictici[oa]|"
+                     r"imaginari[oa]|inventad[oa])\b", text)
     ):
         return None
-    place = match.group("place").strip(" .")
-    parts = re.split(r"\s*[,–-]\s*(?=[a-z]{2}$)", place, maxsplit=1)
-    name, state = parts[0], parts[1] if len(parts) == 2 else ""
-    return (name, state) if name else None
+    place = match.group("place").strip(" .") if match else query
+    place = re.sub(r"\s+(?:e )?(?:pf|por favor)[, ]*resuma$", "", place)
+    suffix = _STATE_SUFFIX.search(place)
+    state = ""
+    if suffix:
+        value = suffix.group("state")
+        state = _STATE_BY_NAME.get(value, value)
+        place = place[:suffix.start()].strip()
+    # Without the explicit city/municipality noun require an unambiguous
+    # comma/dash + state format, not a personal or general statement.
+    if not match and (not suffix or not re.match(r"\s*[,–-]", suffix.group())
+                      or re.search(r"\b(?:eu|voce|vc|moro|resido|nasci|estou|trabalho|endereco|nome)\b", place)):
+        return None
+    if not _PLACE_NAME.fullmatch(place) or re.match(r"(?:onde|que|qual|esta|essa|aquela|meu|minha|nosso|nossa)\b", place):
+        return None
+    return place, state
 
 
 def public_place_fact_request(text: str) -> bool:

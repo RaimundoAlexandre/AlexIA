@@ -605,6 +605,8 @@ class QuestionAnalyzerTests(unittest.TestCase):
             "De onde você tirou essas informações?",
             "Quais foram as fontes?",
             "Me mostre as fontes da última resposta.",
+            "e as fontes da informação?",
+            "na verdade vc é que tem que apresentar as fontes, exatamente como fez com a capital do CE",
         ):
             with self.subTest(question=question):
                 result = analyze_question(question)
@@ -621,13 +623,16 @@ class QuestionAnalyzerTests(unittest.TestCase):
 
     def test_public_place_lookup_requires_evidence_without_capturing_fiction(self):
         for question in ("Conhece a cidade de Aracati, CE?", "Você conhece o município de Itu?",
-                         "Me fale um pouco sobre a cidade de Salvador."):
+                         "Me fale um pouco sobre a cidade de Salvador.",
+                         "conhece a cidade Aracati também no ceara?", "Aracati, CE",
+                         "São José dos Campos, SP"):
             with self.subTest(question=question):
                 analysis = analyze_question(question)
                 self.assertTrue(analysis.requires_factual_evidence)
                 self.assertTrue(analysis.requires_web_search)
         for question in ("Conhece a cidade fictícia de Aurora?", "Conhece a cidade onde moro?",
-                         "Conhece a cidade que mencionei?", "Conhece a cidade do meu livro?"):
+                         "Conhece a cidade que mencionei?", "Conhece a cidade do meu livro?",
+                         "Eu moro em Aracati, CE", "Meu nome é Maria, CE"):
             with self.subTest(question=question):
                 self.assertFalse(analyze_question(question).requires_factual_evidence)
 

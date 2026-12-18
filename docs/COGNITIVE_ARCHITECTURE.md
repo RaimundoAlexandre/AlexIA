@@ -332,3 +332,40 @@ e pedidos explícitos de execução Python registram zero. O campo não
 inclui texto, hashes de perguntas, dados pessoais ou uma nova escrita
 em banco. A contagem não inclui tokenização, pesquisa externa ou
 carregamento do modelo. A mudança na rota aguarda validação integrada.
+
+
+## Entrega incremental: porta de entrada dos conhecimentos curados
+
+A validação estrutural dos pacotes SINAPSE passa a residir em
+`backend/memory/knowledge_governance.py`. O snapshot inteiro é validado
+antes de retornar registros aprovados. Chaves JSON repetidas, campos
+desconhecidos, versões e datas inválidas, identificadores duplicados
+inclusive entre estados diferentes, estados desconhecidos e termos
+duplicados são rejeitados. Os estados reconhecidos são approved, pending,
+rejected e revoked. Somente approved fornece evidências; os demais são
+excluídos do índice, sem promoção automática. As fontes aprovadas
+continuam limitadas a HTTPS e aos domínios já permitidos. A revisão do
+índice derivado passa a sinapse-v3, forçando a revalidação da preparação
+sem migrar bancos pessoais. As regras de conflito entre valores canônicos
+na recuperação permanecem existentes, inclusive entre áreas.
+
+Oito testes unitários do módulo executados em ambiente Python isolado
+e aprovados. A triagem estática dos seis pacotes atuais encontrou
+40 registros compatíveis com os campos, identificadores, domínios e
+restrições de termos revisados; os arquivos de conhecimento não foram
+alterados. Testes integrados de reconstrução ainda pendentes.
+A estrutura válida e uma URL permitida não comprovam a verdade de uma
+afirmação. A curadoria, a investigação de divergências e a procedência
+continuam necessárias. Não há ingestão automática de conteúdo web nesta
+entrega.
+
+## Requisito de aceitação: bateria final de 10.000 casos automatizados
+
+Por solicitação do responsável pelo projeto em 17/12/2026, executar após
+a implementação da arquitetura, antes de considerá-la aprovada. A
+distribuição inicial proposta consta de `docs/COGNITIVE_ACCEPTANCE.md`.
+A bateria exige 10.000 casos identificáveis, com resultados registrados;
+casos não executados, indisponíveis ou interrompidos não contam como
+aprovados. Testes de regressão intermediários e retentativas não contam
+novamente como casos distintos. A bateria deve ser complementada pelos
+testes manuais finais já combinados.

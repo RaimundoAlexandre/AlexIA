@@ -745,6 +745,33 @@ def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[st
 
 
 
+_COLOR_REQUEST = re.compile(
+    r"\b(?:cor|cores|color\w*|colour\w*|colorir|colorid\w*|"
+    r"vermelh\w*|azul|azuis|verde\w*|amarel\w*|laranja|rox\w*|"
+    r"rosa|ciano|turquesa|lima|branc\w*|cinza|red|blue|green|yellow|"
+    r"orange|purple|pink|cyan|teal|lime|white|gray|grey)\b", re.IGNORECASE,
+)
+_COLOR_FORMAT_GUIDANCE = (
+    "\nQuando o usuário pedir texto colorido, use [color=red]texto[/color] "
+    "diretamente no texto ou na célula da tabela. Cores aceitas: red, blue, green, "
+    "yellow, orange, purple, pink, cyan, teal, lime, white, gray, success, warning, "
+    "error, info, muted. Não use HTML, códigos ANSI, emojis como substituto nem "
+    "blocos de código para colorir. Feche cada trecho separadamente; não aninhe cores "
+    "nem atravesse células ou blocos Markdown. Use cores somente conforme o pedido."
+)
+
+
+def _color_format_guidance(history: list[dict[str, str]]) -> str:
+    """Add the color protocol only for relevant turns, including follow-ups."""
+    latest = next((item["content"] for item in reversed(history)
+                   if item["role"] == "user"), "")
+    previous_reply = next((item["content"] for item in reversed(history)
+                           if item["role"] == "assistant"), "")
+    if _COLOR_REQUEST.search(latest) or "[color=" in previous_reply:
+        return _COLOR_FORMAT_GUIDANCE
+    return ""
+
+
 def _reasoning_mode_from_history(history: list[dict[str, str]]) -> str:
     """Read the internal Qwen3 soft switch from the latest user message."""
     latest_user = next(
@@ -1462,6 +1489,8 @@ def generate_reply(
         system_prompt = _EXPLANATION_SYSTEM_PROMPT
     else:
         system_prompt = _SYSTEM_PROMPT
+    if not (referenced_message_characters > 0 or referenced_message_context):
+        system_prompt += _color_format_guidance(trimmed_history)
     if needs_runtime:
         system_prompt += "\n\n" + _build_runtime_context(
             config,

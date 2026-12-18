@@ -866,3 +866,28 @@ body {
 .py-input{background:transparent;border:0;border-bottom:1px solid #799cc1;border-radius:0;width:16ch;max-width:100%;padding:0;outline:none;color:#a9d5ff}
 .py-comment{color:#9da7ae}.py-string{color:#a5d6a7}.py-call{color:#89c3ff}.py-number{color:#ffcc91}.py-keyword{color:#d8a6ff}
 @media(max-width:550px){.py-title{display:none}.py-bar{padding:6px;gap:1px}.py-bar button{padding:6px;font-size:12px}.py-bar .py-run{margin-left:auto}}
+
+
+/* Named assistant text colors. Never accept a CSS value from generated text. */
+.message.assistant .message-body .message-color-red,.message.assistant .message-body .message-color-error{color:#ff7777}
+.message.assistant .message-body .message-color-blue,.message.assistant .message-body .message-color-info{color:#42a5f5}
+.message.assistant .message-body .message-color-green,.message.assistant .message-body .message-color-success{color:#66bb6a}
+.message.assistant .message-body .message-color-yellow,.message.assistant .message-body .message-color-warning{color:#ffee58}
+.message.assistant .message-body .message-color-orange{color:#ffa726}
+.message.assistant .message-body .message-color-purple{color:#ce93d8}
+.message.assistant .message-body .message-color-pink{color:#f48fb1}
+.message.assistant .message-body .message-color-cyan{color:#26c6da}
+.message.assistant .message-body .message-color-teal{color:#4db6ac}
+.message.assistant .message-body .message-color-lime{color:#d4e157}
+.message.assistant .message-body .message-color-white{color:#f5f5f5}
+.message.assistant .message-body .message-color-gray,.message.assistant .message-body .message-color-muted{color:#bdbdbd}
+/* Preserve contrast during the temporary history-navigation highlight. */
+.message.assistant.message-highlight .message-body .message-color-red,.message.assistant.message-highlight .message-body .message-color-error{color:#ffaaaa}
+.message.assistant.message-highlight .message-body .message-color-blue,.message.assistant.message-highlight .message-body .message-color-info{color:#8acbff}
+.message.assistant.message-highlight .message-body .message-color-green,.message.assistant.message-highlight .message-body .message-color-success{color:#a5e5a8}
+.message.assistant.message-highlight .message-body .message-color-purple{color:#e5bfff}
+.message.assistant.message-highlight .message-body .message-color-pink{color:#ffc1df}
+.message.assistant.message-highlight .message-body .message-color-teal{color:#8fe1d5}
+.message.assistant.message-highlight .message-body .message-color-cyan{color:#7de8f4}
+.message.assistant.message-highlight .message-body .message-color-orange{color:#ffcc80}
+.message.assistant.message-highlight .message-body .message-color-gray,.message.assistant.message-highlight .message-body .message-color-muted{color:#e2e2e2}

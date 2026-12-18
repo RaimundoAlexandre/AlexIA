@@ -89,6 +89,29 @@ def run():
                     page.evaluate("showWelcome(false)")
                     assert page.locator("#welcome").is_hidden()
                     assert page.locator("#messages").is_visible()
+                    # Actual browser DOM and computed style for colored assistant text.
+                    page.evaluate("""() => {
+                        addMessage('assistant', '[color=red]Sol[/color] [color=blue]Céu[/color] ' +
+                            '[color=green]Folha[/color] [color=yellow]Luz[/color]', 99001);
+                        addMessage('user', '[color=red]literal[/color]', 99002);
+                        addMessage('assistant', '[color=red]<img src=x onerror=alert(1)>[/color] ' +
+                            '`[color=blue]código[/color]`', 99003);
+                    }""")
+                    color_body = page.locator("#message-99001 .message-body")
+                    assert color_body.inner_text() == "Sol Céu Folha Luz"
+                    for name, expected in (("red", "rgb(255, 119, 119)"),
+                                           ("blue", "rgb(66, 165, 245)"),
+                                           ("green", "rgb(102, 187, 106)"),
+                                           ("yellow", "rgb(255, 238, 88)")):
+                        assert color_body.locator(".message-color-" + name).evaluate(
+                            "el => getComputedStyle(el).color"
+                        ) == expected
+                    assert page.locator("#message-99002 .message-body").inner_text() == "[color=red]literal[/color]"
+                    unsafe = page.locator("#message-99003 .message-body")
+                    assert unsafe.locator("img").count() == 0
+                    assert unsafe.locator("code").inner_text() == "[color=blue]código[/color]"
+                    assert unsafe.locator(".message-color-blue").count() == 0
+                    page.evaluate("() => [99001, 99002, 99003].forEach(id => document.getElementById('message-' + id).remove())")
                     # Render real research metadata without network, model or database.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

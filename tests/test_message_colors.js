@@ -1,0 +1,127 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const app = fs.readFileSync(path.join(__dirname, "../frontend/assets/app.js"), "utf8");
+const css = fs.readFileSync(path.join(__dirname, "../frontend/assets/style.css"), "utf8");
+const start = app.indexOf("const MESSAGE_COLORS =");
+const end = app.indexOf("function attachMessageFeedback(", start);
+assert.ok(start >= 0 && end > start);
+
+// Minimal DOM double: tests the actual renderer's element/text-node calls.
+class Node {
+  constructor(tagName, text = "") {
+    this.tagName = tagName;
+    this.nodeType = tagName ? 1 : 3;
+    this.children = [];
+    this.className = "";
+    this.text = text;
+  }
+  get childNodes() { return this.children; }
+  appendChild(node) { this.children.push(node); return node; }
+  get textContent() { return this.text + this.children.map(n => n.textContent).join(""); }
+  set textContent(value) { this.text = value; this.children = []; }
+  addEventListener() {}
+}
+const ctx = vm.createContext({
+  document: { createElement: name => new Node(name.toUpperCase()), createTextNode: text => new Node(null, text) },
+  window: { location: { origin: "https://alexia.test", pathname: "/" } },
+  URL
+});
+vm.runInContext(app.slice(start, end), ctx);
+const render = content => {
+  const root = new Node("DIV");
+  ctx.renderMarkdown(root, content);
+  return root;
+};
+const walk = node => [node, ...node.children.flatMap(walk)];
+const spans = root => walk(root).filter(node => node.tagName === "SPAN");
+
+const colors = ["red", "blue", "green", "yellow", "orange", "purple", "pink",
+  "cyan", "teal", "lime", "white", "gray", "success", "warning", "error", "info", "muted"];
+for (const color of colors) {
+  test("allowlisted color: " + color, () => {
+    const root = render("Antes [color=" + color + "]coração[/color] depois");
+    assert.equal(root.textContent, "Antes coração depois");
+    assert.equal(spans(root).length, 1);
+    assert.equal(spans(root)[0].className, "message-color-" + color);
+    assert.ok(css.includes(".message.assistant .message-body .message-color-" + color));
+  });
+}
+
+test("four distinct colors, headings, tables, quotes, lists and emphasis", () => {
+  const root = render("# [color=red]Sol[/color]\n\n| Nome | Valor |\n| --- | --- |\n| [color=blue]céu[/color] | **[color=green]folha[/color]** |\n\n> [color=yellow]**luz**[/color]\n\n- [color=orange]*fogo*[/color]");
+  assert.deepEqual(spans(root).map(n => n.textContent), ["Sol", "céu", "folha", "luz", "fogo"]);
+  assert.equal(walk(root).filter(n => n.tagName === "STRONG").length, 2);
+  assert.equal(walk(root).filter(n => n.tagName === "EM").length, 1);
+});
+
+for (const value of [
+  "[color=unknown]texto[/color]",
+  "[color=#f00]texto[/color]",
+  '[color=red" onclick="alert(1)]texto[/color]',
+  "[color=red]sem fechamento",
+  "[/color]",
+  "[color=red][/color]",
+  "[color=red]a[color=blue]b[/color]c[/color]"
+]) {
+  test("invalid markup stays literal: " + value, () => {
+    const root = render(value);
+    assert.equal(root.textContent, value);
+    assert.equal(spans(root).length, 0);
+  });
+}
+
+test("inline and fenced code preserve literal markup", () => {
+  const literal = "[color=red]x[/color]";
+  const root = render("`" + literal + "`\n\n```text\n" + literal + "\n```");
+  assert.equal(spans(root).length, 0);
+  assert.deepEqual(walk(root).filter(n => n.tagName === "CODE").map(n => n.textContent), [literal, literal]);
+});
+
+test("HTML is text and dangerous URL cannot become a link", () => {
+  const value = '<img src=x onerror=alert(1)> [x](javascript:alert(1))';
+  const root = render("[color=red]" + value + "[/color]");
+  assert.equal(root.textContent, value);
+  assert.equal(walk(root).filter(n => ["IMG", "A", "SCRIPT"].includes(n.tagName)).length, 0);
+});
+
+test("ordinary Markdown links and emphasis still work", () => {
+  const root = render("**forte** *ênfase* ~~riscado~~ [Python](https://python.org)");
+  assert.deepEqual(walk(root).filter(n => ["STRONG", "EM", "DEL", "A"].includes(n.tagName)).map(n => n.tagName),
+    ["STRONG", "EM", "DEL", "A"]);
+});
+
+test("adjacent spans render independently; large malformed input terminates", () => {
+  const root = render("[color=red]um[/color][color=blue]dois[/color]");
+  assert.deepEqual(spans(root).map(n => n.textContent), ["um", "dois"]);
+  const invalid = "[color=red]".repeat(10000);
+  assert.equal(render(invalid).textContent, invalid);
+});
+
+test("WCAG contrast against message, table and temporary highlight backgrounds", () => {
+  const luminance = hex => {
+    const channels = hex.match(/../g).map(x => parseInt(x, 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  const contrast = (a, b) => {
+    const values = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (values[0] + 0.05) / (values[1] + 0.05);
+  };
+  for (const name of colors) {
+    const normal = css.match(new RegExp("\\.message\\.assistant \\.message-body \\.message-color-" + name + "(?=[,{])[^{}]*\\{color:#([0-9a-f]{6})\\}"))?.[1];
+    const highlighted = css.match(new RegExp("\\.message\\.assistant\\.message-highlight \\.message-body \\.message-color-" + name + "(?=[,{])[^{}]*\\{color:#([0-9a-f]{6})\\}"))?.[1] || normal;
+    assert.ok(normal, name);
+    for (const bg of ["0d1118", "202c3b", "303030"]) assert.ok(contrast(normal, bg) >= 4.5, name + " / " + bg);
+    assert.ok(contrast(highlighted, "34465d") >= 4.5, name + " / highlight");
+  }
+});
+
+test("Markdown link labels resembling color markers remain links", () => {
+  const root = render("[color=red](https://python.org)");
+  assert.equal(spans(root).length, 0);
+  assert.equal(walk(root).filter(n => n.tagName === "A").length, 1);
+});

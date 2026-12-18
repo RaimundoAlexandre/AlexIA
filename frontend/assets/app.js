@@ -256,26 +256,63 @@ function connectApplicationSession() {
 }
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
-function appendInline(parent, source) {
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
+const MESSAGE_COLORS = new Set([
+  "red", "blue", "green", "yellow", "orange", "purple",
+  "pink", "cyan", "teal", "lime", "white", "gray",
+  "success", "warning", "error", "info", "muted"
+]);
+
+function appendInline(parent, source, allowColor = true) {
+  const pattern = /(`[^`\n]+`|\[color=[^\]\n]*\](?!\()|\[\/color\](?!\()|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
   let cursor = 0;
+  let pendingColor = null;
   for (const match of source.matchAll(pattern)) {
     const index = match.index;
-    if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
     const token = match[0];
+    if (pendingColor) {
+      if (token.startsWith("[color=") && token.endsWith("]")) {
+        pendingColor.depth++;
+        pendingColor.nested = true;
+      } else if (token === "[/color]" && --pendingColor.depth === 0) {
+        const end = index + token.length;
+        const body = source.slice(pendingColor.bodyStart, index);
+        if (!pendingColor.nested && body.trim() && MESSAGE_COLORS.has(pendingColor.name)) {
+          const span = document.createElement("span");
+          span.className = "message-color-" + pendingColor.name;
+          // Reuse Markdown formatting, but do not allow nested colors.
+          appendInline(span, body, false);
+          parent.appendChild(span);
+        } else {
+          parent.appendChild(document.createTextNode(source.slice(pendingColor.start, end)));
+        }
+        cursor = end;
+        pendingColor = null;
+      }
+      continue;
+    }
+    if (allowColor && token.startsWith("[color=") && token.endsWith("]")) {
+      if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
+      pendingColor = {
+        start: index, bodyStart: index + token.length,
+        name: token.slice(7, -1), depth: 1, nested: false
+      };
+      cursor = index;
+      continue;
+    }
+    if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
     let node = null;
     if (token.startsWith("`")) {
       node = document.createElement("code");
       node.textContent = token.slice(1, -1);
     } else if (token.startsWith("**") || token.startsWith("__")) {
       node = document.createElement("strong");
-      appendInline(node, token.slice(2, -2));
+      appendInline(node, token.slice(2, -2), allowColor);
     } else if (token.startsWith("~~")) {
       node = document.createElement("del");
-      appendInline(node, token.slice(2, -2));
+      appendInline(node, token.slice(2, -2), allowColor);
     } else if (token.startsWith("*") || token.startsWith("_")) {
       node = document.createElement("em");
-      appendInline(node, token.slice(1, -1));
+      appendInline(node, token.slice(1, -1), allowColor);
     } else {
       const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (link) {

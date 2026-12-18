@@ -1,5 +1,76 @@
 """Small, complete conversational requests with verifiable local answers."""
+import ast
+import builtins
 import re
+
+
+_PYTHON_RESULT_REQUEST = re.compile(
+    r"em python,? (?:o que retorna|qual (?:e|é)?\s*o resultado de|"
+    r"o que acontece ao chamar)\s+(.+?)\s*\?",
+    re.IGNORECASE,
+)
+_LOWERCASE_BUILTINS = frozenset(
+    name for name, value in vars(builtins).items()
+    if name.isascii() and name.islower() and not name.startswith("_") and callable(value)
+)
+
+
+def python_builtin_case_reply(question: str, history=None) -> str | None:
+    """Explain one case mismatch in a closed, simple Python call; never execute it.
+
+    A spelling resembling a builtin is not proof of an undefined user name.
+    State the clean-scope condition and abstain if the conversation mentions
+    that exact identifier, or if the expression requires arbitrary analysis.
+    """
+    if len(question) > 180 or "\n" in question:
+        return None
+    match = _PYTHON_RESULT_REQUEST.fullmatch(question.strip())
+    if not match:
+        return None
+    expression = match[1].strip()
+    if expression.startswith("`") and expression.endswith("`"):
+        expression = expression[1:-1]
+    if not expression.isascii():
+        return None
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    mismatches = []
+    node = tree.body
+    if not isinstance(node, ast.Call):
+        return None
+    # Preserve evaluation order: a chain of calls with literal arguments,
+    # never sibling calls or name arguments that may fail first.
+    while isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.keywords:
+            return None
+        name = node.func.id
+        canonical = name.lower()
+        if canonical not in _LOWERCASE_BUILTINS:
+            return None
+        if name != canonical:
+            mismatches.append((name, canonical))
+        if len(node.args) == 1 and isinstance(node.args[0], ast.Call):
+            node = node.args[0]
+            continue
+        if not all(isinstance(arg, ast.Constant) or (
+            isinstance(arg, ast.UnaryOp) and isinstance(arg.op, (ast.UAdd, ast.USub))
+            and isinstance(arg.operand, ast.Constant)
+            and type(arg.operand.value) in {int, float, complex}
+        ) for arg in node.args):
+            return None
+        break
+    if len(mismatches) != 1:
+        return None
+    name, canonical = mismatches[0]
+    if any(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", str(item.get("content", "")))
+           for item in (history or [])):
+        return None
+    return (f"Se `{name}` não foi definido no seu programa, essa expressão gera "
+            f"`NameError`. Python diferencia maiúsculas de minúsculas: "
+            f"o nome nativo é `{canonical}`, não `{name}`. "
+            f"Se `{name}` tiver sido definido, o resultado depende dessa definição.")
 
 
 def declared_name(message):

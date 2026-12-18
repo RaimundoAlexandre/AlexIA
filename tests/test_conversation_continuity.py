@@ -32,6 +32,39 @@ class ConversationContinuityTests(unittest.TestCase):
             result = routes.send_message(cid, routes.MessageInput(content=question))
         return result, model, web
 
+    def test_python_builtin_case_is_preserved_for_actual_route_reply(self):
+        self.config["sinapse_enabled"] = "true"
+        for question, name, correct in (
+            ("Em Python, o que retorna list(RANGE(4))?", "RANGE", "range"),
+            ("Em Python, qual o resultado de LEN('abc')?", "LEN", "len"),
+        ):
+            with self.subTest(question=question):
+                result, model, web = self.send(question)
+                model.assert_not_called()
+                web.assert_not_called()
+                self.assertEqual(result["source"], "application")
+                self.assertIn("NameError", result["assistant_message"])
+                self.assertIn(name, result["assistant_message"])
+                self.assertIn(correct, result["assistant_message"])
+                self.assertIn("se", result["assistant_message"].lower())
+        result, model, web = self.send("Em Python, o que retorna list(range(4))?")
+        self.assertIn("[0, 1, 2, 3]", result["assistant_message"])
+        model.assert_not_called()
+        web.assert_not_called()
+        self.send("Defini RANGE = range no meu programa.", "Entendido.", cid=2)
+        _, model, web = self.send("Em Python, o que retorna list(RANGE(4))?", cid=2)
+        model.assert_called_once()
+        web.assert_not_called()
+        self.assertIn("RANGE = range", str(model.call_args.args[0]))
+        for question in (
+            "Em Python, o que retorna list(RANGE(x))?",
+            "Em Python, o que retorna len(int('x'), RANGE(4))?",
+            "Em Python, o que retorna list(Range(4))? Considere Range definido.",
+        ):
+            _, model, web = self.send(question, cid=2)
+            model.assert_called_once()
+            web.assert_not_called()
+
     def test_sinapse_priority_only_for_independent_requests(self):
         self.config["sinapse_enabled"] = "true"
         self.send("Assunto anterior.", "Resposta anterior.")

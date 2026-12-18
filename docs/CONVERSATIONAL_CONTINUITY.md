@@ -211,3 +211,27 @@ regressão de propagação pela rota, todos aprovados (100 ao todo).
 Tokenização e geração simuladas; nenhuma conclusão sobre desempenho
 ou qualidade semântica com Qwen real. A ampliação da janela será
 avaliada separadamente após a validação orgânica.
+
+## Preservação da grafia de identificadores Python
+
+O caso T046 (`list(RANGE(4))`) ainda chegava ao modelo sem uma
+resposta local verificada: a SINAPSE corretamente se abstinha de
+calcular a expressão modificando a grafia. A rota agora reconhece
+consultas isoladas sobre o retorno de chamadas simples, com uma
+variante de maiúsculas/minúsculas de um nome nativo Python.
+
+A análise preserva a grafia original, examina uma expressão AST
+restrita e informa `NameError` **se o identificador não estiver
+definido**; não executa nem corrige silenciosamente o código. A
+regra é geral para nomes nativos minúsculos. Expressões compostas,
+argumentos não literais e menções anteriores do identificador
+mantêm o fluxo normal de análise. A SINAPSE mantém seu verificador
+de range e seus critérios de abstenção. Não é um interpretador,
+e não resolve automaticamente nomes definidos pelo usuário.
+
+Reprodução pela rota pública: as consultas de grafia divergente
+antes acionavam o modelo. Depois, retornam a explicação local;
+range minúsculo mantém a resposta SINAPSE, e uma definição prévia
+preserva o caminho contextual do modelo. 74 testes direcionados
+aprovados; geração e rede simuladas. Validação real permanece
+reservada aos testes orgânicos do usuário.

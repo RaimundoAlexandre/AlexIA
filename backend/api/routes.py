@@ -29,7 +29,7 @@ from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
 from backend.analysis.known_sites import known_site
-from backend.analysis.conversation_requests import declared_name, speaker_reply
+from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
 )
@@ -1089,6 +1089,8 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None):
     intent = analysis.intent
+    if intent == "python_builtin_case":
+        return python_builtin_case_reply(content, history)
     if intent == "display_artifact":
         return display_reply(content, history)
     if intent == "text_art":

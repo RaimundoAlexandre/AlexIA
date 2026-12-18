@@ -7,7 +7,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-from backend.analysis.conversation_requests import local_intent
+from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.research_intent import information_request, current_information_request, request_frame
 from backend.analysis.display_artifact import display_reply
@@ -264,6 +264,8 @@ def analyze_question(
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
     direct = local_intent(clock_text, raw_question)
+    if not direct and python_builtin_case_reply(raw_question, history) is not None:
+        direct = "python_builtin_case"
     if site_target(clock_text) is not None:
         direct = "site_request"
     art_edit = drawing_change_candidate(raw_question)

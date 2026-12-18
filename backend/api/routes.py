@@ -31,7 +31,7 @@ from backend.analysis.response_validation import (
 from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
 from backend.analysis.text_art import (
-    parse_drawing, render_drawing, revise_drawing, change_drawing, revise_active_drawing,
+    parse_drawing, render_drawing, revise_drawing, change_drawing,
 )
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
@@ -1089,15 +1089,7 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
     if intent == "text_art_edit":
         return change_drawing(history, content)
     if intent == "text_art_revision":
-        revision = revise_active_drawing(history, content)
-        if revision is not None:
-            return revision
-        recent = db.execute(
-            "SELECT content FROM messages WHERE conversation_id=? AND id<? "
-            "AND role='user' AND generation_status='completed' ORDER BY id DESC LIMIT 2",
-            (conversation_id, before),
-        ).fetchall()
-        return revise_drawing([row[0] for row in reversed(recent)], content)
+        return revise_drawing(history, content)
     if intent == "acknowledgement":
         return "Que bom que achou interessante!"
     if intent == "farewell":

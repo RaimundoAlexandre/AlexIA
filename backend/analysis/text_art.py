@@ -18,17 +18,82 @@ def _normalized(text: str) -> str:
     return " ".join(value.split()).strip(" ?!.,;:")
 
 
+# Grammar of a request, not a list of complete example sentences.
+# Optional discourse, courtesy, modal and recipient slots surround an action.
+# The target and ALL remaining modifiers must still be understood.
+_COURTESY = r"(?:por favor|por gentileza|pfv?|se puder)"
+_LEADING = re.compile(
+    r"^(?:(?:agora|entao|vamos la|se possivel|" + _COURTESY + r")\s*[,;:]?\s+|"
+    r"(?:(?:tenho|farei|vou fazer|quero fazer|gostaria de fazer)\s+(?:uma\s+)?"
+    r"pergunta(?:\s+(?:simples|rapida|facil))?|uma\s+pergunta(?:\s+(?:simples|rapida|facil))?)"
+    r"\s*[,;:]\s*)"
+)
+_TRAILING = re.compile(r"(?:\s*[,;:]\s*|\s+)" + _COURTESY + r"$")
+
+
+def _without_courtesy_suffix(text: str) -> str:
+    while (trailing := _TRAILING.search(text)):
+        text = text[:trailing.start()].rstrip(" ?!.,;:")
+    return text
+
+
+_RECIPIENT = r"(?:(?:pra|para) mim|me)"
+_ACTION = (
+    r"(?:desenh(?:e|a|ar|asse)|fac[ao]|faz|fazer|fizesse|crie|criar|criasse|gere|gerar|gerasse|"
+    r"monte|montar|montasse|represente|representar|representasse|mostre|mostrar|mostrasse|produza|produzir|produzisse)"
+)
 _COMMAND = re.compile(
-    r"^(?:(?:agora|por favor|pf)\s*[,;:]?\s+)*"
+    r"^(?:(?:eu\s+)?(?:quero|gostaria|queria|preciso)\s+(?:que\s+|de\s+)?|"
+    r"(?:seria|e)\s+possivel\s+|(?:da|daria)\s+(?:para|pra)\s+)?"
     r"(?:(?:vc|voce)\s+)?(?:(?:consegue|pode|poderia|conseguiria)\s+)?"
-    r"(?:desenh(?:e|a|ar)|fac[ao]|fazer|crie|criar|gere|gerar|monte|montar|represente|representar)\b\s*"
+    r"(?:" + _RECIPIENT + r"\s+)?(?P<action>" + _ACTION + r")\b\s*"
+)
+# A second clause may confirm execution of the SAME request, not add tasks.
+# Only accept it following a capability question.
+_CAPABILITY = re.compile(r"\b(?:consegue|pode|poderia|conseguiria|possivel|daria|da (?:para|pra))\b")
+_CONFIRMATION = re.compile(
+    r"\s*[?!.;,]\s*(?:se\s+sim|se\s+conseguir|se\s+puder)\s*[,;:]?\s+"
+    r"(?:" + _RECIPIENT + r"\s+)?" + _ACTION
+    + r"(?:\s+(?:isso|o desenho|a figura|o mesmo|a mesma))?"
+    + r"(?:\s+" + _RECIPIENT + r")?$"
 )
 _FORMAT = re.compile(
     r"\b(?:seguindo\s+(?:o\s+)?padrao\s+(?:utf-?8|ascii)|"
-    r"em\s+(?:texto(?:\s+simples)?|ascii|utf-?8|caracteres)|"
-    r"(?:usando|com)\s+(?:apenas\s+)?caracteres|"
+    r"em\s+(?:(?:formato\s+de\s+)?texto(?:\s+simples)?|ascii|utf-?8|caracteres)|"
+    r"(?:usando|com)\s+(?:apenas\s+)?(?:caracteres(?:\s+(?:ascii|utf-?8))?|asteriscos)|"
+    r"de\s+texto|"
     r"arte\s+(?:ascii|textual))\b"
 )
+
+
+def _request_body(question: str) -> tuple[str, str] | None:
+    if len(question) > 256 or "\x00" in question:
+        return None
+    # Do not interpret quoted examples, multi-line snippets or Markdown code
+    # as a direct user command. Ordinary line wrapping is still accepted.
+    if "```" in question:
+        return None
+    text = _normalized(question)
+    # Bounded by the original input limit; every match consumes characters.
+    while (leading := _LEADING.match(text)):
+        text = text[leading.end():].lstrip()
+    text = _without_courtesy_suffix(text)
+    command = _COMMAND.match(text)
+    if command is None:
+        # An isolated indefinite noun phrase with an explicit textual medium
+        # is also a natural request ("um ... em ASCII, por favor").
+        # Still apply the same complete target/modifier grammar below.
+        return (text, "") if re.match(r"^(?:um|uma)\s+", text) and _FORMAT.search(text) else None
+    confirmation = _CONFIRMATION.search(text)
+    if confirmation is not None and _CAPABILITY.search(command[0]):
+        text = text[:confirmation.start()].rstrip(" ?!.,;:")
+    body = text[command.end():].strip()
+    # Recipient can appear before or after the shape/representation.
+    body = re.sub(r"^" + _RECIPIENT + r"\s+", "", body)
+    body = re.sub(r"\s+" + _RECIPIENT + r"$", "", body)
+    return (body, command["action"]) if _FORMAT.search(body) else None
+
+
 # Shape names are parameters of one rasterizer. The entire remaining request
 # must match this grammar; no extra requirement is silently dropped.
 _SHAPES = ("coracao", "circulo", "losango", "triangulo", "quadrado", "retangulo", "estrela")
@@ -82,9 +147,24 @@ class Drawing:
     color: str | None = None
 
 
+def _shape_body(body: str) -> str:
+    body = _FORMAT.sub(" ", body)
+    body = " ".join(body.split()).strip(" ,")
+    body = re.sub(r"^" + _RECIPIENT + r"\s+", "", body)
+    body = re.sub(r"^(?:um[ ]+)?desenho\s+(?:de|do|da)\s+", "", body)
+    return re.sub(r"\s+" + _RECIPIENT + r"$", "", body)
+
+
 def is_text_art_request(question: str) -> bool:
-    text = _normalized(question)
-    return bool(_COMMAND.match(text) and _FORMAT.search(text))
+    frame = _request_body(question)
+    if frame is None:
+        return False
+    body, action = frame
+    # A generic request for prose or a table "em texto" must not get drawing
+    # instructions just because a courtesy/action wrapper was recognized.
+    return bool(_SHAPE.match(_shape_body(body)) or action.startswith("desenh")
+                or re.match(r"^(?:um\s+)?desenho\b", body)
+                or re.search(r"\barte\s+(?:ascii|textual)\b", body))
 
 
 @dataclass(frozen=True)
@@ -143,29 +223,26 @@ def _parse_modifiers(text: str) -> DrawingChange | None:
 
 
 def parse_drawing(question: str) -> Drawing | None:
-    if len(question) > 256:
+    frame = _request_body(question)
+    if frame is None:
         return None
-    text = _normalized(question)
-    command = _COMMAND.match(text)
-    if not command or not _FORMAT.search(text):
-        return None
-    body = _FORMAT.sub(" ", text[command.end():])
-    body = " ".join(body.split()).strip(" ,")
-    body = re.sub(r"^(?:(?:pra|para) mim\s+)?", "", body)
-    body = re.sub(r"^(?:um\s+)?desenho\s+(?:de|do|da)\s+", "", body)
-    body = re.sub(r"\s+(?:pra|para) mim$", "", body)
+    body = _shape_body(frame[0])
     match = _SHAPE.match(body)
     if not match:
         return None
-    change = _parse_modifiers(body[match.end():])
+    modifiers = body[match.end():].lstrip()
+    if modifiers.startswith(","):
+        modifiers = modifiers[1:].lstrip()
+    change = _parse_modifiers(modifiers)
     return change.apply(Drawing(match["shape"])) if change is not None else None
 
 
 def parse_drawing_change(question: str) -> DrawingChange | None:
-    """Only edits with no new subject; a real previous artifact is required."""
+    """Only edits with no new subject; an adjacent art request is required."""
     if len(question) > 128:
         return None
     text = _normalized(question)
+    text = _without_courtesy_suffix(text)
     prefix = _EDIT_PREFIX.match(text)
     body = text[prefix.end():].strip() if prefix else text
     if not body:
@@ -180,9 +257,27 @@ def drawing_change_candidate(question: str) -> bool:
     return parse_drawing_change(question) is not None
 
 
-def drawing_feedback_candidate(question: str) -> bool:
+_CORRECTION_TARGET = re.compile(
+    r"^(?:(?:nao|n|mas|na verdade)\s*[,;:]?\s+)?"
+    r"(?:(?:eu\s+)?(?:falei|pedi|quis dizer|queria|solicitei)\s+|(?:nao|n)\s*[,;:]\s+)"
+    r"(?:(?:um|uma|o|a)\s+)?(" + "|".join(_SHAPES) + r")$"
+)
+
+
+def correction_shape(question: str) -> str | None:
+    if len(question) > 110:
+        return None
     text = _normalized(question)
-    return len(text) <= 110 and bool(_FEEDBACK.fullmatch(text))
+    text = _without_courtesy_suffix(text)
+    match = _CORRECTION_TARGET.fullmatch(text)
+    return match[1] if match is not None else None
+
+
+def drawing_feedback_candidate(question: str) -> bool:
+    if len(question) > 110:
+        return False
+    text = _without_courtesy_suffix(_normalized(question))
+    return bool(_FEEDBACK.fullmatch(text) or correction_shape(question))
 
 
 def drawing_revision_anchor(previous_questions: list[str], question: str) -> int | None:
@@ -190,11 +285,32 @@ def drawing_revision_anchor(previous_questions: list[str], question: str) -> int
         return None
     for index in range(len(previous_questions) - 1, max(-1, len(previous_questions) - 3), -1):
         previous = previous_questions[index]
-        if is_text_art_request(previous):
+        if parse_drawing(previous) is not None:
             return index
         if not drawing_feedback_candidate(previous):
             break
     return None
+
+
+def _adjacent_questions(history: list[dict] | None) -> list[str]:
+    # Do not skip unfinished users, foreign roles, or unrelated turns.
+    questions = []
+    tail = history or []
+    for end in range(len(tail), max(1, len(tail)-4), -2):
+        user, assistant = tail[end-2:end]
+        if (user.get("role") != "user" or assistant.get("role") != "assistant"
+                or not isinstance(user.get("content"), str)
+                or not isinstance(assistant.get("content"), str)):
+            break
+        questions.append(user["content"])
+    return list(reversed(questions))
+
+
+def has_drawing_revision_context(history: list[dict] | None, question: str) -> bool:
+    return drawing_feedback_candidate(question) and (
+        active_drawing(history) is not None
+        or drawing_revision_anchor(_adjacent_questions(history), question) is not None
+    )
 
 
 def _inside_polygon(x: float, y: float, vertices: tuple[tuple[float, float], ...]) -> bool:
@@ -303,6 +419,9 @@ def active_drawing(history: list[dict] | None) -> Drawing | None:
                        explicit_style == "1", None if color == "none" else color)
         if original is not None and spec != original:
             return None
+        target = correction_shape(question)
+        if target is not None and spec.shape != target:
+            return None
         return spec if render_drawing(spec) == answer else None
     # Compatibility with a drawing saved before the typed-fence protocol.
     if original is not None and header == "```text":
@@ -311,38 +430,61 @@ def active_drawing(history: list[dict] | None) -> Drawing | None:
     return None
 
 
+def editable_drawing(history: list[dict] | None) -> Drawing | None:
+    spec = active_drawing(history)
+    if spec is not None:
+        return spec
+    # An old model response can be malformed. Recover parameters only from the
+    # last complete explicit user request, never by trusting that bad response.
+    questions = _adjacent_questions(history)
+    return parse_drawing(questions[-1]) if questions else None
+
+
 def change_drawing(history: list[dict] | None, question: str) -> str | None:
     change = parse_drawing_change(question)
-    spec = active_drawing(history)
+    spec = editable_drawing(history)
     if spec is None or change is None:
         return None
     return render_drawing(change.apply(spec))
 
 
-def revise_active_drawing(history: list[dict] | None, question: str) -> str | None:
-    spec = active_drawing(history)
-    if spec is None or not drawing_feedback_candidate(question):
+_REFERENCE_REPLY = (
+    "Pode me mostrar uma referência em texto ou indicar o formato que você quer? "
+    "Assim ajusto o desenho sem repetir a tentativa anterior."
+)
+
+
+def revise_drawing(history: list[dict] | None, question: str) -> str | None:
+    """Repair a failed model drawing or revise a verified rasterized artifact."""
+    if not drawing_feedback_candidate(question):
         return None
-    if drawing_feedback_candidate(history[-2]["content"]) or (spec.explicit_rows and spec.explicit_style):
-        return "Pode me mostrar uma referência em texto ou indicar o formato que você quer? Assim ajusto o desenho sem repetir a tentativa anterior."
-    if not spec.explicit_style:
-        return render_drawing(replace(spec, outline=not spec.outline))
-    return render_drawing(replace(spec, rows=17 if spec.rows != 17 else 13))
+    target = correction_shape(question)
+    spec = active_drawing(history)
+    if spec is not None:
+        if target is not None and target != spec.shape:
+            return render_drawing(replace(spec, shape=target))
+        if drawing_feedback_candidate(history[-2]["content"]) or (spec.explicit_rows and spec.explicit_style):
+            return _REFERENCE_REPLY
+        if not spec.explicit_style:
+            return render_drawing(replace(spec, outline=not spec.outline))
+        return render_drawing(replace(spec, rows=17 if spec.rows != 17 else 13))
 
-
-def revise_drawing(previous_questions: list[str], question: str) -> str | None:
-    anchor = drawing_revision_anchor(previous_questions, question)
+    # The old reply may be a triangle/diamond generated by Qwen even though
+    # the user originally requested a heart. Trust the request, not its output.
+    questions = _adjacent_questions(history)
+    anchor = drawing_revision_anchor(questions, question)
     if anchor is None:
         return None
-    spec = parse_drawing(previous_questions[anchor])
+    spec = parse_drawing(questions[anchor])
     if spec is None:
         return None
-    # Only one automatic alternative; repeated criticism needs a concrete
-    # reference. Never silently change a user-specified style or row count.
-    if anchor != len(previous_questions) - 1 or (spec.explicit_rows and spec.explicit_style):
-        return "Pode me mostrar uma referência em texto ou indicar o formato que você quer? Assim ajusto o desenho sem repetir a tentativa anterior."
-    if not spec.explicit_style:
-        revised = replace(spec, outline=not spec.outline)
-    else:
-        revised = replace(spec, rows=17 if spec.rows != 17 else 13)
-    return render_drawing(revised)
+    # Earlier explicit corrections may have changed the requested shape.
+    for previous in questions[anchor+1:]:
+        corrected = correction_shape(previous)
+        if corrected is not None:
+            spec = replace(spec, shape=corrected)
+    if target is not None:
+        spec = replace(spec, shape=target)
+    if history[-1]["content"] == _REFERENCE_REPLY:
+        return _REFERENCE_REPLY
+    return render_drawing(spec)

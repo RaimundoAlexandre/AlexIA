@@ -11,8 +11,8 @@ from backend.analysis.conversation_requests import local_intent
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
-    parse_drawing, is_text_art_request, drawing_revision_anchor, drawing_feedback_candidate,
-    drawing_change_candidate, active_drawing,
+    parse_drawing, is_text_art_request, drawing_revision_anchor,
+    drawing_change_candidate, editable_drawing, has_drawing_revision_context,
 )
 
 
@@ -233,16 +233,11 @@ def analyze_question(
     direct = local_intent(clock_text, raw_question)
     if site_target(clock_text) is not None:
         direct = "site_request"
-    art_anchor = None
     art_edit = drawing_change_candidate(raw_question)
-    if not direct and art_edit and active_drawing(history) is not None:
+    if not direct and art_edit and editable_drawing(history) is not None:
         direct = "text_art_edit"
-    if not direct and drawing_feedback_candidate(raw_question):
-        art_questions = [item["content"] for item in (history or [])
-                         if item.get("role") == "user" and isinstance(item.get("content"), str)]
-        art_anchor = drawing_revision_anchor(art_questions, raw_question)
-        if active_drawing(history) is not None or (art_anchor is not None and parse_drawing(art_questions[art_anchor])):
-            direct = "text_art_revision"
+    if not direct and has_drawing_revision_context(history, raw_question):
+        direct = "text_art_revision"
     if not direct and parse_drawing(raw_question):
         direct = "text_art"
     if direct:
@@ -584,7 +579,7 @@ def analyze_question(
             raw_question,
         )
     is_continuity = history_available and bool(
-        art_edit or art_anchor is not None or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
+        art_edit or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
         or _refers_to_latest_explanation(raw_question)
     )
 
@@ -861,7 +856,7 @@ def analyze_question(
         if explanation:
             guidance.append(explanation)
 
-    if text_art or art_anchor is not None:
+    if text_art:
         guidance.append(
             "Para arte em texto, produza um desenho monoespaçado em bloco delimitado por três crases "
             "com linguagem text. Preserve espaços e quebras, confira a silhueta solicitada e não use "
@@ -992,7 +987,7 @@ def select_relevant_history(
         turns.append(current_turn)
 
     if turns and analysis.requires_conversation_context and current_question and (
-            drawing_change_candidate(current_question) and active_drawing(history) is not None):
+            drawing_change_candidate(current_question) and editable_drawing(history) is not None):
         return turns[-1]
 
     # A correction of visual formatting needs the actual previous reply.

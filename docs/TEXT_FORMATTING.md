@@ -113,3 +113,58 @@ há indisponibilidade de Pyflakes no ambiente. Os testes de cor real e
 white-space no Chromium foram ampliados, mas dependem do binário de
 navegador ausente. A aprovação visual em Windows e o ensaio com Qwen real
 continuam pendentes. A bateria não substitui a campanha de 10.000 casos.
+
+## Revisão: variações linguísticas e recuperação de erro de desenho
+
+A sequência manual "faça pra mim um coração em texto pf", "eu falei
+um coração", a pergunta de capacidade seguida de "se sim desenhe
+pra mim" e "isso n é um coração" reproduziu quatro classificações
+genéricas na revisão 9be340f. O problema foi reproduzido no código
+publicado; não é necessária a hipótese de instalação desatualizada
+para explicar essas falhas.
+
+O reconhecimento passou a decompor uma solicitação em molduras de
+discurso/cortesia, modal, ação, destinatário, alvo, suporte textual e
+modificadores. A última parte precisa ser inteiramente interpretada.
+A confirmação em uma segunda oração é aceita apenas quando retoma
+a ação da pergunta de capacidade, sem introduzir outra tarefa.
+A gramática inclui pedido nominal isolado com meio textual explícito.
+Não é um classificador semântico universal: pedidos fora da gramática,
+formas não suportadas, símbolos diferentes de asteriscos, restrições
+incompatíveis e tarefas compostas seguem o fluxo habitual.
+
+Uma correção nominal ("eu pedi ...") exige um desenho na conversa
+adjacente. Caso exista arte válida, mantém os parâmetros; caso a
+resposta anterior tenha sido gerada incorretamente pelo modelo, a
+recuperação usa os parâmetros do pedido original, não a figura errada.
+Uma troca nominal explícita modifica a forma; a crítica repetida
+a uma tentativa geométrica válida pede referência em vez de repetir
+indefinidamente. Uma edição de cor/contorno de um desenho antigo
+inválido também pode recuperar o pedido completo imediatamente
+anterior. O classificador e a rota usam a mesma janela de turnos
+adjacentes, sem buscar temas antigos, mensagens futuras ou outras
+conversas.
+
+Validação desta revisão:
+- 22 testes de arte aprovados; incluem 1.120 combinações positivas
+  distintas (7 alvos × 10 construções × 4 meios textuais × 4 molduras
+  de cortesia), 84 combinações negativas, 8 pedidos independentes
+  com parâmetros e a matriz anterior de 350 configurações geométricas.
+  São subcasos determinísticos, não 1.120 conversas com Qwen real.
+- Os quatro pedidos manuais foram reproduzidos pela rota completa em
+  ambos os modos, sem chamadas a Qwen, pesquisa ou consulta SINAPSE.
+  Também foram testados persistência, desenhos antigos incorretos,
+  isolamento entre chats, corte temporal e preservação de parâmetros.
+- 50 testes Node, 8 de cores/contexto, 9 de integração contextual e
+  77 de provedor passaram. Total de 166 métodos/casos de teste destas
+  suítes, sem somar subcasos como testes de integração independentes.
+- 104 testes da suíte geral de rotas: 93 passaram, 10 falharam e um
+  gerou erro, com os mesmos nomes da comparação anterior. Pyflakes
+  indisponível neste ambiente; não declarar aprovação integral.
+- O teste do classificador e rasterizador em processo neste ambiente
+  (1.000 repetições da pergunta longa, antes da última revisão de
+  controles negativos) apresentou mediana de 0,265 ms e p95 de
+  0,513 ms; não inclui SQLite, navegador, transporte ou Windows.
+- Qwen/llama.cpp real, inspeção da instalação do usuário, Chromium e
+  a bateria oficial de 10.000 casos ainda pendentes. Não foram feitas
+  mudanças no frontend, modelo, dependências, banco ou versão.

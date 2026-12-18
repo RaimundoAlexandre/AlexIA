@@ -9,7 +9,7 @@ from backend.core.database import connect, initialize_database
 from backend.analysis.question_analyzer import analyze_question
 from backend.analysis.cognitive_coordinator import choose_research, ResearchAction
 from backend.analysis.text_art import (
-    Drawing, parse_drawing, render_drawing, active_drawing, parse_drawing_change,
+    Drawing, parse_drawing, render_drawing, active_drawing, parse_drawing_change, is_text_art_request,
 )
 from backend.memory import turn_index
 
@@ -207,6 +207,152 @@ class TextArtRouteTests(unittest.TestCase):
         self.assertIsNone(active_drawing([{"role": "user", "content": question},
                                           {"role": "assistant", "content": good},
                                           {"role": "user", "content": "outro assunto"}]))
+
+    def test_reported_transcript_routes_all_four_requests_without_model_or_sinapse(self):
+        cases = (
+            ("faça pra mim um coração em texto pf", False),
+            ("eu falei um coração", True),
+            ("farei uma pergunta simples, vc consegue fazer um coração em texto? se sim desenhe pra mim", False),
+            ("isso n é um coração", True),
+        )
+        # A preceding topic must not influence the drawing. Test both modes.
+        for cid, mode in ((1, "local"), (2, "hybrid")):
+            self.send("bomd ia", cid=cid, mode=mode, simulated="Bom dia!")
+            with patch.object(routes.sinapse, "consult", side_effect=AssertionError("SINAPSE consulted")):
+                for question, outline in cases:
+                    with self.subTest(mode=mode, question=question):
+                        result, qwen, web = self.send(question, cid=cid, mode=mode)
+                        self.assertEqual((qwen, web), (0, 0))
+                        self.assertEqual(result["source"], "application")
+                        self.assertEqual(result["assistant_message"],
+                                         render_drawing(Drawing("coracao", outline=outline)))
+                        lines = self.art(result["assistant_message"])
+                        self.assertEqual(lines[-1].count("*"), 1)
+                        self.assertGreaterEqual(len(lines[0].strip().split()), 2)
+
+    def test_previous_incorrect_model_output_can_be_repaired_or_edited(self):
+        for cid, followup, expected in (
+            (1, "eu falei um coração", Drawing("coracao", color="red")),
+            (2, "e em contorno?", Drawing("coracao", outline=True, explicit_style=True, color="red")),
+        ):
+            with self.subTest(followup=followup):
+                result, _, _ = self.send("faça um coração em texto vermelho pf", cid=cid)
+                # Simulate an actually persisted pre-update Qwen answer.
+                with connect(self.db_path) as db:
+                    db.execute("UPDATE messages SET content=? WHERE id=?",
+                               ("```\n  /|\\\n /_|_\\\n```", result["assistant_message_id"]))
+                result, qwen, web = self.send(followup, cid=cid)
+                self.assertEqual((qwen, web), (0, 0))
+                self.assertEqual(result["assistant_message"], render_drawing(expected))
+
+    def test_correction_can_change_shape_without_erasing_color_or_size(self):
+        self.send("Desenhe um triângulo em texto com 9 linhas em vermelho e em contorno.")
+        result, qwen, web = self.send("Na verdade, eu pedi um coração.")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertEqual(result["assistant_message"],
+                         render_drawing(Drawing("coracao", 9, True, True, True, "red")))
+        result, qwen, web = self.send("agora em azul por favor")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertEqual(result["assistant_message"],
+                         render_drawing(Drawing("coracao", 9, True, True, True, "blue")))
+
+    def test_correction_requires_adjacent_drawing_in_this_chat(self):
+        self.send("Desenhe um coração em texto.")
+        self.send("Qual a fórmula da água?", simulated="H2O.")
+        for cid in (1, 2):
+            for question in ("eu falei um coração", "isso n é um coração"):
+                with self.subTest(cid=cid, question=question):
+                    result, qwen, web = self.send(question, cid=cid)
+                    self.assertEqual((qwen, web), (1, 0))
+                    self.assertEqual(result["assistant_message"], "Resposta simulada.")
+        history = [{"role": "user", "content": "Desenhe um coração em texto."},
+                   {"role": "assistant", "content": render_drawing(Drawing("coracao"))},
+                   {"role": "user", "content": "Outro assunto sem resposta"}]
+        self.assertNotEqual(analyze_question("eu falei um coração", history).intent, "text_art_revision")
+
+    def test_compositional_request_language_matrix(self):
+        shapes = (("um coração", "coracao"), ("um círculo", "circulo"), ("um losango", "losango"),
+                  ("um triângulo", "triangulo"), ("um quadrado", "quadrado"),
+                  ("um retângulo", "retangulo"), ("uma estrela", "estrela"))
+        templates = (
+            "desenhe {shape} {fmt}", "faça pra mim {shape} {fmt}",
+            "você consegue fazer {shape} {fmt}?", "poderia me mostrar {shape} {fmt}?",
+            "quero que você crie {shape} {fmt}", "gostaria que você desenhasse {shape} {fmt}",
+            "dá para representar {shape} {fmt}?", "seria possível gerar {shape} {fmt}?",
+            "faça {fmt} {shape} para mim",
+            "tenho uma pergunta rápida: vc consegue montar {shape} {fmt}? se sim faça isso",
+        )
+        formats = ("em texto", "em ASCII", "em formato de texto", "com caracteres ASCII")
+        courtesy = ("{}", "por favor, {}", "{} pf", "agora, {} por gentileza")
+        tested = set()
+        for target, shape in shapes:
+            for template in templates:
+                for fmt in formats:
+                    for wrapping in courtesy:
+                        question = wrapping.format(template.format(shape=target, fmt=fmt))
+                        with self.subTest(question=question):
+                            self.assertNotIn(question, tested)
+                            tested.add(question)
+                            self.assertEqual(parse_drawing(question), Drawing(shape))
+                            analysis = analyze_question(question)
+                            self.assertEqual(analysis.intent, "text_art")
+                            self.assertFalse(analysis.requires_web_search)
+                            self.assertFalse(analysis.requires_current_information)
+        self.assertEqual(len(tested), 1120)
+
+    def test_independent_natural_language_requests_and_parameters(self):
+        # Distinct constructions, not an extension of the Cartesian matrix.
+        cases = (
+            ("Um coração em texto, por favor.", Drawing("coracao")),
+            ("Me desenha um coração com asteriscos.", Drawing("coracao")),
+            ("Eu gostaria que você criasse uma estrela de texto.", Drawing("estrela")),
+            ("Se possível, faz um losango em texto com 11 linhas pf.",
+             Drawing("losango", 11, explicit_rows=True)),
+            ("Poderia gerar um retângulo usando apenas asteriscos, sem preenchimento?",
+             Drawing("retangulo", outline=True, explicit_style=True)),
+            ("Faça um desenho em formato de texto de um coração na cor azul.",
+             Drawing("coracao", color="blue")),
+            ("Queria que me mostrasse um quadrado em ASCII com 17 linhas, em contorno e em verde.",
+             Drawing("quadrado", 17, True, True, True, "green")),
+            ("Dá pra criar um círculo em texto? Se sim, desenhe para mim, pf.",
+             Drawing("circulo")),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                self.assertEqual(parse_drawing(question), expected)
+                result, qwen, web = self.send(question)
+                self.assertEqual((qwen, web), (0, 0))
+                self.assertEqual(result["assistant_message"], render_drawing(expected))
+
+    def test_confusable_language_does_not_drop_other_requirements(self):
+        targets = ("um coração", "um círculo", "um losango", "um triângulo",
+                   "um quadrado", "um retângulo", "uma estrela")
+        templates = (
+            "não desenhe {shape} em texto", "explique como desenhar {shape} em ASCII",
+            "pesquise {shape} em texto", "desenhe {shape} em texto usando o símbolo #",
+            "desenhe {shape} em texto e explique o significado", "desenhe {shape} em uma foto",
+            "vc consegue desenhar {shape} em texto? se sim escreva uma história",
+            "traduza: desenhe {shape} em texto",
+            "desenhe {shape} em texto com 99 linhas",
+            "faça {shape} em texto e um cachorro",
+            "escreva o nome de {shape} em texto",
+            "```text\ndesenhe {shape} em texto\n```",
+        )
+        for shape in targets:
+            for template in templates:
+                question = template.format(shape=shape)
+                with self.subTest(question=question):
+                    self.assertIsNone(parse_drawing(question))
+                    self.assertNotEqual(analyze_question(question).intent, "text_art")
+
+    def test_prose_requests_do_not_receive_art_guidance(self):
+        for question in ("Mostre uma receita em texto.", "Um resumo em formato de texto, por favor.",
+                         "Crie uma explicação em texto.", "Mostre uma tabela em texto."):
+            with self.subTest(question=question):
+                self.assertFalse(is_text_art_request(question))
+                self.assertIsNone(parse_drawing(question))
+                analysis = analyze_question(question)
+                self.assertFalse(any("arte em texto" in item for item in analysis.guidance))
 
     def test_actual_search_and_current_data_remain_eligible(self):
         for question in ("Pesquise exemplos de arte ASCII.", "Qual a previsão do tempo agora?",

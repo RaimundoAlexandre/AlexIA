@@ -369,3 +369,29 @@ casos não executados, indisponíveis ou interrompidos não contam como
 aprovados. Testes de regressão intermediários e retentativas não contam
 novamente como casos distintos. A bateria deve ser complementada pelos
 testes manuais finais já combinados.
+
+
+## Entrega incremental: precedência de decisões e memória contextual
+
+O módulo `memory_policy.py` define a mesma regra de precedência para a
+projeção do contexto e a persistência de registros por conversa. Uma
+sugestão pendente repetida pela AlexIA não substitui uma decisão cuja
+evidência é uma mensagem do usuário. Mensagens antigas também não
+substituem fontes com identificadores mais recentes. Decisões explícitas
+novas do usuário continuam possíveis; uma mensagem atual na projeção
+pode atualizar a memória antes de possuir um identificador de origem.
+O registro de observações não aplicadas permanece na tabela existente
+de eventos (`observed_not_applied`); a procedência da decisão atual
+não é alterada. Gravações com origem em outra conversa são recusadas.
+A instrução de contexto distingue sugestões aprovadas explicitamente
+pelo usuário das sugestões pendentes.
+
+Seis testes unitários da política executados em Python 3.13.5 e aprovados.
+Três regressões da integração com SQLite e contexto acrescentadas;
+execução integral ainda pendente. Não exige migração nem cria tabela,
+cache ou inferência. Não altera preferências globais ou avaliações.
+Não constitui resolução semântica universal de conflitos: a decisão
+ainda depende da extração conservadora existente, e divergências em
+texto livre não são automaticamente consolidadas. A auditoria de
+conflitos de conhecimentos entre áreas SINAPSE e o protocolo de
+persistência portátil permanecem etapas posteriores.

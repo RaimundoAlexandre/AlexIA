@@ -391,6 +391,71 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertIn("ATOR=USUÁRIO", context)
         self.assertIn("Aprovo a exportação CSV", context)
 
+    def test_repeated_suggestion_preserves_user_decision_in_storage_and_context(self):
+        suggestion = "## Sugestões pendentes\n- Exportação de dados CSV/Excel."
+        for decision, status in (
+            ("Aprovo a exportação CSV.", "confirmed"),
+            ("Não quero exportação CSV.", "rejected"),
+            ("Vamos deixar a exportação CSV para depois.", "deferred"),
+        ):
+            with self.subTest(status=status):
+                cid = self.db.execute("INSERT INTO conversations(title) VALUES('Teste')").lastrowid
+
+                def add(role, content):
+                    mid = self.db.execute(
+                        "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+                        (cid, role, content),
+                    ).lastrowid
+                    return {"id": mid, "role": role, "content": content}
+
+                first = add("assistant", suggestion)
+                choice = add("user", decision)
+                repeat = add("assistant", suggestion)
+                persist_memory_from_history(self.db, cid, [first], choice["id"], decision,
+                                            repeat["id"], suggestion)
+                row = self.db.execute(
+                    "SELECT status,source_message_id FROM conversation_memory "
+                    "WHERE conversation_id=? AND memory_key='assistant_suggestion.export'", (cid,)
+                ).fetchone()
+                self.assertEqual(tuple(row), (status, choice["id"]))
+                context = build_memory_context(self.db, cid, [first, choice, repeat], "Vamos continuar.")
+                self.assertIn("ORIGEM=ALEXIA | " + status.upper(), context)
+                self.assertIn(decision, context)
+                event = self.db.execute(
+                    "SELECT event_type FROM conversation_memory_events "
+                    "WHERE conversation_id=? AND source_message_id=?", (cid, repeat["id"])
+                ).fetchone()
+                self.assertEqual(event["event_type"], "observed_not_applied")
+
+    def test_older_history_cannot_replace_newer_decision(self):
+        from backend.memory.conversation_memory import _upsert_candidate
+        older = "Meu projeto se chama Farol."
+        newer = "Meu projeto se chama Prisma."
+        ids = [self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)", (text,)
+        ).lastrowid for text in (older, newer)]
+        _upsert_candidate(self.db, 1, ids[1], extract_user_memory_candidates(newer)[0])
+        _upsert_candidate(self.db, 1, ids[0], extract_user_memory_candidates(older)[0])
+        context = build_memory_context(self.db, 1, [
+            {"id": ids[0], "role": "user", "content": older}
+        ], "Qual o nome do meu projeto?")
+        self.assertIn("Prisma", context)
+        self.assertNotIn("Farol", context)
+        self.assertEqual(self.db.execute(
+            "SELECT source_message_id FROM conversation_memory WHERE memory_key='project.name'"
+        ).fetchone()[0], ids[1])
+
+    def test_cross_conversation_source_cannot_be_persisted(self):
+        from backend.memory.conversation_memory import _upsert_candidate
+        self.db.execute("INSERT INTO conversations(id,title) VALUES(2,'Outra')")
+        text = "Meu projeto se chama Segredo."
+        mid = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(2,'user',?)", (text,)
+        ).lastrowid
+        _upsert_candidate(self.db, 1, mid, extract_user_memory_candidates(text)[0])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM conversation_memory_events").fetchone()[0], 0)
+
     def test_memory_context_includes_original_message_evidence(self):
         source_text = "Quero uma aplicação web com Python no back-end e SQLite."
         source_id = self.db.execute(

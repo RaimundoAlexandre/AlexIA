@@ -13,6 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from backend.memory.memory_policy import accepts_memory_update
 from backend.memory.turn_index import ensure_turn_schema
 from backend.analysis.question_analyzer import declared_project_name
 
@@ -509,40 +510,63 @@ def _upsert_candidate(
     source_message_id: int | None,
     candidate: MemoryCandidate,
 ) -> None:
-    db.execute(
-        """
-        INSERT INTO conversation_memory (
-            conversation_id, memory_key, category, content, origin, status, source_message_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
-            category=excluded.category,
-            content=excluded.content,
-            origin=excluded.origin,
-            status=excluded.status,
-            source_message_id=COALESCE(excluded.source_message_id, conversation_memory.source_message_id),
-            updated_at=datetime('now','localtime')
-        """,
-        (
-            conversation_id,
-            candidate.memory_key,
-            candidate.category,
-            candidate.content,
-            candidate.origin,
-            candidate.status,
-            source_message_id,
-        ),
-    )
+    source_role = None
+    if source_message_id is not None:
+        source_row = db.execute(
+            "SELECT role FROM messages WHERE id=? AND conversation_id=?",
+            (source_message_id, conversation_id),
+        ).fetchone()
+        if source_row is None:
+            return
+        source_role = source_row["role"]
 
-    memory_row = db.execute(
+    previous = db.execute(
+        """
+        SELECT cm.id, cm.source_message_id, m.role AS source_role
+        FROM conversation_memory AS cm
+        LEFT JOIN messages AS m ON m.id=cm.source_message_id
+            AND m.conversation_id=cm.conversation_id
+        WHERE cm.conversation_id=? AND cm.memory_key=?
+        """,
+        (conversation_id, candidate.memory_key),
+    ).fetchone()
+    apply_update = previous is None or accepts_memory_update(
+        previous_id=previous["source_message_id"] if previous["source_role"] else None,
+        previous_role=previous["source_role"], incoming_id=source_message_id,
+        incoming_role=source_role, incoming_origin=candidate.origin,
+        incoming_status=candidate.status,
+    )
+    if apply_update:
+        db.execute(
+            """
+            INSERT INTO conversation_memory (
+                conversation_id, memory_key, category, content, origin, status, source_message_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
+                category=excluded.category,
+                content=excluded.content,
+                origin=excluded.origin,
+                status=excluded.status,
+                source_message_id=excluded.source_message_id,
+                updated_at=datetime('now','localtime')
+            """,
+            (
+                conversation_id,
+                candidate.memory_key,
+                candidate.category,
+                candidate.content,
+                candidate.origin,
+                candidate.status,
+                source_message_id,
+            ),
+        )
+
+    memory_row = previous if previous is not None else db.execute(
         "SELECT id FROM conversation_memory WHERE conversation_id=? AND memory_key=?",
         (conversation_id, candidate.memory_key),
     ).fetchone()
     if memory_row is not None and source_message_id is not None:
-        event_type = f"status_{candidate.status}"
-        source_row = db.execute(
-            "SELECT role FROM messages WHERE id=?", (source_message_id,)
-        ).fetchone()
-        source_role = source_row["role"] if source_row is not None else None
+        event_type = f"status_{candidate.status}" if apply_update else "observed_not_applied"
         if candidate.origin == "assistant" and source_role == "user":
             evidence_type = "user_decision_rule"
         elif candidate.origin == "assistant":
@@ -647,6 +671,13 @@ def build_memory_context(
         else:
             continue
         for candidate in candidates:
+            previous = records.get(candidate.memory_key)
+            if previous is not None and not accepts_memory_update(
+                previous_id=previous.source_message_id, previous_role=previous.source_role,
+                incoming_id=message.get("id"), incoming_role=role,
+                incoming_origin=candidate.origin, incoming_status=candidate.status,
+            ):
+                continue
             records[candidate.memory_key] = MemoryCandidate(
                 memory_key=candidate.memory_key,
                 category=candidate.category,
@@ -663,6 +694,13 @@ def build_memory_context(
         extract_user_suggestion_decisions(current_user_content, available_suggestions)
     )
     for candidate in current_candidates:
+        previous = records.get(candidate.memory_key)
+        if previous is not None and not accepts_memory_update(
+            previous_id=previous.source_message_id, previous_role=previous.source_role,
+            incoming_id=None, incoming_role="user", incoming_origin=candidate.origin,
+            incoming_status=candidate.status, current_message=True,
+        ):
+            continue
         records[candidate.memory_key] = MemoryCandidate(
             memory_key=candidate.memory_key,
             category=candidate.category,
@@ -718,8 +756,8 @@ def build_memory_context(
     lines = [
         "CONTEXTO ESTRUTURADO DESTA CONVERSA",
         "ORIGEM=USUÁRIO: decisões e restrições explicitamente declaradas pelo usuário.",
-        "ORIGEM=ALEXIA: sugestões que a própria AlexIA apresentou; nunca são decisões aprovadas.",
-        "Use apenas registros CONFIRMED de origem USUÁRIO como decisões.",
+        "ORIGEM=ALEXIA: sugestões apresentadas pela AlexIA; só são aprovadas por decisão explícita do usuário.",
+        "Use como decisões registros CONFIRMED de origem USUÁRIO ou sugestões CONFIRMED com ATOR=USUÁRIO.",
         "Registros PENDING são propostas ainda não aprovadas; DEFERRED significa adiadas.",
         "Não atribua ao usuário sugestões registradas com origem ALEXIA.",
         "Não invente sugestões anteriores. Se não houver registro, diga que não há informação.",

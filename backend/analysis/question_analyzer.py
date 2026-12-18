@@ -69,6 +69,20 @@ _CONTINUITY_MARKERS = (
 _CONTINUITY = re.compile(r"\b(?:" + "|".join(map(re.escape, _CONTINUITY_MARKERS)) + r")\b")
 
 
+# Sinais linguísticos fracos: preservam contexto para o modelo, não autorizam
+# uma ação nem determinam o significado do pronome.
+_REFERENCE_SIGNAL = re.compile(
+    r"\b(?:iss[oa]|isto|aquilo|ess[ae]s?|est[ae]s?|aquele|aquela|"
+    r"el[ae]s?|del[ae]s?|nel[ae]s?|anteriores?|mesm[oa]s?)\b"
+)
+_ELLIPTICAL_START = re.compile(r"^\s*(?:e\s+|que tal\b|e quanto\b)")
+_CURRENT_SUBJECT = re.compile(
+    r"\b(?:cotacao|taxa|preco|valor|temperatura|clima|tempo|noticias?|"
+    r"horas?|data|placar|resultado|ultim[oa]s?|presidente|governador|"
+    r"prefeito|transito|situacao atual|acontecendo)\b"
+)
+
+
 # Apenas uma orientação de redação. Não limita a saída nem substitui pedidos
 # de formato, tarefas compostas ou consultas que precisam de mais contexto.
 _CUSTOM_EXPLANATION = re.compile(
@@ -430,6 +444,10 @@ def analyze_question(
     text_art = is_text_art_request(raw_question)
     if text_art or art_edit:
         temporal_text = re.sub(r"^\s*agora\s*[,;:]?\s+", "", temporal_text, count=1)
+    # "E outro agora?" pode herdar uma tarefa, não pedir dados em tempo real.
+    # Preserve atualidade quando há um objeto temporal explícito.
+    if history_available and _ELLIPTICAL_START.match(temporal_text) and not _CURRENT_SUBJECT.search(temporal_text):
+        temporal_text = re.sub(r"\bagora\b", "", temporal_text)
     is_current = not (is_hardware_environment_question or is_alexia_model_question
                       or own_identity or own_storage or project_name or own_project_name_query) and (
         is_currency
@@ -581,6 +599,7 @@ def analyze_question(
     is_continuity = history_available and bool(
         art_edit or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
         or _refers_to_latest_explanation(raw_question)
+        or _REFERENCE_SIGNAL.search(text) or _ELLIPTICAL_START.match(text)
     )
 
     if project_name and not is_explicit_search:
@@ -955,15 +974,13 @@ def _refers_to_latest_explanation(question: str) -> bool:
 def select_relevant_history(
     history: list[dict[str, Any]] | None,
     analysis: QuestionAnalysis,
-    max_turns: int = 2,
+    max_turns: int = 5,
     *, current_question: str = "",
 ) -> list[dict[str, str]]:
-    """Keep only same-topic history; preserve full turns for explicit follow-ups.
+    """Preserve actual recent turns for interpretation, within a bounded window.
 
-    A standalone question keeps at most the latest matching user statement,
-    omitting the older assistant answer. Explicit follow-ups keep up to
-    max_turns matching user/assistant turns. This reduces prompt prefill work
-    without changing the persisted conversation history.
+    Category equality is not evidence of shared subject. The language model
+    interprets the latest request with adjacent conversational evidence.
     """
     if not history or analysis.intent in {"greeting", "local_date_request", "local_time_request"}:
         return []
@@ -1012,13 +1029,9 @@ def select_relevant_history(
     if turns and analysis.requires_conversation_context and drawing_change_candidate(current_question):
         return turns[-1]
 
-    # Uma retomada sem assunto explícito depende da última resposta, e não
-    # da categoria genérica atribuída à frase curta pelo classificador.
-    # Se a última pergunta também era uma retomada, preserve sua âncora
-    # dentro do limite existente. Não aplique a comparações ou retornos
-    # explícitos a outro assunto, que seguem a seleção temática abaixo.
-    if (turns and analysis.requires_conversation_context
-            and _refers_to_latest_explanation(current_question)):
+    # A referência inequívoca à última explicação não precisa de assuntos
+    # anteriores quando a última pergunta já é autocontida.
+    if turns and analysis.requires_conversation_context and _refers_to_latest_explanation(current_question):
         selected = [turns[-1]]
         for prior in reversed(turns[:-1]):
             if len(selected) >= max(1, max_turns):
@@ -1028,42 +1041,22 @@ def select_relevant_history(
             selected.append(prior)
         return [message for turn in reversed(selected) for message in turn]
 
-    # A pergunta independente só usa a última mensagem compatível. Caminhar
-    # de trás para frente evita reclassificar todo o histórico na primeira leitura.
-    limit = max(1, max_turns) if analysis.requires_conversation_context else 1
-    latest_explanation = ""
-    matching_turns = []
-    for turn in reversed(turns):
-        previous = turn[0]["content"]
-        previous_analysis = analyze_question(previous)
-        if previous_analysis.topic != analysis.topic:
-            continue
-        if (not analysis.requires_conversation_context and current_question
-                and (analysis.standalone_explanation
-                     or analysis.topic in {"programming", "technical_advice", "logic"})
-                and _different_subjects(previous, current_question)):
-            return []
-        if analysis.requires_conversation_context and previous_analysis.standalone_explanation:
-            # Uma retomada da última explicação não deve recuperar, por
-            # coincidência de categoria, o assunto independente que veio antes.
-            if (not matching_turns and _refers_to_latest_explanation(current_question)):
-                latest_explanation = previous
-            elif latest_explanation and _different_subjects(previous, latest_explanation):
-                break
-        matching_turns.append(turn)
-        if len(matching_turns) >= limit:
-            break
+    # Compatibilidade com consumidores da função que não fornecem a pergunta.
+    # A rota pública sempre fornece a mensagem atual e não usa este atalho.
+    if not current_question:
+        matching = [turn for turn in turns
+                    if analyze_question(turn[0]["content"]).topic == analysis.topic]
+        if analysis.requires_conversation_context:
+            return [message for turn in (matching or turns[-1:])[-max(1, max_turns):]
+                    for message in turn]
+        return matching[-1][:1] if matching else []
 
-    if analysis.requires_conversation_context:
-        selected = reversed(matching_turns) if matching_turns else turns[-1:]
-        return [message for turn in selected for message in turn]
-
-    if not matching_turns:
-        return []
-
-    # For an independent question, a prior user statement can supply relevant
-    # constraints without forcing the model to reread a long earlier answer.
-    return [dict(matching_turns[-1][0])]
+    # Only a clearly independent explanatory question may omit unrelated
+    # dialogue. In every uncertain case, give Qwen the complete adjacent
+    # turns: a topic classifier cannot safely decide what a pronoun refers to.
+    if turns and not analysis.requires_conversation_context and analysis.standalone_explanation:
+        return [] if _different_subjects(turns[-1][0]["content"], current_question) else turns[-1][:1]
+    return [message for turn in turns[-max(1, max_turns):] for message in turn]
 
 
 def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
@@ -1071,11 +1064,11 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
     lines = [
         "ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA",
         f"INTENÇÃO={analysis.intent}",
-        f"ASSUNTO={analysis.topic}",
+        f"CATEGORIA ESTIMADA={analysis.topic}",
         "MODO DE GERAÇÃO="
         + ("RACIOCÍNIO" if analysis.reasoning_mode == "thinking" else "RÁPIDO"),
         "CONTEXTO ANTERIOR="
-        + ("NECESSÁRIO" if analysis.requires_conversation_context else "NÃO IDENTIFICADO COMO NECESSÁRIO"),
+        + ("REFERÊNCIA POSSÍVEL" if analysis.requires_conversation_context else "AVALIE PELO DIÁLOGO RECENTE"),
         "INFORMAÇÃO ATUALIZADA="
         + ("NECESSÁRIA" if analysis.requires_current_information else "NÃO EXIGIDA PELO CLASSIFICADOR"),
         "PESQUISA EXTERNA="
@@ -1085,6 +1078,7 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
     ]
     lines.extend(f"- {item}" for item in analysis.guidance)
     lines.append(
-        "Esta análise é uma orientação de planejamento, não uma prova de que a resposta final esteja correta."
+        "A classificação é uma hipótese, não uma prova. Interprete frases incompletas e erros de escrita pelo diálogo recente; reconheça mudança de assunto ou de objetivo. Se a ambiguidade impedir a resposta, pergunte só o necessário."
     )
     return "\n".join(lines)
+

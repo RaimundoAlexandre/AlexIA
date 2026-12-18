@@ -168,3 +168,28 @@ Validação desta revisão:
 - Qwen/llama.cpp real, inspeção da instalação do usuário, Chromium e
   a bateria oficial de 10.000 casos ainda pendentes. Não foram feitas
   mudanças no frontend, modelo, dependências, banco ou versão.
+
+
+## Continuidade e falhas manuais posteriores (18/12/2026)
+
+A vírgula entre o destinatário e o alvo não deve invalidar um pedido
+isolado de desenho. Uma confirmação de capacidade separada por vírgula
+pode seguir parâmetros de edição completos, inclusive uma transposição
+adjacente no modal reconhecido; o texto original permanece intacto.
+
+Além da gramática fechada, a rota oferece ao Qwen o estado da última
+arte validada quando não há resposta local completa e a consulta não
+exige pesquisa. Uma resposta semântica exclusiva `ALEXIA_ART_EDIT`
+com objeto JSON pode alterar apenas cor da paleta, altura de 7–31 linhas
+e contorno booleano. Parâmetros omitidos são preservados. O aplicativo
+valida todos os campos e produz novamente o mesmo protocolo de cerca
+tipada que o frontend já renderiza. Nenhum HTML/CSS livre, nenhuma
+segunda chamada obrigatória. Se o usuário iniciou outro assunto, a
+resposta natural permanece inalterada. A saída tipada persistida
+continua editável mesmo se a formulação original não couber na gramática
+determinística. A seleção é restrita à saída imediatamente anterior;
+edições de arte arbitrária e retomadas distantes não são alegadas.
+
+A validação semântica foi feita com proposta de Qwen simulada; a prova
+de que o modelo real escolhe corretamente a ação ainda depende dos
+testes práticos. Conferir os resultados em CONVERSATIONAL_CONTINUITY.md.

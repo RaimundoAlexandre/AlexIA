@@ -4,9 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import sqlite3
 
-from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
-from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS, color_followup_candidate, color_followup_anchor
-from backend.analysis.text_art import drawing_feedback_candidate, drawing_change_candidate
+from backend.analysis.question_analyzer import analyze_question
+from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS
+
+
+# A janela recente não depende de acertar a classificação antes de ler o contexto.
+RECENT_MESSAGES = 2 * COLOR_LOOKBACK_TURNS
 
 
 @dataclass
@@ -65,47 +68,16 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
             "AND id>=? AND id<? ORDER BY id", (conversation_id, start, stop))]
 
     delta = messages(checkpoint + 1, before)
-    if not checkpoint:
-        return History(delta, delta, 0)
-
-    # O classificador usa apenas a presença de histórico para detectar continuação.
-    topic = analyze_question(question, history=[{"role": "user", "content": ""}]).topic
-    spans = set()
-    # Retomadas anafóricas precisam dos turnos realmente adjacentes.
-    # A seleção temática poderia pular a âncora de uma cadeia de retomadas.
-    selectors = (("", (), 2),) if (_refers_to_latest_explanation(question) or drawing_feedback_candidate(question)
-                 or drawing_change_candidate(question)) else (
-        (" AND topic=?", (topic,), 2), ("", (), 1),
-    )
-    if color_followup_candidate(question):
-        # Use actual adjacent turn metadata, never a distant topic match.
-        # Fetch up to five questions, and load full messages only if a color
-        # anchor is present. Delta already contains any unindexed recent turns.
-        adjacent = list(reversed(db.execute(
-            "SELECT t.first_id,t.last_id,m.content FROM memory_turns t "
-            "JOIN messages m ON m.id=t.first_id AND m.conversation_id=t.conversation_id "
-            "WHERE t.conversation_id=? AND t.last_id<? ORDER BY t.first_id DESC LIMIT ?",
-            (conversation_id, before, COLOR_LOOKBACK_TURNS),
-        ).fetchall()))
-        questions = [row[2] for row in adjacent] + [
-            msg["content"] for msg in delta if msg["role"] == "user"
-        ]
-        anchor = color_followup_anchor(questions, question)
-        if anchor is not None:
-            spans.update((row[0], row[1]) for row in adjacent[anchor:])
-        else:
-            # No color topic: retain the short adjacent window, without
-            # accidentally reviving a color request from a sparse topic match.
-            spans.update((row[0], row[1]) for row in adjacent[-2:])
-        return History([msg for start, end in sorted(spans)
-                        for msg in messages(start, end + 1)] + delta, delta, checkpoint)
-
-    for condition, args, limit in selectors:
-        spans.update(tuple(row) for row in db.execute(
-            "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=? AND last_id<?" + condition +
-            " ORDER BY first_id DESC LIMIT ?", (conversation_id, before, *args, limit)))
-    recent = [msg for start, end in sorted(spans) for msg in messages(start, end+1)]
-    return History(recent + delta, delta, checkpoint)
+    # O delta serve à persistência incremental de memória e não é o prompt.
+    # Leia a janela real, inclusive perguntas sem resposta (barreiras para
+    # artefatos). Não combine turnos distantes por mera igualdade de categoria.
+    recent = [dict(row) for row in db.execute(
+        "SELECT id,role,content FROM messages WHERE conversation_id=? "
+        "AND id<? ORDER BY id DESC LIMIT ?", (conversation_id, before, RECENT_MESSAGES))]
+    recent.reverse()
+    if recent and recent[0]["role"] == "assistant":
+        recent.pop(0)  # nunca começar por uma resposta sem a sua pergunta
+    return History(recent, delta, checkpoint)
 
 
 def advance(db, conversation_id: int, history: History, question_id: int,

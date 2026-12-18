@@ -742,6 +742,9 @@ def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[st
         total += len(item["content"])
 
     kept.reverse()
+    # A previous answer without its question can create a false antecedent.
+    if len(kept) > 1 and kept[0]["role"] == "assistant":
+        kept.pop(0)
     return kept
 
 

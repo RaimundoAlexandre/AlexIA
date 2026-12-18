@@ -31,7 +31,8 @@ from backend.analysis.response_validation import (
 from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
 from backend.analysis.text_art import (
-    parse_drawing, render_drawing, revise_drawing, change_drawing,
+    parse_drawing, render_drawing, revise_drawing, change_drawing, active_drawing,
+    drawing_edit_guidance, apply_semantic_drawing_edit,
 )
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
@@ -75,6 +76,7 @@ from backend.providers.local import (
     LocalModelError,
     generate_reply as generate_local_reply,
     get_local_status,
+    load_local_config,
     stop_local_server,
 )
 from backend.providers.generation_guard import (
@@ -1118,6 +1120,16 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         if url:
             return f"O site cadastrado na AlexIA é {url}"
         return "Não consegui identificar um site oficial com segurança. Qual é o nome da empresa ou do serviço?"
+    if intent == "model_origin":
+        if provider != "local":
+            return "Neste modo de demonstração não estou usando um modelo de linguagem local."
+        # Use the configured model profile, not an identity inferred from chat
+        # or a claim that an arbitrary model file was externally verified.
+        model_file = str(load_local_config().get("model_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if re.match(r"^qwen(?:[0-9]|[-_.])", model_file, re.IGNORECASE):
+            return ("O modelo configurado pertence à família Qwen, desenvolvida pela equipe Qwen da Alibaba. "
+                    "A aplicação AlexIA é um projeto independente, criado por Raimundo Alexandre.")
+        return "Não consigo confirmar a autoria do modelo local a partir da configuração atual."
     if intent == "app_version":
         return f"A versão da AlexIA em execução é {health()['version']}."
     if intent == "app_capabilities":
@@ -1460,6 +1472,18 @@ def _send_message(
                 "\n".join(question_analysis.guidance) if standalone_explanation or context_free
                 else build_question_analysis_context(question_analysis)
             )
+            # The fallback is offered only against the last verified rendered
+            # drawing and never during literal retrieval or external research.
+            semantic_artifact = (
+                active_drawing(history)
+                if provider == "local" and not context_free
+                and literal_message_reply is None and learning_capability_reply is None
+                and not referenced_message_context and not question_analysis.requires_web_search
+                and not question_analysis.requires_current_information and not standalone_explanation
+                else None
+            )
+            if semantic_artifact is not None:
+                analysis_context += "\n" + drawing_edit_guidance(semantic_artifact)
             applicable_feedback_lessons = (
                 get_applicable_feedback_lessons(
                     db, content, standalone_explanation=standalone_explanation
@@ -1722,6 +1746,8 @@ def _send_message(
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         if local_model_used:
+            if semantic_artifact is not None:
+                answer = apply_semantic_drawing_edit(answer, semantic_artifact)
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False

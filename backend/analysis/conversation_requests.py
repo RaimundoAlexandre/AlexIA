@@ -23,6 +23,11 @@ def local_intent(text, raw):
                     r"(?:,? (?:ja )?estou (?:bem |muito )?cansad[oa](?: por hoje)?)?|"
                     r"ate amanha|por hoje e so|tchau)", text):
         return "farewell"
+    if re.fullmatch(
+        r"quem (?:desenvolveu|criou|treinou) (?:o )?(?:seu modelo(?: de ia)?|"
+        r"modelo(?: de ia)? que (?:vc|voce) (?:usa|utiliza))", text
+    ):
+        return "model_origin"
     if re.fullmatch(r"qual (?:e )?(?:a )?minha (?:placa de video|placa grafica|gpu)(?: atual)?", text):
         return "local_gpu"
     if re.fullmatch(r"qual (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|ver[sc]ao(?: atual)? da alexia)", text):

@@ -1,5 +1,15 @@
 # Aceitação da arquitetura cognitiva: 10.000 casos automatizados
 
+**Atualização de direção (18/12/2026):** o criador substituiu a exigência
+de volume fixo de testes nesta etapa por regressões automatizadas relevantes
+e testes práticos manuais sob sua responsabilidade. A distribuição e os
+resultados abaixo são o protocolo histórico, preservado para reprodução
+opcional. Não são critério obrigatório de quantidade para a rodada atual.
+As pendências de Qwen real, privacidade e execução não se tornam aprovadas
+por essa mudança; veja a rodada de continuidade em
+[CONVERSATIONAL_CONTINUITY.md](CONVERSATIONAL_CONTINUITY.md).
+
+
 Requisito de 17/12/2026. Em 18/12, o primeiro ensaio do executor registrou
 9.500 aprovações nas oito famílias locais e 500 bloqueios por ausência do
 arquivo GGUF. Os testes do modelo real e a aprovação final seguem pendentes.

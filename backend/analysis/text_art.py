@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
+import json
 import re
 import unicodedata
 
@@ -89,7 +90,7 @@ def _request_body(question: str) -> tuple[str, str] | None:
         text = text[:confirmation.start()].rstrip(" ?!.,;:")
     body = text[command.end():].strip()
     # Recipient can appear before or after the shape/representation.
-    body = re.sub(r"^" + _RECIPIENT + r"\s+", "", body)
+    body = re.sub(r"^" + _RECIPIENT + r"\s*[,;:]?\s+", "", body)
     body = re.sub(r"\s+" + _RECIPIENT + r"$", "", body)
     return (body, command["action"]) if _FORMAT.search(body) else None
 
@@ -150,7 +151,7 @@ class Drawing:
 def _shape_body(body: str) -> str:
     body = _FORMAT.sub(" ", body)
     body = " ".join(body.split()).strip(" ,")
-    body = re.sub(r"^" + _RECIPIENT + r"\s+", "", body)
+    body = re.sub(r"^" + _RECIPIENT + r"\s*[,;:]?\s+", "", body)
     body = re.sub(r"^(?:um[ ]+)?desenho\s+(?:de|do|da)\s+", "", body)
     return re.sub(r"\s+" + _RECIPIENT + r"$", "", body)
 
@@ -243,6 +244,19 @@ def parse_drawing_change(question: str) -> DrawingChange | None:
         return None
     text = _normalized(question)
     text = _without_courtesy_suffix(text)
+    # A pergunta de confirmação, separada por vírgula, não muda a operação.
+    # Aceite uma transposição adjacente no verbo modal, sem alterar o texto
+    # original nem fazer correção ortográfica de alvos ou valores.
+    if "," in text:
+        edit, suffix = text.rsplit(",", 1)
+        words = suffix.strip().split()
+        if len(words) == 2 and words[0] in {"vc", "voce"}:
+            modal = words[1]
+            modals = ("consegue", "pode", "poderia", "conseguiria")
+            if any(modal == word or (len(modal) == len(word) and any(
+                    modal == word[:i] + word[i+1] + word[i] + word[i+2:]
+                    for i in range(len(word)-1))) for word in modals):
+                text = edit.rstrip()
     prefix = _EDIT_PREFIX.match(text)
     body = text[prefix.end():].strip() if prefix else text
     if not body:
@@ -405,8 +419,6 @@ def active_drawing(history: list[dict] | None) -> Drawing | None:
     if not isinstance(question, str) or not isinstance(answer, str) or len(answer) > 4096:
         return None
     original = parse_drawing(question)
-    if original is None and not (drawing_change_candidate(question) or drawing_feedback_candidate(question)):
-        return None
     header, sep, _ = answer.partition("\n")
     if not sep or not header.startswith("```"):
         return None
@@ -445,6 +457,57 @@ def change_drawing(history: list[dict] | None, question: str) -> str | None:
     spec = editable_drawing(history)
     if spec is None or change is None:
         return None
+    return render_drawing(change.apply(spec))
+
+
+# Optional semantic fallback. The model proposes a small parameter change in
+# its normal response; only the application can apply it to the verified
+# current artifact. No second inference or arbitrary markup.
+_EDIT_RESPONSE = "ALEXIA_ART_EDIT "
+
+
+def drawing_edit_guidance(spec: Drawing) -> str:
+    return (
+        f"ARTE TEXTUAL ATIVA: forma={spec.shape}, linhas={spec.rows}, "
+        f"contorno={str(spec.outline).lower()}, cor={spec.color or 'padrao'}. "
+        "Se o pedido atual for somente editar cor, altura ou contorno desta arte, "
+        'responda apenas ALEXIA_ART_EDIT {"color":"green","rows":15,"outline":true} '
+        "com somente os campos pedidos (o exemplo não é a intenção). "
+        f"Color: {', '.join(_COLOR_NAMES)} ou null; rows: inteiro 7–31; outline: booleano. "
+        "Não use o protocolo para perguntas sobre outro assunto, pedidos compostos "
+        "ou restrições não suportadas; responda naturalmente nesses casos. "
+        "O renderizador preserva todos os parâmetros que não forem modificados."
+    )
+
+
+def apply_semantic_drawing_edit(answer: str, spec: Drawing | None) -> str:
+    if not answer.startswith(_EDIT_RESPONSE):
+        return answer
+    invalid = "Não consegui aplicar essa alteração com segurança. Qual cor, tamanho ou contorno deseja?"
+    if spec is None or len(answer) > 256:
+        return invalid
+
+    def unique_fields(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError("Campos duplicados")
+        return values
+
+    try:
+        fields = json.loads(answer[len(_EDIT_RESPONSE):], object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return invalid
+    if not isinstance(fields, dict) or not fields or set(fields) - {"color", "rows", "outline"}:
+        return invalid
+    if "color" in fields and fields["color"] is not None and (
+            not isinstance(fields["color"], str) or fields["color"] not in _COLOR_NAMES):
+        return invalid
+    if "rows" in fields and (type(fields["rows"]) is not int or not 7 <= fields["rows"] <= 31):
+        return invalid
+    if "outline" in fields and type(fields["outline"]) is not bool:
+        return invalid
+    change = DrawingChange(outline=fields.get("outline"), rows=fields.get("rows"),
+                           color=fields.get("color"), change_color="color" in fields)
     return render_drawing(change.apply(spec))
 
 

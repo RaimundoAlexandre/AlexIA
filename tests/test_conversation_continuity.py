@@ -1,0 +1,209 @@
+"""Public message-route regressions; Qwen outputs are explicitly simulated."""
+import tempfile
+import json
+from io import BytesIO
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from backend.api import routes
+from backend.core.database import connect, initialize_database
+from backend.memory import turn_index
+from backend.providers.local import _DEFAULTS, _trim_history, generate_reply
+from backend.analysis.text_art import Drawing, render_drawing, apply_semantic_drawing_edit
+
+
+class ConversationContinuityTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "test.sqlite3"
+        initialize_database(self.path)
+        with connect(self.path) as db:
+            db.execute("INSERT INTO conversations(id,title) VALUES(1,'Principal'),(2,'Controle')")
+        self.config = dict(provider="local", mode="hybrid", sinapse_enabled="false",
+                           feedback_learning_enabled="false")
+
+    def send(self, question, reply="Resposta simulada.", cid=1):
+        with (patch.object(routes, "connect", side_effect=lambda: connect(self.path)),
+              patch.object(routes, "get_config", return_value=self.config),
+              patch.object(routes, "generate_local_reply", return_value=reply) as model,
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_results"})) as web):
+            result = routes.send_message(cid, routes.MessageInput(content=question))
+        return result, model, web
+
+    def test_adjacent_history_survives_category_changes_and_acknowledgements(self):
+        self.send("Mostre a foto de um cachorro.", "Não posso exibir fotos nesta instalação.")
+        self.send("Legal.", "Que bom.")
+        _, model, web = self.send("E um gatinho agora?")
+        web.assert_not_called()
+        model.assert_called_once()
+        history = model.call_args.args[0]
+        self.assertIn({"role": "user", "content": "Mostre a foto de um cachorro."}, history)
+        self.assertIn({"role": "assistant", "content": "Não posso exibir fotos nesta instalação."}, history)
+        self.assertIn({"role": "user", "content": "Legal."}, history)
+        self.assertEqual(history[-1]["content"].splitlines()[0], "E um gatinho agora?")
+        self.send("Ficou interessante.", "Obrigado.")
+        _, model, web = self.send("Que tal um pássaro agora?")
+        web.assert_not_called()
+        self.assertIn({"role": "user", "content": "E um gatinho agora?"}, model.call_args.args[0])
+
+    def test_pronoun_and_new_goal_keep_model_in_charge(self):
+        self.send("Dê as especificações técnicas do Xiaomi Note 8.", "Ficha técnica do Redmi Note 8.")
+        _, model, web = self.send("Qual o processador dele?")
+        web.assert_not_called()
+        self.assertIn({"role": "assistant", "content": "Ficha técnica do Redmi Note 8."}, model.call_args.args[0])
+        _, model, web = self.send("Qual a melhor câmera pra mim usar pra tirar fotos?")
+        web.assert_not_called()
+        # Latest request is unchanged. Model should distinguish a new goal from a follow-up.
+        self.assertEqual(model.call_args.args[0][-1]["content"].splitlines()[0],
+                         "Qual a melhor câmera pra mim usar pra tirar fotos?")
+        self.assertIn("mudança de assunto", model.call_args.kwargs["memory_context"])
+
+    def test_actual_reported_art_requests_and_paraphrase(self):
+        for cid, shape, request in ((1, "coracao", "crie pra mim, um coração em texto pf"),
+                                    (2, "estrela", "gere para mim, uma estrela em ASCII por favor")):
+            with self.subTest(shape=shape):
+                first, model, web = self.send(request, cid=cid)
+                self.assertEqual(first["assistant_message"], render_drawing(Drawing(shape)))
+                model.assert_not_called()
+                web.assert_not_called()
+                second, model, web = self.send("agora deixe ele vermelho", cid=cid)
+                self.assertEqual(second["assistant_message"], render_drawing(Drawing(shape, color="red")))
+                model.assert_not_called()
+                third, model, web = self.send("e verde, vc conseuge?", cid=cid)
+                self.assertEqual(third["assistant_message"], render_drawing(Drawing(shape, color="green")))
+                model.assert_not_called()
+                web.assert_not_called()
+
+    def test_real_provider_payload_keeps_complete_recent_turns(self):
+        self.send("Mostre a foto de uma capivara.", "Não posso exibir fotos.")
+        self.send("Legal.", "Obrigado.")
+        response = BytesIO(json.dumps({"choices": [
+            {"message": {"content": "Resposta simulada."}, "finish_reason": "stop"}
+        ]}).encode())
+        with (patch.object(routes, "generate_local_reply", wraps=generate_reply),
+              patch.object(routes, "get_config", return_value=self.config),
+              patch.object(routes, "connect", side_effect=lambda: connect(self.path)),
+              patch.object(routes, "execute_research") as web,
+              patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+              patch("backend.providers.local.ensure_local_server"),
+              patch("backend.providers.local._count_prompt_tokens", return_value=500),
+              patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post):
+            routes.send_message(1, routes.MessageInput(content="E uma lontra agora?"))
+        web.assert_not_called()
+        post.assert_called_once()
+        payload = json.loads(post.call_args.args[0].data)
+        self.assertIn({"role": "assistant", "content": "Não posso exibir fotos."}, payload["messages"])
+        self.assertIn({"role": "user", "content": "Mostre a foto de uma capivara."}, payload["messages"])
+        self.assertEqual(payload["messages"][-1]["content"], "E uma lontra agora?\n/no_think")
+
+    def test_character_budget_does_not_leave_orphan_answer(self):
+        history = [{"role": "user", "content": "Q" * 100},
+                   {"role": "assistant", "content": "Resposta curta"},
+                   {"role": "user", "content": "E agora?"}]
+        self.assertEqual(_trim_history(history, 30), history[-1:])
+
+    def test_failed_generation_does_not_associate_later_answer_to_wrong_request(self):
+        with connect(self.path) as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content,generation_status) "
+                       "VALUES(1,'user','Crie outro desenho','failed')")
+        first, model, web = self.send("Crie um círculo em texto.")
+        model.assert_not_called()
+        result, model, web = self.send("agora deixe ele vermelho")
+        model.assert_not_called()
+        web.assert_not_called()
+        self.assertEqual(result["assistant_message"], render_drawing(Drawing("circulo", color="red")))
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT generation_status FROM messages ORDER BY id LIMIT 1").fetchone()[0],
+                             "failed")
+
+    def test_semantic_edit_applies_only_valid_parameters_to_saved_artifact(self):
+        self.send("Desenhe uma estrela em ASCII com 11 linhas em contorno.")
+        result, model, web = self.send("Será que ficaria bacana num tom de azul?",
+                                       'ALEXIA_ART_EDIT {"color":"blue"}')
+        model.assert_called_once()
+        web.assert_not_called()
+        self.assertIn("ARTE TEXTUAL ATIVA", model.call_args.kwargs["memory_context"])
+        self.assertEqual(result["assistant_message"],
+                         render_drawing(Drawing("estrela", 11, True, True, True, "blue")))
+        # The semantic revision must itself be editable, not rely on recognizing
+        # that first phrasing as a deterministic command.
+        result, model, web = self.send("em vermelho")
+        model.assert_not_called()
+        self.assertEqual(result["assistant_message"],
+                         render_drawing(Drawing("estrela", 11, True, True, True, "red")))
+        result, model, web = self.send("Deixe a figura diferente.",
+                                       'ALEXIA_ART_EDIT {"rows":100,"color":"<script>"}')
+        self.assertIn("Não consegui aplicar", result["assistant_message"])
+        self.assertNotIn("<script>", result["assistant_message"])
+        _, model, _ = self.send("Pode mudar o tamanho?", cid=2)
+        self.assertNotIn("ARTE TEXTUAL ATIVA", model.call_args.kwargs["memory_context"])
+
+    def test_semantic_action_validation_rejects_bad_fields_and_preserves_shape(self):
+        spec = Drawing("losango", 17, True, True, True, "red")
+        self.assertEqual(apply_semantic_drawing_edit('ALEXIA_ART_EDIT {"color":null}', spec),
+                         render_drawing(Drawing("losango", 17, True, True, True)))
+        for payload in ('{}', '{"rows":true}', '{"rows":32}', '{"outline":1}',
+                        '{"color":[]}', '{"color":"red","color":"blue"}',
+                        '{"shape":"coracao"}', '{"color":"<style>"}',
+                        '{"color":"blue"} outro pedido', '[]', 'null'):
+            with self.subTest(payload=payload):
+                self.assertIn("Não consegui aplicar", apply_semantic_drawing_edit("ALEXIA_ART_EDIT " + payload, spec))
+        self.assertIn("Não consegui aplicar",
+                      apply_semantic_drawing_edit('ALEXIA_ART_EDIT {"color":"blue"}', None))
+
+    def test_new_topic_after_artwork_remains_a_normal_reply(self):
+        self.send("Desenhe um quadrado em texto.")
+        result, model, web = self.send("Qual é a fórmula da água?", "H2O.")
+        self.assertEqual(result["assistant_message"], "H2O.")
+        result, model, web = self.send("Pode deixar azul?", "Qual objeto?")
+        self.assertNotIn("ARTE TEXTUAL ATIVA", model.call_args.kwargs["memory_context"])
+        self.assertEqual(result["assistant_message"], "Qual objeto?")
+
+    def test_model_origin_after_identity_conversation_uses_local_configuration(self):
+        for question, answer in (
+            ("bom dia", "Bom dia!"), ("Boa noite!", "Boa noite!"),
+            ("Pode me falar mais sobre vc?", "Sou AlexIA."),
+            ("Qual o nome do seu criador mesmo?", "Raimundo Alexandre."),
+            ("im teressante", "Que bom!"),
+        ):
+            self.send(question, answer)
+        with patch.object(routes, "load_local_config",
+                          return_value={"model_path": "Modelos/Geral/Qwen3-8B-Q4_K_M.gguf"}):
+            result, model, web = self.send("Quem desenvolveu o modelo que você usa?")
+            model.assert_not_called()
+            web.assert_not_called()
+            self.assertIn("equipe Qwen da Alibaba", result["assistant_message"])
+            self.assertIn("Raimundo Alexandre", result["assistant_message"])
+        with patch.object(routes, "load_local_config",
+                          return_value={"model_path": "Modelos/outro.gguf"}):
+            result, model, web = self.send("Quem criou seu modelo de IA?")
+            model.assert_not_called()
+            web.assert_not_called()
+            self.assertIn("Não consigo confirmar", result["assistant_message"])
+            self.assertNotIn("Alibaba", result["assistant_message"])
+
+    def test_recent_window_is_contiguous_bounded_and_isolated(self):
+        for i in range(12):
+            self.send(f"Assunto independente {i}.", f"Resposta {i}.")
+        self.send("Qual a GPU do meu computador?", "GPU de teste.", cid=2)
+        with connect(self.path) as db:
+            history = turn_index.load_history(db, 1, "E aquilo?").selected
+        self.assertEqual([x["content"] for x in history], [
+            content for i in range(7, 12)
+            for content in (f"Assunto independente {i}.", f"Resposta {i}.")
+        ])
+
+    def test_explicit_current_information_still_uses_research(self):
+        self.send("Quero conversar sobre desenhos.", "Claro.")
+        _, _, web = self.send("Qual a previsão do tempo agora?")
+        web.assert_called_once()
+        _, _, web = self.send("Pesquise um exemplo de arte ASCII.")
+        web.assert_called_once()
+        _, _, web = self.send("Não pesquise. Qual a previsão do tempo agora?")
+        web.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

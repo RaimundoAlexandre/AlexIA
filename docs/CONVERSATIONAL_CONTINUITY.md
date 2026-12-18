@@ -1,0 +1,76 @@
+# Continuidade conversacional — rodada de 18/12/2026
+
+Base remota conferida: `065cc8e4cd235df783c39c43e0408afcc64333ae`,
+`feature/cognitive-coordinator`, PR #19 em rascunho. Esta etapa é
+uma correção de infraestrutura de compreensão, não uma declaração de
+qualidade semântica universal.
+
+## Causas reproduzidas
+
+| Sintoma | Causa observada | Correção |
+| --- | --- | --- |
+| Pedido de desenho com vírgula cai no modelo | Gramática não consumia pontuação após o destinatário | Consumir pontuação separadora sem alterar mensagem original |
+| "E um gatinho agora?" em modo Híbrido pesquisa a web | "Agora" bastava para classificar atualidade | Distinguir marcador elíptico de objeto temporal explícito; preservar pedidos de pesquisa e atualidade |
+| Pronome ou mudança sutil perde resposta anterior | Seleção temática antecipada e reclassificação de perguntas isoladas | Janela realmente adjacente, cinco pares no máximo, análise provisória e interpretação pelo modelo |
+| Cor do desenho em pedido informal | Sufixo de capacidade quebrava gramática; ausência de caminho semântico para edição | Aceitar confirmação breve delimitada; proposta de parâmetros pelo Qwen com validação e renderização local |
+| T006 dispara busca pública | Classificador trata autoria do próprio modelo como fato externo | Resposta local sobre o perfil configurado; se desconhecido, não inventar autoria |
+
+A mudança tem aplicação geral a mensagens adjacentes, inclusive código,
+comparações, explicações e tarefas com entidade alternada. O protocolo
+de edição é especificamente para o rasterizador existente. O frontend
+não foi redesenhado. Consultas explícitas de mensagem, memória estruturada,
+limites de contexto, exclusividade da geração, proteção de dados e
+arquitetura portátil permanecem. A janela SQL não depende de classe ou
+nome de exemplo; o delta histórico usado na persistência não foi reduzido.
+A poda por caracteres descarta resposta anterior sem a pergunta respectiva.
+A poda por tokens ainda pode remover a âncora de um diálogo longo; não
+se promete uma memória semântica ilimitada. O índice temático existente
+permanece persistido, mas não seleciona mais a janela recente da rota.
+
+## Evidência e execução
+
+Ambiente isolado Linux, SQLite temporário, dependências disponíveis;
+sem GGUF, endpoint llama.cpp local indisponível. Sem acesso à máquina
+Windows de referência. Rede e modelo simulados nos testes de rota,
+payload HTTP interceptado em teste adicional. Nenhuma cota externa consumida.
+
+Antes: os testes novos de pontuação, atualidade, pronome e janela
+reproduziram falhas. Depois: 12 testes novos aprovados (`test_conversation_continuity.py`),
+incluindo paráfrase/forma alternativa, isolamento, falha sem retry,
+mudança de tema, proteção de parâmetros, origem do modelo, payload final
+e limite de caracteres.
+
+Com o mesmo conjunto de módulos materializados, a revisão-base executou
+387 testes: 376 aprovados, 10 falhas e 1 erro. A candidata executou
+399: 388 aprovados, 10 falhas e 1 erro, com a mesma lista de testes
+não aprovados (validação/migração Python, verificação de nomes
+indisponível: pyflakes não instalado). A causa completa desses 11
+resultados ainda não foi demonstrada; não os classificamos como aprovados.
+A suíte contém o corpus padrão de 100 mensagens pelo backend com modelo
+simulado. O manifesto de 10.000 e o corpus de carga não foram repetidos,
+conforme a nova orientação do criador. Não é checkout completo de todas
+as suítes do repositório. Node: 50/50; sintaxe JS e compilação Python OK.
+A suíte visual Playwright não iniciou: falta o executável Chromium
+instalado pelo Playwright; o wrapper Chromium do sistema também não tem
+o binário subjacente. Não equivale a aprovação visual.
+
+Os dois cenários do usuário (animais e telefone/câmera) foram usados
+para verificar encaminhamento, histórico e ausência de pesquisa
+espúria; a saída semântica nesses casos é simulada. Não houve teste A/B
+com modelo real, comparação de precisão nem medição de VRAM/latência no
+PC alvo. A hipótese de que o Qwen possa interpretar melhor o histórico
+contíguo continua sujeita ao teste prático, inclusive em mudanças sutis,
+retorno distante e texto com gralhas. A origem exata da interrupção
+observada na máquina do usuário e a cor da saída efetivamente exibida
+nessa revisão também não foram verificadas nessa máquina.
+
+## Próxima etapa
+
+Manter o Qwen3-8B Q4_K_M e o contexto 4096. O usuário pode usar
+conversas novas para testes práticos: desenho e alterações sucessivas,
+alternância de entidade mantendo a tarefa, mudança de objetivo, e uma
+retomada após comentário social. Avaliar primeiro se a mensagem atual
+foi compreendida e se o assunto mudou de maneira correta. Quando houver
+nova falha, comparar a mesma sequência com Qwen direto e payload real
+da AlexIA na máquina alvo. Não aumentar modelos, contexto ou dependências
+antes de determinar a camada responsável. Manter a PR em rascunho.

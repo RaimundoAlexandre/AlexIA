@@ -4,6 +4,20 @@ Especificação de referência aprovada conceitualmente em 17/12/2026.
 Não confundir o desenho com funcionalidades já implementadas. Avaliações,
 treinamento do Qwen e expansão de nichos estão fora desta etapa.
 
+## Etapa de continuidade — implementação 18/12/2026
+
+A rota de mensagens passa a ler os últimos dez registros adjacentes do chat
+antes da classificação. A categoria estimada não determina por si só o
+antecedente: o Qwen recebe os turnos recentes segundo o orçamento existente.
+Consultas literais e memória persistente continuam separadas. Uma edição de
+arte com estado verificável pode ser renderizada diretamente ou, em caso de
+frase não reconhecida, receber uma proposta semântica limitada na mesma
+geração; o aplicativo valida os parâmetros antes de aplicá-los. Não há um
+novo modelo, treinamento ou chamada obrigatória adicional. O estado atual
+é restrito a desenhos suportados e a janela recente, não uma solução geral
+de referências de longo prazo. Evidências, limitações e rota de avaliação:
+[CONVERSATIONAL_CONTINUITY.md](CONVERSATIONAL_CONTINUITY.md).
+
 ## Fluxo principal (alvo)
 
 ```mermaid

@@ -269,3 +269,42 @@ e internet simulados nos testes pertinentes. Não foi repetida a bateria
 de 1.000/10.000 casos. Expansão da janela, mudança de modelo, treinamento,
 benchmark físico e integração master continuam condicionados à etapa
 orgânica e à aprovação. O contexto permanece em 4096.
+
+### Fechamento técnico da candidata para ensaio orgânico
+
+Na mesma candidata, sem novas alterações de produção após a revisão acima:
+290 testes adicionais de memória, segurança, pesquisa, validação,
+provedor e exclusividade passaram. O corpus padrão de 100 mensagens
+(3 métodos de teste, modelo simulado) também passou. O teste existente
+de navegador foi concluído em Chromium isolado (9 resoluções, CSS/DOM,
+cores, recuperação de resposta e categorias de avaliação), reutilizando
+o binário de teste disponível; não utilizou navegador ou hardware do
+criador. A soma desta rodada é de 564 métodos Python sem falhas e 53
+testes Node. Não é uma execução integral de todas as suítes do repositório.
+
+Microbenchmark local de 30 iterações por etapa (240 operações,
+zero rede e zero geração neural): análise da pergunta mediana
+0,0687 ms/p95 0,1272 ms; revisão Python 0,2996/0,5378 ms;
+seleção histórica 0,2056/0,3105 ms. São medições isoladas em Linux,
+não demonstram ganho comparativo nem latência/VRAM/RAM no PC alvo.
+
+| Item do cronograma | Estado desta candidata |
+| --- | --- |
+| 1. Inconsistências de código | Causas reproduzidas nesta rodada corrigidas e verificadas |
+| 2. Coerência e precisão | Melhorias implementadas; semântica real ainda não avaliada |
+| 3. Compreensão e raciocínio contextual | Melhorias implementadas; semântica real ainda não avaliada |
+| 4. Revisão da integração cognitiva | Revisão seletiva e regressões concluídas |
+| 5. Verificação técnica | Regressões selecionadas e navegador aprovados |
+| 6. Ensaios orgânicos | A realizar pelo criador na candidata |
+| 7. Correções decorrentes | Dependem dos resultados do item 6 |
+| 8. Expansão de contexto | Adiada conforme orientação; manter 4096 |
+| 9. Desempenho | Microbenchmark técnico feito; medições físicas e Qwen pendentes |
+| 10. Treinamento do Qwen | Adiado até estabilização; não treinado |
+| 11. Alternativas de modelo local | Adiadas; nenhum modelo instalado |
+| 12. Consolidação na master | Candidata documentada; merge somente após aprovação |
+
+A conclusão técnica é limitada às causas reproduzidas e aos contratos
+exercitados. Não se declara aprovação dos 12 itens, nem validação neural,
+de pesquisas reais, desempenho físico ou portabilidade Windows.
+O recurso de imagem fotográfica não é comprovado por estes testes.
+Manter a PR em rascunho, sem mudança de versão, dependências ou modelo.

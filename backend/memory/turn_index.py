@@ -6,7 +6,7 @@ import sqlite3
 
 from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
 from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS, color_followup_candidate, color_followup_anchor
-from backend.analysis.text_art import drawing_feedback_candidate
+from backend.analysis.text_art import drawing_feedback_candidate, drawing_change_candidate
 
 
 @dataclass
@@ -73,7 +73,8 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
     spans = set()
     # Retomadas anafóricas precisam dos turnos realmente adjacentes.
     # A seleção temática poderia pular a âncora de uma cadeia de retomadas.
-    selectors = (("", (), 2),) if (_refers_to_latest_explanation(question) or drawing_feedback_candidate(question)) else (
+    selectors = (("", (), 2),) if (_refers_to_latest_explanation(question) or drawing_feedback_candidate(question)
+                 or drawing_change_candidate(question)) else (
         (" AND topic=?", (topic,), 2), ("", (), 1),
     )
     if color_followup_candidate(question):
@@ -101,8 +102,8 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
 
     for condition, args, limit in selectors:
         spans.update(tuple(row) for row in db.execute(
-            "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=?" + condition +
-            " ORDER BY first_id DESC LIMIT ?", (conversation_id, *args, limit)))
+            "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=? AND last_id<?" + condition +
+            " ORDER BY first_id DESC LIMIT ?", (conversation_id, before, *args, limit)))
     recent = [msg for start, end in sorted(spans) for msg in messages(start, end+1)]
     return History(recent + delta, delta, checkpoint)
 

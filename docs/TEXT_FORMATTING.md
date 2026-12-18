@@ -77,3 +77,39 @@ Medição isolada da análise e rasterização de um coração padrão neste
 ambiente de desenvolvimento (1000 execuções após a primeira): primeira
 0,791 ms; mediana 0,129 ms; p95 0,302 ms. Não inclui SQLite, transporte
 HTTP ou navegador e não é uma medição no computador do usuário.
+
+
+## Revisão: edição contextual e cor em desenhos
+
+O teste manual após a aprovação das palavras coloridas revelou duas causas
+distintas: a pergunta curta sobre contorno podia perder a forma anterior;
+a cor antes do bloco podia ser interpretada como Markdown (inclusive
+linhas horizontais), em vez de colorir caracteres monoespaçados.
+
+As formas locais agora têm um estado compacto no identificador do bloco:
+`text-art-{forma}-{linhas}-{fill|outline}-{cor|none}-{flags}`.
+As duas flags indicam tamanho e estilo explicitamente pedidos. A mensagem
+já persistida é suficiente para retomar o desenho; nenhuma tabela, cache
+global, dependência ou configuração adicional é necessária. O backend
+reconhece somente a resposta adjacente da conversa e valida toda a
+geometria ao decodificar o estado. Blocos text antigos, quando coincidem
+com o rasterizador e a pergunta anterior, permanecem editáveis.
+
+Pedidos isolados de mudança de cor, preenchimento/contorno e quantidade
+de linhas mantêm as demais propriedades. Um assunto novo encerra a
+continuidade implícita; não se busca um desenho remoto no histórico.
+O renderer usa os mesmos elementos pre/code, aplica somente classes da
+paleta existente e nunca habilita a execução Python para esse formato.
+As cores permanecem independentes da geometria e os espaços não passam
+pelo parser de ênfase, listas ou divisores. Respostas não suportadas
+continuam na rota habitual, sem garantia de qualidade do Qwen.
+A correção não pretende resolver toda a recuperação conversacional.
+
+Validação: 14 testes de arte (incluindo a matriz anterior de 350
+configurações), 50 testes Node de formatação e recuperação, 8 de
+cores/contexto, 9 de integração contextual e 77 de provedor passaram.
+A suíte de 104 rotas manteve as mesmas 10 falhas e 1 erro da referência;
+há indisponibilidade de Pyflakes no ambiente. Os testes de cor real e
+white-space no Chromium foram ampliados, mas dependem do binário de
+navegador ausente. A aprovação visual em Windows e o ensaio com Qwen real
+continuam pendentes. A bateria não substitui a campanha de 10.000 casos.

@@ -31,11 +31,36 @@ _FORMAT = re.compile(
 )
 # Shape names are parameters of one rasterizer. The entire remaining request
 # must match this grammar; no extra requirement is silently dropped.
-_SHAPE = re.compile(
-    r"^(?:(?:um|uma|o|a)\s+)?"
-    r"(?P<shape>coracao|circulo|losango|triangulo|quadrado|retangulo|estrela)"
-    r"(?P<style>\s+(?:preenchid[oa]|vazad[oa]|em contorno|so o contorno))?"
-    r"(?:\s+(?:com|de)\s+(?P<rows>\d{1,2})\s+(?:linhas|fileiras))?$"
+_SHAPES = ("coracao", "circulo", "losango", "triangulo", "quadrado", "retangulo", "estrela")
+_SHAPE = re.compile(r"^(?:(?:um|uma|o|a)\s+)?(?P<shape>" + "|".join(_SHAPES) + r")\b")
+_COLOR_NAMES = {
+    "red": ("vermelho", "vermelha"), "blue": ("azul",), "green": ("verde",),
+    "yellow": ("amarelo", "amarela"), "orange": ("laranja",),
+    "purple": ("roxo", "roxa", "violeta"), "pink": ("rosa",),
+    "cyan": ("ciano",), "teal": ("turquesa",), "lime": ("lima",),
+    "white": ("branco", "branca"), "gray": ("cinza", "grey"),
+    "success": (), "warning": (), "error": (), "info": (), "muted": (),
+}
+_COLORS = {name: color for color, names in _COLOR_NAMES.items() for name in (color, *names)}
+_MOD_COLOR = re.compile(
+    r"(?:(?:com (?:a )?cor|na cor|de cor|da cor|em|de|cor|para)\s+)?(?P<color>"
+    + "|".join(sorted(_COLORS, key=len, reverse=True)) + r")\b"
+)
+_MOD_CLEAR = re.compile(r"(?:sem cor|cor padrao|na cor padrao)\b")
+_MOD_OUTLINE = re.compile(r"(?:em contorno|so o contorno|apenas o contorno|contorno|vazad[oa]|sem preenchimento)\b")
+_MOD_FILL = re.compile(r"(?:preenchid[oa]|com preenchimento|em preenchimento|solido|solida)\b")
+_MOD_ROWS = re.compile(r"(?:com|de|para)\s+(?P<rows>\d{1,2})\s+(?:linhas|fileiras)\b")
+_EDIT_PREFIX = re.compile(
+    r"^(?:(?:e|agora|entao|por favor|pf)\s*[,;:]?\s+)*"
+    r"(?:(?:(?:vc|voce)\s+)?(?:(?:consegue|pode|poderia|conseguiria)\s+)?"
+    r"(?:desenh(?:e|a|ar)|fac[ao]|fazer|deix[ae]|deixar|coloque|colocar|"
+    r"pinte|pintar|mude|mudar|troque|trocar|colora|colorir|refaca|refazer)\b\s*)?"
+    r"(?:(?:o desenho|a figura|ele|ela|isso|o mesmo|a mesma)\s+)?"
+)
+# The fence info string carries state without a database migration or hidden
+# user preference. Only supported enumerations may be decoded.
+_STATE_HEADER = re.compile(
+    r"^text-art-(" + "|".join(_SHAPES) + r")-(\d{1,2})-(fill|outline)-([a-z]+)-([01])([01])$"
 )
 _FEEDBACK = re.compile(
     r"^(?:(?:mas|ainda|na verdade)\s+)*"
@@ -54,6 +79,7 @@ class Drawing:
     outline: bool = False
     explicit_rows: bool = False
     explicit_style: bool = False
+    color: str | None = None
 
 
 def is_text_art_request(question: str) -> bool:
@@ -61,7 +87,64 @@ def is_text_art_request(question: str) -> bool:
     return bool(_COMMAND.match(text) and _FORMAT.search(text))
 
 
+@dataclass(frozen=True)
+class DrawingChange:
+    outline: bool | None = None
+    rows: int | None = None
+    color: str | None = None
+    change_color: bool = False
+
+    def apply(self, spec: Drawing) -> Drawing:
+        return replace(
+            spec,
+            outline=spec.outline if self.outline is None else self.outline,
+            rows=spec.rows if self.rows is None else self.rows,
+            color=self.color if self.change_color else spec.color,
+            explicit_rows=spec.explicit_rows or self.rows is not None,
+            explicit_style=spec.explicit_style or self.outline is not None,
+        )
+
+
+def _parse_modifiers(text: str) -> DrawingChange | None:
+    """Consume the entire modifier list, rejecting unsupported/conflicting edits."""
+    change = DrawingChange()
+    text = text.strip()
+    while text:
+        match = _MOD_OUTLINE.match(text) or _MOD_FILL.match(text)
+        if match:
+            if change.outline is not None:
+                return None
+            change = replace(change, outline=bool(_MOD_OUTLINE.fullmatch(match[0])))
+        elif (match := _MOD_ROWS.match(text)):
+            rows = int(match["rows"])
+            if change.rows is not None or not 7 <= rows <= 31:
+                return None
+            change = replace(change, rows=rows)
+        elif (match := _MOD_CLEAR.match(text)):
+            if change.change_color:
+                return None
+            change = replace(change, change_color=True, color=None)
+        elif (match := _MOD_COLOR.match(text)):
+            if change.change_color:
+                return None
+            change = replace(change, change_color=True, color=_COLORS[match["color"]])
+        else:
+            return None
+        text = text[match.end():].lstrip()
+        if text.startswith(","):
+            text = text[1:].lstrip()
+            if not text:
+                return None
+        if text.startswith("e "):
+            text = text[2:].lstrip()
+            if not text:
+                return None
+    return change
+
+
 def parse_drawing(question: str) -> Drawing | None:
+    if len(question) > 256:
+        return None
     text = _normalized(question)
     command = _COMMAND.match(text)
     if not command or not _FORMAT.search(text):
@@ -71,15 +154,30 @@ def parse_drawing(question: str) -> Drawing | None:
     body = re.sub(r"^(?:(?:pra|para) mim\s+)?", "", body)
     body = re.sub(r"^(?:um\s+)?desenho\s+(?:de|do|da)\s+", "", body)
     body = re.sub(r"\s+(?:pra|para) mim$", "", body)
-    match = _SHAPE.fullmatch(body)
+    match = _SHAPE.match(body)
     if not match:
         return None
-    rows = int(match["rows"]) if match["rows"] else 13
-    if not 7 <= rows <= 31:
+    change = _parse_modifiers(body[match.end():])
+    return change.apply(Drawing(match["shape"])) if change is not None else None
+
+
+def parse_drawing_change(question: str) -> DrawingChange | None:
+    """Only edits with no new subject; a real previous artifact is required."""
+    if len(question) > 128:
         return None
-    style = (match["style"] or "").strip()
-    return Drawing(match["shape"], rows, style.startswith("vazad") or "contorno" in style,
-                   match["rows"] is not None, bool(style))
+    text = _normalized(question)
+    prefix = _EDIT_PREFIX.match(text)
+    body = text[prefix.end():].strip() if prefix else text
+    if not body:
+        return None
+    change = _parse_modifiers(body)
+    if change is None or change == DrawingChange():
+        return None
+    return change
+
+
+def drawing_change_candidate(question: str) -> bool:
+    return parse_drawing_change(question) is not None
 
 
 def drawing_feedback_candidate(question: str) -> bool:
@@ -171,7 +269,65 @@ def render_drawing(spec: Drawing) -> str:
                 for c, occupied in enumerate(row)).rstrip()
         for r, row in enumerate(grid)
     ]
-    return "```text\n" + "\n".join(lines) + "\n```"
+    if spec.color is not None and spec.color not in _COLOR_NAMES:
+        raise ValueError("Cor fora da paleta")
+    header = (
+        f"text-art-{spec.shape}-{spec.rows}-{'outline' if spec.outline else 'fill'}-"
+        f"{spec.color or 'none'}-{int(spec.explicit_rows)}{int(spec.explicit_style)}"
+    )
+    return "```" + header + "\n" + "\n".join(lines) + "\n```"
+
+
+def active_drawing(history: list[dict] | None) -> Drawing | None:
+    """Decode only the immediately preceding, validated drawing in this chat."""
+    if not history or len(history) < 2:
+        return None
+    user, assistant = history[-2:]
+    if user.get("role") != "user" or assistant.get("role") != "assistant":
+        return None
+    question, answer = user.get("content"), assistant.get("content")
+    if not isinstance(question, str) or not isinstance(answer, str) or len(answer) > 4096:
+        return None
+    original = parse_drawing(question)
+    if original is None and not (drawing_change_candidate(question) or drawing_feedback_candidate(question)):
+        return None
+    header, sep, _ = answer.partition("\n")
+    if not sep or not header.startswith("```"):
+        return None
+    match = _STATE_HEADER.fullmatch(header[3:])
+    if match:
+        shape, rows, style, color, explicit_rows, explicit_style = match.groups()
+        if not 7 <= int(rows) <= 31 or (color != "none" and color not in _COLOR_NAMES):
+            return None
+        spec = Drawing(shape, int(rows), style == "outline", explicit_rows == "1",
+                       explicit_style == "1", None if color == "none" else color)
+        if original is not None and spec != original:
+            return None
+        return spec if render_drawing(spec) == answer else None
+    # Compatibility with a drawing saved before the typed-fence protocol.
+    if original is not None and header == "```text":
+        legacy = "```text\n" + render_drawing(original).partition("\n")[2]
+        return original if legacy == answer else None
+    return None
+
+
+def change_drawing(history: list[dict] | None, question: str) -> str | None:
+    change = parse_drawing_change(question)
+    spec = active_drawing(history)
+    if spec is None or change is None:
+        return None
+    return render_drawing(change.apply(spec))
+
+
+def revise_active_drawing(history: list[dict] | None, question: str) -> str | None:
+    spec = active_drawing(history)
+    if spec is None or not drawing_feedback_candidate(question):
+        return None
+    if drawing_feedback_candidate(history[-2]["content"]) or (spec.explicit_rows and spec.explicit_style):
+        return "Pode me mostrar uma referência em texto ou indicar o formato que você quer? Assim ajusto o desenho sem repetir a tentativa anterior."
+    if not spec.explicit_style:
+        return render_drawing(replace(spec, outline=not spec.outline))
+    return render_drawing(replace(spec, rows=17 if spec.rows != 17 else 13))
 
 
 def revise_drawing(previous_questions: list[str], question: str) -> str | None:

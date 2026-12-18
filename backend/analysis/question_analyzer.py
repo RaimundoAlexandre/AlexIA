@@ -12,6 +12,7 @@ from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
     parse_drawing, is_text_art_request, drawing_revision_anchor, drawing_feedback_candidate,
+    drawing_change_candidate, active_drawing,
 )
 
 
@@ -233,18 +234,21 @@ def analyze_question(
     if site_target(clock_text) is not None:
         direct = "site_request"
     art_anchor = None
+    art_edit = drawing_change_candidate(raw_question)
+    if not direct and art_edit and active_drawing(history) is not None:
+        direct = "text_art_edit"
     if not direct and drawing_feedback_candidate(raw_question):
         art_questions = [item["content"] for item in (history or [])
                          if item.get("role") == "user" and isinstance(item.get("content"), str)]
         art_anchor = drawing_revision_anchor(art_questions, raw_question)
-        if art_anchor is not None and parse_drawing(art_questions[art_anchor]):
+        if active_drawing(history) is not None or (art_anchor is not None and parse_drawing(art_questions[art_anchor])):
             direct = "text_art_revision"
     if not direct and parse_drawing(raw_question):
         direct = "text_art"
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision"),
+            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -429,7 +433,7 @@ def analyze_question(
     # A request to create text art now is not itself a lookup for current
     # information. Preserve other temporal markers in the requested content.
     text_art = is_text_art_request(raw_question)
-    if text_art:
+    if text_art or art_edit:
         temporal_text = re.sub(r"^\s*agora\s*[,;:]?\s+", "", temporal_text, count=1)
     is_current = not (is_hardware_environment_question or is_alexia_model_question
                       or own_identity or own_storage or project_name or own_project_name_query) and (
@@ -580,7 +584,7 @@ def analyze_question(
             raw_question,
         )
     is_continuity = history_available and bool(
-        art_anchor is not None or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
+        art_edit or art_anchor is not None or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
         or _refers_to_latest_explanation(raw_question)
     )
 
@@ -987,6 +991,10 @@ def select_relevant_history(
     if current_turn:
         turns.append(current_turn)
 
+    if turns and analysis.requires_conversation_context and current_question and (
+            drawing_change_candidate(current_question) and active_drawing(history) is not None):
+        return turns[-1]
+
     # A correction of visual formatting needs the actual previous reply.
     # Keep the anchor and the latest turn, within the existing prompt limit.
     if turns and analysis.requires_conversation_context:
@@ -1005,6 +1013,9 @@ def select_relevant_history(
         )
         if art_anchor is not None:
             return [message for turn in turns[art_anchor:][-max(1, max_turns):] for message in turn]
+
+    if turns and analysis.requires_conversation_context and drawing_change_candidate(current_question):
+        return turns[-1]
 
     # Uma retomada sem assunto explícito depende da última resposta, e não
     # da categoria genérica atribuída à frase curta pelo classificador.

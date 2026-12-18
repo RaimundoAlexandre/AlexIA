@@ -8,7 +8,10 @@ from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.analysis.question_analyzer import analyze_question
 from backend.analysis.cognitive_coordinator import choose_research, ResearchAction
-from backend.analysis.text_art import Drawing, parse_drawing, render_drawing
+from backend.analysis.text_art import (
+    Drawing, parse_drawing, render_drawing, active_drawing, parse_drawing_change,
+)
+from backend.memory import turn_index
 
 
 class TextArtRouteTests(unittest.TestCase):
@@ -20,21 +23,21 @@ class TextArtRouteTests(unittest.TestCase):
         with connect(self.db_path) as db:
             db.execute("INSERT INTO conversations(id,title) VALUES (1,'Arte'),(2,'Controle')")
 
-    def send(self, question, cid=1, mode="hybrid"):
+    def send(self, question, cid=1, mode="hybrid", simulated="Resposta simulada."):
         config = {"provider": "local", "mode": mode, "sinapse_enabled": "true",
                   "feedback_learning_enabled": "false"}
         with (patch.object(routes, "connect", side_effect=lambda: connect(self.db_path)),
               patch.object(routes, "get_config", return_value=config),
-              patch.object(routes, "generate_local_reply", return_value="Resposta simulada.") as qwen,
+              patch.object(routes, "generate_local_reply", return_value=simulated) as qwen,
               patch.object(routes, "execute_research", return_value=("", {"status": "no_relevant_sources"})) as web):
             result = routes.send_message(cid, routes.MessageInput(content=question))
         return result, qwen.call_count, web.call_count
 
     @staticmethod
     def art(answer):
-        prefix = "```text\n"
-        assert answer.startswith(prefix) and answer.endswith("\n```"), answer
-        return answer[len(prefix):-4].splitlines()
+        header, sep, body = answer.partition("\n")
+        assert sep and header.startswith("```text-art-") and body.endswith("\n```"), answer
+        return body[:-4].splitlines()
 
     def test_heart_is_local_geometry_in_both_modes(self):
         for mode, question in (
@@ -113,6 +116,97 @@ class TextArtRouteTests(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertIsNone(parse_drawing(question))
+
+    def test_outline_then_color_preserve_active_shape_and_layout(self):
+        self.send("Escreva gato verde, cachorro amarelo e pintinho azul.",
+                  simulated="[color=green]gato[/color] [color=yellow]cachorro[/color] [color=blue]pintinho[/color]")
+        first, qwen, web = self.send("Desenhe um coração em texto.")
+        self.assertEqual((qwen, web), (0, 0))
+        second, qwen, web = self.send("E em contorno?")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertIn("coracao-13-outline-", second["assistant_message"].splitlines()[0])
+        third, qwen, web = self.send("Consegue desenhar em vermelho?")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertIn("coracao-13-outline-red-", third["assistant_message"].splitlines()[0])
+        self.assertEqual(second["assistant_message"].splitlines()[1:],
+                         third["assistant_message"].splitlines()[1:])
+        self.assertNotEqual(first["assistant_message"].splitlines()[1:],
+                            second["assistant_message"].splitlines()[1:])
+
+    def test_explicit_colored_drawing(self):
+        result, qwen, web = self.send("Desenhe um círculo em texto com a cor vermelha.")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertIn("circulo-13-fill-red-", result["assistant_message"].splitlines()[0])
+
+    def test_many_edits_preserve_state_across_database_connections(self):
+        cases = (
+            ("Desenhe uma estrela em texto com 9 linhas.", Drawing("estrela", 9, explicit_rows=True)),
+            ("e em contorno?", Drawing("estrela", 9, True, True, True)),
+            ("agora em azul", Drawing("estrela", 9, True, True, True, "blue")),
+            ("com 21 linhas", Drawing("estrela", 21, True, True, True, "blue")),
+            ("pinte de verde", Drawing("estrela", 21, True, True, True, "green")),
+            ("preenchida", Drawing("estrela", 21, False, True, True, "green")),
+            ("sem cor", Drawing("estrela", 21, False, True, True)),
+            ("e em vermelho?", Drawing("estrela", 21, False, True, True, "red")),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                result, qwen, web = self.send(question)
+                self.assertEqual((qwen, web), (0, 0))
+                self.assertEqual(result["assistant_message"], render_drawing(expected))
+                # send() opens a fresh connection each time; decode from SQLite.
+                with connect(self.db_path) as db:
+                    history = turn_index.load_history(db, 1, "e em contorno?").selected
+                self.assertEqual(active_drawing(history), expected)
+
+    def test_old_plain_fence_remains_editable_after_update(self):
+        original, _, _ = self.send("Desenhe um coração em texto.")
+        legacy = "```text\n" + original["assistant_message"].partition("\n")[2]
+        with connect(self.db_path) as db:
+            db.execute("UPDATE messages SET content=? WHERE id=?",
+                       (legacy, original["assistant_message_id"]))
+        result, qwen, web = self.send("e em contorno?")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertEqual(result["assistant_message"],
+                         render_drawing(Drawing("coracao", outline=True, explicit_style=True)))
+
+    def test_new_topic_and_new_chat_do_not_resurrect_old_shape(self):
+        self.send("Desenhe um coração em texto com a cor vermelha.")
+        self.send("Qual a fórmula da água?", simulated="H2O.")
+        for cid in (1, 2):
+            with self.subTest(cid=cid):
+                result, qwen, web = self.send("agora em azul", cid=cid)
+                self.assertEqual((qwen, web), (1, 0))
+                self.assertEqual(result["assistant_message"], "Resposta simulada.")
+        result, qwen, web = self.send("Desenhe um quadrado em texto.")
+        self.assertEqual((qwen, web), (0, 0))
+        self.assertEqual(result["assistant_message"], render_drawing(Drawing("quadrado")))
+
+    def test_history_cutoff_does_not_include_future_drawing(self):
+        self.send("Desenhe um círculo em texto.")
+        second, _, _ = self.send("Desenhe um coração em texto.")
+        with connect(self.db_path) as db:
+            history = turn_index.load_history(db, 1, "e em contorno?",
+                                              before=second["user_message_id"]).selected
+        self.assertEqual(active_drawing(history), Drawing("circulo"))
+
+    def test_invalid_state_and_unsupported_modifiers_do_not_silently_change_drawing(self):
+        spec = Drawing("coracao")
+        question = "Desenhe um coração em texto."
+        good = render_drawing(spec)
+        for tampered in (good.replace("fill-none", "fill-script"),
+                         good.replace("13-fill", "99-fill"),
+                         good.replace("*", "#", 1),
+                         render_drawing(Drawing("circulo"))):
+            with self.subTest(tampered=tampered[:40]):
+                history = [{"role": "user", "content": question}, {"role": "assistant", "content": tampered}]
+                self.assertIsNone(active_drawing(history))
+        for unsupported in ("em azul e vermelho", "com 99 linhas", "em contorno e preenchido",
+                            "em vermelho e explique como funciona", "em contorno e depois pesquise"):
+            self.assertIsNone(parse_drawing_change(unsupported))
+        self.assertIsNone(active_drawing([{"role": "user", "content": question},
+                                          {"role": "assistant", "content": good},
+                                          {"role": "user", "content": "outro assunto"}]))
 
     def test_actual_search_and_current_data_remain_eligible(self):
         for question in ("Pesquise exemplos de arte ASCII.", "Qual a previsão do tempo agora?",

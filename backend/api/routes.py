@@ -30,7 +30,9 @@ from backend.analysis.response_validation import (
 )
 from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
-from backend.analysis.text_art import parse_drawing, render_drawing, revise_drawing
+from backend.analysis.text_art import (
+    parse_drawing, render_drawing, revise_drawing, change_drawing, revise_active_drawing,
+)
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
@@ -1079,12 +1081,17 @@ def _video_reply(metadata):
     return None
 
 
-def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning):
+def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None):
     intent = analysis.intent
     if intent == "text_art":
         spec = parse_drawing(content)
         return render_drawing(spec) if spec is not None else None
+    if intent == "text_art_edit":
+        return change_drawing(history, content)
     if intent == "text_art_revision":
+        revision = revise_active_drawing(history, content)
+        if revision is not None:
+            return revision
         recent = db.execute(
             "SELECT content FROM messages WHERE conversation_id=? AND id<? "
             "AND role='user' AND generation_status='completed' ORDER BY id DESC LIMIT 2",
@@ -1402,7 +1409,7 @@ def _send_message(
             is_greeting = question_analysis.intent == "greeting"
             direct_reply = (
                 _conversation_reply(question_analysis, content, db, conversation_id, user_message_id,
-                                    provider, operation_mode, feedback_learning_enabled)
+                                    provider, operation_mode, feedback_learning_enabled, history=history)
                 if question_analysis.topic == "local_reply" and literal_message_reply is None else None
             )
             if question_analysis.topic == "local_clock":

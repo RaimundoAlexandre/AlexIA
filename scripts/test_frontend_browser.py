@@ -167,6 +167,14 @@ def run():
                     assert code.text_content() == art
                     assert code.evaluate("el => getComputedStyle(el).whiteSpace") == "pre"
                     page.evaluate("document.getElementById('message-99012').remove()")
+                    page.evaluate("""art => {
+                        addMessage('assistant', '```text-art-coracao-7-outline-red-01\\n' + art + '\\n```', 99013);
+                    }""", art)
+                    code = page.locator("#message-99013 .message-body pre code")
+                    assert code.text_content() == art
+                    assert code.evaluate("el => getComputedStyle(el).whiteSpace") == "pre"
+                    assert code.evaluate("el => getComputedStyle(el).color") == "rgb(255, 119, 119)"
+                    page.evaluate("document.getElementById('message-99013').remove()")
                     # Render real research metadata without network, model or database.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

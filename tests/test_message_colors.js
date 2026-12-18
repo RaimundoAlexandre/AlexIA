@@ -188,3 +188,37 @@ test("monospaced text art preserves leading spaces, Unicode and line breaks", ()
   assert.equal(code.textContent, drawing);
   assert.equal(spans(root).length, 0);
 });
+
+test("colored text-art fence preserves every character and applies only a palette class", () => {
+  const art = "  ***   ***\n **  ***  **\n  **     **\n      *";
+  const root = render("```text-art-coracao-7-outline-red-01\n" + art + "\n```");
+  const code = walk(root).find(n => n.tagName === "CODE");
+  assert.equal(code.textContent, art);
+  assert.ok(code.className.split(" ").includes("message-color-red"));
+  assert.equal(spans(root).length, 0);
+});
+
+test("text-art palette and invalid metadata do not enable code execution or HTML", () => {
+  const body = "  *  *\n ** **\n   *";
+  let calls = 0;
+  ctx.window.pythonConsole = { decorate: () => calls++ };
+  try {
+    for (const color of [...colors, "none", "unknown"]) {
+      const root = render("```text-art-coracao-7-outline-" + color + "-01\n" + body + "\n```");
+      const code = walk(root).find(n => n.tagName === "CODE");
+      assert.equal(code.textContent, body);
+      assert.equal(code.className.includes("message-color-"), colors.includes(color));
+    }
+    for (const header of ["text-art-coracao-99-outline-red-01", "text-art-coracao-7-outline-red-01 onclick=alert(1)",
+                          "text-art-unknown-7-outline-red-01", "text-art-coracao-7-outline-red-02"]) {
+      const root = render("```" + header + "\n<img src=x onerror=alert(1)>\n```");
+      const code = walk(root).find(n => n.tagName === "CODE");
+      assert.equal(code.textContent, "<img src=x onerror=alert(1)>");
+      assert.ok(!code.className.includes("message-color-"));
+      assert.equal(walk(root).filter(n => n.tagName === "IMG").length, 0);
+    }
+    assert.equal(calls, 0);
+  } finally {
+    delete ctx.window.pythonConsole;
+  }
+});

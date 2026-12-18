@@ -539,3 +539,57 @@ O usuário pode precisar reabrir o histórico após uma interrupção longa.
 Não é garantia de entrega exatamente uma vez para reenvios manuais.
 Não há novas consultas em envios bem-sucedidos. Os testes intermediários
 não contam para os 10.000 casos finais.
+
+
+## Entrega incremental: publicação transacional de coleções curadas (etapa offline)
+
+Cria-se um repositório separado de revisões de conhecimento. Cada versão
+contém a coleção completa de pacotes configurados e recebe um identificador
+SHA-256 calculado a partir dos hashes dos arquivos. O publicador não
+altera pacotes distribuídos nem dados pessoais. Copia uma candidata
+para área temporária no mesmo volume, sincroniza os arquivos, valida
+estrutura e conflitos e verifica se os bytes mudaram durante a cópia.
+Somente uma revisão completa, validada e identificada pode ser publicada.
+A troca do indicador active usa os.replace; a revisão anterior permanece
+preservada. Repetição da mesma coleção reutiliza sua revisão.
+
+O escritor exige revisão esperada e bloqueio exclusivo entre instâncias
+cooperantes. Uma publicação concorrente ou bloqueio deixado por processo
+interrompido é recusado. Após falha anterior à troca do indicador,
+a revisão anterior continua ativa; após falha posterior à troca,
+é obrigatório inspecionar o resultado antes de repetir. Não restaura
+automaticamente uma revisão antiga. A reativação é explícita e revalida
+o conteúdo escolhido, o que não substitui autorização editorial para
+reintroduzir conhecimentos anteriormente revogados. Um indicador ou
+revisão ativa corrompidos exigem intervenção de manutenção; não se faz
+fallback silencioso nem remove bloqueio automaticamente. A imutabilidade
+é uma convenção operacional do publicador, não proteção contra agentes
+com acesso de escrita ao sistema de arquivos.
+
+Ferramenta de manutenção separada:
+scripts/publish_sinapse_knowledge.py, comandos inspect, publish e activate,
+com --store obrigatório e --expected obrigatório nas alterações.
+Usar somente armazenamento separado e coleções curadas; manter o
+repositório local de revisões fora do versionamento Git. Não existe
+ingestão automática da internet nem ativação nas respostas da AlexIA.
+A integração do indicador com a leitura dos pacotes, a seleção de uma
+única revisão por consulta e a invalidação dos índices dependentes são
+a próxima etapa. A ativação no repositório de revisões NÃO modifica a
+coleção atualmente utilizada pelo backend.
+
+Treze testes automatizados executados em Linux/Python 3.13.5 com arquivos
+reais temporários e os módulos existentes de governança e auditoria.
+Todos aprovados. Incluem versão inicial, atualização, reativação explícita,
+conflitos, pacotes ausentes/excedentes/inválidos, revisão esperada
+desatualizada, idempotência por conteúdo, falhas injetadas antes e
+depois da troca de indicador, alterações externas, indicador inválido,
+bloqueio e separação da origem/destino. A CLI e a suíte integral ainda
+precisam de validação no repositório completo. Não há resultado de
+desempenho, resistência a perda de energia ou desconexão física.
+Sincronização de diretórios é efetuada em POSIX; não há equivalente
+portável na biblioteca padrão para Windows. A garantia de atomicidade
+depende do sistema de arquivos e do armazenamento. Não há política
+automática de remoção de revisões: retenção, recuperação de bloqueios
+órfãos e limites de armazenamento continuam pendentes. Nenhuma
+configuração de produção, banco pessoal, avaliação ou pacote original
+foi alterado. Não conta para a bateria final de 10.000 casos.

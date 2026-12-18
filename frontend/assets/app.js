@@ -1052,6 +1052,55 @@ async function waitForReplyDisplay(started, label) {
   await new Promise(resolve => window.setTimeout(resolve, Math.ceil(remaining)));
 }
 
+// A recuperação consulta somente o histórico; nunca repete um POST.
+function classifyReplyRecovery(messages, lookup) {
+  if (!Array.isArray(messages)) return "unknown";
+  const users = messages.filter(message => message?.role === "user" &&
+    Number.isSafeInteger(message.id) && (lookup.messageId !== undefined
+      ? message.id === lookup.messageId
+      : message.id > lookup.afterId && message.content === lookup.content));
+  if (users.length !== 1) return "unknown";
+  const user = users[0];
+  if (user.generation_status === "failed") return "failed";
+  if (user.generation_status === "pending") return "pending";
+  if (user.generation_status !== "completed") return "unknown";
+  // Uma resposta confirmada é inserida na mesma transação da pergunta.
+  const next = messages.find(message => Number.isSafeInteger(message?.id) && message.id > user.id);
+  return next?.role === "assistant" && next.generation_status === "completed"
+    ? "completed" : "unknown";
+}
+
+async function readConversationForRecovery(conversationId) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2000);
+  try {
+    return await api(`/conversations/${conversationId}`, {signal: controller.signal});
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function recoverReplyFromHistory(conversationId, lookup, {
+  read = () => readConversationForRecovery(conversationId),
+  wait = ms => new Promise(resolve => window.setTimeout(resolve, ms)),
+  available = () => sessionIsActive && activeId === conversationId,
+} = {}) {
+  let state = "unknown";
+  for (const delay of [0, 250, 500, 1000]) {
+    if (!available()) break;
+    if (delay) await wait(delay);
+    if (!available()) break;
+    try {
+      const data = await read();
+      state = classifyReplyRecovery(data?.messages, lookup);
+      if (state === "completed" || state === "failed") return state;
+    } catch {
+      // O histórico pode estar temporariamente indisponível. Não inferir falha.
+    }
+  }
+  return state;
+}
+
 async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
@@ -1061,6 +1110,8 @@ async function sendMessage(event) {
 
   let requestConversationId = null;
   let previousMaxMessageId = 0;
+  let postStarted = false;
+  let persistedUserId;
   let pending = null;
   busy = true;
   $("send-button").disabled = true;
@@ -1101,9 +1152,11 @@ async function sendMessage(event) {
     $("messages").appendChild(pending);
     startActivityStatusPolling(requestConversationId, activity.label);
 
+    postStarted = true;
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", headers: {"X-Alexia-Python": "console"}, body: JSON.stringify({ content })
     });
+    persistedUserId = Number.isSafeInteger(result.user_message_id) ? result.user_message_id : undefined;
     await waitForReplyDisplay(started, activity.label);
     pending.remove();
 
@@ -1133,29 +1186,29 @@ async function sendMessage(event) {
     await loadConversations();
   } catch (error) {
     pending?.remove();
-    let savedRequest = false;
-
-    if (requestConversationId !== null) {
-      try {
-        const data = await api("/conversations/" + requestConversationId);
-        const savedUserMessage = [...data.messages].reverse().find(
-          (message) =>
-            message.role === "user" &&
-            message.id > previousMaxMessageId &&
-            message.content === content
-        );
-        savedRequest = Boolean(savedUserMessage);
-        if (activeId === requestConversationId) {
-          await openConversation(requestConversationId);
+    stopActivityStatusPolling();
+    if (postStarted && requestConversationId !== null) {
+      const recovery = await recoverReplyFromHistory(requestConversationId, {
+        messageId: persistedUserId, afterId: previousMaxMessageId, content
+      });
+      if (activeId === requestConversationId && sessionIsActive) {
+        const known = recovery !== "unknown";
+        let refreshed = false;
+        if (known) {
+          try {
+            await openConversation(requestConversationId);
+            refreshed = true;
+          } catch {}
         }
-      } catch {
-        // A falha de consulta não deve ocultar o erro original.
+        if (activeId === requestConversationId && (!refreshed || recovery === "pending")) {
+          addMessage("assistant", recovery === "pending"
+            ? "A pergunta foi registrada e ainda pode estar em processamento. Reabra a conversa para conferir a resposta."
+            : "Não foi possível confirmar a exibição da resposta. Confira o histórico antes de reenviar a pergunta.");
+        }
       }
-    }
-
-    if (!savedRequest &&
-        (requestConversationId === null || activeId === requestConversationId)) {
-      addMessage("assistant", "Não foi possível responder: " + error.message);
+    } else if (requestConversationId === null || activeId === requestConversationId) {
+      // Nenhum envio de mensagem foi iniciado: é seguro restaurar o rascunho.
+      addMessage("assistant", "Não foi possível enviar: " + error.message);
       if (!input.value.trim()) {
         input.value = content;
         input.style.height = "auto";
@@ -1207,10 +1260,20 @@ async function retryMessage(messageId) {
     await loadConversations();
   } catch (error) {
     pending?.remove();
-    if (activeId === conversationId) {
-      await openConversation(conversationId).catch(() => {});
+    stopActivityStatusPolling();
+    const recovery = await recoverReplyFromHistory(conversationId, {messageId});
+    if (activeId === conversationId && sessionIsActive) {
+      let refreshed = false;
+      if (recovery !== "unknown") {
+        try {
+          await openConversation(conversationId);
+          refreshed = true;
+        } catch {}
+      }
+      if (activeId === conversationId && (!refreshed || recovery === "pending")) {
+        addMessage("assistant", "Não foi possível confirmar a nova tentativa. Confira o histórico antes de tentar novamente.");
+      }
     }
-    alert("Não foi possível tentar novamente: " + error.message);
   } finally {
     stopActivityStatusPolling();
     busy = false;

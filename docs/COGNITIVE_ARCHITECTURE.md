@@ -505,3 +505,37 @@ diagnóstico após commit; o cliente ainda pode receber erro embora
 a resposta esteja gravada. Não altera avaliações, configuração
 SQLite, esquema, política de preferências ou dados originais.
 Não conta para a bateria final de 10.000 casos.
+
+
+## Entrega incremental: recuperação de resposta após falha de comunicação
+
+A interface distingue estado persistido concluído, falho, pendente e
+inconclusivo. Após erro no envio ou na nova tentativa, consulta somente
+o histórico, em até quatro tentativas com intervalos de 0/250/500/1000 ms
+e timeout de 2 s por consulta de recuperação. Trocar de conversa ou
+perder a sessão interrompe novas consultas. Quando conhecido, usa o
+ID da pergunta; se o POST não retornou um ID, exige uma única pergunta
+com conteúdo igual e ID posterior ao maior ID exibido antes do envio.
+Confirma estado completed apenas com uma resposta assistant imediatamente
+posterior na lista ordenada. Não repete POST, não repõe automaticamente
+o texto no campo de envio após uma tentativa ambígua e não declara
+falha sem confirmação. Se a pergunta continua pendente ou não pode ser
+confirmada, orienta conferir o histórico antes de repetir. Sem tentativa
+de POST, preserva a restauração do rascunho.
+
+Oito testes Node.js da lógica isolada executados e aprovados, com
+leituras simuladas. A suíte de browser ganhou uma regressão de resposta
+HTTP perdida, estado pendente seguido de confirmado e contagem de POSTs
+e mensagens exibidas; ainda não executada. O teste Node passa a integrar
+a CI já existente. Nenhum novo endpoint, dependência, alteração no banco
+ou nas avaliações. Atualização do identificador de cache do script.
+
+Limitações: o caminho sem ID usa uma heurística baseada no histórico
+exibido, não um token persistente de idempotência; não garante identidade
+inequívoca em presença de alterações externas concorrentes. A recuperação
+é limitada, não aguarda indefinidamente o modelo, e a consulta normal
+ao reabrir a conversa não possui o timeout específico de recuperação.
+O usuário pode precisar reabrir o histórico após uma interrupção longa.
+Não é garantia de entrega exatamente uma vez para reenvios manuais.
+Não há novas consultas em envios bem-sucedidos. Os testes intermediários
+não contam para os 10.000 casos finais.

@@ -290,7 +290,9 @@ def run():
                             window.api = async (path, options = {}) => {
                                 if (path.endsWith('/activity')) return {state: 'analysis'};
                                 if (path === '/conversations') return [];
-                                if (path === '/conversations/8') return {messages: failed ? [] : [
+                                if (path === '/conversations/8') return {messages: failed ? [
+                                    {role: 'user', content: 'Teste', id: 21, generation_status: 'failed'}
+                                ] : [
                                     {role: 'assistant', content: 'Resposta', id: 22}
                                 ]};
                                 if (options.method === 'POST') {
@@ -336,6 +338,37 @@ def run():
                         assert 1099 <= times["slow"] < 1950 and times["error"] < 950, times
                         assert times["calls"] == 4, times
                         print("PASS reply timing (ms)", times)
+                        recovery = page.evaluate("""async () => {
+                            let posts = 0, reads = 0;
+                            window.api = async (path, options = {}) => {
+                                if (path.endsWith('/activity')) return {state: 'analysis'};
+                                if (path === '/conversations') return [];
+                                if (path === '/conversations/8') {
+                                    reads++;
+                                    return {messages: [
+                                        {role: 'user', content: 'Teste de recuperação', id: 31,
+                                         generation_status: reads === 1 ? 'pending' : 'completed'},
+                                        ...(reads === 1 ? [] : [{role: 'assistant', content: 'Resposta recuperada',
+                                                                 id: 32, generation_status: 'completed'}])
+                                    ]};
+                                }
+                                if (options.method === 'POST') {
+                                    posts++;
+                                    throw new Error('Resposta HTTP perdida');
+                                }
+                                throw new Error(path);
+                            };
+                            activeId = 8;
+                            $('messages').replaceChildren();
+                            $('message-input').value = 'Teste de recuperação';
+                            await sendMessage();
+                            return {posts, reads, busy, draft: $('message-input').value,
+                                    userCount: document.querySelectorAll('#message-31').length,
+                                    answerCount: document.querySelectorAll('#message-32').length};
+                        }""")
+                        assert recovery == {"posts": 1, "reads": 3, "busy": False, "draft": "",
+                                            "userCount": 1, "answerCount": 1}, recovery
+                        print("PASS recovery after lost HTTP reply", recovery)
                     print(f"PASS settings layout {label}: actions visible, content scrolls")
                 finally:
                     page.close()

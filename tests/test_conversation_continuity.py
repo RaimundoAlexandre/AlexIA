@@ -65,6 +65,20 @@ class ConversationContinuityTests(unittest.TestCase):
             model.assert_called_once()
             web.assert_not_called()
 
+    def test_self_contained_question_with_intro_drops_unrelated_history(self):
+        for cid, question in (
+            (1, "Tenho três mudas de feijão. Por que plantas precisam de luz?"),
+            (2, "Comprei um aquário. Como funciona a filtragem biológica?"),
+        ):
+            self.send("Explique COUNT(*) no SQLite.", "COUNT(*) conta linhas.", cid=cid)
+            _, model, web = self.send(question, cid=cid)
+            web.assert_not_called()
+            self.assertNotIn("COUNT(", str(model.call_args.args[0]))
+            self.assertIn(question, model.call_args.args[0][-1]["content"])
+        self.send("O motor não liga.", "Pode ser a bateria.")
+        _, model, web = self.send("Tenho um problema. Por que não funciona?")
+        self.assertIn("O motor não liga.", str(model.call_args.args[0]))
+
     def test_sinapse_priority_only_for_independent_requests(self):
         self.config["sinapse_enabled"] = "true"
         self.send("Assunto anterior.", "Resposta anterior.")

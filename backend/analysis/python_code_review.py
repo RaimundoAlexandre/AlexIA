@@ -67,6 +67,20 @@ def _recover_for_analysis(source: str) -> tuple[str, ast.Module | None, tuple[in
     return source, None, ()
 
 
+def _literal_zero_divisors(tree: ast.Module) -> list[int]:
+    """Concrete built-in arithmetic risks; no flow or name inference."""
+    return [
+        node.lineno for node in ast.walk(tree)
+        if (isinstance(node, ast.BinOp)
+            and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+            and isinstance(node.left, ast.Constant)
+            and type(node.left.value) in {int, float, bool}
+            and isinstance(node.right, ast.Constant)
+            and type(node.right.value) in {int, float, bool}
+            and node.right.value == 0)
+    ][:3]
+
+
 def _semantic_facts(tree: ast.Module) -> list[str]:
     """Retrieve documented language facts relevant to AST constructs.
 
@@ -81,18 +95,6 @@ def _semantic_facts(tree: ast.Module) -> list[str]:
     }
     ops = {type(node.op) for node in nodes if isinstance(node, ast.BinOp)}
     facts: list[str] = []
-    # A literal zero divisor is a concrete local risk, but the expression
-    # may be unreachable or its left operand may implement custom arithmetic.
-    for node in nodes:
-        if (isinstance(node, ast.BinOp)
-                and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
-                and isinstance(node.left, ast.Constant)
-                and type(node.left.value) in {int, float, bool}
-                and isinstance(node.right, ast.Constant)
-                and type(node.right.value) in {int, float, bool}
-                and node.right.value == 0):
-            facts.append(f"Linha {node.lineno}: operação numérica com divisor literal zero levanta ZeroDivisionError se avaliada. Verifique se o fluxo alcança a expressão; não confunda com erro de sintaxe.")
-            break
     if "input" in calls:
         facts.append("A função nativa input() retorna str; int() converte texto numérico válido e pode levantar ValueError. Referência: https://docs.python.org/3/library/functions.html#input")
     if ast.Mult in ops:
@@ -152,8 +154,6 @@ def build_python_review_context(question: str) -> str:
         if report.issues:
             for issue in report.issues[:4]:
                 result.append(f"Linha {issue.line or '?'}: {issue.detail}")
-        else:
-            result.append("Nenhum problema detectado nas verificações disponíveis; isso não comprova a lógica.")
         if any(issue.kind == "syntax" for issue in report.issues):
             candidate, tree, edits = _recover_for_analysis(source)
             if tree is None or not edits:
@@ -164,12 +164,19 @@ def build_python_review_context(question: str) -> str:
             for issue in secondary.issues[:4]:
                 result.append(f"Linha {issue.line or '?'} (após recuperação): {issue.detail}")
             if not secondary.issues:
-                result.append("Após recuperação, nenhum outro problema detectado pelas verificações disponíveis.")
+                result.append("Após recuperação, nenhum diagnóstico adicional de sintaxe ou nomes.")
         else:
             try:
                 tree = _parse(source)
             except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
                 continue
+        zero_lines = _literal_zero_divisors(tree)
+        if zero_lines:
+            scope = " (após recuperação)" if any(issue.kind == "syntax" for issue in report.issues) else ""
+            for line in zero_lines:
+                result.append(f"Bloco {index}, linha {line}{scope}: operação numérica com divisor literal zero levanta ZeroDivisionError se avaliada. Verifique se o fluxo alcança a expressão; não confunda com erro de sintaxe.")
+        elif not report.issues:
+            result.append("Nenhum problema detectado nas verificações disponíveis; isso não comprova a lógica.")
         for fact in _semantic_facts(tree):
             if fact not in facts:
                 facts.append(fact)

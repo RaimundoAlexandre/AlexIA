@@ -5,6 +5,7 @@ import unittest
 from starlette.websockets import WebSocketDisconnect
 
 from backend.core.tab_sessions import TabSessionManager
+from backend.providers.generation_guard import GenerationGate
 
 
 class FakeWebSocket:
@@ -278,6 +279,7 @@ class TabSessionManagerTests(unittest.TestCase):
                 shutdown_delay=0.03,
                 retry_delay=0.01,
                 stop_server=stop_server,
+                generation_gate=GenerationGate(),
             )
             manager.configure_shutdown_callback(exited.set)
 

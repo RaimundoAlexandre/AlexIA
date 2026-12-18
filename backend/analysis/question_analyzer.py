@@ -119,6 +119,17 @@ def _explanation_guidance(text: str) -> str:
     if (len(text) > 200 or any(ch in text for ch in ("\n", "`", "#", ":", ";"))
             or "?" in text.rstrip("?") or _CUSTOM_EXPLANATION.search(text)):
         return ""
+    # Uma breve declaração de situação seguida de uma pergunta causal
+    # com sujeito explícito ou sobre mecanismo nomeado continua autocontida.
+    # Não separe pedidos compostos nem perguntas com sujeito elíptico.
+    intro = re.fullmatch(
+        r"(?:tenho|comprei|possuo|estou (?:estudando|usando)) [^.!?]{1,95}\.\s+"
+        r"((?:por que|por qual motivo) (?:(?:o|a|os|as|um|uma) \w+|\w+s) \w+[^?]*"
+        r"|como funciona[m]? (?:o|a|os|as|um|uma) \w+[^?]*)\?",
+        text,
+    )
+    if intro:
+        text = intro.group(1)
     if text.startswith(("se ", "o que acontece se ", "o que acontece quando ")) or " se eu " in text:
         focus = ("Comece pela consequência. Se couber, diga sim ou não e explique por quê. "
                  "Evite instruções não pedidas.")

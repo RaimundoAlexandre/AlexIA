@@ -766,6 +766,19 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(result["user_message"], question)
         self.assertIn("Nenhum problema detectado", result["assistant_message"])
 
+    def test_zero_divisor_review_reaches_model_with_original_location(self):
+        fence = chr(96) * 3
+        question = f"Analise os erros.\n{fence}python\nif False:\n    x = 8 / 0\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local", "mode": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value="A expressão não é avaliada.") as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        model.assert_called_once()
+        context = model.call_args.kwargs["memory_context"]
+        self.assertIn("Bloco 1, linha 2", context)
+        self.assertIn("ZeroDivisionError se avaliada", context)
+        self.assertEqual(result["user_message"], question)
+
     def test_original_python_review_not_added_to_normal_question(self):
         with patch.object(routes, "connect", self.connect_test_db), \
              patch.object(routes, "get_config", return_value={"provider": "local"}), \

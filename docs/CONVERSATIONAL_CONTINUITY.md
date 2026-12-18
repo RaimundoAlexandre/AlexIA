@@ -235,3 +235,37 @@ range minúsculo mantém a resposta SINAPSE, e uma definição prévia
 preserva o caminho contextual do modelo. 74 testes direcionados
 aprovados; geração e rede simuladas. Validação real permanece
 reservada aos testes orgânicos do usuário.
+
+## Perguntas autocontidas com introdução, revisão Python e isolamento dos testes
+
+Uma declaração breve de situação seguida de pergunta causal com sujeito
+explícito, ou pergunta sobre mecanismo nomeado, não recebia a mesma
+seleção de contexto de uma explicação direta. Isso conservava histórico
+SQL em uma pergunta de biologia. A classificação agora reconhece essa
+estrutura restrita, mantendo a pergunta integral e as proteções existentes
+para referências e pedidos compostos. Perguntas elípticas continuam
+recebendo contexto anterior. Não é classificação semântica universal.
+
+A revisão Python detecta divisão, divisão inteira e módulo por zero
+literal entre constantes numéricas nativas, sem execução. A evidência
+identifica o bloco e a linha, distingue recuperação de sintaxe e deixa
+explícito que a exceção depende de a expressão ser avaliada. Ela não
+contradiz mais esse diagnóstico com uma afirmação de ausência de problemas.
+Operandos dinâmicos e formatação de strings não recebem esse diagnóstico.
+
+O teste de encerramento automático da última aba usava o bloqueio global
+da aplicação e o deixava encerrando, como esperado em produção, mas
+impedia as suítes seguintes de enviar mensagens no mesmo processo.
+O teste passa a usar uma instância independente de GenerationGate.
+Nenhuma mudança na política de encerramento em produção.
+
+Antes: duas regressões novas falharam; a sequência das suítes de abas
+e desenhos produziu 31 erros por encerramento. Depois: 246 testes
+direcionados (análise, continuidade, revisão, rotas, abas, desenhos
+e integração SINAPSE) e 25 de coordenação, orçamento, contexto e reuso
+verificado aprovados. Também 53 testes Node e a sintaxe do frontend
+passaram. Ambiente isolado Linux com dependências disponíveis; modelo
+e internet simulados nos testes pertinentes. Não foi repetida a bateria
+de 1.000/10.000 casos. Expansão da janela, mudança de modelo, treinamento,
+benchmark físico e integração master continuam condicionados à etapa
+orgânica e à aprovação. O contexto permanece em 4096.

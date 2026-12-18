@@ -46,3 +46,4 @@ data/*.sqlite3-*
 
 # Repositório local de revisões curadas da SINAPSE
 /data/knowledge/
+/data/knowledge.required

@@ -652,3 +652,49 @@ um agente que possa reescrever os arquivos e o indicador. O usuário
 não deve publicar coleções reais antes da validação integrada.
 Nenhuma alteração nos dados pessoais, avaliações, modelo ou pacotes
 distribuídos. Os testes intermediários não contam para os 10.000 finais.
+
+
+## Entrega incremental: proteção contra perda do repositório e retenção
+
+Antes de ativar uma coleção publicada, grava e sincroniza o marcador
+persistente adjacente ao repositório (data/knowledge.required na
+instalação). Se a pasta de revisões desaparecer e o marcador permanecer,
+a leitura recusa o retorno aos pacotes distribuídos. Uma ativação inicial
+interrompida após a criação do marcador também falha de modo conservador.
+Não remove o marcador nem reativa versões antigas automaticamente.
+Uma instalação que nunca publicou mantém o comportamento original
+sem criar arquivos na consulta. Coleções anteriores à implementação
+do marcador recebem a proteção na próxima publicação ou reativação
+explícita, inclusive sem troca de revisão. A proteção não detecta
+perda simultânea do repositório e do marcador; ambos devem ser
+preservados juntos em backups e migrações. Um marcador parcial ou
+repositório perdido exige restauração de manutenção, não reenvio
+automático. Não é uma garantia contra perda física do volume.
+
+Limites iniciais conservadores: oito revisões e 64 MiB (67.108.864 bytes)
+de conteúdo lógico JSON retido. Não se trata de cota física do volume,
+nem inclui índices, metadados do sistema de arquivos ou resíduos de
+staging de uma interrupção. Uma coleção que exceda o teto não é lida
+integralmente; a leitura limita os bytes pelo tamanho observado e
+recusa alteração de tamanho durante a leitura. A capacidade é verificada
+antes da cópia, e uma revisão já existente não ocupa outro slot.
+O limite bloqueia novas publicações, sem apagar revisões existentes
+ou alterar o indicador ativo. A seleção de uma revisão existente
+continua permitida com as verificações anteriores. A revisão retida
+incompleta impede o inventário e novas publicações, sem impedir a
+leitura da coleção ativa íntegra. A ferramenta ganha o comando
+inventory, somente leitura. Não há poda automática nem política de
+arquivo externo ainda; manutenção deve ocorrer offline, com backup,
+e sem leitores em andamento. Os limites são parâmetros provisórios
+a revisar com medições de escala, RAM e armazenamento portátil,
+não um aumento do orçamento global de 40 GB.
+
+Doze novos testes da política de retenção e um novo teste de
+consulta com índice quente e repositório removido foram executados
+junto com os 33 testes anteriores: 46/46 aprovados no Python 3.13.5,
+Linux, com arquivos temporários e SQLite real, incluindo funções
+extraídas da SINAPSE. A CLI e a integração completa ainda dependem
+da suíte do repositório. Não foi ativada coleção real nem executada
+limpeza de dados. Nenhuma alteração em avaliação, modelo, banco
+pessoal ou pacotes distribuídos. Testes intermediários não integram
+a bateria final de 10.000 casos.

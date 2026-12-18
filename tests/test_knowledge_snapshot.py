@@ -141,6 +141,14 @@ class KnowledgeSnapshotTests(unittest.TestCase):
         with patch.object(sn, "_matches", side_effect=unavailable), self.assertLogs(sn.logger, "WARNING"):
             self.assertEqual(self.notes(), [])
 
+    def test_removed_store_with_marker_never_reuses_warm_index(self):
+        import shutil
+        self.publish()
+        self.assertTrue(self.notes())
+        shutil.rmtree(self.store)
+        with self.assertLogs(sn.logger, "WARNING"):
+            self.assertEqual(self.notes(), [])
+
     def test_unrouted_question_does_not_read_revision_store(self):
         with patch.object(sn, "read_active_snapshot", side_effect=AssertionError("unexpected read")):
             self.assertEqual(sn._collect_hits([], {"unrelated"}, "2026-12-17"), [])

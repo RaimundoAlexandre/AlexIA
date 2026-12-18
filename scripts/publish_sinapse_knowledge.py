@@ -18,6 +18,7 @@ def main():
                         help="Pasta separada de revisões, fora da coleção candidata.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inspect")
+    commands.add_parser("inventory", help="Mostra revisões e limites, sem alterar arquivos.")
     publish = commands.add_parser("publish")
     publish.add_argument("candidate", type=Path)
     activate = commands.add_parser("activate")
@@ -27,6 +28,9 @@ def main():
                              help="Revisão ativa esperada, ou 'none' na primeira publicação.")
     args = parser.parse_args()
     try:
+        if args.command == "inventory":
+            print(json.dumps(publication.retention_status(args.store, ROUTES), indent=2))
+            return 0
         if args.command == "inspect":
             revision = publication.inspect_active(args.store, ROUTES)
         else:

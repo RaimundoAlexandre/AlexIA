@@ -9,6 +9,10 @@ import tempfile
 
 from backend.memory.knowledge_audit import audit_collection
 
+MAX_REVISIONS = 8
+MAX_RETAINED_BYTES = 64 * 1024 * 1024
+_REQUIRED_CONTENT = b"sinapse-published-v1\n"
+
 
 class PublicationError(ValueError):
     """An invalid candidate, revision, or publication precondition."""
@@ -51,11 +55,20 @@ def _read_collection(directory, names):
     if {p.name for p in directory.iterdir()} != expected:
         raise PublicationError("A coleção deve conter exatamente os pacotes configurados.")
     contents = {}
+    remaining = MAX_RETAINED_BYTES
     for name in names:
         file = directory / f"{name}.json"
         if file.is_symlink() or not file.is_file():
             raise PublicationError("Pacote inválido.")
-        contents[name] = file.read_bytes()
+        with file.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if size > remaining:
+                raise PublicationError("Coleção excede o limite de armazenamento.")
+            raw = handle.read(size + 1)
+        if len(raw) != size:
+            raise PublicationError("Pacote alterado durante a leitura.")
+        contents[name] = raw
+        remaining -= len(raw)
     return contents
 
 
@@ -77,6 +90,32 @@ def _validated_revision(directory, names):
     return revision
 
 
+def _required_path(store):
+    return store.with_name(store.name + ".required")
+
+
+def _publication_required(store):
+    marker = _required_path(store)
+    if marker.is_symlink():
+        raise PublicationError("Marcador de publicação inválido.")
+    try:
+        with marker.open("rb") as handle:
+            value = handle.read(len(_REQUIRED_CONTENT) + 1)
+    except FileNotFoundError:
+        return False
+    if value != _REQUIRED_CONTENT:
+        raise PublicationError("Marcador de publicação inválido.")
+    return True
+
+
+def _ensure_publication_required(store):
+    # Persist before activation, outside the revision directory. A partial
+    # marker after interruption fails closed; never remove it automatically.
+    if not _publication_required(store):
+        _write_file(_required_path(store), _REQUIRED_CONTENT)
+    _sync_dir(store.parent)
+
+
 def _active_id(store):
     pointer = store / "active"
     if pointer.is_symlink():
@@ -96,6 +135,8 @@ def inspect_active(store, areas):
     store = Path(store)
     names = _areas(areas)
     revision = _active_id(store)
+    if revision is None and _publication_required(store):
+        raise PublicationError("Revisão publicada ausente; restauração necessária.")
     if revision is not None:
         if _validated_revision(store / "revisions" / revision, names) != revision:
             raise PublicationError("A revisão ativa não corresponde ao conteúdo.")
@@ -105,7 +146,8 @@ def inspect_active(store, areas):
 def read_active_snapshot(store, areas):
     """Pin and verify the exact bytes of one published collection.
 
-    Only a nonexistent store permits use of the bundled collection. An
+    Only a nonexistent store without a publication marker permits use of the
+    bundled collection. An
     incomplete or damaged store must not silently reactivate older facts.
     The publisher has already audited the collection; its digest is not
     a signature or proof of the accuracy of its claims.
@@ -114,6 +156,8 @@ def read_active_snapshot(store, areas):
     try:
         store.lstat()
     except FileNotFoundError:
+        if _publication_required(store):
+            raise PublicationError("Repositório publicado ausente; restauração necessária.")
         return None
     if store.is_symlink() or not store.is_dir():
         raise PublicationError("Repositório de revisões inválido.")
@@ -147,6 +191,43 @@ def _check_expected(store, names, expected):
         raise PublicationError("A revisão ativa mudou; publicação recusada.")
 
 
+def retention_status(store, areas):
+    """Report retained revision counts and logical bytes, without deleting files."""
+    store = Path(store)
+    names = _areas(areas)
+    active = inspect_active(store, names)
+    directory = store / "revisions"
+    if directory.is_symlink():
+        raise PublicationError("Pasta de revisões inválida.")
+    revisions = []
+    if directory.exists():
+        for entry in sorted(directory.iterdir()):
+            revision = _revision_id(entry.name)
+            if entry.is_symlink() or not entry.is_dir():
+                raise PublicationError("Revisão retida inválida.")
+            if {p.name for p in entry.iterdir()} != {f"{name}.json" for name in names}:
+                raise PublicationError("Revisão retida incompleta.")
+            size = 0
+            for name in names:
+                file = entry / f"{name}.json"
+                if file.is_symlink() or not file.is_file():
+                    raise PublicationError("Pacote retido inválido.")
+                size += file.stat().st_size
+            revisions.append({"revision": revision, "bytes": size, "active": revision == active})
+    return {"active_revision": active, "revisions": revisions,
+            "retained_bytes": sum(item["bytes"] for item in revisions),
+            "max_revisions": MAX_REVISIONS, "max_bytes": MAX_RETAINED_BYTES}
+
+
+def _check_capacity(store, names, revision, size):
+    status = retention_status(store, names)
+    if any(item["revision"] == revision for item in status["revisions"]):
+        return
+    if (len(status["revisions"]) >= MAX_REVISIONS
+            or status["retained_bytes"] + size > MAX_RETAINED_BYTES):
+        raise PublicationError("Limite de revisões atingido; manutenção offline necessária.")
+
+
 def _activate(store, revision):
     # A failed replacement leaves the old pointer intact. A failure after
     # replacement is indeterminate to the caller: inspect before retrying.
@@ -169,7 +250,9 @@ def publish_collection(store, candidate, areas, *, expected):
         raise PublicationError("Separe a coleção candidata do repositório de revisões.")
     with _writer(store):
         _check_expected(store, names, expected)
-        source_revision = _collection_revision(candidate, names)
+        source = _read_collection(candidate, names)
+        source_revision = _snapshot_revision(source)
+        _check_capacity(store, names, source_revision, sum(map(len, source.values())))
         revisions = store / "revisions"
         revisions.mkdir(exist_ok=True)
         _sync_dir(store)
@@ -177,7 +260,7 @@ def publish_collection(store, candidate, areas, *, expected):
             staged = Path(tmp) / "collection"
             staged.mkdir()
             for name in names:
-                _write_file(staged / f"{name}.json", (candidate / f"{name}.json").read_bytes())
+                _write_file(staged / f"{name}.json", source[name])
             revision = _validated_revision(staged, names)
             if revision != source_revision or _collection_revision(candidate, names) != source_revision:
                 raise PublicationError("A coleção candidata mudou durante a cópia.")
@@ -189,6 +272,7 @@ def publish_collection(store, candidate, areas, *, expected):
                 _sync_dir(staged)
                 staged.rename(destination)
                 _sync_dir(revisions)
+            _ensure_publication_required(store)
             if revision != expected:
                 _activate(store, revision)
             return revision
@@ -203,6 +287,7 @@ def activate_revision(store, revision, areas, *, expected):
         _check_expected(store, names, expected)
         if _validated_revision(store / "revisions" / revision, names) != revision:
             raise PublicationError("Revisão selecionada não corresponde ao conteúdo.")
+        _ensure_publication_required(store)
         if revision != expected:
             _activate(store, revision)
         return revision

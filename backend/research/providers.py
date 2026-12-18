@@ -346,8 +346,10 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
     to use search.list because channel titles are not unique.
     """
     text = " ".join(str(raw or "").split())
+    # Parse the entire URL, including an untrusted host or scheme. Starting
+    # inside another domain, path or query could falsely certify a handle.
     url_match = re.search(
-        r"(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/[^\s<>\x22']+",
+        r"(?i)(?:^|(?<=[\s(\[<\x22']))(?:[a-z][a-z0-9+.-]*://|(?:www\.|m\.)?youtube\.com/)[^\s<>\x22']+",
         text,
     )
     if url_match:
@@ -411,7 +413,7 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
         return None
 
     handles = re.findall(
-        r"(?<![A-Za-z0-9._-])@[A-Za-z0-9._-]{3,30}(?![A-Za-z0-9._-])",
+        r"(?<![A-Za-z0-9._/-])@[A-Za-z0-9._-]{3,30}(?![A-Za-z0-9._-])",
         text,
     )
     unique_handles = list(dict.fromkeys(handle.casefold() for handle in handles))

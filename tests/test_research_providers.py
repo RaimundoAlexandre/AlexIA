@@ -225,6 +225,19 @@ class ResearchProviderTests(unittest.TestCase):
             )
         )
 
+    def test_direct_locator_checks_the_whole_host_and_not_a_url_substring(self):
+        for text in ("https://notyoutube.com/@Canal_001", "notyoutube.com/@Canal_001",
+                     "https://outra.example/youtube.com/@Canal_001",
+                     "https://outra.example/?next=https://youtube.com/@Canal_001",
+                     "https://usuario@youtube.com/@Canal_001",
+                     "https://canal.youtube.com/@Canal_001", "ftp://youtube.com/@Canal_001"):
+            with self.subTest(text=text):
+                self.assertIsNone(providers._extract_youtube_channel_locator(text))
+        for text in ("Canal (youtube.com/@Canal_001).", "https://m.youtube.com/@Canal_001/videos",
+                     "www.youtube.com/@Canal_001", "Conhece @Canal_001?"):
+            with self.subTest(text=text):
+                self.assertEqual(providers._extract_youtube_channel_locator(text)["value"], "@Canal_001")
+
     def test_youtube_search_confirms_channel_id_and_returns_public_metadata(self):
         search_payload = {
             "items": [{

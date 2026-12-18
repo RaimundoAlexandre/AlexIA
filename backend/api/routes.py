@@ -30,6 +30,9 @@ from backend.analysis.response_validation import (
 )
 from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
+from backend.analysis.display_artifact import (
+    DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
+)
 from backend.analysis.text_art import (
     parse_drawing, render_drawing, revise_drawing, change_drawing, active_drawing,
     drawing_edit_guidance, apply_semantic_drawing_edit,
@@ -1085,6 +1088,8 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None):
     intent = analysis.intent
+    if intent == "display_artifact":
+        return display_reply(content, history)
     if intent == "text_art":
         spec = parse_drawing(content)
         return render_drawing(spec) if spec is not None else None
@@ -1475,7 +1480,7 @@ def _send_message(
             # The fallback is offered only against the last verified rendered
             # drawing and never during literal retrieval or external research.
             semantic_artifact = (
-                active_drawing(history)
+                (active_drawing(history) or active_display_artifact(history))
                 if provider == "local" and not context_free
                 and literal_message_reply is None and learning_capability_reply is None
                 and not referenced_message_context and not question_analysis.requires_web_search
@@ -1483,7 +1488,8 @@ def _send_message(
                 else None
             )
             if semantic_artifact is not None:
-                analysis_context += "\n" + drawing_edit_guidance(semantic_artifact)
+                analysis_context += "\n" + (display_edit_guidance(semantic_artifact)
+                    if isinstance(semantic_artifact, DisplayArtifact) else drawing_edit_guidance(semantic_artifact))
             applicable_feedback_lessons = (
                 get_applicable_feedback_lessons(
                     db, content, standalone_explanation=standalone_explanation
@@ -1747,7 +1753,9 @@ def _send_message(
         phase_started = time.perf_counter()
         if local_model_used:
             if semantic_artifact is not None:
-                answer = apply_semantic_drawing_edit(answer, semantic_artifact)
+                answer = (apply_display_edit(answer, semantic_artifact)
+                          if isinstance(semantic_artifact, DisplayArtifact)
+                          else apply_semantic_drawing_edit(answer, semantic_artifact))
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False

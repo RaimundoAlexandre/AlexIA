@@ -222,3 +222,21 @@ test("text-art palette and invalid metadata do not enable code execution or HTML
     delete ctx.window.pythonConsole;
   }
 });
+
+test("custom drawings preserve exact line geometry and apply only the allowed color", () => {
+  const body = "  *****     *****\n *******   *******\n*******************\n         *";
+  for (const color of [...colors, "none", "invalid"]) {
+    const root = render("```text-art-custom-" + color + "\n" + body + "\n```");
+    const code = walk(root).find(n => n.tagName === "CODE");
+    assert.equal(code.textContent, body);
+    assert.equal(code.className.includes("message-color-"), colors.includes(color));
+  }
+});
+
+test("bold edit of a colored word preserves both formatting layers", () => {
+  const root = render("[color=yellow]**Jesus**[/color]");
+  const span = spans(root)[0];
+  assert.equal(span.className, "message-color-yellow");
+  assert.equal(span.textContent, "Jesus");
+  assert.equal(walk(span).filter(n => n.tagName === "STRONG").length, 1);
+});

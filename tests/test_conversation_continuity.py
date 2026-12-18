@@ -195,6 +195,102 @@ class ConversationContinuityTests(unittest.TestCase):
             for content in (f"Assunto independente {i}.", f"Resposta {i}.")
         ])
 
+    def test_time_words_do_not_turn_conversation_or_display_tasks_into_research(self):
+        self.send("bom dia", "Bom dia!")
+        for question, answer in (
+            ("então, estou um pouco triste hoje", "Sinto muito. Quer conversar?"),
+            ("Hoje fiquei cansado das dificuldades do projeto.", "Entendo."),
+            ("quatal me mostrar um emoti de gato", "🐱"),
+            ("agora o de um cachorro", "🐶"),
+            ("mostre outro exemplo agora", "Exemplo."),
+            ("Hoje quero escrever uma história.", "Sobre o quê?"),
+            ("agora em negrito mantendo a cor", "Qual trecho?"),
+            ("atualmente estou usando Linux", "Entendi."),
+            ("hoje estou preocupado com a cotação do dólar", "Entendo."),
+            ("mostre a palavra preço hoje", "preço"),
+        ):
+            with self.subTest(question=question):
+                result, model, web = self.send(question, answer)
+                web.assert_not_called()
+                model.assert_called_once()
+                self.assertEqual(result["assistant_message"], answer)
+
+    def test_new_current_information_queries_still_use_web(self):
+        for question in (
+            "Qual a previsão do tempo agora?",
+            "Quem é o presidente atualmente?",
+            "Qual modelo de IA foi lançado mais recentemente?",
+            "Agora me diga a cotação do dólar.",
+            "Agora pesquise exemplos de arte ASCII.",
+            "Quais são as notícias de hoje?",
+            "Por hoje, qual a previsão do tempo?",
+            "Vai chover hoje?",
+            "Pesquise a versão mais recente de Python",
+        ):
+            with self.subTest(question=question):
+                _, _, web = self.send(question)
+                web.assert_called_once()
+
+    def test_bare_draw_request_and_exact_supplied_reference(self):
+        first, model, web = self.send("enfim, vc pode desenhar um coração pra mim?")
+        model.assert_not_called()
+        web.assert_not_called()
+        self.assertEqual(first["assistant_message"], render_drawing(Drawing("coracao")))
+        reference = "  *****     *****\n *******   *******\n*******************\n *****************\n      *******\n         *"
+        reply, model, web = self.send("na verdade um coração tem esse formato:\n" + reference)
+        model.assert_not_called()
+        web.assert_not_called()
+        self.assertEqual(reply["assistant_message"], "```text-art-custom-none\n" + reference + "\n```")
+        for color, command in (("red", "agora deixe ele vermelho"), ("green", "e verde?")):
+            reply, model, web = self.send(command)
+            model.assert_not_called()
+            web.assert_not_called()
+            self.assertEqual(reply["assistant_message"], "```text-art-custom-" + color + "\n" + reference + "\n```")
+
+    def test_format_only_changes_preserve_previous_literal_and_color(self):
+        self.send("escreva pra mim o nome Jesus, em amarelo", "[color=yellow]Jesus[/color]")
+        reply, model, web = self.send("agora em negrito mantendo a cor")
+        model.assert_not_called()
+        web.assert_not_called()
+        self.assertEqual(reply["assistant_message"], "[color=yellow]**Jesus**[/color]")
+        reply, model, web = self.send("e em azul?")
+        model.assert_not_called()
+        web.assert_not_called()
+        self.assertEqual(reply["assistant_message"], "[color=blue]**Jesus**[/color]")
+        _, model, web = self.send("agora em negrito mantendo a cor", cid=2)
+        model.assert_called_once()
+        web.assert_not_called()
+
+    def test_structured_display_edit_preserves_content_and_validates_fields(self):
+        self.send("escreva o nome Ana em amarelo", "[color=yellow]Ana[/color]")
+        reply, model, web = self.send(
+            "Gostaria de uma aparência mais forte, mas preserve o tom.",
+            'ALEXIA_DISPLAY_EDIT {"style":"bold"}')
+        model.assert_called_once()
+        web.assert_not_called()
+        self.assertIn("ALEXIA_DISPLAY_EDIT", model.call_args.kwargs["memory_context"])
+        self.assertEqual(reply["assistant_message"], "[color=yellow]**Ana**[/color]")
+        reply, model, web = self.send("Qual é o processador de um Redmi Note 8?", "Ficha técnica.")
+        self.assertEqual(reply["assistant_message"], "Ficha técnica.")
+        model.assert_called_once()
+        web.assert_not_called()
+        _, model, web = self.send("e em negrito?")
+        model.assert_called_once()
+        web.assert_not_called()
+
+    def test_display_edit_payload_validation(self):
+        from backend.analysis.display_artifact import DisplayArtifact, apply_display_edit
+        artifact = DisplayArtifact("drawing", " *** ***\n  *****\n    *", "red")
+        for fields in ('{"body":"different"}', '{"rows":9}', '{"style":"bold"}',
+                       '{"color":"red","color":"blue"}', '{"color":"unknown"}',
+                       '{"color":{"x":1}}', '{"color":"<script>"}', '[]', '{}'):
+            with self.subTest(fields=fields):
+                result = apply_display_edit("ALEXIA_DISPLAY_EDIT " + fields, artifact)
+                self.assertIn("Não consegui aplicar", result)
+        self.assertEqual(apply_display_edit('ALEXIA_DISPLAY_EDIT {"color":"blue"}', artifact),
+                         "```text-art-custom-blue\n" + artifact.body + "\n```")
+        self.assertEqual(apply_display_edit("Novo assunto.", artifact), "Novo assunto.")
+
     def test_explicit_current_information_still_uses_research(self):
         self.send("Quero conversar sobre desenhos.", "Claro.")
         _, _, web = self.send("Qual a previsão do tempo agora?")

@@ -9,6 +9,8 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
+from backend.analysis.research_intent import information_request, current_information_request, request_frame
+from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
     parse_drawing, is_text_art_request, drawing_revision_anchor,
@@ -75,12 +77,7 @@ _REFERENCE_SIGNAL = re.compile(
     r"\b(?:iss[oa]|isto|aquilo|ess[ae]s?|est[ae]s?|aquele|aquela|"
     r"el[ae]s?|del[ae]s?|nel[ae]s?|anteriores?|mesm[oa]s?)\b"
 )
-_ELLIPTICAL_START = re.compile(r"^\s*(?:e\s+|que tal\b|e quanto\b)")
-_CURRENT_SUBJECT = re.compile(
-    r"\b(?:cotacao|taxa|preco|valor|temperatura|clima|tempo|noticias?|"
-    r"horas?|data|placar|resultado|ultim[oa]s?|presidente|governador|"
-    r"prefeito|transito|situacao atual|acontecendo)\b"
-)
+_ELLIPTICAL_START = re.compile(r"^\s*(?:e\s+|que tal\b|agora\s*[,;:]?\s+(?:o|a|os|as|um|uma|em)\b)")
 
 
 # Apenas uma orientação de redação. Não limita a saída nem substitui pedidos
@@ -248,6 +245,8 @@ def analyze_question(
     if site_target(clock_text) is not None:
         direct = "site_request"
     art_edit = drawing_change_candidate(raw_question)
+    if not direct and display_reply(raw_question, history) is not None:
+        direct = "display_artifact"
     if not direct and art_edit and editable_drawing(history) is not None:
         direct = "text_art_edit"
     if not direct and has_drawing_revision_context(history, raw_question):
@@ -257,7 +256,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit"),
+            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -320,7 +319,7 @@ def analyze_question(
         re.fullmatch(r"(?:qua{1,2}l|que) (?:e )?(?:o )?modelo(?: de ia| de inteligencia artificial)? "
                      r"(?:voce|vc) (?:usa|utiliza|esta usando|esta utilizando)(?: atualmente| agora)?", clock_text)
     )
-    is_currency = bool(re.fullmatch(
+    is_currency = information_request(clock_text) and (bool(re.fullmatch(
         r"(?:qual (?:e )?(?:o )?)?(?:valor|preco) (?:atual )?do dolar(?: (?:hoje|agora|em reais))?",
         clock_text,
     )) or any(
@@ -334,7 +333,7 @@ def analyze_question(
             "taxa de cambio",
             "cotacao cambial",
         )
-    )
+    ))
     is_model_file_location_question = (
         "alexia" in text
         and bool(
@@ -434,40 +433,25 @@ def analyze_question(
         and (changes_model_weights or own_learning_subject or (learning_terms and feedback_reference))
     )
 
-    # "Agora, explique..." é uma transição discursiva, não uma data.
-    temporal_text = re.sub(
-        r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
-        r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
-    )
-    # A request to create text art now is not itself a lookup for current
-    # information. Preserve other temporal markers in the requested content.
+    # Positive evidence of an informational task precedes any inference
+    # of currentness. Temporal words alone never authorize an external call.
     text_art = is_text_art_request(raw_question)
-    if text_art or art_edit:
-        temporal_text = re.sub(r"^\s*agora\s*[,;:]?\s+", "", temporal_text, count=1)
-    # "E outro agora?" pode herdar uma tarefa, não pedir dados em tempo real.
-    # Preserve atualidade quando há um objeto temporal explícito.
-    if history_available and _ELLIPTICAL_START.match(temporal_text) and not _CURRENT_SUBJECT.search(temporal_text):
-        temporal_text = re.sub(r"\bagora\b", "", temporal_text)
     is_current = not (is_hardware_environment_question or is_alexia_model_question
                       or own_identity or own_storage or project_name or own_project_name_query) and (
-        is_currency
-        or bool(re.search(
-            r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
-            r"ultima cotacao|preco atual)\b", temporal_text,
-        ))
-        or (not is_alexia_model_question and bool(re.search(r"\batualmente\b", text)))
+        is_currency or current_information_request(clock_text)
     )
+    search_text = request_frame(text)
     search_command = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
         r"(?:(?:quero|preciso)\s+(?:que\s+(?:voce\s+)?)?)?"
         r"(?:(?:voce\s+)?(?:pode|poderia)\s+)?"
         r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize)\b",
-        text,
+        search_text,
     )
     search_request = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
         r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa\b",
-        text,
+        search_text,
     )
     # Uma proibição explícita tem precedência sobre busca automática e comandos mistos.
     # Padrões conservadores em português; não é uma interpretação semântica universal.
@@ -673,7 +657,8 @@ def analyze_question(
         and not is_logic
         and not project_name
         and not own_project_name_query
-        and (company_site(clock_text) is not None or any(re.search(pattern, text) for pattern in objective_fact_patterns))
+        and (company_site(clock_text) is not None or (information_request(clock_text)
+             and any(re.search(pattern, text) for pattern in objective_fact_patterns)))
     )
 
     reasoning_markers = (
@@ -875,6 +860,10 @@ def analyze_question(
         if explanation:
             guidance.append(explanation)
 
+    if topic == "general" and not requires_web_search and not text_art:
+        guidance.append(
+            "Em relatos pessoais, acolha sem fingir sentimentos. Em confirmações, não repita a resposta nem ofereça ajuda automaticamente."
+        )
     if text_art:
         guidance.append(
             "Para arte em texto, produza um desenho monoespaçado em bloco delimitado por três crases "

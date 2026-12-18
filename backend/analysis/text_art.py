@@ -24,7 +24,7 @@ def _normalized(text: str) -> str:
 # The target and ALL remaining modifiers must still be understood.
 _COURTESY = r"(?:por favor|por gentileza|pfv?|se puder)"
 _LEADING = re.compile(
-    r"^(?:(?:agora|entao|vamos la|se possivel|" + _COURTESY + r")\s*[,;:]?\s+|"
+    r"^(?:(?:agora|entao|enfim|vamos la|se possivel|" + _COURTESY + r")\s*[,;:]?\s+|"
     r"(?:(?:tenho|farei|vou fazer|quero fazer|gostaria de fazer)\s+(?:uma\s+)?"
     r"pergunta(?:\s+(?:simples|rapida|facil))?|uma\s+pergunta(?:\s+(?:simples|rapida|facil))?)"
     r"\s*[,;:]\s*)"
@@ -92,7 +92,10 @@ def _request_body(question: str) -> tuple[str, str] | None:
     # Recipient can appear before or after the shape/representation.
     body = re.sub(r"^" + _RECIPIENT + r"\s*[,;:]?\s+", "", body)
     body = re.sub(r"\s+" + _RECIPIENT + r"$", "", body)
-    return (body, command["action"]) if _FORMAT.search(body) else None
+    # In a text-only chat, a bare draw command for a supported geometric
+    # shape has a textual default. The full shape/modifier grammar still
+    # rejects image requests and added requirements.
+    return (body, command["action"]) if (_FORMAT.search(body) or command["action"].startswith("desenh")) else None
 
 
 # Shape names are parameters of one rasterizer. The entire remaining request

@@ -483,7 +483,8 @@ function renderMarkdown(container, markdown) {
       const code = document.createElement("code");
       if (simpleLanguage) code.className = "language-" + simpleLanguage;
       // Typed text-art metadata is not executable code or arbitrary CSS.
-      const art = simpleLanguage.match(/^text-art-(?:coracao|circulo|losango|triangulo|quadrado|retangulo|estrela)-(?:[7-9]|[12]\d|3[01])-(?:fill|outline)-([a-z]+)-[01]{2}$/);
+      const art = simpleLanguage.match(/^text-art-(?:coracao|circulo|losango|triangulo|quadrado|retangulo|estrela)-(?:[7-9]|[12]\d|3[01])-(?:fill|outline)-([a-z]+)-[01]{2}$/)
+        || simpleLanguage.match(/^text-art-custom-([a-z]+)$/);
       if (originalFence && art && (art[1] === "none" || MESSAGE_COLORS.has(art[1]))) {
         code.className = "language-text";
         if (MESSAGE_COLORS.has(art[1])) code.className += " message-color-" + art[1];

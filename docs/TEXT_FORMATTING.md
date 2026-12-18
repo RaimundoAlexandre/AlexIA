@@ -193,3 +193,21 @@ edições de arte arbitrária e retomadas distantes não são alegadas.
 A validação semântica foi feita com proposta de Qwen simulada; a prova
 de que o modelo real escolhe corretamente a ação ainda depende dos
 testes práticos. Conferir os resultados em CONVERSATIONAL_CONTINUITY.md.
+
+## Arte fornecida pelo usuário e composição de estilo
+
+O formato fenced `text-art-custom-none` representa uma referência ASCII
+validada que não deve ser substituída pela geometria predefinida.
+`text-art-custom-red` (ou outra cor da paleta) conserva as mesmas linhas
+e aplica uma classe de cor ao elemento monoespaçado. Cabeçalhos inválidos
+não ativam o tratamento especial. O conteúdo é texto, nunca HTML ou
+código executável. A requisição original é preservada; o corpo interno
+do desenho mantém espaços e quebras (normalização CRLF para LF e
+limites da entrada).
+
+Para uma única saída colorida, `[color=yellow]**Jesus**[/color]` combina
+as duas camadas sem reescrever o nome. Alterações determinísticas ou a
+proposta JSON validada ALEXIA_DISPLAY_EDIT podem preservar a cor
+enquanto alteram o estilo, ou vice-versa. O estado é limitado ao último
+par de mensagens e não garante a edição de Markdown arbitrário.
+O cache do asset app.js foi incrementado para art4.

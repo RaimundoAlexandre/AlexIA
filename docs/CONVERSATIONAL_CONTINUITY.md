@@ -74,3 +74,42 @@ foi compreendida e se o assunto mudou de maneira correta. Quando houver
 nova falha, comparar a mesma sequência com Qwen direto e payload real
 da AlexIA na máquina alvo. Não aumentar modelos, contexto ou dependências
 antes de determinar a camada responsável. Manter a PR em rascunho.
+
+## Segunda rodada de regressão: pesquisa indevida e edição de saída
+
+Os testes manuais seguintes revelaram três chamadas externas indevidas:
+um relato de tristeza com "hoje", uma troca de entidade após pedido de
+emoji e uma edição de formatação com "agora". A análise de atualidade
+anterior ainda aceitava marcadores temporais sem identificar a tarefa.
+O módulo research_intent.py passa a exigir uma moldura de consulta,
+um objeto informativo e um marcador temporal para inferir atualidade.
+Comandos explícitos de pesquisa, consultas locais de relógio e negações
+de pesquisa mantêm precedência. Não se trata de um classificador
+semântico universal: uma solicitação elíptica de informação atual
+ainda pode exigir esclarecimento em vez de executar uma busca sem alvo.
+
+A saída imediatamente anterior pode carregar um artefato de exibição
+validado (desenho literal ou trecho único colorido). Alterações isoladas
+preservam texto, cor e estilo não solicitado; um exemplo ASCII fornecido
+em uma conversa de desenho é guardado em cerca tipada. A resposta
+semântica opcional ALEXIA_DISPLAY_EDIT propõe exclusivamente mudanças
+de apresentação, não conteúdo novo. O renderer usa texto literal e
+classes da paleta existente. Nenhuma migração, novo modelo, serviço,
+dependência ou chamada obrigatória extra. O estado fica na mensagem
+persistida, não em variáveis globais ou preferências permanentes.
+Não cobre múltiplos trechos, desenhos arbitrários fora dos limites
+validados, retomadas distantes ou todos os pedidos compostos. A retirada
+da última cor de um trecho pode deixá-lo sem o marcador de estado.
+Para relatos pessoais e confirmações, o prompt orienta naturalidade,
+concisão e honestidade emocional; não se substitui o modelo por frases
+programadas de empatia.
+
+Verificação local: 405 testes Python, 394 aprovados, 10 falhas e 1 erro;
+os mesmos 11 nomes já não aprovados na base de 399 testes, sem nova
+falha. Os 18 testes de continuidade passaram (seis novos métodos);
+52 testes Node passaram, incluindo cor + negrito e arte literal.
+Compilação Python e checagem de sintaxe JS aprovadas. A comparação
+abrange apenas os módulos/suítes materializados, com modelo e web
+simulados. Não houve teste com GGUF real, validação visual em navegador
+ou medição nova de recursos no PC alvo. O diagnóstico dos 11 resultados
+preexistentes e a aprovação prática seguem pendentes.

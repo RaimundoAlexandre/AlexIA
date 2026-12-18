@@ -110,6 +110,28 @@ class QuestionAnalyzerTests(unittest.TestCase):
                     select_relevant_history(history, analysis, current_question=question), expected
                 )
 
+    def test_explicit_comparison_is_not_a_reference_to_previous_topic(self):
+        history = [{"role": "user", "content": "Meu projeto usa PostgreSQL."},
+                   {"role": "assistant", "content": "Entendido."}]
+        for question in (
+            "Por que o metal parece mais frio que a madeira na mesma temperatura?",
+            "Por que um objeto de ferro é mais pesado que um de alumínio com o mesmo volume?",
+            "Por que a bicicleta é menos veloz que a moto em uma mesma pista?",
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history)
+                self.assertFalse(analysis.requires_conversation_context)
+                self.assertTrue(analysis.standalone_explanation)
+                self.assertEqual(select_relevant_history(
+                    history, analysis, current_question=question), [])
+        for question in ("Por que isso é mais rápido que o outro no mesmo teste?",
+                         "Por que o desempenho mudou na mesma configuração?",
+                         "Por que é mais frio que a madeira na mesma temperatura?",
+                         "Por que o metal parece mais frio que o outro na mesma temperatura?",
+                         "E se usar o mesmo banco?"):
+            with self.subTest(question=question):
+                self.assertTrue(analyze_question(question, history).requires_conversation_context)
+
     def test_follow_up_skips_unrelated_explanation_unless_both_are_requested(self):
         history = [
             {"role": "user", "content": "Por que o gelo flutua?"},

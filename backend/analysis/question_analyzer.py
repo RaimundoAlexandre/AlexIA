@@ -77,6 +77,28 @@ _REFERENCE_SIGNAL = re.compile(
     r"\b(?:iss[oa]|isto|aquilo|ess[ae]s?|est[ae]s?|aquele|aquela|"
     r"el[ae]s?|del[ae]s?|nel[ae]s?|anteriores?|mesm[oa]s?)\b"
 )
+# Uma comparação autocontida pode igualar uma condição de dois objetos
+# explicitamente nomeados. Nesse caso "mesmo" não aponta para outro turno.
+_SHARED_COMPARISON_CONDITION = re.compile(
+    r"\b(?:mais|menos)\s+[^,;?!\n]{1,60}?\s+(?:do )?que\s+"
+    r"(?:o|a|os|as|um|uma|uns|umas)\s+(?!(?:outros?|outras?|mesm[oa]s?|"
+    r"anteriores?|primeir[oa]s?|segund[oa]s?)\b)[^,;?!\n]{1,80}?\s+"
+    r"(?:no|na|nos|nas|com (?:o|a|os|as)|em (?:um|uma))\s+"
+    r"(?P<same>mesm[oa]s?)\s+\w+"
+)
+
+
+def _has_reference_signal(text: str) -> bool:
+    comparison = (
+        _SHARED_COMPARISON_CONDITION.search(text)
+        if re.match(r"^(?:por que|porque|por qual motivo) (?:o|a|os|as|um|uma|uns|umas) "
+                    r"(?!(?:outros?|outras?|mesm[oa]s?|anteriores?|primeir[oa]s?|segund[oa]s?)\b)\w+", text)
+        else None
+    )
+    shared = comparison.span("same") if comparison else None
+    return any(match.span() != shared for match in _REFERENCE_SIGNAL.finditer(text))
+
+
 _ELLIPTICAL_START = re.compile(r"^\s*(?:e\s+|que tal\b|agora\s*[,;:]?\s+(?:o|a|os|as|um|uma|em)\b)")
 
 
@@ -583,7 +605,7 @@ def analyze_question(
     is_continuity = history_available and bool(
         art_edit or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
         or _refers_to_latest_explanation(raw_question)
-        or _REFERENCE_SIGNAL.search(text) or _ELLIPTICAL_START.match(text)
+        or _has_reference_signal(text) or _ELLIPTICAL_START.match(text)
     )
 
     if project_name and not is_explicit_search:

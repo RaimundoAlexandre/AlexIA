@@ -149,3 +149,23 @@ real, navegador ou hardware alvo. As próximas mudanças estruturais
 devem investigar recuperação seletiva de artefatos/assuntos distantes,
 orçamento real de tokens e revisões de código com evidência do
 comportamento esperado, antes de expandir regras de frase. 
+
+## Isolamento de contexto em comparações completas
+
+O teste de integração caso 7 demonstrava a inclusão indevida de decisões
+de um projeto anterior no payload da pergunta de física. A causa era
+interpretar "mesma" como referência histórica mesmo quando a condição
+era compartilhada por dois termos explícitos de uma comparação causal.
+
+A análise agora distingue esse uso restrito, mantendo os outros sinais
+referenciais e as perguntas elípticas. A regressão falhou antes da mudança
+em três comparações distintas e passou depois, com controles de referência
+real. O teste de integração com quatro combinações SINAPSE/feedback passou.
+Na validação seletiva, 392 testes passaram (modelo e rede simulados).
+T006 e uma paráfrase também retornaram a origem Qwen/Alibaba diretamente,
+com configuração Qwen simulada, sem geração ou pesquisa, após T001–T005.
+
+A validação global não está concluída: foi observada interferência de estado
+de encerramento entre suítes independentes; os testes de desenho passaram
+quando isolados. A validação orgânica com o modelo e o hardware reais fica
+para o usuário. Não houve mudança de modelo, dependências ou arquitetura.

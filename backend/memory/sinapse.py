@@ -24,10 +24,12 @@ from backend.analysis.question_analyzer import QuestionAnalysis, _refers_to_late
 from backend.core.paths import DATA_DIR
 from backend.memory import concepts, specialists
 from backend.memory.knowledge_governance import approved_rows as _approved
+from backend.memory.knowledge_publication import read_active_snapshot
 
 logger = logging.getLogger(__name__)
 PACKS = Path(__file__).with_name("conhecimento")
 INDEXES = DATA_DIR / "indexes" / "sinapse"
+REVISION_STORE = DATA_DIR / "knowledge"
 ROUTES = {
     "programacao": {"python", "py", "javascript", "js"},
     "hardware": {"gpu", "vram", "gb", "gib", "mb", "mib", "kb", "kib", "hardware_ssd_interface"},
@@ -109,14 +111,15 @@ def _clear_prepared():
         _PREPARED.clear()
 
 
-def _prepare(area: str, packs: Path, indexes: Path):
+def _prepare(area: str, packs: Path, indexes: Path, *, raw: bytes | None = None):
     # Read the approved pack on every relevant lookup. FAT timestamps and file
     # sizes cannot reliably distinguish revisions. Keep only the latest snapshot
     # per location, so A -> B -> A also rebuilds the correct index.
     key = (area, packs, indexes)
     with _PREPARED_LOCK:
         try:
-            raw = (packs / f"{area}.json").read_bytes()
+            if raw is None:
+                raw = (packs / f"{area}.json").read_bytes()
         except OSError:
             _PREPARED.pop(key, None)
             raise
@@ -150,8 +153,8 @@ def _prepare(area: str, packs: Path, indexes: Path):
 _prepare.cache_clear = _clear_prepared
 
 
-def _matches(area, words, today):
-    path, valid, triggers = _prepare(area, PACKS, INDEXES)
+def _matches(area, words, today, *, raw=None):
+    path, valid, triggers = _prepare(area, PACKS, INDEXES, raw=raw)
     selected = words & triggers
     if not selected:
         return []
@@ -175,6 +178,48 @@ def _matches(area, words, today):
             score = len(set.union(*matches))
             hits.append((score, Reference(area, key, note, source, reviewed, claim, value)))
     return hits
+
+
+def _collect_hits(areas, words, today):
+    if not areas:
+        return []
+    try:
+        snapshot = read_active_snapshot(REVISION_STORE, ROUTES)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        logger.warning("SINAPSE: revisão indisponível (%s)", type(exc).__name__)
+        return []
+    hits = []
+    # The same index filenames are reused across revisions. Keep preparation
+    # and reads together for cooperating threads; use only the pinned bytes.
+    with _PREPARED_LOCK:
+        for area in areas:
+            try:
+                hits.extend(_matches(area, words, today,
+                                     raw=None if snapshot is None else snapshot[area]))
+            except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
+                logger.warning("SINAPSE indisponível em %s (%s)", area, type(exc).__name__)
+                if snapshot is not None:
+                    return []
+    return hits
+
+
+_SPECIALIST_CONTRACTS = {
+    "python-range": ("programacao", "python3.range.stop", "exclusive"),
+    "python-hipotenusa": ("programacao", "math.hypotenuse", "euclidean-norm"),
+    "pitagoras": ("matematica", "math.hypotenuse", "euclidean-norm"),
+    "mediana": ("matematica", "math.median.even", "mean-centres"),
+    "raiz-inteira": ("matematica", "math.integer-sqrt", "floor"),
+    "media": ("matematica", "math.mean.algorithm", "sum-over-count"),
+    "sqlite-count": ("dados", "sqlite.count.expression.nulls", "ignore"),
+    "binario": ("hardware", "units.gib.bytes", "1073741824"),
+    "decimal": ("hardware", "units.gb.bytes", "1000000000"),
+}
+
+
+def _compatible_specialist_refs(refs):
+    return all(ref.key not in _SPECIALIST_CONTRACTS or
+               _SPECIALIST_CONTRACTS[ref.key] == (ref.area, ref.claim, ref.value)
+               for ref in refs)
 
 
 class ConflictingSources(ValueError):
@@ -305,12 +350,7 @@ def retrieve(question: str, *, today: date | None = None, domain_hint: str | Non
     areas = [area for area, anchors in ROUTES.items() if words & anchors]
     if len(areas) > MAX_AREAS:
         return []
-    hits = []
-    for area in areas:
-        try:
-            hits.extend(_matches(area, words, (today or date.today()).isoformat()))
-        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
-            logger.warning("SINAPSE indisponível em %s (%s)", area, type(exc).__name__)
+    hits = _collect_hits(areas, words, (today or date.today()).isoformat())
     # Distinguir a grandeza procurada daquela que é apenas um dado de entrada.
     if "hipotenusa" in words and re.search(
             r"\b(?:achar|calcular|calcule|determinar|determine|encontrar|descobrir|obter|quanto mede)"
@@ -329,6 +369,8 @@ def retrieve(question: str, *, today: date | None = None, domain_hint: str | Non
     for _, ref in hits:
         if claims.setdefault(ref.claim, ref.value) != ref.value:
             raise ConflictingSources(ref.claim)
+    if not _compatible_specialist_refs(ref for _, ref in hits):
+        raise ConflictingSources("contrato de verificação local")
     hits.sort(key=lambda item: (-item[0], item[1].area, item[1].key))
     if len(hits) > MAX_RECORDS and hits[MAX_RECORDS - 1][0] == hits[MAX_RECORDS][0]:
         return []

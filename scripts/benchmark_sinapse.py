@@ -90,7 +90,8 @@ def lookup(folder):
         ("sem_assunto", "Bom dia!", 0),
         ("sem_evidencia", "O que é um gerador em Python?", 0),
     ]
-    with patch.object(sinapse, "INDEXES", folder / "indices"):
+    with (patch.object(sinapse, "INDEXES", folder / "indices"),
+          patch.object(sinapse, "REVISION_STORE", folder / "revision-store")):
         sinapse._prepare.cache_clear()
         for label, question, expected in questions:
             # A análise já é produzida pela AlexIA antes de entrar no SINAPSE.
@@ -183,7 +184,8 @@ def direct_reuse(folder):
         return (date.today(), tuple((area, (sinapse.PACKS / f"{area}.json").read_bytes())
                                    for area in sorted(sinapse.ROUTES)))
 
-    with patch.object(sinapse, "INDEXES", folder / "reuse-indices"):
+    with (patch.object(sinapse, "INDEXES", folder / "reuse-indices"),
+          patch.object(sinapse, "REVISION_STORE", folder / "revision-store")):
         sinapse._prepare.cache_clear()
         try:
             # Warm both the preparation and SQLite paths before sampling.

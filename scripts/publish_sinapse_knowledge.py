@@ -1,4 +1,4 @@
-"""Manage a separate curated revision store; does not activate runtime knowledge."""
+"""Manage curated revision stores explicitly; the runtime reads data/knowledge."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.memory import knowledge_publication as publication
-from backend.memory.sinapse import ROUTES
+from backend.memory.sinapse import ROUTES, REVISION_STORE
 
 
 def main():
@@ -40,7 +40,8 @@ def main():
     except (OSError, ValueError) as exc:
         print(f"Operação não confirmada: {exc}. Inspecione a revisão antes de repetir.", file=sys.stderr)
         return 1
-    print(json.dumps({"active_revision": revision, "runtime_integrated": False}))
+    print(json.dumps({"active_revision": revision,
+                      "runtime_store": args.store.resolve() == REVISION_STORE.resolve()}))
     return 0
 
 

@@ -593,3 +593,62 @@ automática de remoção de revisões: retenção, recuperação de bloqueios
 órfãos e limites de armazenamento continuam pendentes. Nenhuma
 configuração de produção, banco pessoal, avaliação ou pacote original
 foi alterado. Não conta para a bateria final de 10.000 casos.
+
+
+## Entrega incremental: leitura de uma revisão publicada por consulta
+
+O backend reconhece o repositório local data/knowledge, ignorado pelo
+Git. Não cria o repositório nem publica conhecimentos ao iniciar.
+Se a pasta não existe, mantém os pacotes distribuídos. Se a pasta
+existe, mas o indicador ou algum arquivo da coleção é inválido, não
+usa os pacotes antigos nem as evidências do cache. A SINAPSE lê uma
+única vez o indicador, captura os bytes dos seis pacotes da revisão
+indicada e verifica seu identificador por SHA-256. A seleção das áreas
+usa somente esses bytes, inclusive se a ativação mudar no meio da
+consulta. Consultas iniciadas depois da troca leem a nova revisão.
+Não há nova auditoria global por pergunta: a publicação já executou
+a auditoria; a leitura confirma o conteúdo identificado. Isso pressupõe
+um publicador confiável, não constitui autenticação criptográfica.
+
+Os índices SQLite continuam com os mesmos nomes e são revalidados por
+conteúdo. O bloqueio existente cobre preparação e leitura entre threads
+cooperantes. Não cria um conjunto de índices para cada revisão nem
+mantém cópias de todas as coleções em RAM. Uma falha ao consultar uma
+área de uma coleção publicada impede o uso parcial das referências.
+No modo original, preserva o isolamento existente entre áreas. Perguntas
+sem áreas selecionadas não leem o repositório. Nove identificadores
+utilizados por verificações determinísticas possuem contratos explícitos
+de área, afirmação e valor: incompatibilidade impede publicação da
+resposta verificada pelo especialista ou entrega da referência
+complementar. A regra não verifica semanticamente o texto da nota.
+
+Treze testes novos e vinte regressões anteriores (publicação e cache)
+executados em ambiente isolado, usando funções reais extraídas do
+módulo SINAPSE, publicador e SQLite em arquivos temporários: 33/33
+aprovados. Incluem troca de revisão entre duas áreas, rollback,
+revogação, adulteração de área não selecionada, ausência de indicador,
+falhas e compatibilidade de contratos. Os módulos completos e a nova
+regressão da consulta ponta a ponta permanecem sujeitos à CI.
+Os benchmarks existentes que usam pacotes distribuídos isolam o
+repositório local, assim como os testes de coleção e escala alterados.
+
+Benchmark exploratório isolado, 1.000 consultas por estratégia,
+ordem alternada, seis pacotes sintéticos totalizando 13.146 bytes,
+40 registros, uma área consultada, índices quentes, Linux/Python
+3.13.5: sem repositório mediana 0,1936 ms, p95 0,3615 ms; com coleção
+publicada mediana 0,3779 ms, p95 0,6336 ms. Diferença mediana 0,1843 ms.
+A leitura integral aumenta o custo conforme os pacotes crescem; não
+extrapolar para pendrive nem para coleção de grande escala. Não chama
+Qwen nem usa rede. Nenhuma coleção nova foi ativada nesta entrega.
+
+Limites: a ausência da pasta inteira é indistinguível de uma instalação
+que nunca teve publicação; remoção integral do repositório pode
+reabilitar pacotes distribuídos. Falta uma política persistente de
+ativação obrigatória, recuperação e retenção. Não remover revisões
+durante consultas em execução. Não foi implementada sincronização
+entre leitores de processos distintos, nem comprovação de integridade
+em perda de energia. O digest identifica bytes, não protege contra
+um agente que possa reescrever os arquivos e o indicador. O usuário
+não deve publicar coleções reais antes da validação integrada.
+Nenhuma alteração nos dados pessoais, avaliações, modelo ou pacotes
+distribuídos. Os testes intermediários não contam para os 10.000 finais.

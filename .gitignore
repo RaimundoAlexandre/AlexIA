@@ -43,3 +43,6 @@ data/*.sqlite3-*
 /Configuracoes/python_executor.json.*.tmp
 /.venv-wasi-anterior-*/
 /.venv-wasi-incompleta-*/
+
+# Repositório local de revisões curadas da SINAPSE
+/data/knowledge/

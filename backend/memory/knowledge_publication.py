@@ -44,20 +44,28 @@ def _write_file(path, data):
         os.fsync(handle.fileno())
 
 
-def _collection_revision(directory, names):
+def _read_collection(directory, names):
     if directory.is_symlink() or not directory.is_dir():
         raise PublicationError("Pasta da revisão inválida ou ausente.")
     expected = {f"{name}.json" for name in names}
     if {p.name for p in directory.iterdir()} != expected:
         raise PublicationError("A coleção deve conter exatamente os pacotes configurados.")
-    hashes = {}
+    contents = {}
     for name in names:
         file = directory / f"{name}.json"
         if file.is_symlink() or not file.is_file():
             raise PublicationError("Pacote inválido.")
-        hashes[name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        contents[name] = file.read_bytes()
+    return contents
+
+
+def _snapshot_revision(contents):
+    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in contents.items()}
     return hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+
+def _collection_revision(directory, names):
+    return _snapshot_revision(_read_collection(directory, names))
 
 def _validated_revision(directory, names):
     revision = _collection_revision(directory, names)
@@ -92,6 +100,30 @@ def inspect_active(store, areas):
         if _validated_revision(store / "revisions" / revision, names) != revision:
             raise PublicationError("A revisão ativa não corresponde ao conteúdo.")
     return revision
+
+
+def read_active_snapshot(store, areas):
+    """Pin and verify the exact bytes of one published collection.
+
+    Only a nonexistent store permits use of the bundled collection. An
+    incomplete or damaged store must not silently reactivate older facts.
+    The publisher has already audited the collection; its digest is not
+    a signature or proof of the accuracy of its claims.
+    """
+    store = Path(store)
+    try:
+        store.lstat()
+    except FileNotFoundError:
+        return None
+    if store.is_symlink() or not store.is_dir():
+        raise PublicationError("Repositório de revisões inválido.")
+    revision = _active_id(store)
+    if revision is None:
+        raise PublicationError("Repositório sem revisão ativa.")
+    contents = _read_collection(store / "revisions" / revision, _areas(areas))
+    if _snapshot_revision(contents) != revision:
+        raise PublicationError("A revisão ativa não corresponde ao conteúdo.")
+    return contents
 
 
 @contextmanager

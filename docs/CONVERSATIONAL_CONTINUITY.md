@@ -188,3 +188,26 @@ o modelo deve conferir o registro. Regressão reproduzida antes da
 mudança; depois, 23 testes de continuidade e 11 de recuperação por ID
 passaram com modelo simulado, incluindo isolamento de chats e ambiguidade.
 A aprovação do comportamento com Qwen real fica para testes orgânicos.
+
+## Prioridade de contexto para tarefas independentes
+
+A compactação eliminava referências locais SINAPSE antes de retirar
+turnos antigos, mesmo quando a tarefa atual era independente e a
+retirada dos turnos permitiria conservar toda a evidência. Uma regressão
+com orçamento simulado reproduziu essa perda.
+
+A rota indica preferência pela evidência local apenas em tarefas
+independentes de explicação, programação, aconselhamento técnico ou
+raciocínio, sem pesquisa externa. Nesse caso, o ajuste do prompt
+remove primeiro os turnos antigos completos quando houver pressão de
+contexto. Nas retomadas, pesquisas externas e demais caminhos, a
+precedência anterior é mantida. A evidência ainda pode ser compactada
+ou omitida se não couber; a pergunta atual e as fontes obrigatórias
+continuam protegidas. A janela e as reservas não foram alteradas.
+
+Validação técnica seletiva: 10 testes de integração de contexto,
+77 do provedor local, 12 de integração e medição SINAPSE e uma
+regressão de propagação pela rota, todos aprovados (100 ao todo).
+Tokenização e geração simuladas; nenhuma conclusão sobre desempenho
+ou qualidade semântica com Qwen real. A ampliação da janela será
+avaliada separadamente após a validação orgânica.

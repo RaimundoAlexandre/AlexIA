@@ -943,6 +943,7 @@ def _fit_messages_to_context(
     token_counter: Callable[[list[dict[str, str]]], int],
     protected_context_message: str | None = None,
     local_evidence: str = "",
+    prefer_local_evidence: bool = False,
 ) -> list[dict[str, str]]:
     """Fit the request while preserving the current user message and complete turns."""
     prompt_budget = context_size - max_tokens - safety_margin
@@ -1026,8 +1027,13 @@ def _fit_messages_to_context(
 
     messages = compose()
     while token_counter(messages) > prompt_budget:
-        # Compact complete local records before touching any conversation turn.
-        if local_evidence:
+        # A referência local é opcional. Em uma tarefa independente, porém,
+        # turnos antigos dispensáveis não devem expulsá-la antes de serem
+        # removidos. Continuidade e pesquisa mantêm a precedência anterior.
+        preserve_evidence = (
+            prefer_local_evidence and not research_records and len(remaining_history) > 1
+        )
+        if local_evidence and not preserve_evidence:
             local_evidence = _compact_local_evidence(local_evidence)
         elif len(remaining_history) > 1:
             if (
@@ -1432,6 +1438,7 @@ def generate_reply(
     standalone_explanation: bool = False,
     *, sampling_seed: int | None = None,
     feedback_delivery: FeedbackDelivery | None = None,
+    prefer_local_evidence: bool = False,
 ) -> str:
     generation_budget = current_generation_budget()
     if not generation_budget.remaining:
@@ -1514,6 +1521,7 @@ def generate_reply(
                 ),
                 protected_context_message=referenced_message_context,
                 local_evidence=local_evidence,
+                prefer_local_evidence=prefer_local_evidence,
             )
         except _TokenizationUnavailable:
             # Older llama.cpp builds may lack these endpoints; use a conservative estimate.
@@ -1527,6 +1535,7 @@ def generate_reply(
                 token_counter=_estimate_prompt_tokens,
                 protected_context_message=referenced_message_context,
                 local_evidence=local_evidence,
+                prefer_local_evidence=prefer_local_evidence,
             )
 
     top_k = int(config["top_k"])

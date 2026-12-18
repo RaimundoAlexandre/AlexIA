@@ -1730,6 +1730,15 @@ def _send_message(
             )
             if consultation.context:
                 generation_options["local_evidence"] = consultation.context
+                # A classificação é conservadora: não priorizar SINAPSE sobre
+                # a história quando houver referência a turnos anteriores.
+                if (research_metadata is None
+                        and not question_analysis.requires_conversation_context
+                        and question_analysis.intent in {
+                            "general_question", "programming_help", "technical_advice",
+                            "reasoning_problem",
+                        }):
+                    generation_options["prefer_local_evidence"] = True
             elif standalone_explanation and research_metadata is None and not python_review_context:
                 generation_options["standalone_explanation"] = True
             if feedback_delivery is not None:

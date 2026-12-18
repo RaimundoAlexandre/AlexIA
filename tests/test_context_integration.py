@@ -42,6 +42,17 @@ class ContextIntegrationTests(unittest.TestCase):
         self.assertEqual(messages[-1], self.history[-1])
         self.assertNotIn(self.local, messages[0]["content"])
 
+    def test_independent_request_keeps_local_evidence_before_unneeded_old_turns(self):
+        def count(messages):
+            return 4096 if any(item["content"] == self.history[0]["content"]
+                               for item in messages) else 500
+        messages = self.fit(count, memory_context=self.memory, prefer_local_evidence=True)
+        self.assertNotIn(self.history[0], messages)
+        self.assertNotIn(self.history[1], messages)
+        self.assertEqual(messages[-2]["content"], self.local)
+        self.assertEqual(messages[-1], self.history[-1])
+        self.assertIn("Preferência confirmada", messages[0]["content"])
+
     def test_optional_local_evidence_yields_before_history_or_sources(self):
         calls = []
 

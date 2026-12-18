@@ -32,6 +32,21 @@ class ConversationContinuityTests(unittest.TestCase):
             result = routes.send_message(cid, routes.MessageInput(content=question))
         return result, model, web
 
+    def test_sinapse_priority_only_for_independent_requests(self):
+        self.config["sinapse_enabled"] = "true"
+        self.send("Assunto anterior.", "Resposta anterior.")
+        evidence = "SINAPSE local. Referência sobre operações de listas."
+        with patch.object(routes.sinapse, "consult",
+                          return_value=routes.sinapse.Consultation(context=evidence)):
+            _, model, web = self.send("Em Python, como percorrer duas listas em paralelo?")
+            web.assert_not_called()
+            self.assertEqual(model.call_args.kwargs["local_evidence"], evidence)
+            self.assertTrue(model.call_args.kwargs["prefer_local_evidence"])
+            _, model, web = self.send("E se elas tiverem tamanhos diferentes?")
+            web.assert_not_called()
+            self.assertEqual(model.call_args.kwargs["local_evidence"], evidence)
+            self.assertFalse(model.call_args.kwargs.get("prefer_local_evidence"))
+
     def test_adjacent_history_survives_category_changes_and_acknowledgements(self):
         self.send("Mostre a foto de um cachorro.", "Não posso exibir fotos nesta instalação.")
         self.send("Legal.", "Que bom.")

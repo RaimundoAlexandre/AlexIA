@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import information_request, current_information_request, request_frame
+from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
@@ -33,6 +33,7 @@ class QuestionAnalysis:
     external_search_prohibited: bool = False
     clock_date_offset: int = 0
     clock_date_words: bool = False
+    requires_factual_evidence: bool = False
 
 
 def _normalize(value: str) -> str:
@@ -749,6 +750,11 @@ def analyze_question(
         r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
         r"^\s*(?:compare|comparar)\b",
     )
+    requires_factual_evidence = (
+        topic == "general" and not is_identity and not is_preference_setting
+        and not is_logic and not project_name and not own_project_name_query
+        and historical_detail_request(text)
+    )
     is_objective_fact_lookup = (
         topic == "general"
         and not is_identity
@@ -756,7 +762,7 @@ def analyze_question(
         and not is_logic
         and not project_name
         and not own_project_name_query
-        and (company_site(clock_text) is not None or (information_request(clock_text)
+        and (requires_factual_evidence or company_site(clock_text) is not None or (information_request(clock_text)
              and any(re.search(pattern, text) for pattern in objective_fact_patterns)))
     )
 
@@ -984,6 +990,12 @@ def analyze_question(
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
             "mensagem anterior. Não repita automaticamente uma explicação anterior: confirme a coerência do mecanismo e das ressalvas."
         )
+    if requires_factual_evidence:
+        guidance.append(
+            "Para este pedido de detalhe histórico, use apenas fatos sustentados pelas evidências "
+            "efetivamente recebidas. Vincule cada fato à fonte correspondente com seu identificador; "
+            "não acrescente datas, nomes ou curiosidades de memória. Se a evidência não responder, declare a limitação."
+        )
     if requires_web_search:
         guidance.append(
             "Em pesquisas, responda primeiro e diretamente ao que foi perguntado. Para um fato simples, use uma ou duas frases; "
@@ -1013,6 +1025,7 @@ def analyze_question(
         guidance=tuple(guidance),
         standalone_explanation=bool(explanation) and intent == "general_question",
         external_search_prohibited=external_search_prohibited,
+        requires_factual_evidence=requires_factual_evidence,
     )
 
 

@@ -2616,6 +2616,61 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIs(captured["research_metadata"], result["research_metadata"])
         self.assertIn("1940", result["assistant_message"])
 
+    def test_historical_detail_never_invents_when_sources_fail(self):
+        questions = (
+            "agora me fale uma curiosidade histórica sobre a cidade de Aracati - ce",
+            "Conte dois fatos históricos sobre a cidade de Curitiba.",
+            "Faça um resumo sobre o mcdonalds e seu fundador",
+        )
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_relevant_sources", "sources": []})) as research,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for question in questions:
+                with self.subTest(question=question):
+                    result = routes.send_message(1, MessageInput(content=question))
+                    self.assertNotIn("FATO INVENTADO", result["assistant_message"])
+                    self.assertIn("fontes", result["assistant_message"].lower())
+            self.assertEqual(research.call_count, len(questions))
+            model.assert_not_called()
+
+    def test_historical_detail_requires_citation_in_generated_answer(self):
+        def research(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Página | https://example.org/municipio | Fato documentado em 1950.",
+                    {"status": "ok", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Página", "url": "https://example.org/municipio", "snippet": "Fato documentado em 1950."}],
+                     "model_source_ids": ["S01"]})
+        question = "Me conte uma curiosidade histórica sobre a cidade de Itu."
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research),
+              patch.object(routes, "generate_local_reply", side_effect=[
+                  "FATO INVENTADO [[SRC:S99]]", "A cidade surgiu em 1597. [[SRC:S01]]", "Fato documentado em 1950. [[SRC:S01]]"]) as model):
+            first = routes.send_message(1, MessageInput(content=question))
+            self.assertNotIn("FATO INVENTADO", first["assistant_message"])
+            self.assertIn("fontes", first["assistant_message"].lower())
+            second = routes.send_message(1, MessageInput(content=question))
+            self.assertNotIn("1597", second["assistant_message"])
+            third = routes.send_message(1, MessageInput(content=question))
+            self.assertIn("Fato documentado em 1950. [1]", third["assistant_message"])
+            self.assertEqual(model.call_count, 3)
+
+    def test_historical_detail_respects_local_and_explicit_no_search(self):
+        for mode, question in (
+            ("local", "Fale uma curiosidade histórica sobre a cidade de Curitiba."),
+            ("hybrid", "Fale uma curiosidade histórica sobre a cidade de Curitiba sem pesquisar."),
+        ):
+            with (self.subTest(mode=mode),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode, "sinapse_enabled": "false"}),
+                  patch.object(routes, "execute_research") as research,
+                  patch.object(routes, "generate_local_reply") as model):
+                result = routes.send_message(1, MessageInput(content=question))
+                self.assertIn("fontes verificáveis", result["assistant_message"])
+                model.assert_not_called()
+                research.assert_not_called()
+
     def test_hybrid_general_research_failure_never_generates_or_invents_sources(self):
         failure_cases = (
             ("not_configured", "serviço de pesquisa externa não está configurado"),

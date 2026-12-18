@@ -61,3 +61,25 @@ def current_information_request(text: str) -> bool:
     query = request_frame(text)
     return bool(information_request(text) and _TIME.search(text)
                 and _DYNAMIC_OBJECT.search(query))
+
+
+# Specific public-history detail requests require evidence, not merely
+# language-model recall. Creative stories and personal subjects stay out.
+_HISTORICAL_DETAIL = re.compile(
+    r"\b(?:(?:curiosidades?|fatos?|acontecimentos?|eventos?|dados) histor(?:ic[oa]s?)"
+    r"|curiosidades? sobre (?:a )?historia|fundador(?:a|es|as)?|fundacao)\b"
+)
+_SUMMARY_REQUEST = re.compile(r"^(?:faca|gere|escreva|elabore) (?:um )?resumo\b")
+_NON_PUBLIC_HISTORY = re.compile(
+    r"\b(?:fictici[oa]s?|inventad[oa]s?|imaginari[oa]s?|"
+    r"(?:meu|minha|nosso|nossa) (?:projeto|empresa|familia|vida|historia))\b"
+)
+
+
+def historical_detail_request(text: str) -> bool:
+    query = request_frame(text)
+    return bool(
+        (information_request(text) or _SUMMARY_REQUEST.match(query))
+        and _HISTORICAL_DETAIL.search(query)
+        and not _NON_PUBLIC_HISTORY.search(query)
+    )

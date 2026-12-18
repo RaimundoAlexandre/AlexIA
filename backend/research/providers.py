@@ -1537,6 +1537,8 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
 
 
 _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
+    "agora", "curiosidade", "curiosidades", "historica", "historicas", "historico", "historicos",
+    "fato", "fatos", "faca", "seu", "sua",
     "fale", "conte", "diga", "the", "what", "who", "when", "where", "which", "how", "was", "were",
     "are", "is", "does", "did", "tell", "show", "explain", "please",
     "pesquise", "pesquisar", "pesquisa", "procure", "busque", "encontre",

@@ -597,6 +597,24 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertFalse(result.requires_web_search)
                 self.assertFalse(result.requires_current_information)
 
+    def test_specific_history_requires_evidence_without_capturing_fiction_or_personal_projects(self):
+        for question in (
+            "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE",
+            "Conte dois fatos históricos sobre a cidade de Curitiba.",
+            "Faça um resumo sobre a empresa Lego e seu fundador.",
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question)
+                self.assertTrue(analysis.requires_factual_evidence)
+                self.assertTrue(analysis.requires_web_search)
+        for question in (
+            "Conte uma curiosidade histórica fictícia.",
+            "Faça um resumo sobre meu projeto e seu fundador.",
+            "Me fale um pouco sobre o amor.",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_factual_evidence)
+
     def test_ordinary_factual_questions_trigger_research_in_hybrid_mode(self):
         questions = (
             "Quando o McDonald's foi fundado?",

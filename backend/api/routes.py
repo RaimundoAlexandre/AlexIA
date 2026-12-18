@@ -1019,6 +1019,24 @@ def _normalize_research_citations(
 
 
 
+def _historical_answer_has_evidence(answer: str, metadata: dict) -> bool:
+    """Minimum citation integrity and literal year check, not semantic proof."""
+    integrity = metadata.get("citation_integrity") or {}
+    if not integrity.get("valid_references") or integrity.get("removed_references"):
+        return False
+    visible_ids = metadata.get("model_source_ids") or []
+    evidence = " ".join(
+        str(source.get("title") or "") + " " + str(source.get("snippet") or "")
+        for source in metadata.get("sources", [])
+        if isinstance(source, dict) and source.get("citation_id") in visible_ids
+        and source.get("shown_to_model") is not False
+    )
+    # Reject invented literal historical years even when a real citation exists.
+    # Other claim-level entailment remains outside this lightweight check.
+    year_pattern = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
+    return bool(evidence.strip()) and set(re.findall(year_pattern, answer)) <= set(re.findall(year_pattern, evidence))
+
+
 def _strip_redundant_web_sources(
     answer: str,
     research_metadata: dict | None,
@@ -1717,12 +1735,27 @@ def _send_message(
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
         elif research_failure_reply is not None:
-            answer = research_failure_reply
+            if question_analysis.requires_factual_evidence:
+                status = (research_metadata or {}).get("status")
+                reason = {
+                    "local_only": "O modo Local não consulta fontes externas.",
+                    "privacy_blocked": "A pesquisa foi bloqueada para proteger seus dados pessoais.",
+                    "disabled": "A pesquisa externa está desativada.",
+                    "not_configured": "A pesquisa externa não está configurada.",
+                    "quota_exhausted": "O limite de pesquisa foi atingido.",
+                    "rate_limited": "A pesquisa está temporariamente limitada.",
+                }.get(status, "Não encontrei fontes suficientes para confirmar esse detalhe histórico.")
+                answer = reason + " Não vou apresentar informações sem confirmação como fatos."
+            else:
+                answer = research_failure_reply
         elif documented_migration is not None:
             conversation_activity.set_state(conversation_id, "analysis")
             answer = documented_migration
         elif use_verified_answer:
             answer = consultation.verified_answer
+        elif question_analysis.requires_factual_evidence and not research_succeeded:
+            answer = ("Não consegui confirmar esse detalhe histórico com fontes verificáveis "
+                      "sem pesquisa externa. Prefiro não apresentar uma informação incerta como fato.")
         elif provider == "local":
             local_model_used = True
             if generation_lease is None:
@@ -1777,6 +1810,12 @@ def _send_message(
         if isinstance(research_metadata, dict):
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
+            if (local_model_used and question_analysis.requires_factual_evidence
+                    and research_succeeded and not _historical_answer_has_evidence(answer, research_metadata)):
+                research_metadata["factual_evidence_status"] = "withheld"
+                answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
+                          "confiável às evidências disponíveis. Consulte as fontes abaixo; "
+                          "não vou apresentar detalhes sem confirmação.")
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()

@@ -332,3 +332,40 @@ retomada de amanhã. Relógio fixo, Qwen/SINAPSE/rede monitorados para
 demonstrar zero chamadas nesse caminho. A validação orgânica no
 computador do criador permanece pendente. Próxima pendência: fatos
 históricos e exigência de evidências; não corrigida nesta etapa.
+
+## Rodada orgânica: detalhes históricos sem evidência
+
+A curiosidade histórica sobre Aracati e o resumo sobre McDonald's e
+seu fundador não satisfaziam os padrões de consulta factual objetiva
+e chegavam ao Qwen sem pesquisa, no modo Híbrido. Os testes da rota
+reproduziram a entrega de uma resposta inventada simulada, com zero
+chamadas à pesquisa.
+
+Pedidos explícitos e específicos de curiosidades/fatos históricos,
+fundação ou fundador em escopo geral passam a exigir evidência. A
+solução não é uma lista de respostas para cidades ou empresas: o
+reconhecimento usa a estrutura do pedido, exclui temas pessoais ou
+ficcionais explícitos e mantém os filtros de privacidade existentes.
+A seleção de páginas desconsidera palavras genéricas de solicitação;
+o termo específico da entidade ainda precisa corresponder à página.
+
+Em modo Híbrido, a rota pesquisa o pedido atual, sem encaminhar
+histórico. Se não obtiver evidência suficiente, informa a limitação
+sem improvisar. Em modo Local ou sem autorização para pesquisa,
+preserva eventual resposta local verificada, mas se abstém nesses
+pedidos específicos se não houver evidência. A resposta de pesquisa
+é retida se não tiver referência válida, houver referência removida
+ou contiver ano literal entre 1000 e 2099 ausente dos títulos/trechos
+das fontes disponibilizadas; os links reais permanecem consultáveis.
+Essa checagem é de integridade mínima, não prova a associação
+semântica entre cada afirmação e cada fonte, nem elimina toda
+alucinação. Não foi acrescentada inferência, modelo, serviço ou
+dependência. Não houve pesquisa real nem alteração de cotas.
+
+278 testes seletivos passaram (rotas, análise, pesquisa e
+coordenação; rede e modelo simulados). Incluem a reprodução dos
+pedidos históricos, controle pessoal/ficcional, proibição de busca,
+fonte irrelevante, citação inválida e ano inventado com citação válida.
+A conferência orgânica permanece pendente. Retomadas pedindo fontes
+de respostas anteriores serão tratadas no próximo item, sem enviar
+a transcrição nem fatos não verificados ao provedor.

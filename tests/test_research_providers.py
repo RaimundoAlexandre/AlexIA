@@ -1555,6 +1555,15 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
         self.assertNotIn("kiquo.com", [source["url"] for source in selected])
 
+    def test_historical_query_discourse_does_not_penalize_relevant_page(self):
+        query = "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE."
+        relevant = {"title": "Aracati", "url": "https://example.org/aracati",
+                    "snippet": "A cidade de Aracati tem um centro histórico."}
+        unrelated = {"title": "Aracatu", "url": "https://example.org/aracatu",
+                     "snippet": "A cidade de Aracatu possui história local."}
+        self.assertTrue(providers._research_source_matches_query(relevant, query))
+        self.assertFalse(providers._research_source_matches_query(unrelated, query))
+
     def test_research_relevance_rejects_unrelated_wikipedia_article_about_same_brand(self):
         query = (
             "Pesquise a história oficial da LEGO: ano de fundação, fundador "

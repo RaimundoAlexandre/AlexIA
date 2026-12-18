@@ -1283,7 +1283,7 @@ def _send_message(
                     "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
                     (conversation_id,),
                 )
-            logger.info("Pedido explícito de Python concluído; total_ms=%.2f",
+            logger.info("Pedido explícito de Python concluído; total_ms=%.2f qwen_attempts=0",
                         (time.perf_counter() - pipeline_started) * 1000)
             return {
                 "user_message": content, "user_message_id": user_message_id,
@@ -1817,7 +1817,7 @@ def _send_message(
         logger.info(
             "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s sinapse=%s "
             "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d "
-            "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s",
+            "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s qwen_attempts=%d",
             (time.perf_counter() - pipeline_started) * 1000,
             phase_durations,
             provider,
@@ -1830,9 +1830,11 @@ def _send_message(
             requested_official_domains,
             retrieved_research_domains,
             official_source_status,
+            generation_budget.used,
         )
 
     except LocalModelError as exc:
+        logger.info("Pipeline não concluído: qwen_attempts=%d", generation_budget.used)
         _mark_generation_failed(user_message_id, str(exc))
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

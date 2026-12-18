@@ -1,4 +1,5 @@
 """Experimento local com dados sintéticos. Não usa pastas da instalação."""
+import argparse
 import json
 import platform
 import sqlite3
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import time
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -109,11 +111,104 @@ def lookup(folder):
     return samples
 
 
+def compare_direct_reuse(cases, consult, revision, iterations=RUNS):
+    """Offline experiment only: compare verified answers, never cache model output."""
+    if not cases or iterations < 1:
+        raise ValueError("Informe casos e um número positivo de iterações.")
+    saved = {}
+    previous = None
+    hits = direct = 0
+    baseline_times = []
+    replay_times = []
+    hit_times = []
+    miss_times = []
+    for i in range(iterations):
+        question, expected = cases[i % len(cases)]
+        for method in (("baseline", "replay") if i % 2 == 0 else ("replay", "baseline")):
+            start = time.perf_counter_ns()
+            if method == "baseline":
+                baseline = consult(question).verified_answer
+                baseline_times.append((time.perf_counter_ns() - start) / 1e6)
+            else:
+                current = revision()
+                if current != previous:
+                    saved.clear()
+                    previous = current
+                hit = expected is not None and question in saved
+                if hit:
+                    replay = saved[question]
+                    hits += 1
+                else:
+                    replay = consult(question).verified_answer
+                    if expected is not None and replay and expected in replay:
+                        saved[question] = replay
+                elapsed = (time.perf_counter_ns() - start) / 1e6
+                replay_times.append(elapsed)
+                (hit_times if hit else miss_times).append(elapsed)
+        if baseline != replay:
+            raise AssertionError("Reutilização divergiu da consulta direta.")
+        if expected is None:
+            if baseline is not None:
+                raise AssertionError("Caso de controle passou a produzir resposta direta.")
+        else:
+            if not baseline or expected not in baseline:
+                raise AssertionError("Resultado determinístico esperado não confirmado.")
+            direct += 1
+    return {
+        "iterations": iterations, "direct_answers": direct, "hits": hits,
+        "misses": iterations - hits, "peak_possible_entries": len(cases),
+        "baseline": distribution(baseline_times), "replay": distribution(replay_times),
+        "hits_only": distribution(hit_times) if hit_times else None,
+        "misses_only": distribution(miss_times) if miss_times else None,
+        "qwen_calls_saved_for_direct_answers": 0,
+        "scope": "Experimento offline com perguntas fixas; não é cache de produção.",
+    }
+
+
+def direct_reuse(folder):
+    # Cases and independent expected fragments from the deterministic specialists.
+    cases = (
+        ("Calcule a média de 2, 3 e 4.", "**3**"),
+        ("Calcule a hipotenusa com catetos 3 e 4.", "**5**"),
+        ("Em Python, o que retorna list(range(2, 9, 3))?", "[2, 5, 8]"),
+        ("Converta 2 GiB para MiB.", "**2048 MiB**"),
+        ("Explique append e extend em Python.", None),
+        ("O que é um gerador em Python?", None),
+    )
+    analyses = {q: analyze_question(q) for q, _ in cases}
+
+    def revision():
+        # Conservative experimental guard: exact bytes of all six packs and date.
+        # It includes disk reads, unlike an optimistic dictionary-only benchmark.
+        return (date.today(), tuple((area, (sinapse.PACKS / f"{area}.json").read_bytes())
+                                   for area in sorted(sinapse.ROUTES)))
+
+    with patch.object(sinapse, "INDEXES", folder / "reuse-indices"):
+        sinapse._prepare.cache_clear()
+        try:
+            # Warm both the preparation and SQLite paths before sampling.
+            for question, _ in cases:
+                sinapse.consult(question, analyses[question])
+            return compare_direct_reuse(
+                cases, lambda q: sinapse.consult(q, analyses[q]), revision
+            )
+        finally:
+            sinapse._prepare.cache_clear()
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--direct-reuse-only", action="store_true",
+                        help="Compara consulta direta e reutilização experimental, sem Qwen.")
+    args = parser.parse_args()
     # Executar na própria unidade a avaliar, inclusive em um pendrive.
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
         folder = Path(directory).resolve()
-        print(json.dumps({"os": platform.system(), "python": platform.python_version(),
-                          "sqlite": sqlite3.sqlite_version, "iterations": RUNS,
-                          "pilot": lookup(folder), "synthetic_records": PER_AREA * AREAS,
-                          "storage": compare(folder)}, indent=2))
+        report = {"os": platform.system(), "python": platform.python_version(),
+                  "sqlite": sqlite3.sqlite_version, "iterations": RUNS}
+        if args.direct_reuse_only:
+            report["direct_reuse"] = direct_reuse(folder)
+        else:
+            report.update(pilot=lookup(folder), synthetic_records=PER_AREA * AREAS,
+                          storage=compare(folder))
+        print(json.dumps(report, indent=2))

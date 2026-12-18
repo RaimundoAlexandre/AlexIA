@@ -296,3 +296,39 @@ O limite é por entradas, não um teto medido de bytes; custo de cópias e
 memória deve ser avaliado nos benchmarks. Privacidade permanece sujeita
 ao detector existente, sem garantia de reconhecimento de todos os dados
 pessoais. A interface de teste _CACHE.clear() permanece disponível.
+
+
+## Entrega incremental: avaliar reutilização antes de criar cache de respostas
+
+A SINAPSE já possui caminho determinístico sem chamadas ao Qwen. Reaproveitar
+uma resposta direta não economizaria gerações, apenas poderia reduzir o tempo
+local de consulta. Não habilitar cache de respostas completas nesta entrega:
+uma resposta gerada também depende de contexto, preferências, orientações de
+avaliações, modelo, configurações, evidências, permissões e atualidade.
+Essas dependências precisam de validação antes de qualquer reuso.
+
+O benchmark existente recebe a opção `--direct-reuse-only`. Compara 1.000
+pares de consultas fixas (quatro casos determinísticos e dois controles
+sem resposta direta), alternando a ordem dos métodos. A reutilização
+experimental compara bytes dos seis pacotes e data, inclui o custo dessa
+leitura, não guarda controles sem resultado verificado e invalida entradas
+se a revisão mudar. A igualdade integral entre as respostas e o fragmento
+esperado são obrigatórios. Mede mediana, p95, acertos e faltas. Utiliza
+índices descartáveis, não usa histórico real nem chama serviços externos.
+As perguntas e a chave experimental são fixas; não constituem política
+segura de cache para conversas. O ensaio depende de pacotes vigentes.
+Não mede qualidade semântica nem latência do Qwen.
+
+Seis testes da lógica do benchmark foram executados isoladamente em
+Python 3.13.5 com consultas e revisões simuladas; todos aprovados.
+A execução do benchmark com a SINAPSE completa e os pacotes reais ainda
+está pendente, assim como a suíte integrada. Não há resultado de ganho
+de desempenho a declarar.
+
+A linha de diagnóstico já existente do pipeline passa a incluir
+`qwen_attempts`, obtido do orçamento compartilhado de chamadas HTTP
+de conclusão. Falhas controladas do modelo também registram a contagem
+e pedidos explícitos de execução Python registram zero. O campo não
+inclui texto, hashes de perguntas, dados pessoais ou uma nova escrita
+em banco. A contagem não inclui tokenização, pesquisa externa ou
+carregamento do modelo. A mudança na rota aguarda validação integrada.

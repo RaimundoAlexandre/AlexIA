@@ -81,6 +81,18 @@ def _semantic_facts(tree: ast.Module) -> list[str]:
     }
     ops = {type(node.op) for node in nodes if isinstance(node, ast.BinOp)}
     facts: list[str] = []
+    # A literal zero divisor is a concrete local risk, but the expression
+    # may be unreachable or its left operand may implement custom arithmetic.
+    for node in nodes:
+        if (isinstance(node, ast.BinOp)
+                and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+                and isinstance(node.left, ast.Constant)
+                and type(node.left.value) in {int, float, bool}
+                and isinstance(node.right, ast.Constant)
+                and type(node.right.value) in {int, float, bool}
+                and node.right.value == 0):
+            facts.append(f"Linha {node.lineno}: operação numérica com divisor literal zero levanta ZeroDivisionError se avaliada. Verifique se o fluxo alcança a expressão; não confunda com erro de sintaxe.")
+            break
     if "input" in calls:
         facts.append("A função nativa input() retorna str; int() converte texto numérico válido e pode levantar ValueError. Referência: https://docs.python.org/3/library/functions.html#input")
     if ast.Mult in ops:

@@ -31,6 +31,8 @@ class QuestionAnalysis:
     guidance: tuple[str, ...]
     standalone_explanation: bool = False
     external_search_prohibited: bool = False
+    clock_date_offset: int = 0
+    clock_date_words: bool = False
 
 
 def _normalize(value: str) -> str:
@@ -215,6 +217,65 @@ def is_non_youtube_channel_context(text: str) -> bool:
     ))
 
 
+# Closed grammar for civil time: no location, event, code or compound task
+# may be swallowed by these patterns. Courtesy is removed only at the edges.
+_CLOCK_DAY_OFFSETS = {"hoje": 0, "amanha": 1, "ontem": -1}
+_CLOCK_DAY = re.compile(
+    r"(?:e )?(?:(?:que|qe) dia|qua{1,2}l (?:e )?(?:o )?dia) (?:e )?"
+    r"(?P<day>hoje|amanha|ontem)"
+)
+_CLOCK_DATE = re.compile(
+    r"(?:e )?(?:qua{1,2}l (?:e )?(?:a )?|me referi a )?data"
+    r"(?: de (?P<day>hoje|amanha|ontem)| atual)"
+)
+_CLOCK_DATE_FOLLOWUP = re.compile(r"(?:e )?(?:qua{1,2}l (?:e )?a |a )data")
+_CLOCK_DATE_BARE = re.compile(r"qua{1,2}l (?:e )?a data")
+
+
+def _clock_text(text: str) -> str:
+    text = " ".join(text.split()).strip("?! .")
+    text = re.sub(r"^(?:por favor,?|me ajuda:|tenho uma duvida:|pfv?,?)\s+", "", text)
+    return re.sub(
+        r"(?:[, ]+\s*(?:por favor|pfv?|obrigad[oa])|\s*\(se puder\))$", "", text
+    ).rstrip(" ,")
+
+
+def _explicit_clock_date(text: str) -> tuple[int, bool] | None:
+    if re.fullmatch(r"(?:e )?em que dia estamos(?: hoje)?", text):
+        return 0, True
+    day = _CLOCK_DAY.fullmatch(text)
+    if day:
+        return _CLOCK_DAY_OFFSETS[day.group("day")], True
+    date = _CLOCK_DATE.fullmatch(text)
+    if date:
+        return _CLOCK_DAY_OFFSETS[date.group("day") or "hoje"], False
+    return None
+
+
+def _clock_date_request(text: str, history: list[dict[str, Any]] | None) -> tuple[int, bool] | None:
+    explicit = _explicit_clock_date(text)
+    if explicit is not None:
+        return explicit
+    if not history and _CLOCK_DATE_BARE.fullmatch(text):
+        return 0, False
+    # A bare follow-up refers only to an adjacent, completed date exchange.
+    # Do not recover dates across a topic change or from another conversation.
+    if _CLOCK_DATE_FOLLOWUP.fullmatch(text):
+        recent = history or []
+        for i in range(len(recent) - 1, 0, -2):
+            if recent[i].get("role") != "assistant" or recent[i - 1].get("role") != "user":
+                break
+            prior = _clock_text(_normalize(recent[i - 1].get("content", "")))
+            anchor = _explicit_clock_date(prior)
+            if anchor is not None:
+                return anchor[0], False
+            if i == 1 and _CLOCK_DATE_BARE.fullmatch(prior):
+                return 0, False
+            if not _CLOCK_DATE_FOLLOWUP.fullmatch(prior):
+                break
+    return None
+
+
 def analyze_question(
     question: str,
     history: list[dict[str, Any]] | None = None,
@@ -296,8 +357,9 @@ def analyze_question(
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
         )
-    if re.fullmatch(r"(?:(?:que|qe) dia (?:e )?hoje|qua{1,2}l (?:e )?a data de hoje|"
-                    r"qua{1,2}l (?:e )?o dia de hoje|qua{1,2}l (?:e )?a data atual|data de hoje)", clock_text):
+    clock_text = _clock_text(text)
+    date_request = _clock_date_request(clock_text, history)
+    if date_request is not None:
         clock_intent = "local_date_request"
     elif re.fullmatch(r"(?:multiplique (?:o )?ano atual pel[ao] (?:hora inteira|hora atual|hora)"
                       r"(?:,? (?:valor em int|em inteiro|como inteiro))?|"
@@ -316,6 +378,8 @@ def analyze_question(
             requires_web_search=False, explicit_search_requested=False,
             preference_scope=None, reasoning_mode="fast",
             guidance=("Use o relógio local da aplicação, sem pesquisa externa.",),
+            clock_date_offset=date_request[0] if date_request else 0,
+            clock_date_words=date_request[1] if date_request else False,
         )
 
     is_preference_setting = bool(

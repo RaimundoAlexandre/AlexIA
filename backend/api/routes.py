@@ -5,7 +5,7 @@ import threading
 import unicodedata
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -1439,7 +1439,15 @@ def _send_message(
                     direct_reply = (f"{now.year} × {now.hour} = {now.year * now.hour}. "
                                     f"Usei a hora inteira do relógio local ({now:%H:%M}).")
                 elif question_analysis.intent == "local_date_request":
-                    direct_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
+                    offset = question_analysis.clock_date_offset
+                    target = now.date() + timedelta(days=offset)
+                    subject = {-1: "Ontem foi", 0: "Hoje é", 1: "Amanhã é"}[offset]
+                    if question_analysis.clock_date_words:
+                        months = ("janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+                        direct_reply = f"{subject} {target.day} de {months[target.month - 1]} de {target.year}."
+                    else:
+                        direct_reply = f"{subject} {target:%d/%m/%Y}, segundo o calendário local do computador."
                 else:
                     direct_reply = f"Agora são {now:%H:%M} (horário local do computador)."
             research_audit_reply = (

@@ -308,3 +308,27 @@ exercitados. Não se declara aprovação dos 12 itens, nem validação neural,
 de pesquisas reais, desempenho físico ou portabilidade Windows.
 O recurso de imagem fotográfica não é comprovado por estes testes.
 Manter a PR em rascunho, sem mudança de versão, dependências ou modelo.
+
+## Rodada orgânica: relógio e calendário (18/12/2026)
+
+O novo chat do criador reproduziu data inventada para "que dia é hoje pf"
+e pesquisa externa indevida para "e qual é a data de hoje?". A consulta
+local já existia, mas as variantes de cortesia informal e a conjunção
+inicial não satisfaziam o reconhecimento integral da pergunta.
+A análise passa a reconhecer pedidos isolados de dia, data, hora e
+cortesia, além de hoje/amanhã/ontem. Consultas de dia são formatadas
+por extenso em português; de data, no formato DD/MM/AAAA, conforme
+a orientação do criador. A referência "e a data?" pode retomar o
+dia de uma sequência imediatamente anterior de consultas de calendário;
+não atravessa mudança de assunto. Datas relativas são calculadas no
+relógio local no momento da resposta. O reconhecimento é conservador,
+não se aplica a fusos de outras localidades, eventos ou pedidos compostos.
+Não modifica preferências globais, histórico, aprendizado ou modelo.
+
+Antes: regressão reproduziu consulta indevida à SINAPSE nas duas
+modalidades. Depois: 209 testes direcionados passaram, incluindo
+as duas perguntas originais, controles de escopo, passagem de ano e
+retomada de amanhã. Relógio fixo, Qwen/SINAPSE/rede monitorados para
+demonstrar zero chamadas nesse caminho. A validação orgânica no
+computador do criador permanece pendente. Próxima pendência: fatos
+históricos e exigência de evidências; não corrigida nesta etapa.

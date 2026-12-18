@@ -199,12 +199,45 @@ class MessagePersistenceTests(unittest.TestCase):
                 patch.object(routes, "generate_local_reply") as model,
             ):
                 clock.now.return_value.astimezone.return_value = fixed
-                for question, expected in (("que dia é hoje?", "17/12/2026"),
+                for question, expected in (("que dia é hoje?", "17 de dezembro de 2026"),
                                            ("que horas são?", "14:35")):
                     result = routes.send_message(1, MessageInput(content=question))
                     self.assertIn(expected, result["assistant_message"])
                     self.assertEqual(result["source"], "application")
                     self.assertIsNone(result["research_metadata"])
+                model.assert_not_called()
+                search.assert_not_called()
+                consult.assert_not_called()
+
+    def test_clock_informal_and_relative_dates_keep_local_route(self):
+        from datetime import datetime, timezone, timedelta
+        fixed = datetime(2026, 12, 31, 23, 59, tzinfo=timezone(timedelta(hours=-3)))
+        for mode in ("local", "hybrid"):
+            with (self.subTest(mode=mode),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode, "sinapse_enabled": "true"}),
+                  patch.object(routes.sinapse, "consult", side_effect=AssertionError("Consulta SINAPSE indevida")) as consult,
+                  patch.object(routes, "datetime") as clock,
+                  patch.object(routes, "execute_research", side_effect=AssertionError("Pesquisa indevida")) as search,
+                  patch.object(routes, "generate_local_reply", return_value="Resposta simulada.") as model):
+                clock.now.return_value.astimezone.return_value = fixed
+                for question, expected in (
+                    ("que dia é hoje pf", "31 de dezembro de 2026"),
+                    ("e qual é a data de hoje?", "31/12/2026"),
+                    ("e que dia é hoje?", "31 de dezembro de 2026"),
+                    ("que dia é amanhã?", "1 de janeiro de 2027"),
+                    ("e a data?", "01/01/2027"),
+                    ("qual a data?", "01/01/2027"),
+                    ("em que dia estamos?", "31 de dezembro de 2026"),
+                    ("qual dia é amanhã?", "1 de janeiro de 2027"),
+                    ("me referi a data de amanhã", "01/01/2027"),
+                    ("qual a data de ontem, por favor?", "30/12/2026"),
+                    ("que horas são pfv?", "23:59"),
+                ):
+                    reply = routes.send_message(1, MessageInput(content=question))
+                    self.assertIn(expected, reply["assistant_message"], question)
+                    self.assertEqual(reply["source"], "application")
+                    self.assertIsNone(reply["research_metadata"])
                 model.assert_not_called()
                 search.assert_not_called()
                 consult.assert_not_called()

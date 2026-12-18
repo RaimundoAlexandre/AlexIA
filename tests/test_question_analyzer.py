@@ -8,6 +8,25 @@ from backend.analysis.question_analyzer import (
 
 
 class QuestionAnalyzerTests(unittest.TestCase):
+    def test_clock_does_not_capture_remote_event_or_compound_requests(self):
+        for question in (
+            "Que dia é hoje em Tóquio?",
+            "Que horas são em Lisboa agora?",
+            "Que dia é hoje e qual a previsão do tempo?",
+            "Qual é a data de lançamento do jogo?",
+            "Como obter a data de hoje em Python?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).topic, "local_clock")
+        history = [
+            {"role": "user", "content": "Que dia é amanhã?"},
+            {"role": "assistant", "content": "Amanhã é 18 de dezembro de 2026."},
+            {"role": "user", "content": "Fale sobre o evento da escola."},
+            {"role": "assistant", "content": "Será uma feira."},
+        ]
+        self.assertNotEqual(analyze_question("E a data?", history=history).topic, "local_clock")
+        self.assertNotEqual(analyze_question("Qual a data?", history=history).topic, "local_clock")
+
     def test_isolated_greeting_does_not_recover_previous_question(self):
         history = [
             {"role": "user", "content": "Por que o espelho do banheiro embaça?"},

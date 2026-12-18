@@ -125,3 +125,58 @@ test("Markdown link labels resembling color markers remain links", () => {
   assert.equal(spans(root).length, 0);
   assert.equal(walk(root).filter(n => n.tagName === "A").length, 1);
 });
+
+test("unfinished color never disables Markdown or literal code later in the same paragraph", () => {
+  const root = render("[color=red]sem fechamento **negrito** e `código`");
+  assert.equal(root.textContent, "[color=red]sem fechamento negrito e código");
+  assert.equal(spans(root).length, 0);
+  assert.deepEqual(walk(root).filter(n => ["STRONG", "CODE"].includes(n.tagName)).map(n => n.textContent),
+    ["negrito", "código"]);
+});
+
+test("nested colors hidden inside emphasis cannot be partially applied", () => {
+  const root = render("[color=red]A **[color=blue]B[/color]** C[/color]");
+  assert.equal(spans(root).length, 0);
+  assert.equal(root.textContent, "[color=red]A [color=blue]B[/color] C[/color]");
+  assert.equal(walk(root).filter(n => n.tagName === "STRONG").length, 1);
+});
+
+test("a completed color can be immediately followed by parenthetical text", () => {
+  const root = render("[color=blue]Céu[/color](exemplo)");
+  assert.equal(root.textContent, "Céu(exemplo)");
+  assert.equal(spans(root).length, 1);
+  assert.equal(walk(root).filter(n => n.tagName === "A").length, 0);
+});
+
+test("a standalone malformed color pair does not remove formatting in its body", () => {
+  const root = render("[color=missing]**texto** e `código`[/color]");
+  assert.equal(root.textContent, "[color=missing]texto e código[/color]");
+  assert.equal(spans(root).length, 0);
+  assert.deepEqual(walk(root).filter(n => ["STRONG", "CODE"].includes(n.tagName)).map(n => n.textContent),
+    ["texto", "código"]);
+});
+
+test("multi-backtick inline code cannot activate color markup, including shorter ticks", () => {
+  const root = render("``a ` [color=red]literal[/color] b`` e [color=green]válido[/color]");
+  assert.deepEqual(spans(root).map(n => n.textContent), ["válido"]);
+  assert.equal(walk(root).filter(n => n.tagName === "CODE")[0].textContent, "a ` [color=red]literal[/color] b");
+});
+
+test("a closing color cannot swallow a following colored span inside parentheses", () => {
+  const root = render("[color=red]um[/color]([color=blue]dois[/color])");
+  assert.equal(root.textContent, "um(dois)");
+  assert.deepEqual(spans(root).map(n => n.textContent), ["um", "dois"]);
+});
+
+test("long fences and info strings preserve literal code without enabling execution", () => {
+  const literal = "[color=red]x[/color]";
+  const root = render("````text\n" + literal + "\n```\n" + literal + "\n````\n\n~~~text extra\n" + literal + "\n~~~");
+  assert.equal(spans(root).length, 0);
+  assert.deepEqual(walk(root).filter(n => n.tagName === "CODE").map(n => n.textContent),
+    [literal + "\n```\n" + literal, literal]);
+});
+
+test("incomplete block markers advance the renderer", () => {
+  const root = render("# \n- \n1. \n\n[color=red]texto[/color]");
+  assert.equal(spans(root).length, 1);
+});

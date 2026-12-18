@@ -112,6 +112,52 @@ def run():
                     assert unsafe.locator("code").inner_text() == "[color=blue]código[/color]"
                     assert unsafe.locator(".message-color-blue").count() == 0
                     page.evaluate("() => [99001, 99002, 99003].forEach(id => document.getElementById('message-' + id).remove())")
+                    # Reopen persisted-shaped assistant content through the real
+                    # navigation function, while simulating only the API response.
+                    page.evaluate("""async () => {
+                        const oldApi = api;
+                        const oldId = activeId;
+                        const content = '| Perspectiva | Texto |\\n| --- | --- |\\n' +
+                            '| Química | [color=red]Sinais biológicos[/color] |\\n' +
+                            '| Social | [color=green]Vínculos[/color] |\\n' +
+                            '| Religiosa | [color=blue]Crenças[/color] |';
+                        try {
+                            api = async path => path === '/conversations/99010'
+                                ? {messages: [{role:'assistant',id:99011,content,
+                                               generation_status:'completed'}]}
+                                : [];
+                            await openConversation(99010);
+                            await openConversation(99010);
+                        } finally {
+                            api = oldApi;
+                            activeId = oldId;
+                        }
+                    }""")
+                    reopened = page.locator("#message-99011 .message-body")
+                    assert reopened.locator("tbody tr").count() == 3
+                    assert reopened.locator("td .message-color-red").inner_text() == "Sinais biológicos"
+                    assert reopened.locator("td .message-color-green").evaluate(
+                        "el => getComputedStyle(el).color"
+                    ) == "rgb(102, 187, 106)"
+                    assert reopened.locator("td .message-color-blue").evaluate(
+                        "el => getComputedStyle(el).color"
+                    ) == "rgb(66, 165, 245)"
+                    assert "[color=" not in reopened.inner_text()
+                    # Text selection (the source of native copy) retains visible letters.
+                    assert reopened.locator("td .message-color-red").evaluate("""el => {
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        const selection = window.getSelection();
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        const result = selection.toString();
+                        selection.removeAllRanges();
+                        return result;
+                    }""") == "Sinais biológicos"
+                    assert reopened.locator("table").evaluate(
+                        "el => el.getBoundingClientRect().right <= window.innerWidth + 1"
+                    )
+                    page.evaluate("document.getElementById('message-99011').remove()")
                     # Render real research metadata without network, model or database.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

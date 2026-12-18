@@ -9,6 +9,7 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
+from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 
 
 @dataclass(frozen=True)
@@ -554,8 +555,16 @@ def analyze_question(
         r"o que significa isso|por que isso|qual deles|qual dessas|"
         r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
     ))
+    color_anchor = None
+    if history_available and color_followup_candidate(raw_question):
+        color_anchor = color_followup_anchor(
+            [item["content"] for item in (history or [])
+             if item.get("role") == "user" and isinstance(item.get("content"), str)],
+            raw_question,
+        )
     is_continuity = history_available and bool(
-        own_project_name_query or _CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question)
+        color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
+        or _refers_to_latest_explanation(raw_question)
     )
 
     if project_name and not is_explicit_search:
@@ -954,6 +963,18 @@ def select_relevant_history(
 
     if current_turn:
         turns.append(current_turn)
+
+    # A correction of visual formatting needs the actual previous reply.
+    # Keep the anchor and the latest turn, within the existing prompt limit.
+    if turns and analysis.requires_conversation_context:
+        color_anchor = color_followup_anchor(
+            [turn[0]["content"] for turn in turns], current_question,
+        )
+        if color_anchor is not None:
+            selected = [turns[color_anchor]]
+            if color_anchor != len(turns) - 1 and max_turns > 1:
+                selected.append(turns[-1])
+            return [message for turn in selected for message in turn]
 
     # Uma retomada sem assunto explícito depende da última resposta, e não
     # da categoria genérica atribuída à frase curta pelo classificador.

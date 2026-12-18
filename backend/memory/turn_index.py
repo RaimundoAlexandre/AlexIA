@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import sqlite3
 
 from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
+from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS, color_followup_candidate, color_followup_anchor
 
 
 @dataclass
@@ -74,6 +75,29 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
     selectors = (("", (), 2),) if _refers_to_latest_explanation(question) else (
         (" AND topic=?", (topic,), 2), ("", (), 1),
     )
+    if color_followup_candidate(question):
+        # Use actual adjacent turn metadata, never a distant topic match.
+        # Fetch up to five questions, and load full messages only if a color
+        # anchor is present. Delta already contains any unindexed recent turns.
+        adjacent = list(reversed(db.execute(
+            "SELECT t.first_id,t.last_id,m.content FROM memory_turns t "
+            "JOIN messages m ON m.id=t.first_id AND m.conversation_id=t.conversation_id "
+            "WHERE t.conversation_id=? AND t.last_id<? ORDER BY t.first_id DESC LIMIT ?",
+            (conversation_id, before, COLOR_LOOKBACK_TURNS),
+        ).fetchall()))
+        questions = [row[2] for row in adjacent] + [
+            msg["content"] for msg in delta if msg["role"] == "user"
+        ]
+        anchor = color_followup_anchor(questions, question)
+        if anchor is not None:
+            spans.update((row[0], row[1]) for row in adjacent[anchor:])
+        else:
+            # No color topic: retain the short adjacent window, without
+            # accidentally reviving a color request from a sparse topic match.
+            spans.update((row[0], row[1]) for row in adjacent[-2:])
+        return History([msg for start, end in sorted(spans)
+                        for msg in messages(start, end + 1)] + delta, delta, checkpoint)
+
     for condition, args, limit in selectors:
         spans.update(tuple(row) for row in db.execute(
             "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=?" + condition +

@@ -262,28 +262,83 @@ const MESSAGE_COLORS = new Set([
   "success", "warning", "error", "info", "muted"
 ]);
 
+// Pair equal-length backtick runs in one reverse pass. This preserves
+// Markdown code containing shorter backtick runs without repeated searches.
+function inlineCodeEnds(source) {
+  const ends = new Map();
+  if (!source.includes("`")) return ends;
+  const runs = [...source.matchAll(/`+/g)];
+  const next = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { index, 0: run } = runs[i];
+    if (next.has(run.length)) ends.set(index, next.get(run.length));
+    next.set(run.length, index + run.length);
+  }
+  return ends;
+}
+
+// Detect nested markers even when Markdown emphasis hides them from the
+// outer tokenizer. Code and complete Markdown links remain literal regions.
+function hasUnprotectedColorMarker(source) {
+  const pattern = /(`+|\[[^\[\]\n]+\]\([^)]+\)|\[color=[^\[\]\n]*\]|\[\/color\])/g;
+  const codeEnds = inlineCodeEnds(source);
+  let match;
+  while ((match = pattern.exec(source))) {
+    const token = match[0];
+    if (token.startsWith("`") && codeEnds.has(match.index)) {
+      pattern.lastIndex = codeEnds.get(match.index);
+      continue;
+    }
+    if (token === "[/color]" ||
+        (token.startsWith("[color=") && token.endsWith("]"))) return true;
+  }
+  return false;
+}
+
 function appendInline(parent, source, allowColor = true) {
-  const pattern = /(`[^`\n]+`|\[color=[^\]\n]*\](?!\()|\[\/color\](?!\()|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
+  // Complete Markdown links win over opening-marker labels. A closing
+  // marker inside a pending span wins over immediately following parentheses.
+  const pattern = allowColor
+    ? /(`+|\[color=[^\[\]\n]*\](?!\()|\[\/color\]|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\[\]\n]+\]\([^)]+\))/g
+    : /(`+|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\[\]\n]+\]\([^)]+\))/g;
   let cursor = 0;
   let pendingColor = null;
-  for (const match of source.matchAll(pattern)) {
+  const codeEnds = inlineCodeEnds(source);
+  let match;
+  while ((match = pattern.exec(source))) {
     const index = match.index;
-    const token = match[0];
+    let token = match[0];
+    let codeText = null;
+    if (token.startsWith("`") && codeEnds.has(index)) {
+      const end = codeEnds.get(index);
+      codeText = source.slice(index + token.length, end - token.length);
+      token = source.slice(index, end);
+      pattern.lastIndex = end;
+    }
+    // Outside a colored span, a complete closing-marker link remains a link.
+    if (!pendingColor && token === "[/color]") {
+      const link = source.slice(index).match(/^\[\/color\]\([^)]+\)/);
+      if (link) {
+        token = link[0];
+        pattern.lastIndex = index + token.length;
+      }
+    }
     if (pendingColor) {
       if (token.startsWith("[color=") && token.endsWith("]")) {
         pendingColor.depth++;
         pendingColor.nested = true;
       } else if (token === "[/color]" && --pendingColor.depth === 0) {
-        const end = index + token.length;
+        const end = index + "[/color]".length;
         const body = source.slice(pendingColor.bodyStart, index);
-        if (!pendingColor.nested && body.trim() && MESSAGE_COLORS.has(pendingColor.name)) {
+        if (!pendingColor.nested && body.trim() && MESSAGE_COLORS.has(pendingColor.name)
+            && !hasUnprotectedColorMarker(body)) {
           const span = document.createElement("span");
           span.className = "message-color-" + pendingColor.name;
           // Reuse Markdown formatting, but do not allow nested colors.
           appendInline(span, body, false);
           parent.appendChild(span);
         } else {
-          parent.appendChild(document.createTextNode(source.slice(pendingColor.start, end)));
+          appendInline(parent, source.slice(pendingColor.start, end), false);
         }
         cursor = end;
         pendingColor = null;
@@ -301,9 +356,9 @@ function appendInline(parent, source, allowColor = true) {
     }
     if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
     let node = null;
-    if (token.startsWith("`")) {
+    if (codeText !== null) {
       node = document.createElement("code");
-      node.textContent = token.slice(1, -1);
+      node.textContent = codeText;
     } else if (token.startsWith("**") || token.startsWith("__")) {
       node = document.createElement("strong");
       appendInline(node, token.slice(2, -2), allowColor);
@@ -341,7 +396,10 @@ function appendInline(parent, source, allowColor = true) {
     parent.appendChild(node || document.createTextNode(token));
     cursor = index + token.length;
   }
-  if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
+  if (cursor < source.length) {
+    if (pendingColor) appendInline(parent, source.slice(cursor), false);
+    else parent.appendChild(document.createTextNode(source.slice(cursor)));
+  }
 }
 
 // Transform only standalone lists of external HTTPS links. Ordinary links,
@@ -409,17 +467,21 @@ function renderMarkdown(container, markdown) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
 
-    const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)\s*$/);
+    const fence = line.match(/^\s*(`{3,}|~{3,})([^\n]*)$/);
     if (fence) {
       const codeLines = [];
+      const language = fence[2].trim();
+      const simpleLanguage = /^[\w+-]+$/.test(language) ? language : "";
+      const closingFence = new RegExp("^\\s*" + fence[1][0] + "{" + fence[1].length + ",}\\s*$");
       const margin = Math.min(3, line.indexOf(fence[1]));
       i++;
-      while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) codeLines.push(lines[i++]);
+      while (i < lines.length && !closingFence.test(lines[i])) codeLines.push(lines[i++]);
       const closed = i < lines.length;
+      const originalFence = closed && fence[1].length === 3 && lines[i].trim() === fence[1];
       if (closed) i++;
       const pre = document.createElement("pre");
       const code = document.createElement("code");
-      if (fence[2]) code.className = "language-" + fence[2].replace(/[^\w+-]/g, "");
+      if (simpleLanguage) code.className = "language-" + simpleLanguage;
       // Match the static validator without stripping the body of a function.
       code.textContent = codeLines.map(value => {
         let offset = 0;
@@ -428,7 +490,7 @@ function renderMarkdown(container, markdown) {
       }).join("\n");
       pre.appendChild(code);
       container.appendChild(pre);
-      if (closed && /^(python|py)$/i.test(fence[2]) && code.textContent.length <= 16000) {
+      if (originalFence && /^(python|py)$/i.test(simpleLanguage) && code.textContent.length <= 16000) {
         if (code.textContent.trim()) window.pythonConsole?.decorate(pre, code);
       }
       continue;
@@ -502,6 +564,8 @@ function renderMarkdown(container, markdown) {
     const paragraph = document.createElement("p");
     const paragraphLines = [];
     while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) paragraphLines.push(lines[i++]);
+    // Invalid/incomplete block markers must never stall the render loop.
+    if (!paragraphLines.length) paragraphLines.push(lines[i++]);
     appendInline(paragraph, paragraphLines.join(" "));
     container.appendChild(paragraph);
   }

@@ -118,3 +118,58 @@ manifesto sintético de 10.000 identificadores, sem executar 10.000
 tarefas da AlexIA. A quantidade de casos finais executados permanece
 zero. A próxima etapa é implementar corpus e executores com oráculos
 independentes, exportação dos resultados e verificação dos pré-requisitos.
+
+
+## Separação da aceitação automática e manual
+
+Por esclarecimento do responsável pelo projeto: executar os 10.000 casos
+automaticamente, sob coordenação do assistente, sem transferir ao usuário
+a avaliação individual dos resultados. Após a implementação e a bateria
+automática, o usuário realizará 100 testes manuais adicionais. Esses 100
+casos não integram as quotas automáticas. Total planejado: 10.100.
+A execução automática depende do acesso efetivo ao repositório, runtime,
+modelo e ambientes de teste. Casos indisponíveis permanecem bloqueados
+ou não executados; não substituí-los por resultados simulados ou pedir
+que o usuário julgue os casos automáticos manualmente.
+
+## Corpus incremental SINAPSE
+
+scripts/acceptance_sinapse.py gera 2.500 perguntas distintas com
+semente 20261217 e expectativas congeladas. Distribuição: 500 range,
+400 média, 350 mediana, 300 raiz inteira, 300 hipotenusa, 350 conversões,
+40 COUNT SQLite, 260 controles de abstenção. São casos paramétricos
+de um conjunto limitado de capacidades, não 2.500 competências distintas.
+Inclui argumentos de range com passos positivos, negativos, nulos e
+resultados longos/vazios; listas com valores negativos e fracionários
+nos resultados, medianas pares/ímpares, triângulos exatos/aproximados,
+unidades SI/IEC com distinção entre bit e byte, identificadores SQL
+reservados e controles de sintaxe, versão e pesquisa explícita.
+
+Expectativas calculadas independentemente dos módulos da aplicação:
+sequências por incremento inteiro, médias por construção simétrica,
+medianas por elementos centrais conhecidos, raiz por construção de
+intervalos, hipotenusa por triplas e Decimal, unidades por fatores
+inteiros em bits. Oito testes unitários executados em Python 3.13.5
+e aprovados; 1.850 expectativas numéricas e de range conferidas com
+operações independentes (500 range e 1.350 matemática). A conferência
+de unicidade detectou uma sobreposição inicial entre famílias de
+triângulos, corrigida antes de congelar este corpus candidato.
+SHA-256 do manifesto de 2.500 casos:
+61a8146b4d4b33f259940c141ac55b15c84c8e99c2dbcf6fbbf2aaf44e373563.
+
+O oráculo compara o resultado principal, exige marcador de procedência
+em respostas determinísticas e distingue ausência de resposta direta
+de uma mensagem de erro/conflito. Não valida toda a explicação nem
+autentica links; depende do formato de saída atual. Os controles
+negativos devem abster-se de resposta determinística, não impedir
+que o coordenador use outra estratégia autorizada. A data da fixture
+de conhecimentos é 2026-12-17; o executor deverá registrar essa data
+fixada separadamente dos testes de validade temporal real. O adaptador
+que chama analyze_question e sinapse.consult com a coleção e índices
+descartáveis ainda não foi criado. A bateria final permanece em
+0/10.000; validar expectativas não equivale a testar respostas reais.
+O corpus é candidato até completar as nove famílias e validar os
+executores. As áreas de Física e Windows e a recuperação de referências,
+conflitos e validade não são abrangidas suficientemente por este
+primeiro conjunto de cálculos; devem receber cobertura adicional
+na integração e governança, ou em redistribuição prévia das quotas.

@@ -54,4 +54,3 @@ def speaker_reply(db, cid, before):
         if re.match(r"^\s*meu nome\b", text, re.I):
             break
     return "Não encontrei seu nome nas mensagens recentes desta conversa. Como prefere que eu te chame?"
-

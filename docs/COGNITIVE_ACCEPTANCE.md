@@ -1,12 +1,14 @@
 # Aceitação da arquitetura cognitiva: 10.000 casos automatizados
 
-Requisito solicitado em 17/12/2026. Plano inicial, ainda não executado.
+Requisito de 17/12/2026. Em 18/12, o primeiro ensaio do executor registrou
+9.500 aprovações nas oito famílias locais e 500 bloqueios por ausência do
+arquivo GGUF. Os testes do modelo real e a aprovação final seguem pendentes.
 Aplicar após a implementação da arquitetura cognitiva e antes da aprovação.
 O objetivo é identificar falhas, regressões, gargalos e ajustes necessários.
 A suíte anterior continua obrigatória; não basta repetir um teste simples
 dez mil vezes.
 
-## Distribuição proposta
+## Distribuição do manifesto congelado
 
 | Família | Casos | Critérios principais |
 | --- | ---: | --- |
@@ -21,8 +23,8 @@ dez mil vezes.
 | Qwen real | 500 | Perguntas independentes, casos com oráculos objetivos e critérios verificáveis |
 | **Total** | **10000** | |
 
-A distribuição pode ser refinada antes de congelar o corpus, sem reduzir
-o total nem contar a mesma execução duas vezes. Os 500 casos com Qwen
+Alterar a distribuição requer outra versão do manifesto. Nunca some
+repetições do mesmo caso. Os 500 casos com Qwen
 exigem runtime e modelo instalados; não substituí-los por mock para
 declarar aprovação. As medições de hardware e portabilidade exigem
 dispositivos reais. Simular a perda de escrita não equivale a comprovar
@@ -64,9 +66,66 @@ Relatório agregado e registro por caso (JSON/CSV), configuração de
 reprodução, comparação com linha de base, distribuição de latência,
 lista de falhas e causas, correções efetuadas, limitações e recomendação
 de aprovação ou nova rodada. Os testes manuais permanecem ao final.
-O executor, o corpus final e a execução de 10.000 casos serão desenvolvidos
-e validados na etapa de aceitação; este documento não afirma execução.
+## Executar localmente
 
+Em um processo separado, com o Git e as dependências da aplicação, na
+raiz de uma cópia limpa, escolha um diretório novo fora do repositório.
+
+```powershell
+python -m scripts.acceptance ..\ensaio-local
+python -m scripts.acceptance ..\ensaio-completo --qwen
+```
+
+O modo padrão bloqueia conexões durante os ensaios locais e não chama
+o modelo. O segundo comando inclui os mesmos 9.500 casos e permite até
+500 chamadas sequenciais ao servidor local já iniciado em 127.0.0.1
+na porta 8081. Use uma instância dedicada e sem conversas em execução.
+O executor não instala, inicia nem encerra o servidor. A opção confere o
+SHA-256 do GGUF do instalador e verifica o caminho do modelo e a prontidão
+do servidor. O teste direto do Qwen pede uma resposta inteira com temperatura
+zero, semente fixa e limite de 96 tokens. Rejeita respostas interrompidas,
+texto adicional e números incidentais. Não envia conversas nem avaliações.
+
+O código de saída 0 exige aprovação dos 10.000 casos. O código 1 indica
+falha ou erro. O código 2 indica execução incompleta, inclusive quando
+o modelo está bloqueado. Uma saída incompleta nunca autoriza a integração.
+
+Cada execução gera `acceptance.sqlite3` com entradas e oráculos,
+`report.json` e `cases.csv`. A CLI exige nova pasta e não sobrescreve
+registros. Uma interrupção preserva o registro SQLite. Para repetir a
+validação completa, use outra pasta e considere a execução separadamente.
+A API do registro admite recuperação explícita de tentativas interrompidas.
+
+A medição por caso inclui preparação e verificações, exclui as transações
+do registro. A duração total do laço inclui essas transações. A seção
+`operation_ms` mede apenas a operação de interesse nas cinco cargas.
+O p95 usa o posto inteiro superior. A memória residente do processo é
+amostrada a cada 50 casos. O maior valor amostrado pode perder picos.
+Não mede GPU, VRAM, processo do servidor nem o computador do usuário.
+
+### Cobertura e limites
+
+- A SINAPSE usa cópias descartáveis dos seis pacotes e data de referência
+  17/12/2026. A governança verifica datas antes, dentro e depois do intervalo.
+  Os casos de integração passam pelo manipulador de mensagens e SQLite real,
+  com geração simulada. Não medem a rede HTTP nem executam código do usuário.
+- A coordenação cobre 256 combinações de pesquisa, 512 de acesso à SINAPSE,
+  512 ajustes de contexto por contagem de caracteres e 220 situações de
+  orçamento. Caracteres simulam contagem, sem testar o tokenizador do Qwen.
+- Memória, pesquisa e validação exercitam isolamento, preferências, histórico,
+  cache, privacidade, canais, resultados simulados, citações e análise estática.
+- A carga mede a mediana com índice recriado ou preparado, busca literal em
+  100 a 10.000 mensagens, recuperação de 10 a 1.000 mensagens e cache limitado
+  a 1 a 100 entradas. O cenário frio recria o índice sem limpar o cache do SO.
+- Os 500 testes do Qwen cobrem aritmética, leitura de Python, ordenação,
+  conversão de tempo e extração de números. A avaliação de respostas abertas,
+  o uso real de APIs e o teste físico em mídia removível ficam separados.
+- Os casos de regressão vindos de perguntas manuais ficam fora da contagem.
+  Nenhuma nota é atribuída automaticamente às respostas históricas.
+
+SHA-256 das 10.000 definições em ordem de ID
+
+`086fea6c77ad1bb0fd135a53c55cfc469e3176252f8dc0a39aa701890db2fb57`
 
 ## Infraestrutura incremental de registro
 
@@ -83,7 +142,7 @@ A retomada exige o mesmo commit informado, manifesto, ambiente,
 configuração e semente; a definição persistida de cada caso também é
 conferida. Usar uma pasta exclusiva de teste. O registro não substitui
 a verificação independente do commit real, árvore limpa, modelo e
-ambiente pelos executores futuros. Não armazenar credenciais nem dados
+ambiente pelo executor. Não armazenar credenciais nem dados
 pessoais no manifesto ou na configuração. A criação é exclusiva e
 não inicializa por cima de um arquivo existente.
 
@@ -103,22 +162,11 @@ p95 das durações informadas. O agregado não deve ser usado isoladamente
 para comparar tarefas heterogêneas. O indicador all_cases_passed
 significa somente que todos os casos do manifesto foram registrados
 como aprovados; em um manifesto pequeno não implica aceitação final.
-O módulo é um registro, não um oráculo: não prova que os casos foram
-executados, que a configuração declarada é verdadeira nem que a resposta
-está correta. A execução real e a evidência dos oráculos, incluindo
-a distinção entre Qwen real e simulação, precisam ser implementadas nos
-adaptadores. Não há ainda CLI, exportação CSV, coleta CPU/RAM/VRAM,
-verificação integral de integridade do registro ou recuperação de uma
-inicialização interrompida. O custo de gravações deve ser medido antes
-de executar no dispositivo portátil.
-
-Dez testes unitários executados em Python 3.13.5, Linux, com SQLite
-real e diretórios descartáveis: 10/10 aprovados. Um deles valida um
-manifesto sintético de 10.000 identificadores, sem executar 10.000
-tarefas da AlexIA. A quantidade de casos finais executados permanece
-zero. A próxima etapa é implementar corpus e executores com oráculos
-independentes, exportação dos resultados e verificação dos pré-requisitos.
-
+A CLI verifica a revisão, a árvore de trabalho e o manifesto antes e depois
+do ensaio. O registro permite bloquear uma família antes da primeira tentativa
+sem atribuir duração artificial. Fazemos verificações de integridade e chaves
+estrangeiras em SQLite. Erros recebem o nome da exceção, sem texto bruto
+das perguntas ou dados do computador nos diagnósticos.
 
 ## Separação da aceitação automática e manual
 
@@ -163,13 +211,7 @@ de uma mensagem de erro/conflito. Não valida toda a explicação nem
 autentica links; depende do formato de saída atual. Os controles
 negativos devem abster-se de resposta determinística, não impedir
 que o coordenador use outra estratégia autorizada. A data da fixture
-de conhecimentos é 2026-12-17; o executor deverá registrar essa data
-fixada separadamente dos testes de validade temporal real. O adaptador
-que chama analyze_question e sinapse.consult com a coleção e índices
-descartáveis ainda não foi criado. A bateria final permanece em
-0/10.000; validar expectativas não equivale a testar respostas reais.
-O corpus é candidato até completar as nove famílias e validar os
-executores. As áreas de Física e Windows e a recuperação de referências,
-conflitos e validade não são abrangidas suficientemente por este
-primeiro conjunto de cálculos; devem receber cobertura adicional
-na integração e governança, ou em redistribuição prévia das quotas.
+de conhecimentos é 2026-12-17. O adaptador chama `analyze_question` e
+`sinapse.consult` no processo de teste. Recuperação de referências de Física
+e Windows, conflitos, publicação, retorno a versões anteriores e validade
+são exercitados nas famílias de integração e governança.

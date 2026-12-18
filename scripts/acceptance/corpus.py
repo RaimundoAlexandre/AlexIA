@@ -153,4 +153,3 @@ def manifest():
                           "inputs": inputs, "oracle": f"{name}.{scenario}.v1"})
     validate_manifest(cases, final=True)
     return cases
-

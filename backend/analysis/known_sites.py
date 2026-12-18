@@ -52,4 +52,3 @@ def known_site(text, previous):
             continue
         return company_site(message) or _SITES.get(site_target(message))
     return None
-

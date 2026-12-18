@@ -196,4 +196,3 @@ def validation(scenario, x):
                 report == validate_python_answer(text, question), "wrong_repair")
     else:
         raise ValueError(scenario)
-

@@ -121,4 +121,3 @@ class AcceptanceExecutionTests(unittest.TestCase):
         self.assertEqual((blocked["attempts"], blocked["duration_ms"]), ("0", ""))
         with self.assertRaises(FileExistsError):
             export(self.root, report)
-

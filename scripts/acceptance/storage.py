@@ -318,4 +318,3 @@ class Environment:
 
     def _sample(self, start):
         self.metrics["operation_ms"] = (perf_counter_ns()-start)/1e6
-

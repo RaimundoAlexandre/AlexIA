@@ -76,4 +76,3 @@ def evaluate(x, metrics):
     answer = choice["message"]["content"]
     require(choice.get("finish_reason") == "stop", "incomplete")
     require(isinstance(answer, str) and answer.strip() == x["expected"], "wrong_integer")
-

@@ -160,4 +160,3 @@ class ConversationRequests(unittest.TestCase):
             self.assertEqual(local["research_metadata"]["status"], "local_only")
             self.assertEqual(send.call_count, 1)
             self.model.assert_not_called()
-

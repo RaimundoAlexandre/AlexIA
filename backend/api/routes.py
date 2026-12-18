@@ -30,6 +30,7 @@ from backend.analysis.response_validation import (
 )
 from backend.analysis.known_sites import known_site
 from backend.analysis.conversation_requests import declared_name, speaker_reply
+from backend.analysis.text_art import parse_drawing, render_drawing, revise_drawing
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
@@ -1080,6 +1081,16 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning):
     intent = analysis.intent
+    if intent == "text_art":
+        spec = parse_drawing(content)
+        return render_drawing(spec) if spec is not None else None
+    if intent == "text_art_revision":
+        recent = db.execute(
+            "SELECT content FROM messages WHERE conversation_id=? AND id<? "
+            "AND role='user' AND generation_status='completed' ORDER BY id DESC LIMIT 2",
+            (conversation_id, before),
+        ).fetchall()
+        return revise_drawing([row[0] for row in reversed(recent)], content)
     if intent == "acknowledgement":
         return "Que bom que achou interessante!"
     if intent == "farewell":

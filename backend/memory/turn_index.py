@@ -6,6 +6,7 @@ import sqlite3
 
 from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
 from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS, color_followup_candidate, color_followup_anchor
+from backend.analysis.text_art import drawing_feedback_candidate
 
 
 @dataclass
@@ -72,7 +73,7 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
     spans = set()
     # Retomadas anafóricas precisam dos turnos realmente adjacentes.
     # A seleção temática poderia pular a âncora de uma cadeia de retomadas.
-    selectors = (("", (), 2),) if _refers_to_latest_explanation(question) else (
+    selectors = (("", (), 2),) if (_refers_to_latest_explanation(question) or drawing_feedback_candidate(question)) else (
         (" AND topic=?", (topic,), 2), ("", (), 1),
     )
     if color_followup_candidate(question):

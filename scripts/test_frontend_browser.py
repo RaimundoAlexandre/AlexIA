@@ -158,6 +158,15 @@ def run():
                         "el => el.getBoundingClientRect().right <= window.innerWidth + 1"
                     )
                     page.evaluate("document.getElementById('message-99011').remove()")
+                    # Text drawings use the same literal, monospaced code path.
+                    art = "  ♥   ♥\n ♥♥♥ ♥♥♥\n  ♥♥♥♥♥\n    ♥"
+                    page.evaluate("""art => {
+                        addMessage('assistant', '```text\\n' + art + '\\n```', 99012);
+                    }""", art)
+                    code = page.locator("#message-99012 .message-body pre code")
+                    assert code.text_content() == art
+                    assert code.evaluate("el => getComputedStyle(el).whiteSpace") == "pre"
+                    page.evaluate("document.getElementById('message-99012').remove()")
                     # Render real research metadata without network, model or database.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

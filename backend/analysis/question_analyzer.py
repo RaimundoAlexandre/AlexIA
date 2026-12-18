@@ -10,6 +10,9 @@ from typing import Any
 from backend.analysis.conversation_requests import local_intent
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
+from backend.analysis.text_art import (
+    parse_drawing, is_text_art_request, drawing_revision_anchor, drawing_feedback_candidate,
+)
 
 
 @dataclass(frozen=True)
@@ -229,10 +232,19 @@ def analyze_question(
     direct = local_intent(clock_text, raw_question)
     if site_target(clock_text) is not None:
         direct = "site_request"
+    art_anchor = None
+    if not direct and drawing_feedback_candidate(raw_question):
+        art_questions = [item["content"] for item in (history or [])
+                         if item.get("role") == "user" and isinstance(item.get("content"), str)]
+        art_anchor = drawing_revision_anchor(art_questions, raw_question)
+        if art_anchor is not None and parse_drawing(art_questions[art_anchor]):
+            direct = "text_art_revision"
+    if not direct and parse_drawing(raw_question):
+        direct = "text_art"
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup"),
+            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -414,6 +426,11 @@ def analyze_question(
         r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
         r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
     )
+    # A request to create text art now is not itself a lookup for current
+    # information. Preserve other temporal markers in the requested content.
+    text_art = is_text_art_request(raw_question)
+    if text_art:
+        temporal_text = re.sub(r"^\s*agora\s*[,;:]?\s+", "", temporal_text, count=1)
     is_current = not (is_hardware_environment_question or is_alexia_model_question
                       or own_identity or own_storage or project_name or own_project_name_query) and (
         is_currency
@@ -563,7 +580,7 @@ def analyze_question(
             raw_question,
         )
     is_continuity = history_available and bool(
-        color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
+        art_anchor is not None or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
         or _refers_to_latest_explanation(raw_question)
     )
 
@@ -840,6 +857,12 @@ def analyze_question(
         if explanation:
             guidance.append(explanation)
 
+    if text_art or art_anchor is not None:
+        guidance.append(
+            "Para arte em texto, produza um desenho monoespaçado em bloco delimitado por três crases "
+            "com linguagem text. Preserve espaços e quebras, confira a silhueta solicitada e não use "
+            "emojis como substituto. Em uma correção, mude a tentativa ou peça uma referência específica."
+        )
     if is_continuity:
         guidance.append(
             "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
@@ -975,6 +998,13 @@ def select_relevant_history(
             if color_anchor != len(turns) - 1 and max_turns > 1:
                 selected.append(turns[-1])
             return [message for turn in selected for message in turn]
+
+    if turns and analysis.requires_conversation_context:
+        art_anchor = drawing_revision_anchor(
+            [turn[0]["content"] for turn in turns], current_question,
+        )
+        if art_anchor is not None:
+            return [message for turn in turns[art_anchor:][-max(1, max_turns):] for message in turn]
 
     # Uma retomada sem assunto explícito depende da última resposta, e não
     # da categoria genérica atribuída à frase curta pelo classificador.

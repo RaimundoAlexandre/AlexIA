@@ -180,3 +180,11 @@ test("incomplete block markers advance the renderer", () => {
   const root = render("# \n- \n1. \n\n[color=red]texto[/color]");
   assert.equal(spans(root).length, 1);
 });
+
+test("monospaced text art preserves leading spaces, Unicode and line breaks", () => {
+  const drawing = "  ♥   ♥\n ♥♥♥ ♥♥♥\n  ♥♥♥♥♥\n    ♥";
+  const root = render("```text\n" + drawing + "\n```");
+  const code = walk(root).filter(n => n.tagName === "CODE")[0];
+  assert.equal(code.textContent, drawing);
+  assert.equal(spans(root).length, 0);
+});

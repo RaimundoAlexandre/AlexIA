@@ -457,3 +457,35 @@ duplicada; o painel segue com os links consultados e citações inline.
 Uma referência isolada na lista final não serve como evidência
 de uma afirmação. Testes simulados: 253 aprovados; validação real
 ainda pendente.
+
+### Terceiro teste orgânico: identificação e síntese de municípios
+
+O transcript incluiu perguntas informais sem a palavra cidade, UF
+sem vírgula, pedido de fato interessante, "cadê as fontes?" e
+retomada de duas cidades mencionadas pelo usuário. Esses casos
+agora seguem o fluxo de evidências. O índice local de nomes/UF
+(5.571 registros, aproximadamente 87 KB, licença MIT preservada)
+foi extraído do catálogo aberto municipios-brasileiros, sem
+incorporar população, história, clima ou atrações. Ele não é
+uma base de respostas. Municípios homônimos em diferentes UFs
+pedem esclarecimento; consultas explicitamente geográficas
+continuam aceitas mesmo fora do catálogo brasileiro.
+A validação rejeita números e nomes compostos sem suporte nos
+trechos enviados em perguntas geográficas; é uma barreira
+conservadora, não uma prova de correção semântica.
+
+O resumo de duas cidades seleciona os dois alvos distintos nas
+mensagens do usuário, não nas respostas anteriormente geradas.
+Recupera evidências válidas da mesma conversa quando existentes,
+consulta apenas alvos sem evidências, limita a duas fontes por
+município, preserva os registros no orçamento de 4096 e usa um
+único prompt de síntese com alvos explícitos, sem histórico
+alucinado. O painel agrupa os quatro links, quando disponíveis,
+por cidade. Ausências de fontes são explicitadas. A reformatação
+reutiliza as fontes anteriores e não aumenta a quantidade de
+chamadas se as duas cidades já possuírem fontes válidas.
+256 testes seletivos Python aprovados e sintaxe JS validada.
+Foi adicionada regressão visual ao script existente, mas a
+execução do navegador ficou bloqueada por ausência do binário
+Chromium no ambiente; validação visual e funcionamento com
+Qwen/Tavily reais continuam pendentes.

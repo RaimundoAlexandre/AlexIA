@@ -789,7 +789,8 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const isTavilyResearch =
     String(metadata.provider || "").toLowerCase().includes("tavily");
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
-  const visibleSourceLimit = isYouTubeResearch ? 4 : 2;
+  const hasPlaceGroups = Array.isArray(metadata.place_groups) && metadata.place_groups.length > 0;
+  const visibleSourceLimit = isYouTubeResearch || hasPlaceGroups ? 4 : 2;
   const visibleSources = sources
     .filter(source => source && typeof source === "object" && source.shown_to_model !== false)
     .slice(0, visibleSourceLimit)
@@ -810,6 +811,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   // mantêm o título plural e a origem do serviço.
   const isRecordedSources = metadata.status === "recorded_sources";
   heading.textContent = isRecordedSources ? "Fontes registradas · resposta anterior"
+    : hasPlaceGroups ? "Fontes por cidade"
     : !isYouTubeResearch && visibleSources.length === 1
     ? "Fonte"
     : isYouTubeResearch
@@ -849,7 +851,20 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const list = document.createElement("ul");
   list.className = "message-research-sources";
+  const groupCounts = new Map();
   for (const { source, url, displayNumber } of visibleSources) {
+    if (hasPlaceGroups && source.place_key) {
+      const group = String(source.place_key);
+      const count = groupCounts.get(group) || 0;
+      if (count >= 2) continue;
+      if (count === 0) {
+        const groupLabel = document.createElement("li");
+        groupLabel.className = "message-research-group";
+        groupLabel.textContent = String(source.place_label || "Município");
+        list.appendChild(groupLabel);
+      }
+      groupCounts.set(group, count + 1);
+    }
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.className = "message-research-card";

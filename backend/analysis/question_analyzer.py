@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query
+from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate
 from backend.analysis.text_art import (
@@ -228,7 +228,7 @@ def is_source_followup_question(question: str) -> bool:
     if re.fullmatch(
         r"(?:quais? (?:foram|sao|e|foi) (?:a |as )?fontes?|"
         r"(?:me )?(?:mostre|mande|envie|passe|cite) (?:os links d[ae]s? |as? )?fontes?|"
-        r"(?:e )?as fontes)"
+        r"(?:e )?as fontes|cade (?:a |as )?fontes?)"
         r"(?: (?:que (?:voce|vc) (?:consultou|usou|utilizou)|consultadas|utilizadas|"
         r"da (?:ultima )?resposta|da informacao|das informacoes|dos fatos))?(?:,? (?:pf|por favor))?", text
     ):
@@ -358,6 +358,18 @@ def analyze_question(
             reasoning_mode="fast",
             guidance=("Retribua apenas a saudação de modo natural e breve. "
                       "Não retome assuntos anteriores sem solicitação.",),
+        )
+
+    if place_summary_request(raw_question):
+        denied = bool(re.search(r"\b(?:sem (?:pesquisar|pesquisa|internet)|nao (?:pesquise|busque|consulte))\b", text))
+        return QuestionAnalysis(
+            intent="place_summary", topic="general",
+            requires_conversation_context=True, requires_current_information=False,
+            requires_web_search=not denied, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Use somente os municípios mencionados pelo usuário e suas evidências. "
+                      "Resuma em um parágrafo curto por município, com referências inline."),
+            external_search_prohibited=denied, requires_factual_evidence=True,
         )
 
     if is_research_audit_question(raw_question):

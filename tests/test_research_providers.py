@@ -1604,7 +1604,7 @@ class ResearchProviderTests(unittest.TestCase):
     def test_historical_query_discourse_does_not_penalize_relevant_page(self):
         query = "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE."
         relevant = {"title": "Aracati", "url": "https://example.org/aracati",
-                    "snippet": "A cidade de Aracati tem um centro histórico."}
+                    "snippet": "A cidade de Aracati, no Ceará, tem um centro histórico."}
         unrelated = {"title": "Aracatu", "url": "https://example.org/aracatu",
                      "snippet": "A cidade de Aracatu possui história local."}
         self.assertTrue(providers._research_source_matches_query(relevant, query))

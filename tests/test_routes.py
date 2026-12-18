@@ -274,6 +274,39 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual(search.call_count, 2)
             model.assert_not_called()
 
+    def test_two_city_summary_uses_user_subjects_and_reuses_evidence(self):
+        import json
+        with self.connect_test_db() as db:
+            for q, city in (("pode me falar sobre Fortaleza?", "Fortaleza"),
+                            ("me fale sobre Aracati CE", "Aracati"),
+                            ("conhece Fortaleza?", "Fortaleza")):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)", (q,))
+                meta = {"status": "ok", "provider": "Tavily Search", "model_source_ids": ["S01", "S02"],
+                        "sources": [{"citation_id": f"S{i:02d}", "citation_number": i, "shown_to_model": True,
+                                     "url": f"https://example.org/{city.lower()}/{i}", "title": city,
+                                     "snippet": f"{city} é um município do Ceará."} for i in (1,2)]}
+                db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(1,'assistant',?,?)",
+                           ("São Luís é outra cidade não solicitada.", json.dumps(meta)))
+        captures = []
+        def generate(history, **kwargs):
+            captures.append(history[-1]["content"])
+            return "**Aracati**\nMunicípio do Ceará. [[SRC:S01]]\n\n**Fortaleza**\nMunicípio do Ceará. [[SRC:S03]]"
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as search,
+              patch.object(routes, "generate_local_reply", side_effect=generate)):
+            for q in ("faça um resumo sobre as duas cidades e não deixe as fontes de fora",
+                      "que exagero de fontes, duas ou trez ja seriam o suficiente",
+                      "deixe essa apresentação mais bonita e somente duas fontes por cidade por favor"):
+                result = routes.send_message(1, MessageInput(content=q))
+                self.assertIn("Aracati", result["assistant_message"])
+                self.assertIn("Fortaleza", result["assistant_message"])
+                self.assertNotIn("São Luís", result["assistant_message"])
+                self.assertEqual(len(result["research_metadata"]["sources"]), 4)
+                self.assertEqual([len(g["source_ids"]) for g in result["research_metadata"]["place_groups"]], [2,2])
+            self.assertTrue(all("São Luís" not in prompt for prompt in captures))
+            search.assert_not_called()
+
     def test_local_clock_uses_system_time_without_model_or_web(self):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))
@@ -2734,6 +2767,15 @@ class MessagePersistenceTests(unittest.TestCase):
             second = routes.send_message(1, MessageInput(content="conhece Fortaleza?"))
             self.assertNotIn("1597", second["assistant_message"])
             self.assertEqual(search.call_args.args[0], "Me fale sobre a cidade de Fortaleza")
+
+    def test_place_evidence_rejects_unsourced_population_and_named_attraction(self):
+        metadata = {"factual_place": True, "citation_integrity": {"valid_references": 1, "removed_references": 0},
+                    "model_source_ids": ["S01"],
+                    "sources": [{"citation_id": "S01", "title": "Aracati",
+                                 "snippet": "Aracati, Ceará, tem 10 km de litoral. Canoa Quebrada é uma praia."}]}
+        self.assertTrue(routes._factual_answer_has_evidence("Aracati tem 10 km de litoral. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Aracati tem 50.000 habitantes. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Aracati tem a Praia do Forte. [1]", metadata))
 
     def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
         metadata = {

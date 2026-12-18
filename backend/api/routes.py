@@ -30,7 +30,8 @@ from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
 from backend.analysis.known_sites import known_site
-from backend.analysis.research_intent import public_place_subject
+from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
+                                               place_format_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
@@ -1038,6 +1039,31 @@ def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
     # Reject invented literal historical years even when a real citation exists.
     # Other claim-level entailment remains outside this lightweight check.
     year_pattern = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
+    if metadata.get("factual_place"):
+        # Preserve the literal evidence boundary for statistics and named
+        # attractions/people as well as years. This is a conservative check,
+        # not semantic fact verification.
+        prose = re.sub(r"\[\d+\]", "", answer)
+        numeric = r"(?<![\w])(?:\d+(?:[.,]\d+)+|\d{2,})(?![\w])"
+        def values(value):
+            return {re.sub(r"\D", "", number) for number in re.findall(numeric, value)}
+        if not values(prose) <= values(evidence):
+            return False
+        names = re.findall(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?: (?:de |da |do |das |dos )?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+)+", prose)
+        normalized_evidence = normalize_place_text(evidence)
+        if any(not re.search(r"\b" + re.escape(normalize_place_text(name)) + r"\b", normalized_evidence)
+               for name in names):
+            return False
+    if metadata.get("place_groups"):
+        cited = set(re.findall(r"\[(\d+)\]", answer))
+        for group in metadata["place_groups"]:
+            ids = group.get("source_ids") or []
+            if ids and not re.search(r"\b" + re.escape(group["key"].split("|")[0]) + r"\b", normalize_place_text(answer)):
+                return False
+            if ids and not any(str(source.get("citation_number")) in cited
+                               for source in metadata.get("sources", [])
+                               if source.get("citation_id") in ids and source.get("shown_to_model") is not False):
+                return False
     return bool(evidence.strip()) and set(re.findall(year_pattern, answer)) <= set(re.findall(year_pattern, evidence))
 
 
@@ -1223,7 +1249,7 @@ def _recorded_source_links(metadata):
         number = source.get("citation_number")
         if type(number) is int and number > 0:
             item["citation_number"] = number
-        for field in ("source_role", "kind"):
+        for field in ("source_role", "kind", "place_key", "place_label"):
             if isinstance(source.get(field), str):
                 item[field] = source[field][:60]
         result.append(item)
@@ -1265,6 +1291,8 @@ def _build_source_followup_reply(db, conversation_id: int, before: int):
         "original_status": metadata.get("status"), "sources": links, "notice_in_response": True,
         "provider": metadata.get("provider"),
     }
+    if metadata.get("place_groups"):
+        recorded["place_groups"] = metadata["place_groups"]
     if not links:
         return ("Não há fontes externas verificáveis registradas para essa resposta. "
                 "Não posso atribuir links ou fatos a uma pesquisa que não foi confirmada. "
@@ -1301,6 +1329,103 @@ def _public_place_source_retry(db, conversation_id: int, recorded: dict | None) 
         return None
     name, state = place
     return "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+
+
+
+def _place_summary_plan(db, conversation_id: int, before: int):
+    """Find the last two distinct user-named localities, never assistant assertions."""
+    rows = db.execute(
+        "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+        "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 16",
+        (conversation_id, before),
+    ).fetchall()
+    places = []
+    for row in rows:
+        question = row["content"]
+        if analyze_question(question).external_search_prohibited:
+            continue
+        target = public_place_subject(normalize_place_text(question))
+        if target and target not in places and (target[1] or len(municipality_index().get(target[0], ())) <= 1):
+            places.append(target)
+        if len(places) == 2:
+            break
+    if len(places) != 2:
+        return []
+    # Use only recorded evidence from the same conversation and target.
+    previous = db.execute(
+        "SELECT a.research_metadata, (SELECT u.content FROM messages u "
+        "WHERE u.conversation_id=a.conversation_id AND u.role='user' AND u.id<a.id "
+        "ORDER BY u.id DESC LIMIT 1) AS question FROM messages a "
+        "WHERE a.conversation_id=? AND a.role='assistant' AND a.generation_status='completed' "
+        "AND a.id<? AND a.research_metadata IS NOT NULL ORDER BY a.id DESC LIMIT 16",
+        (conversation_id, before),
+    ).fetchall()
+    plan = []
+    for name, state in reversed(places):
+        key = name + "|" + state
+        label = name.title() + (", " + state.upper() if state else "")
+        query = "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+        cached = []
+        for row in previous:
+            metadata = _stored_research_metadata(row["research_metadata"])
+            if metadata.get("status") not in {"ok", "insufficient_sources"}:
+                continue
+            if metadata.get("place_groups"):
+                candidates = [item for item in metadata.get("sources", [])
+                              if isinstance(item, dict) and item.get("place_key") == key]
+            elif public_place_subject(normalize_place_text(row["question"] or "")) == (name, state):
+                candidates = metadata.get("sources") or []
+            else:
+                continue
+            valid_urls = {item["url"] for item in _recorded_source_links(metadata)}
+            cached = [item for item in candidates if isinstance(item, dict)
+                      and item.get("url") in valid_urls and str(item.get("snippet") or "").strip()][:2]
+            if cached:
+                break
+        plan.append({"key": key, "label": label, "query": query, "cached": cached})
+    return plan
+
+
+def _execute_place_summary(plan):
+    """One compact generation context; max two vetted sources per municipality."""
+    records, groups, sources = [], [], []
+    reused = 0
+    for target in plan:
+        selected = target["cached"]
+        if selected:
+            reused += len(selected)
+        else:
+            _, metadata = execute_research(target["query"], topic="general")
+            metadata = metadata or {}
+            allowed = {item["url"] for item in _recorded_source_links(metadata)}
+            selected = [item for item in (metadata.get("sources") or [])
+                        if isinstance(item, dict) and item.get("url") in allowed
+                        and str(item.get("snippet") or "").strip()
+                        and metadata.get("status") in {"ok", "insufficient_sources"}][:2]
+        group = {"key": target["key"], "label": target["label"], "source_ids": []}
+        for item in selected:
+            index = len(sources) + 1
+            source_id = f"S{index:02d}"
+            source = dict(item, citation_id=source_id, citation_number=index,
+                          shown_to_model=True, place_key=target["key"], place_label=target["label"])
+            source.pop("model_evidence", None)
+            title = " ".join(str(source.get("title") or "Fonte").split())[:120]
+            snippet = " ".join(str(source.get("snippet") or "").split())[:850]
+            if len(str(source.get("snippet") or "")) > 850:
+                snippet = snippet.rsplit(" ", 1)[0] + "…"
+            source["snippet"] = snippet
+            records.append(f"- [[SRC:{source_id}]] {target['label']} — {title} | {source['url']} | {snippet}")
+            sources.append(source)
+            group["source_ids"].append(source_id)
+        groups.append(group)
+    metadata = {"status": "ok" if sources else "no_relevant_sources",
+                "provider": "Tavily Search", "sources": sources, "place_groups": groups,
+                "model_source_ids": [source["citation_id"] for source in sources],
+                "reused_source_total": reused}
+    header = ["PESQUISA EXTERNA VERIFICÁVEL — RESUMO DE MUNICÍPIOS",
+              "Cada registro pertence somente ao município nomeado. Cite os fatos com os identificadores correspondentes. "
+              "Não inclua dados de outra cidade. Resuma um município por parágrafo."]
+    return "\n".join(header + records), metadata
 
 
 def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
@@ -1390,6 +1515,7 @@ def _send_message(
     research_metadata: dict | None = None
     research_succeeded = False
     source_retry_query: str | None = None
+    place_summary_plan = []
     youtube_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
@@ -1568,12 +1694,30 @@ def _send_message(
                     (conversation_id, user_message_id),
                 ).fetchall()
                 sinapse_history = [dict(row) for row in reversed(recent)]
+            if question_analysis.intent != "place_summary" and place_format_request(content):
+                prior = db.execute(
+                    "SELECT research_metadata FROM messages WHERE conversation_id=? AND role='assistant' "
+                    "AND id<? ORDER BY id DESC LIMIT 1", (conversation_id, user_message_id),
+                ).fetchone()
+                if prior and _stored_research_metadata(prior["research_metadata"]).get("place_groups"):
+                    question_analysis = analyze_question("Resuma as duas cidades com fontes" +
+                        (" sem pesquisar" if question_analysis.external_search_prohibited else ""))
+            if question_analysis.intent == "place_summary":
+                place_summary_plan = _place_summary_plan(db, conversation_id, user_message_id)
             is_greeting = question_analysis.intent == "greeting"
             direct_reply = (
                 _conversation_reply(question_analysis, content, db, conversation_id, user_message_id,
                                     provider, operation_mode, feedback_learning_enabled, history=history)
                 if question_analysis.topic == "local_reply" and literal_message_reply is None else None
             )
+            if question_analysis.intent == "place_summary" and not place_summary_plan:
+                direct_reply = "Quais são as duas cidades que você quer resumir? Informe os nomes para eu consultar as fontes corretas."
+            place = public_place_subject(normalize_place_text(content))
+            if place and not place[1]:
+                alternatives = municipality_index().get(place[0], ())
+                if len(alternatives) > 1:
+                    direct_reply = ("Há municípios com esse nome em " + ", ".join(uf.upper() for uf in alternatives)
+                                    + ". A qual estado você se refere?")
             if question_analysis.topic == "local_clock":
                 now = datetime.now().astimezone()
                 if question_analysis.intent == "local_year_times_hour":
@@ -1715,7 +1859,7 @@ def _send_message(
 
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
-            literal_reply=literal_message_reply is not None or bool(archived_artifact_context),
+            literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None,
         )
         if research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
@@ -1759,10 +1903,13 @@ def _send_message(
         elif research_action == ResearchAction.WEB:
             conversation_activity.set_state(conversation_id, "web_search")
             try:
-                research_context, research_metadata = execute_research(
-                    source_retry_query or question_analysis.public_place_query or content,
-                    topic=question_analysis.topic,
-                )
+                if place_summary_plan:
+                    research_context, research_metadata = _execute_place_summary(place_summary_plan)
+                else:
+                    research_context, research_metadata = execute_research(
+                        source_retry_query or question_analysis.public_place_query or content,
+                        topic=question_analysis.topic,
+                    )
             except Exception:
                 # Network/research failures must not prevent a local response.
                 research_context = (
@@ -1804,6 +1951,11 @@ def _send_message(
                 and bool(sources)
                 and bool(research_context)
             )
+            if research_succeeded and (place_summary_plan or public_place_subject(
+                normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
+            )):
+                research_metadata["factual_place"] = True
+
             if question_analysis.topic == "youtube_video":
                 youtube_research_reply = _video_reply(research_metadata)
                 if not youtube_research_reply:
@@ -1831,6 +1983,13 @@ def _send_message(
             history, question_analysis, current_question=content
         )
         model_user_content = source_retry_query or content
+        if place_summary_plan and research_succeeded:
+            # The exact subjects come from the user's turns, not the model's history.
+            selected_history = []
+            available = [group["label"] for group in research_metadata["place_groups"] if group["source_ids"]]
+            model_user_content = ("Resuma apenas " + " e ".join(available)
+                                  + ". Use um subtítulo por cidade e até três frases curtas por cidade. "
+                                  "Cite cada fato. Não acrescente uma lista de fontes.")
         if provider == "local" and literal_message_reply is None:
             # Qwen3 follows the latest /think or /no_think switch in the user prompt.
             # This marker exists only in the transient model request, never in SQLite.
@@ -1979,6 +2138,14 @@ def _send_message(
             if (source_retry_query and research_succeeded
                     and research_metadata.get("factual_evidence_status") != "withheld"):
                 answer = "Em uma nova pesquisa sobre o município:\n\n" + answer
+            if research_succeeded and research_metadata.get("place_groups"):
+                for group in research_metadata["place_groups"]:
+                    count = len(group["source_ids"])
+                    if count == 0:
+                        answer += "\n\nNão encontrei fontes verificáveis para " + group["label"] + "."
+                    elif count == 1:
+                        answer += "\n\n*" + group["label"] + ": uma única fonte, sem confirmação independente.*"
+
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()

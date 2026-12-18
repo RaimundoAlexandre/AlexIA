@@ -648,6 +648,21 @@ class QuestionAnalyzerTests(unittest.TestCase):
         history.append({"role": "user", "content": "Como criar uma função Python?"})
         self.assertFalse(analyze_question("Conhece Maria?", history=history).requires_factual_evidence)
 
+    def test_catalogue_recognizes_natural_place_requests(self):
+        for q in ("pode me falar sobre Fortaleza?", "me fale sobre Aracati CE",
+                  "conhece Fortaleza?", "me conte um fato interessante sobre Aracati",
+                  "poderia me falar sobre Ponta Grossa?", "me fale sobre São João del Rei"):
+            with self.subTest(question=q):
+                result = analyze_question(q)
+                self.assertTrue(result.requires_factual_evidence)
+                self.assertTrue(result.requires_web_search)
+        for q in ("cade as fontes?", "cade as fontes das informações"):
+            self.assertEqual(analyze_question(q).intent, "source_followup")
+        self.assertEqual(analyze_question("faça um resumo sobre as duas cidades e não deixe as fontes de fora").intent,
+                         "place_summary")
+        self.assertEqual(analyze_question("deixe essa apresentação mais bonita e somente duas fontes por cidade por favor").intent,
+                         "place_summary")
+
     def test_specific_history_requires_evidence_without_capturing_fiction_or_personal_projects(self):
         for question in (
             "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE",

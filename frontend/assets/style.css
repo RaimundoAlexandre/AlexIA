@@ -524,6 +524,7 @@ body {
 .message-research-count{color:var(--muted);font-size:11px}
 .message-research-summary{margin:5px 0 8px;color:var(--muted);font-size:12px}
 .message-research-sources{display:grid;gap:6px;margin:0;padding:0;list-style:none;min-width:0}
+.message-research-group{font-size:.79rem;font-weight:600;color:var(--muted);margin-top:6px;padding:2px 0}
 .message-research-sources li{min-width:0}
 .message-research-card{
   display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;

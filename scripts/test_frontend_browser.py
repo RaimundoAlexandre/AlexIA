@@ -220,6 +220,26 @@ def run():
                     assert recorded.locator(".message-research-card").get_attribute("href") == "https://example.org/historia?ano=1950"
                     assert recorded.locator(".message-research-domain").inner_text() == "https://example.org/historia?ano=1950"
                     page.evaluate("document.getElementById('recorded-sources-test').remove()")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'place-sources-test';
+                        document.getElementById('messages').append(wrapper);
+                        appendResearchMetadata(wrapper, {
+                            status:'ok', provider:'Tavily Search', place_groups:[{key:'a'}, {key:'b'}],
+                            sources: ['a','a','b','b'].map((key,i)=>({
+                                url:'https://example.org/'+key+'/'+i, title:'Fonte '+i,
+                                citation_number:i+1, place_key:key,
+                                place_label:key==='a'?'Aracati, CE':'Fortaleza, CE'
+                            }))
+                        });
+                    }""")
+                    grouped = page.locator("#place-sources-test .message-research")
+                    assert grouped.locator(".message-research-heading").inner_text() == "Fontes por cidade"
+                    assert grouped.locator(".message-research-group").all_inner_texts() == ["Aracati, CE", "Fortaleza, CE"]
+                    assert grouped.locator(".message-research-card").count() == 4
+                    for card in grouped.locator(".message-research-card").all():
+                        assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("document.getElementById('place-sources-test').remove()")
                     # Qwen may emit a Markdown list rather than research metadata.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');

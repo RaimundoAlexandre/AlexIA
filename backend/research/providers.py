@@ -1901,7 +1901,9 @@ def search_tavily(
 
     if public_place:
         name, state = public_place
-        search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), "município informações gerais")))
+        focus = ("município história patrimônio" if re.search(r"\b(?:curiosidade|fato|historia)\b", _normalized_search_text(safe_query))
+                 else "município informações gerais")
+        search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
     elif reference_research:
         search_terms = " site oficial fonte oficial fonte primária official source primary source"
         if explicit_official_request:

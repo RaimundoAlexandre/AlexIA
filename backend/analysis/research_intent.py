@@ -7,6 +7,8 @@ Inputs are normalized by the caller; the original message is never rewritten.
 """
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 
 _DISCOURSE = re.compile(r"^(?:(?:agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
 _QUERY = re.compile(
@@ -87,7 +89,7 @@ def historical_detail_request(text: str) -> bool:
 
 
 _PLACE_LOOKUP = re.compile(
-    r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|conte|diga) (?:um pouco )?sobre|"
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?(?:conhece|(?:me )?(?:fale|falar|conte|contar|diga|dizer) (?:um pouco )?sobre|"
     r"o que (?:(?:voce|vc) )?sabe sobre) (?:a |o )?"
     r"(?:cidade|municipio) (?:de |do |da )?(?P<place>[^?!;]{2,100})[?!.]*$"
 )
@@ -111,10 +113,55 @@ _STATE_SUFFIX = re.compile(
 _PLACE_NAME = re.compile(r"[a-z]+(?:[ '-][a-z]+){0,7}")
 
 
+def normalize_place_text(value: str) -> str:
+    return " ".join("".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                            if not unicodedata.combining(c)).split())
+
+
+@lru_cache(maxsize=1)
+def municipality_index() -> dict[str, tuple[str, ...]]:
+    result: dict[str, set[str]] = {}
+    try:
+        with (Path(__file__).parent / "data" / "municipios.tsv").open(encoding="utf-8") as file:
+            for line in file:
+                name, _, uf = line.rstrip("\n").partition("\t")
+                if uf.lower() in BRAZILIAN_STATES:
+                    result.setdefault(normalize_place_text(name), set()).add(uf.lower())
+    except OSError:
+        return {}
+    return {name: tuple(sorted(states)) for name, states in result.items()}
+
+
+_NAMED_LOOKUP = re.compile(
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?"
+    r"(?:conhece|(?:me )?(?:fale|falar|conte|contar|diga|dizer) "
+    r"(?:(?:um pouco |(?:um |uma )?(?:fato|curiosidade)(?: historico| historica| interessante)? )?sobre)|"
+    r"o que (?:(?:voce|vc) )?sabe sobre) (?P<place>[^?!;]{2,100})[?!.]*$"
+)
+
+
+def place_summary_request(text: str) -> bool:
+    text = normalize_place_text(text)
+    return bool(
+        re.search(r"\b(?:as (?:duas|2) cidades|(?:duas|2) cidades (?:citadas|mencionadas|anteriores))\b", text)
+        and re.search(r"\b(?:resumo|resuma|fontes|referi|mencionando|compare|comparacao)\b", text)
+        or re.search(r"\bfontes por cidade\b", text)
+    )
+
+
+def place_format_request(text: str) -> bool:
+    text = normalize_place_text(text)
+    return bool(re.search(r"\bfontes\b", text)
+                and not re.search(r"\bfontes? de (?:energia|alimentacao|agua|renda)\b", text)
+                and re.search(r"\b(?:exagero|menos|reduza|reduzir|somente|apenas|bonita|bonito|suficiente)\b", text))
+
+
 def public_place_subject(text: str) -> tuple[str, str] | None:
     """Explicit locality or standalone municipality + state; strip qualifiers."""
     query = request_frame(text).strip(" ?!.")
-    match = _PLACE_LOOKUP.fullmatch(query)
+    explicit = _PLACE_LOOKUP.fullmatch(query)
+    named = _NAMED_LOOKUP.fullmatch(query)
+    match = explicit or named
     if (
         _NON_PUBLIC_HISTORY.search(text)
         or re.search(r"\b(?:onde moro|em que moro|que mencionei|que falei|"
@@ -123,6 +170,8 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
     ):
         return None
     place = match.group("place").strip(" .") if match else query
+    if named and not explicit:
+        place = re.sub(r"^(?:a |o )?(?:cidade|municipio) (?:de |do |da )?", "", place)
     place = re.sub(r"\s+(?:e )?(?:pf|por favor)[, ]*resuma$", "", place)
     suffix = _STATE_SUFFIX.search(place)
     state = ""
@@ -130,13 +179,23 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
         value = suffix.group("state")
         state = _STATE_BY_NAME.get(value, value)
         place = place[:suffix.start()].strip()
-    # Without the explicit city/municipality noun require an unambiguous
-    # comma/dash + state format, not a personal or general statement.
-    if not match and (not suffix or not re.match(r"\s*[,–-]", suffix.group())
-                      or re.search(r"\b(?:eu|voce|vc|moro|resido|nasci|estou|trabalho|endereco|nome)\b", place)):
-        return None
+    index = municipality_index()
+    # A UF separated only by whitespace is accepted for a catalogued name.
+    if not state:
+        abbreviated = re.fullmatch(r"(.+) ([a-z]{2})", place)
+        if abbreviated and abbreviated.group(2) in index.get(abbreviated.group(1), ()):
+            place, state = abbreviated.groups()
     if not _PLACE_NAME.fullmatch(place) or re.match(r"(?:onde|que|qual|esta|essa|aquela|meu|minha|nosso|nossa)\b", place):
         return None
+    if not explicit:
+        if not named and not state:
+            return None
+        if re.search(r"\b(?:eu|voce|vc|moro|resido|nasci|estou|trabalho|endereco|nome)\b", place):
+            return None
+        if not state and place not in index:
+            return None
+    if not state and len(index.get(place, ())) == 1:
+        state = index[place][0]
     return place, state
 
 

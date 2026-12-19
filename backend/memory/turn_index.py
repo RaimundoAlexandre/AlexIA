@@ -4,7 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import sqlite3
 
-from backend.analysis.question_analyzer import analyze_question, _refers_to_latest_explanation
+from backend.analysis.question_analyzer import analyze_question
+from backend.analysis.text_formatting import COLOR_LOOKBACK_TURNS
+
+
+# A janela recente não depende de acertar a classificação antes de ler o contexto.
+RECENT_MESSAGES = 2 * COLOR_LOOKBACK_TURNS
 
 
 @dataclass
@@ -63,23 +68,16 @@ def load_history(db, conversation_id: int, question: str, before: int = 2**63 - 
             "AND id>=? AND id<? ORDER BY id", (conversation_id, start, stop))]
 
     delta = messages(checkpoint + 1, before)
-    if not checkpoint:
-        return History(delta, delta, 0)
-
-    # O classificador usa apenas a presença de histórico para detectar continuação.
-    topic = analyze_question(question, history=[{"role": "user", "content": ""}]).topic
-    spans = set()
-    # Retomadas anafóricas precisam dos turnos realmente adjacentes.
-    # A seleção temática poderia pular a âncora de uma cadeia de retomadas.
-    selectors = (("", (), 2),) if _refers_to_latest_explanation(question) else (
-        (" AND topic=?", (topic,), 2), ("", (), 1),
-    )
-    for condition, args, limit in selectors:
-        spans.update(tuple(row) for row in db.execute(
-            "SELECT first_id,last_id FROM memory_turns WHERE conversation_id=?" + condition +
-            " ORDER BY first_id DESC LIMIT ?", (conversation_id, *args, limit)))
-    recent = [msg for start, end in sorted(spans) for msg in messages(start, end+1)]
-    return History(recent + delta, delta, checkpoint)
+    # O delta serve à persistência incremental de memória e não é o prompt.
+    # Leia a janela real, inclusive perguntas sem resposta (barreiras para
+    # artefatos). Não combine turnos distantes por mera igualdade de categoria.
+    recent = [dict(row) for row in db.execute(
+        "SELECT id,role,content FROM messages WHERE conversation_id=? "
+        "AND id<? ORDER BY id DESC LIMIT ?", (conversation_id, before, RECENT_MESSAGES))]
+    recent.reverse()
+    if recent and recent[0]["role"] == "assistant":
+        recent.pop(0)  # nunca começar por uma resposta sem a sua pergunta
+    return History(recent, delta, checkpoint)
 
 
 def advance(db, conversation_id: int, history: History, question_id: int,

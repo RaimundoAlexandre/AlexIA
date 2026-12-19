@@ -5,12 +5,14 @@ import threading
 import unicodedata
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.core.database import connect
+from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
 from backend.memory import sinapse, turn_index
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
@@ -21,10 +23,33 @@ from backend.analysis.python_code_validation import (
     failed_python_solution,
     may_repair_python,
     must_withhold_python_solution,
+    strip_validation_footer,
     validate_python_answer,
+)
+from backend.analysis.response_validation import (
+    ValidationAction, choose_python_validation_action, normalize_citation_text,
+)
+from backend.analysis.known_sites import known_site
+from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
+                                               place_format_request, place_summary_request, municipality_index)
+from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
+from backend.analysis.music_requests import music_request, music_reply
+from backend.analysis.fundamental_requests import fundamental_reply
+from backend.analysis.text_formatting import chat_color_reply
+from backend.analysis.display_artifact import (
+    DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
+)
+from backend.analysis.text_art import (
+    parse_drawing, render_drawing, revise_drawing, change_drawing, active_drawing,
+    drawing_edit_guidance, apply_semantic_drawing_edit,
+)
+from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
+from backend.analysis.cognitive_coordinator import (
+    ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
 )
 from backend.analysis.question_analyzer import (
     analyze_question,
+    is_source_research_correction,
     build_question_analysis_context,
     select_relevant_history,
 )
@@ -44,6 +69,8 @@ from backend.core.tab_sessions import tab_sessions
 from backend.tools import browser_python, python_executor, python_requests
 from backend.memory.conversation_memory import (
     build_memory_context,
+    verified_user_decisions,
+    recorded_database_change,
     persist_memory_from_history,
 )
 from backend.memory.user_preferences import (
@@ -52,7 +79,9 @@ from backend.memory.user_preferences import (
 )
 from backend.memory.message_retrieval import (
     build_literal_message_reply,
+    build_history_reply,
     build_requested_message_context,
+    build_archived_artifact_context,
 )
 from backend.providers.demo import generate_reply as generate_demo_reply
 from backend.system.resources import get_system_resources
@@ -61,6 +90,7 @@ from backend.providers.local import (
     LocalModelError,
     generate_reply as generate_local_reply,
     get_local_status,
+    load_local_config,
     stop_local_server,
 )
 from backend.providers.generation_guard import (
@@ -69,7 +99,9 @@ from backend.providers.generation_guard import (
     GenerationLease,
     local_generation_gate,
 )
-from backend.research.providers import execute_research, get_research_status
+from backend.research.providers import (execute_research, get_research_status,
+                                        safe_requested_place_page, place_overview_source,
+                                        query_contains_personal_data, _publisher_key)
 from backend.research.favicons import fetch_favicon, public_hostname
 
 logger = logging.getLogger(__name__)
@@ -968,30 +1000,10 @@ def _normalize_research_citations(
         ):
             source_numbers.setdefault(source_id, number)
 
-    valid_references = 0
-    removed_references = 0
-    citation_pattern = re.compile(
-        r"\[\[SRC:([A-Za-z0-9_-]{1,32})\]\]"
-        r"|\[(\d{1,3})\]"
+    normalized, valid_references, removed_references = normalize_citation_text(
+        answer, source_numbers
     )
-
-    def replace_reference(match: re.Match[str]) -> str:
-        nonlocal valid_references, removed_references
-        source_id = match.group(1)
-        if source_id:
-            number = source_numbers.get(source_id)
-            if number is not None:
-                valid_references += 1
-                return f"[{number}]"
-        # A bare [N] is no longer trusted: the model must return the source token
-        # copied from the evidence record so the server can resolve it safely.
-        removed_references += 1
-        return ""
-
-    normalized = citation_pattern.sub(replace_reference, answer)
     if removed_references:
-        normalized = re.sub(r"[ \t]{2,}", " ", normalized)
-        normalized = re.sub(r"\s+([,.;!?])", r"\1", normalized)
         research_metadata["citation_notice"] = (
             "Algumas referências geradas não correspondiam aos identificadores "
             "das fontes apresentadas e foram removidas. Consulte os links abaixo."
@@ -1017,6 +1029,50 @@ def _normalize_research_citations(
     }
     return normalized
 
+
+
+def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
+    """Minimum citation integrity and literal year check, not semantic proof."""
+    integrity = metadata.get("citation_integrity") or {}
+    if not integrity.get("valid_references") or integrity.get("removed_references"):
+        return False
+    visible_ids = metadata.get("model_source_ids") or []
+    evidence = " ".join(
+        str(source.get("model_evidence") if "model_evidence" in source
+            else str(source.get("title") or "") + " " + str(source.get("snippet") or ""))
+        for source in metadata.get("sources", [])
+        if isinstance(source, dict) and source.get("citation_id") in visible_ids
+        and source.get("shown_to_model") is not False
+    )
+    # Reject invented literal historical years even when a real citation exists.
+    # Other claim-level entailment remains outside this lightweight check.
+    year_pattern = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
+    if metadata.get("factual_place"):
+        # Preserve the literal evidence boundary for statistics and named
+        # attractions/people as well as years. This is a conservative check,
+        # not semantic fact verification.
+        prose = re.sub(r"\[\d+\]", "", answer)
+        numeric = r"(?<![\w])(?:\d+(?:[.,]\d+)+|\d{2,})(?![\w])"
+        def values(value):
+            return {re.sub(r"\D", "", number) for number in re.findall(numeric, value)}
+        if not values(prose) <= values(evidence):
+            return False
+        names = re.findall(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?: (?:de |da |do |das |dos )?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+)+", prose)
+        normalized_evidence = normalize_place_text(evidence)
+        if any(not re.search(r"\b" + re.escape(normalize_place_text(name)) + r"\b", normalized_evidence)
+               for name in names):
+            return False
+    if metadata.get("place_groups"):
+        cited = set(re.findall(r"\[(\d+)\]", answer))
+        for group in metadata["place_groups"]:
+            ids = group.get("source_ids") or []
+            if ids and not re.search(r"\b" + re.escape(group["key"].split("|")[0]) + r"\b", normalize_place_text(answer)):
+                return False
+            if ids and not any(str(source.get("citation_number")) in cited
+                               for source in metadata.get("sources", [])
+                               if source.get("citation_id") in ids and source.get("shown_to_model") is not False):
+                return False
+    return bool(evidence.strip()) and set(re.findall(year_pattern, answer)) <= set(re.findall(year_pattern, evidence))
 
 
 def _strip_redundant_web_sources(
@@ -1071,6 +1127,434 @@ def _strip_redundant_web_sources(
     return answer
 
 
+def _video_reply(metadata):
+    if not isinstance(metadata, dict) or metadata.get("status") != "ok":
+        return None
+    links = []
+    for source in metadata.get("sources") or []:
+        if not isinstance(source, dict) or source.get("kind") != "youtube_video":
+            continue
+        video = source.get("video_id")
+        if isinstance(video, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+            links.append("https://www.youtube.com/watch?v=" + video)
+    if links:
+        return ("Possíveis vídeos pelo título ou pela descrição. Não conferi o áudio.\\n\\n"
+                + "\\n\\n".join(links[:3]))
+    return None
+
+
+def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None, sinapse_enabled=False):
+    intent = analysis.intent
+    if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example"}:
+        result = fundamental_reply(content)
+        return result[1] if result and result[0] == intent else None
+    if intent == "chat_color_capability":
+        return chat_color_reply(content, history)
+    if intent == "test_completion":
+        return "Tudo certo. Testes encerrados!"
+    if intent == "history_recall":
+        return build_history_reply(db, conversation_id, content, before)
+    if intent == "python_builtin_case":
+        return python_builtin_case_reply(content, history)
+    if intent == "display_artifact":
+        return display_reply(content, history)
+    if intent == "text_art":
+        spec = parse_drawing(content)
+        return render_drawing(spec) if spec is not None else None
+    if intent == "text_art_edit":
+        return change_drawing(history, content)
+    if intent == "text_art_revision":
+        return revise_drawing(history, content)
+    if intent == "acknowledgement":
+        return "Que bom que achou interessante!"
+    if intent == "topic_transition":
+        return "Tudo bem! Qual assunto você quer abordar agora?"
+    if intent == "farewell":
+        return "Até a próxima! Bom descanso."
+    if intent == "video_followup":
+        previous = db.execute(
+            "SELECT role,research_metadata FROM messages WHERE conversation_id=? AND id<? "
+            "ORDER BY id DESC LIMIT 1", (conversation_id, before)).fetchone()
+        if previous and previous[0] == "assistant" and previous[1]:
+            try:
+                reply = _video_reply(json.loads(previous[1]))
+            except (ValueError, TypeError, RecursionError):
+                reply = None
+            if reply:
+                return reply
+        return "Entendi, você procura um vídeo do YouTube. Qual trecho ou título devo buscar?"
+    if intent == "site_request":
+        previous = db.execute(
+            "SELECT content FROM messages WHERE conversation_id=? AND id<? AND role='user' "
+            "AND generation_status='completed' ORDER BY id DESC LIMIT 2", (conversation_id, before))
+
+        def normalize(text):
+            return " ".join(_search_text(text).split()).rstrip(" ?!.")
+
+        url = known_site(normalize(content), (normalize(row[0]) for row in previous))
+        if url:
+            return f"O site cadastrado na AlexIA é {url}"
+        return "Não consegui identificar um site oficial com segurança. Qual é o nome da empresa ou do serviço?"
+    if intent == "model_origin":
+        if provider != "local":
+            return "Neste modo de demonstração não estou usando um modelo de linguagem local."
+        # Use the configured model profile, not an identity inferred from chat
+        # or a claim that an arbitrary model file was externally verified.
+        model_file = str(load_local_config().get("model_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if re.match(r"^qwen(?:[0-9]|[-_.])", model_file, re.IGNORECASE):
+            return ("O modelo configurado pertence à família Qwen, desenvolvida pela equipe Qwen da Alibaba. "
+                    "A aplicação AlexIA é um projeto independente, criado por Raimundo Alexandre.")
+        return "Não consigo confirmar a autoria do modelo local a partir da configuração atual."
+    if intent == "chat_deletion_info":
+        return ("Ao excluir uma conversa, a AlexIA remove seu histórico de mensagens e memória "
+                "vinculada, os votos e comentários brutos, os eventos de avaliação e os detalhes "
+                "de aprendizado ligados às respostas daquele chat. "
+                "Permanecem os sinais normalizados, as orientações consolidadas e os contadores agregados "
+                "de aprendizado; eles não guardam o texto original das respostas ou dos comentários. "
+                "As preferências explicitamente salvas ficam em registros separados e também permanecem. "
+                "Nenhuma conversa foi excluída por esta pergunta.")
+    if intent in {"app_identity", "app_version_goal"}:
+        purpose = ("Sou a AlexIA, um assistente pessoal criado por Raimundo Alexandre. "
+                   "Meu objetivo é ajudar com explicações, programação e tarefas do dia a dia. "
+                   "A aplicação executa localmente; os modelos de linguagem têm autoria própria, "
+                   "distinta da criação da AlexIA.")
+        return (f"A versão da AlexIA em execução é {health()['version']}. {purpose}"
+                if intent == "app_version_goal" else purpose)
+    if intent in {"app_model", "app_model_path"}:
+        if provider != "local":
+            return "Neste modo de demonstração, não estou usando um modelo de linguagem local."
+        status = get_local_status()
+        configured = status.get("model_path")
+        loaded = status.get("loaded_model_path")
+
+        def valid_path(value):
+            return (isinstance(value, str) and bool(value.strip())
+                    and not any(ch in value for ch in ("\r", "\n", "`")))
+
+        def model_name(value):
+            return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+        if intent == "app_model_path":
+            if not valid_path(configured):
+                return "Não consegui identificar o caminho do arquivo de modelo configurado."
+            if status.get("model_file_exists") is True:
+                file_state = "O arquivo foi encontrado nesse caminho."
+            elif status.get("model_file_exists") is False:
+                file_state = "O arquivo não foi encontrado nesse caminho."
+            else:
+                file_state = "Não consegui confirmar se o arquivo existe."
+            return (f"Caminho do arquivo de modelo configurado:\n\n```text\n{configured}\n```\n\n"
+                    f"{file_state} O caminho no disco não comprova, sozinho, que o modelo está carregado.")
+        if status.get("server_ready") is True and status.get("model_loaded") is True and valid_path(loaded):
+            if status.get("model_matches_config") is True:
+                return f"O modelo carregado atualmente é `{model_name(loaded)}`."
+            if status.get("model_matches_config") is False:
+                return (f"O servidor informa que `{model_name(loaded)}` está carregado, mas é diferente "
+                        "do modelo configurado na AlexIA; não posso confirmar seu uso pela aplicação.")
+        if valid_path(configured):
+            return (f"O modelo configurado é `{model_name(configured)}`. "
+                    "Não consegui confirmar que ele está carregado atualmente.")
+        return "Não consegui identificar o modelo configurado ou carregado atualmente."
+    if intent == "app_version":
+        return f"A versão da AlexIA em execução é {health()['version']}."
+    if intent in {"app_capabilities", "app_limitations"}:
+        state = "ativado" if learning and provider == "local" else "desativado"
+        learning_status = f"O aprendizado por avaliações está {state}."
+        if intent == "app_limitations":
+            if provider != "local":
+                access = "No modo de demonstração, as respostas são simuladas; não utilizo o modelo local nem faço pesquisa externa."
+            elif mode == "hybrid":
+                access = ("No modo Híbrido, a pesquisa depende de conexão, serviços configurados "
+                          "e fontes disponíveis. Dados pessoais exigem autorização para envio externo.")
+            else:
+                access = "No modo Local, não consulto a internet; informações recentes podem estar desatualizadas."
+            return (f"{access} Posso cometer erros e não garanto que as informações estejam corretas. "
+                    "O histórico e a memória têm limites; nem todo detalhe anterior é recuperado. "
+                    f"{learning_status} As avaliações não alteram os pesos do modelo.")
+        if provider != "local":
+            return ("No modo de demonstração, posso apresentar respostas simuladas para explorar "
+                    "a interface e o histórico local. Não utilizo o modelo local nem consulto a internet. "
+                    f"{learning_status}")
+        if mode == "hybrid":
+            access = "No modo Híbrido, posso pesquisar na internet quando os serviços estão configurados e a consulta é permitida."
+        else:
+            access = "No modo Local, respondo sem consultar a internet."
+        knowledge = (" A SINAPSE está habilitada para consultar referências locais."
+                     if sinapse_enabled else " A SINAPSE está desabilitada.")
+        return ("Posso explicar temas, resumir textos, ajudar com programação e recuperar informações "
+                "do histórico da conversa. A interface também oferece execução isolada de trechos Python. "
+                f"{access}{knowledge} {learning_status}")
+    if intent == "local_gpu":
+        gpu = get_system_resources().get("gpu") or {}
+        name = gpu.get("name")
+        if gpu.get("available") and isinstance(name, str) and name.strip():
+            return f"A placa de vídeo detectada neste computador é {name.strip()}."
+        return "Não consegui identificar a placa de vídeo pelo monitoramento local."
+    if intent == "introduce_speaker":
+        return f"Prazer, {declared_name(content)}!"
+    if intent == "testing_acknowledgement":
+        return "Entendi! Pode continuar com os testes quando quiser."
+    if intent in {"recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project"}:
+        decisions = verified_user_decisions(db, conversation_id, before)
+        if intent == "recall_framework":
+            return decisions.get("technology.backend_framework", "Não encontrei uma escolha de framework confirmada nesta conversa.")
+        if intent == "recall_database":
+            database = decisions.get("technology.database")
+            if not database:
+                return "Não encontrei um banco de dados confirmado nesta conversa."
+            if "?" not in content.rstrip(" ?"):
+                return database
+            changed = recorded_database_change(db, conversation_id, before, database)
+            return database + (" Há registro de uma mudança confirmada de banco de dados."
+                               if changed else " Não encontrei uma troca confirmada de banco de dados; hipóteses não alteram a decisão.")
+        if intent == "recall_speaker_project":
+            project = decisions.get("project.name", "Não encontrei um nome de projeto confirmado.")
+            return speaker_reply(db, conversation_id, before) + " " + project
+        if intent == "recall_project_summary":
+            match = re.search(r"\bem (uma|duas|tres|quatro|cinco|seis|sete|oito|nove|[1-9]) linhas?\b",
+                              _search_text(content))
+            counts = {word: index for index, word in enumerate(
+                ("uma", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove"), 1)}
+            requested = int(match[1]) if match and match[1].isdigit() else counts.get(match[1]) if match else None
+            order = ("project.name", "technology.database", "technology.backend_framework", "constraint.login")
+            # A local summary is safe when the requested length exactly matches
+            # the verified decisions, with no additional approved suggestions.
+            other_approved = db.execute(
+                "SELECT 1 FROM conversation_memory WHERE conversation_id=? "
+                "AND origin='assistant' AND status='confirmed' AND memory_key!='assistant_suggestion.framework' LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+            if requested == len(decisions) and not other_approved:
+                ordered_keys = sorted(decisions, key=lambda key: (order.index(key) if key in order else len(order), key))
+                return "\n".join(decisions[key] for key in ordered_keys)
+            return None
+    if intent == "recall_speaker":
+        return speaker_reply(db, conversation_id, before)
+    return None
+
+
+def _stored_research_metadata(value):
+    try:
+        parsed = json.loads(value) if value else None
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _recorded_source_links(metadata):
+    """Only stored, public HTTPS links; no DNS lookup or new external request."""
+    if metadata.get("status") not in {"ok", "insufficient_sources", "primary_source_missing"}:
+        return []
+    sources = metadata.get("sources")
+    if not isinstance(sources, list):
+        return []
+    result, seen = [], set()
+    for source in sources:
+        if not isinstance(source, dict) or source.get("shown_to_model") is False:
+            continue
+        url = source.get("url")
+        if (not isinstance(url, str) or len(url) > 2048 or url in seen
+                or re.search(r"[\s<>\\\x00-\x1f\x7f]", url)):
+            continue
+        try:
+            parsed = urlsplit(url)
+            if (parsed.scheme != "https" or parsed.username is not None
+                    or parsed.password is not None or parsed.port not in (None, 443)):
+                continue
+            public_hostname(parsed.hostname)
+        except (TypeError, ValueError):
+            continue
+        # The frontend renders metadata as text and safe HTTPS anchors.
+        item = {"url": url, "title": str(source.get("title") or parsed.hostname)[:200]}
+        number = source.get("citation_number")
+        if type(number) is int and number > 0:
+            item["citation_number"] = number
+        for field in ("source_role", "kind", "place_key", "place_label"):
+            if isinstance(source.get(field), str):
+                item[field] = source[field][:60]
+        result.append(item)
+        seen.add(url)
+        if len(result) >= 4:
+            break
+    return result
+
+
+def _build_source_followup_reply(db, conversation_id: int, before: int):
+    """Resolve the adjacent answer or its explicit provenance reference."""
+    rows = db.execute(
+        "SELECT id,role,generation_status,research_metadata FROM messages "
+        "WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT 2",
+        (conversation_id, before),
+    ).fetchall()
+    if (len(rows) != 2 or rows[0]["role"] != "assistant" or rows[1]["role"] != "user"
+            or rows[0]["generation_status"] != "completed" or rows[1]["generation_status"] != "completed"):
+        return "Não há uma resposta anterior concluída nesta conversa para recuperar as fontes.", None
+    anchor = rows[0]
+    metadata = _stored_research_metadata(anchor["research_metadata"])
+    if metadata.get("status") == "recorded_sources":
+        original_id = metadata.get("original_message_id")
+        if type(original_id) is not int or not 0 < original_id < anchor["id"]:
+            return "Não há uma referência válida à resposta original nesta conversa.", None
+        anchor = db.execute(
+            "SELECT id,role,generation_status,research_metadata FROM messages "
+            "WHERE id=? AND conversation_id=? AND role='assistant' AND generation_status='completed'",
+            (original_id, conversation_id),
+        ).fetchone()
+        if anchor is None:
+            return "A resposta original não está mais disponível nesta conversa.", None
+        metadata = _stored_research_metadata(anchor["research_metadata"])
+        if metadata.get("status") == "recorded_sources":
+            return "Não consegui confirmar a referência à resposta original.", None
+    links = _recorded_source_links(metadata)
+    recorded = {
+        "status": "recorded_sources", "original_message_id": anchor["id"],
+        "original_status": metadata.get("status"), "sources": links, "notice_in_response": True,
+        "provider": metadata.get("provider"),
+    }
+    if metadata.get("place_groups"):
+        recorded["place_groups"] = metadata["place_groups"]
+    if not links:
+        return ("Não há fontes externas verificáveis registradas para essa resposta. "
+                "Não posso atribuir links ou fatos a uma pesquisa que não foi confirmada. "
+                "Posso fazer uma nova pesquisa sobre o assunto se você solicitar."), recorded
+    if metadata.get("status") != "ok":
+        return ("Estes são os links registrados na pesquisa anterior, mas não foram suficientes "
+                "para confirmar a resposta. Nenhuma nova pesquisa foi realizada."), recorded
+    return ("Aqui estão os links registrados na pesquisa da resposta anterior. "
+            "Não fiz uma nova pesquisa; os registros não comprovam, por si sós, cada afirmação."), recorded
+
+
+
+def _public_place_source_retry(db, conversation_id: int, recorded: dict | None) -> str | None:
+    """Resolve only the original question linked by the adjacent provenance record."""
+    if not isinstance(recorded, dict) or recorded.get("sources"):
+        return None
+    original_id = recorded.get("original_message_id")
+    if type(original_id) is not int:
+        return None
+    row = db.execute(
+        "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+        "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+        (conversation_id, original_id),
+    ).fetchone()
+    if row is None:
+        return None
+    original = str(row["content"] or "")
+    if analyze_question(original).external_search_prohibited:
+        return None
+    normalized = "".join(c for c in unicodedata.normalize("NFKD", original.casefold())
+                         if not unicodedata.combining(c))
+    place = public_place_subject(normalized)
+    if not place:
+        return None
+    name, state = place
+    return "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+
+
+
+def _place_summary_plan(db, conversation_id: int, before: int):
+    """Find the last two distinct user-named localities, never assistant assertions."""
+    rows = db.execute(
+        "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+        "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 16",
+        (conversation_id, before),
+    ).fetchall()
+    places = []
+    for row in rows:
+        question = row["content"]
+        if analyze_question(question).external_search_prohibited:
+            continue
+        target = public_place_subject(normalize_place_text(question))
+        if target and target not in places and (target[1] or len(municipality_index().get(target[0], ())) <= 1):
+            places.append(target)
+        if len(places) == 2:
+            break
+    if len(places) != 2:
+        return []
+    # Use only recorded evidence from the same conversation and target.
+    previous = db.execute(
+        "SELECT a.research_metadata, (SELECT u.content FROM messages u "
+        "WHERE u.conversation_id=a.conversation_id AND u.role='user' AND u.id<a.id "
+        "ORDER BY u.id DESC LIMIT 1) AS question FROM messages a "
+        "WHERE a.conversation_id=? AND a.role='assistant' AND a.generation_status='completed' "
+        "AND a.id<? AND a.research_metadata IS NOT NULL ORDER BY a.id DESC LIMIT 16",
+        (conversation_id, before),
+    ).fetchall()
+    plan = []
+    for name, state in reversed(places):
+        key = name + "|" + state
+        label = name.title() + (", " + state.upper() if state else "")
+        query = "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+        cached = []
+        for row in previous:
+            metadata = _stored_research_metadata(row["research_metadata"])
+            if metadata.get("status") not in {"ok", "insufficient_sources"}:
+                continue
+            if metadata.get("place_groups"):
+                candidates = [item for item in metadata.get("sources", [])
+                              if isinstance(item, dict) and item.get("place_key") == key]
+            elif (metadata.get("place_target") == [name, state]
+                  or public_place_subject(normalize_place_text(row["question"] or "")) == (name, state)):
+                candidates = metadata.get("sources") or []
+            else:
+                continue
+            valid_urls = {item["url"] for item in _recorded_source_links(metadata)}
+            for item in candidates:
+                if (isinstance(item, dict) and item.get("url") in valid_urls
+                        and str(item.get("snippet") or "").strip()
+                        and place_overview_source(item, query)
+                        and not any(_publisher_key(old["url"]) == _publisher_key(item["url"]) for old in cached)):
+                    cached.append(item)
+                if len(cached) == 2:
+                    break
+            if len(cached) == 2:
+                break
+        plan.append({"key": key, "label": label, "query": query, "cached": cached})
+    return plan
+
+
+def _execute_place_summary(plan):
+    """One compact generation context; max two vetted sources per municipality."""
+    records, groups, sources = [], [], []
+    reused = 0
+    for target in plan:
+        selected = target["cached"]
+        if selected:
+            reused += len(selected)
+        else:
+            _, metadata = execute_research(target["query"], topic="general")
+            metadata = metadata or {}
+            allowed = {item["url"] for item in _recorded_source_links(metadata)}
+            selected = [item for item in (metadata.get("sources") or [])
+                        if isinstance(item, dict) and item.get("url") in allowed
+                        and str(item.get("snippet") or "").strip()
+                        and metadata.get("status") in {"ok", "insufficient_sources"}][:2]
+        group = {"key": target["key"], "label": target["label"], "source_ids": []}
+        for item in selected:
+            index = len(sources) + 1
+            source_id = f"S{index:02d}"
+            source = dict(item, citation_id=source_id, citation_number=index,
+                          shown_to_model=True, place_key=target["key"], place_label=target["label"])
+            source.pop("model_evidence", None)
+            title = " ".join(str(source.get("title") or "Fonte").split())[:120]
+            snippet = " ".join(str(source.get("snippet") or "").split())[:850]
+            if len(str(source.get("snippet") or "")) > 850:
+                snippet = snippet.rsplit(" ", 1)[0] + "…"
+            source["snippet"] = snippet
+            records.append(f"- [[SRC:{source_id}]] {target['label']} — {title} | {source['url']} | {snippet}")
+            sources.append(source)
+            group["source_ids"].append(source_id)
+        groups.append(group)
+    metadata = {"status": "ok" if sources else "no_relevant_sources",
+                "provider": "Tavily Search", "sources": sources, "place_groups": groups,
+                "model_source_ids": [source["citation_id"] for source in sources],
+                "reused_source_total": reused}
+    header = ["PESQUISA EXTERNA VERIFICÁVEL — RESUMO DE MUNICÍPIOS",
+              "Cada registro pertence somente ao município nomeado. Cite os fatos com os identificadores correspondentes. "
+              "Não inclua dados de outra cidade. Resuma um município por parágrafo."]
+    return "\n".join(header + records), metadata
+
+
 def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
     """Relatório limitado aos registros reais desta conversa, sem inferir fontes."""
     rows = db.execute(
@@ -1100,6 +1584,8 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
             count = len(sources) if isinstance(sources, list) else 0
             if status == "ok" and count:
                 detail = f"pesquisa com resultado registrado ({count} fonte(s)); o registro não prova cada afirmação."
+            elif status == "recorded_sources":
+                detail = "recuperação de fontes registradas; nenhuma nova pesquisa executada."
             elif status in {"local_only", "privacy_blocked", "disabled", "not_configured"}:
                 detail = "pesquisa não executada (modo, privacidade ou configuração)."
             else:
@@ -1129,11 +1615,7 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
 def _mark_generation_failed(message_id: int, error: str) -> None:
     detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
     with connect() as db:
-        db.execute(
-            "UPDATE messages SET generation_status='failed',generation_error=? "
-            "WHERE id=? AND role='user'",
-            (detail, message_id),
-        )
+        mark_pending_failed(db, message_id, detail)
 
 
 def _send_message(
@@ -1158,9 +1640,16 @@ def _send_message(
     feedback_delivery: FeedbackDelivery | None = None
     preference_persisted = False
     research_metadata: dict | None = None
+    research_succeeded = False
+    source_retry_query: str | None = None
+    requested_page: str | None = None
+    page_correction_reply: str | None = None
+    place_summary_plan = []
     youtube_research_reply: str | None = None
+    music_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
+    generation_budget = GenerationBudget()
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
@@ -1273,14 +1762,12 @@ def _send_message(
             conversation_activity.set_state(conversation_id, "finalizing")
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    "UPDATE messages SET generation_status='completed',generation_error=NULL "
-                    "WHERE id=? AND conversation_id=?", (user_message_id, conversation_id),
+                assistant_message_id = insert_completed_reply(
+                    db, conversation_id, user_message_id, answer,
                 )
-                assistant_message_id = db.execute(
-                    "INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
-                    (conversation_id, "assistant", answer),
-                ).lastrowid
+                if assistant_message_id is None:
+                    raise HTTPException(status_code=409,
+                                        detail="A solicitação não está mais pendente.")
                 # Retain earlier pending memory work, but do not promote code
                 # or untrusted program output into structured facts/preferences.
                 persist_memory_from_history(
@@ -1293,7 +1780,7 @@ def _send_message(
                     "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
                     (conversation_id,),
                 )
-            logger.info("Pedido explícito de Python concluído; total_ms=%.2f",
+            logger.info("Pedido explícito de Python concluído; total_ms=%.2f qwen_attempts=0",
                         (time.perf_counter() - pipeline_started) * 1000)
             return {
                 "user_message": content, "user_message_id": user_message_id,
@@ -1311,6 +1798,15 @@ def _send_message(
                 )
             else:
                 referenced_message_context, referenced_message_characters = "", 0
+            archived_artifact_context = ""
+            if (provider == "local" and literal_message_reply is None
+                    and not referenced_message_context):
+                archived_artifact_context, archived_size = build_archived_artifact_context(
+                    db, conversation_id, content, user_message_id
+                )
+                if archived_artifact_context:
+                    referenced_message_context = archived_artifact_context
+                    referenced_message_characters = archived_size
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
             # A seleção temática pode conter lacunas. A herança de domínio
@@ -1328,20 +1824,104 @@ def _send_message(
                     (conversation_id, user_message_id),
                 ).fetchall()
                 sinapse_history = [dict(row) for row in reversed(recent)]
+            # An explicit link correction is a new, scoped research task. Never
+            # let Qwen claim it read a page from a URL in the conversation.
+            normalized_content = normalize_place_text(content)
+            if re.search(r"\b(?:link|site|fonte) oficial\b", normalized_content) and "https://" in content:
+                urls = re.findall(r"https://[^\s<>]+", content)
+                candidate = safe_requested_place_page(urls[0].rstrip(".,;)")) if len(urls) == 1 else None
+                previous = db.execute(
+                    "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+                    (conversation_id, user_message_id),
+                ).fetchone()
+                target = (public_place_subject(normalize_place_text(previous["content"]))
+                          if previous else None)
+                if (candidate and target and not question_analysis.external_search_prohibited
+                        and not query_contains_personal_data(content)
+                        and not analyze_question(previous["content"]).external_search_prohibited):
+                    requested_page = candidate
+                    name, state = target
+                    source_retry_query = "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+                    question_analysis = analyze_question(source_retry_query)
+                else:
+                    page_correction_reply = ("Não consegui confirmar o município ou a página indicada. "
+                                             "Informe o município e um endereço institucional HTTPS público, sem dados pessoais.")
+            if question_analysis.intent != "place_summary" and place_format_request(content):
+                prior = db.execute(
+                    "SELECT research_metadata FROM messages WHERE conversation_id=? AND role='assistant' "
+                    "AND id<? ORDER BY id DESC LIMIT 1", (conversation_id, user_message_id),
+                ).fetchone()
+                prior_user = db.execute(
+                    "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
+                    (conversation_id, user_message_id),
+                ).fetchone()
+                if ((prior and _stored_research_metadata(prior["research_metadata"]).get("place_groups"))
+                        or (prior_user and place_summary_request(prior_user["content"]))):
+                    question_analysis = analyze_question("Resuma as duas cidades com fontes" +
+                        (" sem pesquisar" if question_analysis.external_search_prohibited else ""))
+            if question_analysis.intent == "place_summary":
+                place_summary_plan = _place_summary_plan(db, conversation_id, user_message_id)
             is_greeting = question_analysis.intent == "greeting"
-            local_clock_reply = None
+            direct_reply = (
+                _conversation_reply(question_analysis, content, db, conversation_id, user_message_id,
+                                    provider, operation_mode, feedback_learning_enabled, history=history,
+                                    sinapse_enabled=sinapse_enabled)
+                if question_analysis.topic == "local_reply" and literal_message_reply is None else None
+            )
+            if question_analysis.topic == "music_lookup" and literal_message_reply is None:
+                music = music_request(content)
+                if music and (not music.phrase or provider != "local" or operation_mode != "hybrid"
+                              or question_analysis.external_search_prohibited):
+                    limit = ("Não consultei a internet neste modo ou devido à sua instrução. "
+                             "Não tenho um link ou artista confirmado.")
+                    direct_reply = music_reply(music, unavailable=limit)
+            if page_correction_reply:
+                direct_reply = page_correction_reply
+            if question_analysis.intent == "place_summary" and not place_summary_plan:
+                direct_reply = "Quais são as duas cidades que você quer resumir? Informe os nomes para eu consultar as fontes corretas."
+            place = public_place_subject(normalize_place_text(content))
+            if place and not place[1]:
+                alternatives = municipality_index().get(place[0], ())
+                if len(alternatives) > 1:
+                    direct_reply = ("Há municípios com esse nome em " + ", ".join(uf.upper() for uf in alternatives)
+                                    + ". A qual estado você se refere?")
             if question_analysis.topic == "local_clock":
                 now = datetime.now().astimezone()
-                if question_analysis.intent == "local_date_request":
-                    local_clock_reply = f"Hoje é {now:%d/%m/%Y}, segundo o calendário local do computador."
+                if question_analysis.intent == "local_year_times_hour":
+                    direct_reply = (f"{now.year} × {now.hour} = {now.year * now.hour}. "
+                                    f"Usei a hora inteira do relógio local ({now:%H:%M}).")
+                elif question_analysis.intent == "local_date_request":
+                    offset = question_analysis.clock_date_offset
+                    target = now.date() + timedelta(days=offset)
+                    subject = {-1: "Ontem foi", 0: "Hoje é", 1: "Amanhã é"}[offset]
+                    if question_analysis.clock_date_words:
+                        months = ("janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+                        direct_reply = f"{subject} {target.day} de {months[target.month - 1]} de {target.year}."
+                    else:
+                        direct_reply = f"{subject} {target:%d/%m/%Y}, segundo o calendário local do computador."
                 else:
-                    local_clock_reply = f"Agora são {now:%H:%M} (horário local do computador)."
+                    direct_reply = f"Agora são {now:%H:%M} (horário local do computador)."
             research_audit_reply = (
                 _build_research_audit_reply(db, conversation_id, user_message_id)
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
-            context_free = is_greeting or local_clock_reply is not None or research_audit_reply is not None
+            if question_analysis.intent == "source_followup" and literal_message_reply is None:
+                research_audit_reply, research_metadata = _build_source_followup_reply(
+                    db, conversation_id, user_message_id
+                )
+                if is_source_research_correction(content):
+                    source_retry_query = _public_place_source_retry(
+                        db, conversation_id, research_metadata
+                    )
+                    if source_retry_query:
+                        question_analysis = analyze_question(source_retry_query)
+                        research_audit_reply = None
+                        research_metadata = None
+            context_free = is_greeting or direct_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
                 _build_learning_capability_reply(provider, feedback_learning_enabled)
                 if literal_message_reply is None
@@ -1365,7 +1945,7 @@ def _send_message(
             # Saudações não precisam de fatos, propostas ou trechos anteriores.
             # A persistência da memória e do histórico continua normal.
             memory_context = (
-                "" if context_free else build_memory_context(
+                "" if context_free or archived_artifact_context else build_memory_context(
                     db, conversation_id, window.delta, content, incremental=bool(window.checkpoint),
                     relevant_only=(
                         not question_analysis.requires_conversation_context
@@ -1383,6 +1963,19 @@ def _send_message(
                 "\n".join(question_analysis.guidance) if standalone_explanation or context_free
                 else build_question_analysis_context(question_analysis)
             )
+            # The fallback is offered only against the last verified rendered
+            # drawing and never during literal retrieval or external research.
+            semantic_artifact = (
+                (active_drawing(history) or active_display_artifact(history))
+                if provider == "local" and not context_free
+                and literal_message_reply is None and learning_capability_reply is None
+                and not referenced_message_context and not question_analysis.requires_web_search
+                and not question_analysis.requires_current_information and not standalone_explanation
+                else None
+            )
+            if semantic_artifact is not None:
+                analysis_context += "\n" + (display_edit_guidance(semantic_artifact)
+                    if isinstance(semantic_artifact, DisplayArtifact) else drawing_edit_guidance(semantic_artifact))
             applicable_feedback_lessons = (
                 get_applicable_feedback_lessons(
                     db, content, standalone_explanation=standalone_explanation
@@ -1433,16 +2026,11 @@ def _send_message(
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        if (
-            provider == "local"
-            and operation_mode != "hybrid"
-            and not question_analysis.external_search_prohibited
-            and (
-                question_analysis.explicit_search_requested
-                or question_analysis.requires_current_information
-            )
-            and literal_message_reply is None
-        ):
+        research_action = choose_research(
+            provider=provider, operation_mode=operation_mode, analysis=question_analysis,
+            literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None,
+        )
+        if research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
             # local-model answer when the application is in Local mode.
             research_metadata = {
@@ -1462,13 +2050,7 @@ def _send_message(
                 )
                 if isinstance(research_metadata, dict):
                     research_metadata["notice_in_response"] = True
-        elif (
-            provider == "local"
-            and operation_mode == "hybrid"
-            and question_analysis.requires_web_search
-            and question_analysis.topic == "youtube_channel"
-            and literal_message_reply is None
-        ):
+        elif research_action == ResearchAction.YOUTUBE:
             conversation_activity.set_state(conversation_id, "web_search")
             try:
                 research_context, research_metadata = execute_research(
@@ -1487,18 +2069,20 @@ def _send_message(
                 content,
                 research_metadata,
             )
-        elif (
-            provider == "local"
-            and operation_mode == "hybrid"
-            and question_analysis.requires_web_search
-            and literal_message_reply is None
-        ):
+        elif research_action == ResearchAction.WEB:
             conversation_activity.set_state(conversation_id, "web_search")
             try:
-                research_context, research_metadata = execute_research(
-                    content,
-                    topic=question_analysis.topic,
-                )
+                if place_summary_plan:
+                    research_context, research_metadata = _execute_place_summary(place_summary_plan)
+                elif requested_page:
+                    research_context, research_metadata = execute_research(
+                        source_retry_query, topic="general", requested_page=requested_page,
+                    )
+                else:
+                    research_context, research_metadata = execute_research(
+                        source_retry_query or question_analysis.public_place_query or content,
+                        topic=question_analysis.topic,
+                    )
             except Exception:
                 # Network/research failures must not prevent a local response.
                 research_context = (
@@ -1516,6 +2100,23 @@ def _send_message(
                 if isinstance(research_metadata, dict)
                 else None
             )
+            # A vetted single source is useful evidence, not independent
+            # corroboration. Never relax the requirement for a requested primary source.
+            if (
+                isinstance(research_metadata, dict)
+                and research_metadata.get("status") == "insufficient_sources"
+                and isinstance(sources, list) and len(sources) == 1
+                and isinstance(sources[0], dict)
+                and sources[0].get("citation_id") in (research_metadata.get("model_source_ids") or [])
+                and str(sources[0].get("snippet") or "").strip()
+                and sources[0].get("shown_to_model") is not False
+                and not (research_metadata.get("primary_source_required")
+                         and not research_metadata.get("primary_source_found"))
+                and "PESQUISA EXTERNA VERIFICÁVEL" in research_context
+            ):
+                research_metadata["status"] = "ok"
+                research_metadata["single_source"] = True
+                research_metadata["minimum_source_total"] = 1
             research_succeeded = (
                 isinstance(research_metadata, dict)
                 and research_metadata.get("status") == "ok"
@@ -1523,7 +2124,30 @@ def _send_message(
                 and bool(sources)
                 and bool(research_context)
             )
-            if research_succeeded:
+            if research_succeeded and (place_summary_plan or public_place_subject(
+                normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
+            )):
+                research_metadata["factual_place"] = True
+                target = public_place_subject(normalize_place_text(source_retry_query or question_analysis.public_place_query or content))
+                if target:
+                    research_metadata["place_target"] = list(target)
+
+            if question_analysis.topic == "music_lookup":
+                music = music_request(content)
+                if music:
+                    music_research_reply = music_reply(music, research_metadata)
+                if isinstance(research_metadata, dict):
+                    research_metadata["notice_in_response"] = True
+            elif question_analysis.topic == "youtube_video":
+                youtube_research_reply = _video_reply(research_metadata)
+                if not youtube_research_reply:
+                    if research_metadata and research_metadata.get("status") == "no_results":
+                        youtube_research_reply = "Não encontrei um vídeo que corresponda ao pedido. Tem outro trecho ou o nome do artista?"
+                    else:
+                        youtube_research_reply = _build_research_failure_reply(research_metadata)
+                    if isinstance(research_metadata, dict):
+                        research_metadata["notice_in_response"] = True
+            elif research_succeeded:
                 memory_context = "\n\n".join(
                     part for part in (memory_context, research_context) if part
                 )
@@ -1537,10 +2161,17 @@ def _send_message(
         phase_durations["external_research_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        selected_history = select_relevant_history(
+        selected_history = [] if archived_artifact_context else select_relevant_history(
             history, question_analysis, current_question=content
         )
-        model_user_content = content
+        model_user_content = source_retry_query or content
+        if place_summary_plan and research_succeeded:
+            # The exact subjects come from the user's turns, not the model's history.
+            selected_history = []
+            available = [group["label"] for group in research_metadata["place_groups"] if group["source_ids"]]
+            model_user_content = ("Resuma apenas " + " e ".join(available)
+                                  + ". Use um subtítulo por cidade e até três frases curtas por cidade. "
+                                  "Cite cada fato. Não acrescente uma lista de fontes.")
         if provider == "local" and literal_message_reply is None:
             # Qwen3 follows the latest /think or /no_think switch in the user prompt.
             # This marker exists only in the transient model request, never in SQLite.
@@ -1549,7 +2180,7 @@ def _send_message(
                 if question_analysis.reasoning_mode == "thinking"
                 else "/no_think"
             )
-            model_user_content = f"{content.rstrip()}\n{mode_marker}"
+            model_user_content = f"{model_user_content.rstrip()}\n{mode_marker}"
         model_history = selected_history + [
             {"role": "user", "content": model_user_content}
         ]
@@ -1564,36 +2195,62 @@ def _send_message(
             else None
         )
         consultation = sinapse.Consultation()
-        if (sinapse_enabled and provider == "local" and not context_free
-                and literal_message_reply is None
-                and learning_capability_reply is None and research_metadata is None
-                and not referenced_message_context and not python_review_context
-                and documented_migration is None):
+        research_complement = research_succeeded and is_research_complement_candidate(question_analysis)
+        if should_consult_sinapse(
+                enabled=sinapse_enabled, provider=provider, context_free=context_free,
+                literal_reply=literal_message_reply is not None,
+                learning_reply=learning_capability_reply is not None,
+                research_attempted=research_metadata is not None and not research_complement,
+                referenced_context=bool(referenced_message_context),
+                python_review=bool(python_review_context),
+                documented_migration=documented_migration is not None):
             started = time.perf_counter()
-            consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
+            if research_complement:
+                consultation = sinapse.Consultation(
+                    context=sinapse.research_context_for(content, question_analysis)
+                )
+            else:
+                consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.
         use_verified_answer = (
-            not context_free and consultation.verified_answer is not None
+            not context_free and research_metadata is None and consultation.verified_answer is not None
         )
         if literal_message_reply is not None:
             answer = literal_message_reply
-        elif local_clock_reply is not None:
-            answer = local_clock_reply
+        elif direct_reply is not None:
+            answer = direct_reply
         elif research_audit_reply is not None:
             answer = research_audit_reply
         elif learning_capability_reply is not None:
             answer = learning_capability_reply
+        elif music_research_reply is not None:
+            answer = music_research_reply
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
         elif research_failure_reply is not None:
-            answer = research_failure_reply
+            if question_analysis.requires_factual_evidence:
+                status = (research_metadata or {}).get("status")
+                reason = {
+                    "local_only": "O modo Local não consulta fontes externas.",
+                    "privacy_blocked": "A pesquisa foi bloqueada para proteger seus dados pessoais.",
+                    "disabled": "A pesquisa externa está desativada.",
+                    "not_configured": "A pesquisa externa não está configurada.",
+                    "quota_exhausted": "O limite de pesquisa foi atingido.",
+                    "rate_limited": "A pesquisa está temporariamente limitada.",
+                }.get(status, "Não encontrei fontes suficientes para confirmar essas informações.")
+                answer = reason + " Não vou apresentar informações sem confirmação como fatos."
+            else:
+                answer = research_failure_reply
         elif documented_migration is not None:
             conversation_activity.set_state(conversation_id, "analysis")
             answer = documented_migration
         elif use_verified_answer:
             answer = consultation.verified_answer
+        elif question_analysis.requires_factual_evidence and not research_succeeded:
+            answer = ("Não consegui confirmar essas informações com fontes verificáveis "
+                      "sem pesquisa externa. Prefiro não apresentar uma informação incerta como fato.")
         elif provider == "local":
             local_model_used = True
             if generation_lease is None:
@@ -1611,11 +2268,20 @@ def _send_message(
             )
             if consultation.context:
                 generation_options["local_evidence"] = consultation.context
+                # A classificação é conservadora: não priorizar SINAPSE sobre
+                # a história quando houver referência a turnos anteriores.
+                if (research_metadata is None
+                        and not question_analysis.requires_conversation_context
+                        and question_analysis.intent in {
+                            "general_question", "programming_help", "technical_advice",
+                            "reasoning_problem",
+                        }):
+                    generation_options["prefer_local_evidence"] = True
             elif standalone_explanation and research_metadata is None and not python_review_context:
                 generation_options["standalone_explanation"] = True
             if feedback_delivery is not None:
                 generation_options["feedback_delivery"] = feedback_delivery
-            with local_generation_gate.acquire(generation_lease):
+            with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
                 if referenced_message_context:
                     answer = generate_local_reply(
                         model_history,
@@ -1637,12 +2303,43 @@ def _send_message(
             answer = generate_demo_reply(content)
 
         if isinstance(research_metadata, dict):
+            if research_succeeded:
+                answer = re.sub(r"(?im)^[ \t]*(?:\*\*)?(?:🔗[ \t]*)?fontes?(?:[ \t]+(?:adicional|oficial))?:"
+                                r"(?:\*\*)?[ \t]*[^\n]*$", "", answer).rstrip()
+                answer = re.sub(
+                    r"(?im)^[ \t]*(?:\*\*)?fontes?:(?:\*\*)?[ \t]*"
+                    r"(?:\[\[SRC:S\d{2}\]\]|\[\d+\]|[ ,;])+$", "", answer
+                ).rstrip()
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
+            if (local_model_used and (question_analysis.requires_factual_evidence
+                    or research_metadata.get("single_source"))
+                    and research_succeeded and not _factual_answer_has_evidence(answer, research_metadata)):
+                research_metadata["factual_evidence_status"] = "withheld"
+                answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
+                          "confiável às evidências disponíveis. Consulte as fontes abaixo; "
+                          "não vou apresentar detalhes sem confirmação.")
+            elif research_succeeded and research_metadata.get("single_source"):
+                answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"
+            if (source_retry_query and research_succeeded
+                    and research_metadata.get("factual_evidence_status") != "withheld"):
+                answer = "Em uma nova pesquisa sobre o município:\n\n" + answer
+            if research_succeeded and research_metadata.get("place_groups"):
+                for group in research_metadata["place_groups"]:
+                    count = len(group["source_ids"])
+                    if count == 0:
+                        answer += "\n\nNão encontrei fontes verificáveis para " + group["label"] + "."
+                    elif count == 1:
+                        answer += "\n\n*" + group["label"] + ": uma única fonte, sem confirmação independente.*"
+
 
         phase_durations["generation_and_answer_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         if local_model_used:
+            if semantic_artifact is not None:
+                answer = (apply_display_edit(answer, semantic_artifact)
+                          if isinstance(semantic_artifact, DisplayArtifact)
+                          else apply_semantic_drawing_edit(answer, semantic_artifact))
             # Only generated local answers, never literal SQLite retrieval.
             report = validate_python_answer(answer, content)
             repaired = False
@@ -1650,12 +2347,17 @@ def _send_message(
                 original = answer
                 answer, report = complete_example_imports(answer, content, report)
                 repaired = answer != original
-            if (
-                may_repair_python(content, report)
-                and generation_lease is not None
-                and research_metadata is None
-                and not referenced_message_context
-            ):
+            action = choose_python_validation_action(
+                blocks=report.blocks,
+                has_issues=bool(report.issues),
+                repairable=may_repair_python(content, report),
+                must_withhold=must_withhold_python_solution(content, report),
+                retry_available=bool(
+                    generation_budget.remaining and generation_lease is not None
+                    and research_metadata is None and not referenced_message_context
+                ),
+            )
+            if action == ValidationAction.RETRY:
                 # The request still owns the exclusive generation reservation.
                 # Never run the source; ask the model once for a static correction.
                 repair_instruction = (
@@ -1676,7 +2378,7 @@ def _send_message(
                     # referências verificadas que sustentavam a primeira resposta.
                     if consultation.context:
                         repair_options["local_evidence"] = consultation.context
-                    with local_generation_gate.acquire(generation_lease):
+                    with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
                         candidate = generate_local_reply(
                             model_history + [
                                 {"role": "assistant", "content": answer},
@@ -1694,6 +2396,13 @@ def _send_message(
                         feedback_delivery = repair_delivery
                 except Exception as exc:
                     logger.warning("Revisão estática não concluída: %s", type(exc).__name__)
+                # Reclassify the accepted or original candidate. This stage
+                # never launches another static revision.
+                action = choose_python_validation_action(
+                    blocks=report.blocks, has_issues=bool(report.issues),
+                    repairable=False, must_withhold=must_withhold_python_solution(content, report),
+                    retry_available=False,
+                )
             if report.blocks:
                 logger.info(
                     "Validação Python: blocos=%d diagnósticos=%d corrigido=%s",
@@ -1701,11 +2410,19 @@ def _send_message(
                 )
                 # A requested working solution with concrete unresolved errors
                 # must not be stored or delivered as if it worked.
-                if must_withhold_python_solution(content, report):
+                if action == ValidationAction.WITHHOLD:
                     answer = failed_python_solution(report)
                     feedback_delivery = None
                 else:
                     answer = annotate_python_answer(answer, report, repaired=repaired)
+            elif not referenced_message_context:
+                # A copied footer is not evidence of a new validation.
+                answer = strip_validation_footer(answer)
+            if not answer.strip():
+                raise LocalModelError(
+                    "A resposta ficou vazia após as verificações. Nenhum texto "
+                    "sem conteúdo foi salvo. Tente novamente."
+                )
         phase_durations["python_validation_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
         conversation_activity.set_state(conversation_id, "finalizing")
@@ -1721,24 +2438,13 @@ def _send_message(
                     detail="A conversa foi excluída antes de a resposta ser salva.",
                 )
 
-            db.execute(
-                "UPDATE messages SET generation_status='completed',"
-                "generation_error=NULL WHERE id=? AND conversation_id=?",
-                (user_message_id, conversation_id),
+            assistant_message_id = insert_completed_reply(
+                db, conversation_id, user_message_id, answer,
+                json.dumps(research_metadata, ensure_ascii=False) if research_metadata else None,
             )
-            assistant_cursor = db.execute(
-                "INSERT INTO messages(conversation_id,role,content,research_metadata) "
-                "VALUES(?,?,?,?)",
-                (
-                    conversation_id,
-                    "assistant",
-                    answer,
-                    json.dumps(research_metadata, ensure_ascii=False)
-                    if research_metadata
-                    else None,
-                ),
-            )
-            assistant_message_id = assistant_cursor.lastrowid
+            if assistant_message_id is None:
+                raise HTTPException(status_code=409,
+                                    detail="A solicitação não está mais pendente.")
             if local_model_used and feedback_delivery is not None:
                 record_feedback_learning_application(
                     db,
@@ -1814,7 +2520,7 @@ def _send_message(
         logger.info(
             "Pipeline da mensagem: total_ms=%.2f etapas_ms=%s provider=%s modo=%s sinapse=%s "
             "pesquisa_provider=%s pesquisa_status=%s pesquisa_cache=%s fontes=%d "
-            "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s",
+            "dominios_alvo=%s dominios_retornados=%s fonte_oficial=%s qwen_attempts=%d",
             (time.perf_counter() - pipeline_started) * 1000,
             phase_durations,
             provider,
@@ -1827,9 +2533,11 @@ def _send_message(
             requested_official_domains,
             retrieved_research_domains,
             official_source_status,
+            generation_budget.used,
         )
 
     except LocalModelError as exc:
+        logger.info("Pipeline não concluído: qwen_attempts=%d", generation_budget.used)
         _mark_generation_failed(user_message_id, str(exc))
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
@@ -1845,7 +2553,8 @@ def _send_message(
         "source": (
             "sinapse" if use_verified_answer else
             "application"
-            if learning_capability_reply is not None or local_clock_reply is not None or research_audit_reply is not None
+            if learning_capability_reply is not None or direct_reply is not None or research_audit_reply is not None
+            or music_research_reply is not None
             else "sqlite" if literal_message_reply is not None
             else provider
         ),

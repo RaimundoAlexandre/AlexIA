@@ -256,26 +256,118 @@ function connectApplicationSession() {
 }
 
 // Renderizador Markdown seguro: cria elementos DOM e nunca interpreta HTML recebido.
-function appendInline(parent, source) {
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
-  let cursor = 0;
-  for (const match of source.matchAll(pattern)) {
-    const index = match.index;
-    if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
+const MESSAGE_COLORS = new Set([
+  "red", "blue", "green", "yellow", "orange", "purple",
+  "pink", "cyan", "teal", "lime", "white", "gray",
+  "success", "warning", "error", "info", "muted"
+]);
+
+// Pair equal-length backtick runs in one reverse pass. This preserves
+// Markdown code containing shorter backtick runs without repeated searches.
+function inlineCodeEnds(source) {
+  const ends = new Map();
+  if (!source.includes("`")) return ends;
+  const runs = [...source.matchAll(/`+/g)];
+  const next = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { index, 0: run } = runs[i];
+    if (next.has(run.length)) ends.set(index, next.get(run.length));
+    next.set(run.length, index + run.length);
+  }
+  return ends;
+}
+
+// Detect nested markers even when Markdown emphasis hides them from the
+// outer tokenizer. Code and complete Markdown links remain literal regions.
+function hasUnprotectedColorMarker(source) {
+  const pattern = /(`+|\[[^\[\]\n]+\]\([^)]+\)|\[color=[^\[\]\n]*\]|\[\/color\])/g;
+  const codeEnds = inlineCodeEnds(source);
+  let match;
+  while ((match = pattern.exec(source))) {
     const token = match[0];
+    if (token.startsWith("`") && codeEnds.has(match.index)) {
+      pattern.lastIndex = codeEnds.get(match.index);
+      continue;
+    }
+    if (token === "[/color]" ||
+        (token.startsWith("[color=") && token.endsWith("]"))) return true;
+  }
+  return false;
+}
+
+function appendInline(parent, source, allowColor = true) {
+  // Complete Markdown links win over opening-marker labels. A closing
+  // marker inside a pending span wins over immediately following parentheses.
+  const pattern = allowColor
+    ? /(`+|\[color=[^\[\]\n]*\](?!\()|\[\/color\]|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\[\]\n]+\]\([^)]+\))/g
+    : /(`+|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\[\]\n]+\]\([^)]+\))/g;
+  let cursor = 0;
+  let pendingColor = null;
+  const codeEnds = inlineCodeEnds(source);
+  let match;
+  while ((match = pattern.exec(source))) {
+    const index = match.index;
+    let token = match[0];
+    let codeText = null;
+    if (token.startsWith("`") && codeEnds.has(index)) {
+      const end = codeEnds.get(index);
+      codeText = source.slice(index + token.length, end - token.length);
+      token = source.slice(index, end);
+      pattern.lastIndex = end;
+    }
+    // Outside a colored span, a complete closing-marker link remains a link.
+    if (!pendingColor && token === "[/color]") {
+      const link = source.slice(index).match(/^\[\/color\]\([^)]+\)/);
+      if (link) {
+        token = link[0];
+        pattern.lastIndex = index + token.length;
+      }
+    }
+    if (pendingColor) {
+      if (token.startsWith("[color=") && token.endsWith("]")) {
+        pendingColor.depth++;
+        pendingColor.nested = true;
+      } else if (token === "[/color]" && --pendingColor.depth === 0) {
+        const end = index + "[/color]".length;
+        const body = source.slice(pendingColor.bodyStart, index);
+        if (!pendingColor.nested && body.trim() && MESSAGE_COLORS.has(pendingColor.name)
+            && !hasUnprotectedColorMarker(body)) {
+          const span = document.createElement("span");
+          span.className = "message-color-" + pendingColor.name;
+          // Reuse Markdown formatting, but do not allow nested colors.
+          appendInline(span, body, false);
+          parent.appendChild(span);
+        } else {
+          appendInline(parent, source.slice(pendingColor.start, end), false);
+        }
+        cursor = end;
+        pendingColor = null;
+      }
+      continue;
+    }
+    if (allowColor && token.startsWith("[color=") && token.endsWith("]")) {
+      if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
+      pendingColor = {
+        start: index, bodyStart: index + token.length,
+        name: token.slice(7, -1), depth: 1, nested: false
+      };
+      cursor = index;
+      continue;
+    }
+    if (index > cursor) parent.appendChild(document.createTextNode(source.slice(cursor, index)));
     let node = null;
-    if (token.startsWith("`")) {
+    if (codeText !== null) {
       node = document.createElement("code");
-      node.textContent = token.slice(1, -1);
+      node.textContent = codeText;
     } else if (token.startsWith("**") || token.startsWith("__")) {
       node = document.createElement("strong");
-      appendInline(node, token.slice(2, -2));
+      appendInline(node, token.slice(2, -2), allowColor);
     } else if (token.startsWith("~~")) {
       node = document.createElement("del");
-      appendInline(node, token.slice(2, -2));
+      appendInline(node, token.slice(2, -2), allowColor);
     } else if (token.startsWith("*") || token.startsWith("_")) {
       node = document.createElement("em");
-      appendInline(node, token.slice(1, -1));
+      appendInline(node, token.slice(1, -1), allowColor);
     } else {
       const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (link) {
@@ -304,7 +396,10 @@ function appendInline(parent, source) {
     parent.appendChild(node || document.createTextNode(token));
     cursor = index + token.length;
   }
-  if (cursor < source.length) parent.appendChild(document.createTextNode(source.slice(cursor)));
+  if (cursor < source.length) {
+    if (pendingColor) appendInline(parent, source.slice(cursor), false);
+    else parent.appendChild(document.createTextNode(source.slice(cursor)));
+  }
 }
 
 // Transform only standalone lists of external HTTPS links. Ordinary links,
@@ -364,6 +459,28 @@ function formatSuggestedLinks(list) {
   return section;
 }
 
+// A standalone "Fonte: [title](url)" is a suggested link, not proof of
+// consultation. Give it the same compact card shape without claiming verification.
+function formatStandaloneSourceParagraph(paragraph) {
+  const links = Array.from(paragraph.querySelectorAll("a"));
+  if (links.length !== 1) return paragraph;
+  const link = links[0];
+  if (link.parentElement !== paragraph) return paragraph;
+  const prefix = Array.from(paragraph.childNodes).slice(0, Array.from(paragraph.childNodes).indexOf(link))
+    .map(node => node.textContent).join("").trim();
+  const after = Array.from(paragraph.childNodes).slice(Array.from(paragraph.childNodes).indexOf(link) + 1)
+    .map(node => node.textContent).join("").trim();
+  if (!/^(?:🔗\s*)?fontes?(?:\s+(?:oficial|adicional))?\s*:\s*$/i.test(prefix) || after) return paragraph;
+  let url;
+  try { url = new URL(link.href); } catch { return paragraph; }
+  if (url.protocol !== "https:" || url.origin === window.location.origin || link.target !== "_blank") return paragraph;
+  const list = document.createElement("ul");
+  const item = document.createElement("li");
+  item.appendChild(link);
+  list.appendChild(item);
+  return formatSuggestedLinks(list);
+}
+
 function renderMarkdown(container, markdown) {
   const lines = String(markdown ?? "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -372,17 +489,28 @@ function renderMarkdown(container, markdown) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
 
-    const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)\s*$/);
+    const fence = line.match(/^\s*(`{3,}|~{3,})([^\n]*)$/);
     if (fence) {
       const codeLines = [];
+      const language = fence[2].trim();
+      const simpleLanguage = /^[\w+-]+$/.test(language) ? language : "";
+      const closingFence = new RegExp("^\\s*" + fence[1][0] + "{" + fence[1].length + ",}\\s*$");
       const margin = Math.min(3, line.indexOf(fence[1]));
       i++;
-      while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) codeLines.push(lines[i++]);
+      while (i < lines.length && !closingFence.test(lines[i])) codeLines.push(lines[i++]);
       const closed = i < lines.length;
+      const originalFence = closed && fence[1].length === 3 && lines[i].trim() === fence[1];
       if (closed) i++;
       const pre = document.createElement("pre");
       const code = document.createElement("code");
-      if (fence[2]) code.className = "language-" + fence[2].replace(/[^\w+-]/g, "");
+      if (simpleLanguage) code.className = "language-" + simpleLanguage;
+      // Typed text-art metadata is not executable code or arbitrary CSS.
+      const art = simpleLanguage.match(/^text-art-(?:coracao|circulo|losango|triangulo|quadrado|retangulo|estrela)-(?:[7-9]|[12]\d|3[01])-(?:fill|outline)-([a-z]+)-[01]{2}$/)
+        || simpleLanguage.match(/^text-art-custom-([a-z]+)$/);
+      if (originalFence && art && (art[1] === "none" || MESSAGE_COLORS.has(art[1]))) {
+        code.className = "language-text";
+        if (MESSAGE_COLORS.has(art[1])) code.className += " message-color-" + art[1];
+      }
       // Match the static validator without stripping the body of a function.
       code.textContent = codeLines.map(value => {
         let offset = 0;
@@ -391,7 +519,7 @@ function renderMarkdown(container, markdown) {
       }).join("\n");
       pre.appendChild(code);
       container.appendChild(pre);
-      if (closed && /^(python|py)$/i.test(fence[2]) && code.textContent.length <= 16000) {
+      if (originalFence && /^(python|py)$/i.test(simpleLanguage) && code.textContent.length <= 16000) {
         if (code.textContent.trim()) window.pythonConsole?.decorate(pre, code);
       }
       continue;
@@ -465,8 +593,10 @@ function renderMarkdown(container, markdown) {
     const paragraph = document.createElement("p");
     const paragraphLines = [];
     while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) paragraphLines.push(lines[i++]);
+    // Invalid/incomplete block markers must never stall the render loop.
+    if (!paragraphLines.length) paragraphLines.push(lines[i++]);
     appendInline(paragraph, paragraphLines.join(" "));
-    container.appendChild(paragraph);
+    container.appendChild(formatStandaloneSourceParagraph(paragraph));
   }
 }
 
@@ -681,7 +811,8 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   const isTavilyResearch =
     String(metadata.provider || "").toLowerCase().includes("tavily");
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
-  const visibleSourceLimit = isYouTubeResearch ? 4 : 2;
+  const hasPlaceGroups = Array.isArray(metadata.place_groups) && metadata.place_groups.length > 0;
+  const visibleSourceLimit = isYouTubeResearch || hasPlaceGroups ? 4 : 2;
   const visibleSources = sources
     .filter(source => source && typeof source === "object" && source.shown_to_model !== false)
     .slice(0, visibleSourceLimit)
@@ -700,7 +831,10 @@ function appendResearchMetadata(wrapper, rawMetadata) {
   heading.className = "message-research-heading";
   // Uma página principal aparece como "Fonte"; pesquisas com várias páginas
   // mantêm o título plural e a origem do serviço.
-  heading.textContent = !isYouTubeResearch && visibleSources.length === 1
+  const isRecordedSources = metadata.status === "recorded_sources";
+  heading.textContent = isRecordedSources ? "Fontes registradas · resposta anterior"
+    : hasPlaceGroups ? "Fontes por cidade"
+    : !isYouTubeResearch && visibleSources.length === 1
     ? "Fonte"
     : isYouTubeResearch
       ? "Fontes consultadas · YouTube"
@@ -739,7 +873,20 @@ function appendResearchMetadata(wrapper, rawMetadata) {
 
   const list = document.createElement("ul");
   list.className = "message-research-sources";
+  const groupCounts = new Map();
   for (const { source, url, displayNumber } of visibleSources) {
+    if (hasPlaceGroups && source.place_key) {
+      const group = String(source.place_key);
+      const count = groupCounts.get(group) || 0;
+      if (count >= 2) continue;
+      if (count === 0) {
+        const groupLabel = document.createElement("li");
+        groupLabel.className = "message-research-group";
+        groupLabel.textContent = String(source.place_label || "Município");
+        list.appendChild(groupLabel);
+      }
+      groupCounts.set(group, count + 1);
+    }
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.className = "message-research-card";
@@ -763,6 +910,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     const domain = document.createElement("span");
     domain.className = "message-research-domain";
     domain.textContent = url.hostname + (sourceRoleLabel ? " · " + sourceRoleLabel : "");
+    link.title = url.href;
     details.append(title, domain);
     const arrow = document.createElement("span");
     arrow.className = "message-research-external";
@@ -1052,6 +1200,55 @@ async function waitForReplyDisplay(started, label) {
   await new Promise(resolve => window.setTimeout(resolve, Math.ceil(remaining)));
 }
 
+// A recuperação consulta somente o histórico; nunca repete um POST.
+function classifyReplyRecovery(messages, lookup) {
+  if (!Array.isArray(messages)) return "unknown";
+  const users = messages.filter(message => message?.role === "user" &&
+    Number.isSafeInteger(message.id) && (lookup.messageId !== undefined
+      ? message.id === lookup.messageId
+      : message.id > lookup.afterId && message.content === lookup.content));
+  if (users.length !== 1) return "unknown";
+  const user = users[0];
+  if (user.generation_status === "failed") return "failed";
+  if (user.generation_status === "pending") return "pending";
+  if (user.generation_status !== "completed") return "unknown";
+  // Uma resposta confirmada é inserida na mesma transação da pergunta.
+  const next = messages.find(message => Number.isSafeInteger(message?.id) && message.id > user.id);
+  return next?.role === "assistant" && next.generation_status === "completed"
+    ? "completed" : "unknown";
+}
+
+async function readConversationForRecovery(conversationId) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2000);
+  try {
+    return await api(`/conversations/${conversationId}`, {signal: controller.signal});
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function recoverReplyFromHistory(conversationId, lookup, {
+  read = () => readConversationForRecovery(conversationId),
+  wait = ms => new Promise(resolve => window.setTimeout(resolve, ms)),
+  available = () => sessionIsActive && activeId === conversationId,
+} = {}) {
+  let state = "unknown";
+  for (const delay of [0, 250, 500, 1000]) {
+    if (!available()) break;
+    if (delay) await wait(delay);
+    if (!available()) break;
+    try {
+      const data = await read();
+      state = classifyReplyRecovery(data?.messages, lookup);
+      if (state === "completed" || state === "failed") return state;
+    } catch {
+      // O histórico pode estar temporariamente indisponível. Não inferir falha.
+    }
+  }
+  return state;
+}
+
 async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
@@ -1061,6 +1258,8 @@ async function sendMessage(event) {
 
   let requestConversationId = null;
   let previousMaxMessageId = 0;
+  let postStarted = false;
+  let persistedUserId;
   let pending = null;
   busy = true;
   $("send-button").disabled = true;
@@ -1101,9 +1300,11 @@ async function sendMessage(event) {
     $("messages").appendChild(pending);
     startActivityStatusPolling(requestConversationId, activity.label);
 
+    postStarted = true;
     const result = await api(`/conversations/${requestConversationId}/messages`, {
       method: "POST", headers: {"X-Alexia-Python": "console"}, body: JSON.stringify({ content })
     });
+    persistedUserId = Number.isSafeInteger(result.user_message_id) ? result.user_message_id : undefined;
     await waitForReplyDisplay(started, activity.label);
     pending.remove();
 
@@ -1133,29 +1334,29 @@ async function sendMessage(event) {
     await loadConversations();
   } catch (error) {
     pending?.remove();
-    let savedRequest = false;
-
-    if (requestConversationId !== null) {
-      try {
-        const data = await api("/conversations/" + requestConversationId);
-        const savedUserMessage = [...data.messages].reverse().find(
-          (message) =>
-            message.role === "user" &&
-            message.id > previousMaxMessageId &&
-            message.content === content
-        );
-        savedRequest = Boolean(savedUserMessage);
-        if (activeId === requestConversationId) {
-          await openConversation(requestConversationId);
+    stopActivityStatusPolling();
+    if (postStarted && requestConversationId !== null) {
+      const recovery = await recoverReplyFromHistory(requestConversationId, {
+        messageId: persistedUserId, afterId: previousMaxMessageId, content
+      });
+      if (activeId === requestConversationId && sessionIsActive) {
+        const known = recovery !== "unknown";
+        let refreshed = false;
+        if (known) {
+          try {
+            await openConversation(requestConversationId);
+            refreshed = true;
+          } catch {}
         }
-      } catch {
-        // A falha de consulta não deve ocultar o erro original.
+        if (activeId === requestConversationId && (!refreshed || recovery === "pending")) {
+          addMessage("assistant", recovery === "pending"
+            ? "A pergunta foi registrada e ainda pode estar em processamento. Reabra a conversa para conferir a resposta."
+            : "Não foi possível confirmar a exibição da resposta. Confira o histórico antes de reenviar a pergunta.");
+        }
       }
-    }
-
-    if (!savedRequest &&
-        (requestConversationId === null || activeId === requestConversationId)) {
-      addMessage("assistant", "Não foi possível responder: " + error.message);
+    } else if (requestConversationId === null || activeId === requestConversationId) {
+      // Nenhum envio de mensagem foi iniciado: é seguro restaurar o rascunho.
+      addMessage("assistant", "Não foi possível enviar: " + error.message);
       if (!input.value.trim()) {
         input.value = content;
         input.style.height = "auto";
@@ -1207,10 +1408,20 @@ async function retryMessage(messageId) {
     await loadConversations();
   } catch (error) {
     pending?.remove();
-    if (activeId === conversationId) {
-      await openConversation(conversationId).catch(() => {});
+    stopActivityStatusPolling();
+    const recovery = await recoverReplyFromHistory(conversationId, {messageId});
+    if (activeId === conversationId && sessionIsActive) {
+      let refreshed = false;
+      if (recovery !== "unknown") {
+        try {
+          await openConversation(conversationId);
+          refreshed = true;
+        } catch {}
+      }
+      if (activeId === conversationId && (!refreshed || recovery === "pending")) {
+        addMessage("assistant", "Não foi possível confirmar a nova tentativa. Confira o histórico antes de tentar novamente.");
+      }
     }
-    alert("Não foi possível tentar novamente: " + error.message);
   } finally {
     stopActivityStatusPolling();
     busy = false;

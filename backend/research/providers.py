@@ -5,26 +5,24 @@ No credential value or raw HTTP error body is returned to the frontend or logs.
 """
 from __future__ import annotations
 
-import hashlib
+import html
 import json
 import os
 import re
-import threading
-import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any
 
+from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
+from backend.analysis.music_requests import music_request, phrase_matches, safe_label, spotify_title_artist, spotify_track_url
+from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
 from backend.core.paths import ROOT_DIR
+from backend.research.cache import ResearchCache, cache_allowed, cache_key
 
-_CACHE: dict[str, tuple[float, "ResearchResult"]] = {}
-_CACHE_LOCK = threading.Lock()
-_CACHE_TTL_SECONDS = 900
-_CACHE_LIMIT = 128
+_CACHE = ResearchCache()
 _REQUEST_TIMEOUT_SECONDS = 45
 _MAX_QUERY_CHARS = 700
 _MAX_SOURCES = 8
@@ -263,34 +261,6 @@ def _normalized_search_text(value: str) -> str:
     return " ".join(without_accents.casefold().split())
 
 
-def _cache_key(provider: str, query: str) -> str:
-    digest = hashlib.sha256(query.casefold().encode("utf-8")).hexdigest()
-    return f"{provider}:{digest}"
-
-
-def _cache_get(key: str) -> ResearchResult | None:
-    now = time.monotonic()
-    with _CACHE_LOCK:
-        item = _CACHE.get(key)
-        if item is None:
-            return None
-        created_at, result = item
-        if now - created_at > _CACHE_TTL_SECONDS:
-            _CACHE.pop(key, None)
-            return None
-        return result
-
-
-def _cache_put(key: str, result: ResearchResult, *, sensitive: bool = False) -> None:
-    if sensitive:
-        return
-    with _CACHE_LOCK:
-        if len(_CACHE) >= _CACHE_LIMIT:
-            oldest = min(_CACHE, key=lambda item: _CACHE[item][0])
-            _CACHE.pop(oldest, None)
-        _CACHE[key] = (time.monotonic(), result)
-
-
 def _request_json(
     url: str,
     *,
@@ -379,8 +349,10 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
     to use search.list because channel titles are not unique.
     """
     text = " ".join(str(raw or "").split())
+    # Parse the entire URL, including an untrusted host or scheme. Starting
+    # inside another domain, path or query could falsely certify a handle.
     url_match = re.search(
-        r"(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/[^\s<>\x22']+",
+        r"(?i)(?:^|(?<=[\s(\[<\x22']))(?:[a-z][a-z0-9+.-]*://|(?:www\.|m\.)?youtube\.com/)[^\s<>\x22']+",
         text,
     )
     if url_match:
@@ -444,7 +416,7 @@ def _extract_youtube_channel_locator(raw: str) -> dict[str, str] | None:
         return None
 
     handles = re.findall(
-        r"(?<![A-Za-z0-9._-])@[A-Za-z0-9._-]{3,30}(?![A-Za-z0-9._-])",
+        r"(?<![A-Za-z0-9._/-])@[A-Za-z0-9._-]{3,30}(?![A-Za-z0-9._-])",
         text,
     )
     unique_handles = list(dict.fromkeys(handle.casefold() for handle in handles))
@@ -589,6 +561,158 @@ def _youtube_channel_page_verification(channel_id: str) -> bool | None:
     return _parse_youtube_channel_verification(html, channel_id)
 
 
+def search_youtube_videos(query: str) -> ResearchResult:
+    """Return candidate videos only. Search snippets cannot verify the audio."""
+    safe, authorized = _prepare_query(query)
+    if not safe:
+        raise ResearchError("Consulta bloqueada ou vazia.")
+    quoted = re.search(r'["“]([^"”\n]{2,150})["”]', safe)
+    terms = re.sub(r"^(?:(?:para|pra) mim )?(?:no youtube )?(?:(?:um|o|uns|os) )?"
+                   r"v[ií]deos?\b(?: (?:do|no) youtube)?(?: (?:sobre|de))?\s*", "", safe, flags=re.I)
+    terms = re.sub(r"\s+no youtube$", "", terms, flags=re.I).strip()
+    if quoted:
+        terms = re.sub(r"\bcom (?:esse|este|o) trecho\s*[:,]?\s*", "", terms, flags=re.I)
+    if not terms:
+        raise ResearchError("Faltou o assunto do vídeo.")
+    key = _youtube_key()
+    if not key:
+        raise ResearchError("A pesquisa de vídeos não está configurada.")
+    identifier = cache_key("youtube", terms, "video")
+    allowed = cache_allowed("youtube_video", authorized)
+    cached = _CACHE.get(identifier) if allowed else None
+    if cached:
+        return replace(cached, cache_status="cache")
+    params = urllib.parse.urlencode({"part": "snippet", "type": "video", "q": terms, "maxResults": 5,
+                                     "relevanceLanguage": "pt", "safeSearch": "moderate", "key": key})
+    data = _request_json("https://youtube.googleapis.com/youtube/v3/search?" + params)
+    results = {}
+    target = quoted[1] if quoted else terms
+    words = set(_research_query_terms(target))
+    phrase = " ".join(re.findall(r"\w+", _normalized_search_text(target)))
+    items = data.get("items")
+    if not isinstance(items, list):
+        raise ResearchError("A pesquisa de vídeos retornou dados inesperados.")
+    for item in items[:5]:
+        if not isinstance(item, dict):
+            continue
+        ref, snippet = item.get("id"), item.get("snippet")
+        if not isinstance(ref, dict) or not isinstance(snippet, dict) or ref.get("kind") != "youtube#video":
+            continue
+        video = ref.get("videoId")
+        if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video) or video in results:
+            continue
+        title = snippet.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        title = " ".join(html.unescape(title).split())[:240]
+        excerpt = html.unescape(str(snippet.get("description") or ""))[:1000]
+        tokens = re.findall(r"\w+", _normalized_search_text(title + " " + excerpt))
+        if quoted or not words:
+            if not phrase or f" {phrase} " not in " " + " ".join(tokens) + " ":
+                continue
+        elif len(words.intersection(tokens)) < 0.6 * len(words):
+            continue
+        results[video] = {"kind": "youtube_video", "video_id": video, "title": title,
+                          "url": "https://www.youtube.com/watch?v=" + video, "domain": "youtube.com",
+                          "snippet": excerpt}
+        if len(results) == 3:
+            break
+    result = ResearchResult("YouTube", terms, "Candidatos pelo título ou descrição.", tuple(results.values()))
+    if allowed:
+        _CACHE.put(identifier, result)
+    return result
+
+
+
+def search_spotify_tracks(phrase: str, *, authorized: bool = False) -> ResearchResult:
+    """One existing-provider Basic search; no new credentials or paid fallback."""
+    if not authorized and query_contains_personal_data(phrase):
+        raise ResearchError("Consulta bloqueada por privacidade.")
+    key = _tavily_key()
+    if not key:
+        raise ResearchError("A pesquisa de faixas não está configurada.")
+    identifier = cache_key("tavily", phrase, "spotify_track")
+    allowed = cache_allowed("spotify_track", authorized)
+    cached = _CACHE.get(identifier) if allowed else None
+    if cached:
+        return replace(cached, cache_status="cache")
+    query = f'site:open.spotify.com/track "{phrase}"'
+    response = _request_json(
+        "https://api.tavily.com/search", method="POST",
+        payload={
+            "query": query, "search_depth": "basic", "max_results": 5,
+            "topic": "general", "include_domains": ["open.spotify.com"],
+            "include_answer": False, "include_raw_content": False,
+            "auto_parameters": False, "safe_search": True,
+        },
+        headers={"Authorization": "Bearer " + key},
+    )
+    rows = response.get("results")
+    if not isinstance(rows, list):
+        raise ResearchError("A pesquisa de faixas retornou dados inesperados.")
+    sources = {}
+    for row in rows[:5]:
+        if not isinstance(row, dict):
+            continue
+        url = spotify_track_url(row.get("url"))
+        title = safe_label(row.get("title"))
+        parsed = spotify_title_artist(title)
+        excerpt = row.get("content")
+        excerpt = html.unescape(excerpt)[:1000] if isinstance(excerpt, str) else ""
+        if not url or not parsed or not phrase_matches(phrase, parsed[0], excerpt):
+            continue
+        sources[url] = {"kind": "spotify_track", "title": title, "url": url,
+                        "domain": "open.spotify.com",
+                        "match_basis": "title" if phrase_matches(phrase, parsed[0]) else "description",
+                        "matched_phrase": phrase}
+        if len(sources) == 2:
+            break
+    result = ResearchResult("Spotify (resultados de páginas)", phrase, "", tuple(sources.values()))
+    if allowed:
+        _CACHE.put(identifier, result)
+    return result
+
+
+def search_music_lookup(question: str) -> dict:
+    """Keep the two platform outcomes separate, including partial failures."""
+    query, authorized = _authorized_query(question)
+    if not authorized and query_contains_personal_data(query):
+        return {"status": "privacy_blocked", "provider": None, "sources": [], "platform_status": {}}
+    request = music_request(query)
+    sources = []
+    statuses = {}
+    if request and request.phrase:
+        for platform in request.platforms:
+            try:
+                if platform == "youtube":
+                    focused = '"' + request.phrase + '"'
+                    result = search_youtube_videos(("AUTORIZO PESQUISA EXTERNA: " if authorized else "") + focused)
+                    candidates = []
+                    for source in result.sources:
+                        title = safe_label(source.get("title"))
+                        video = source.get("video_id")
+                        if (not title or not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video)
+                                or not phrase_matches(request.phrase, title, source.get("snippet", ""))):
+                            continue
+                        candidates.append({"kind": "youtube_video", "video_id": video, "title": title,
+                                           "url": "https://www.youtube.com/watch?v=" + video, "domain": "youtube.com",
+                                           "match_basis": "title" if phrase_matches(request.phrase, title) else "description",
+                                           "matched_phrase": request.phrase})
+                else:
+                    result = search_spotify_tracks(request.phrase, authorized=authorized)
+                    candidates = list(result.sources)
+                sources.extend(candidates[:2])
+                statuses[platform] = "ok" if candidates else "no_results"
+            except ResearchError:
+                # A quota, missing key or failure on one platform cannot
+                # discard candidates actually obtained from the other.
+                statuses[platform] = "unavailable"
+    status = ("ok" if sources else "error" if statuses and all(
+        state == "unavailable" for state in statuses.values()) else "no_results")
+    return {"status": status, "provider": "Pesquisa de música",
+            "platform_status": statuses, "sources": sources,
+            "notice": "Resultados textuais candidatos; letra, áudio e reprodução dos links não confirmados."}
+
 def search_youtube_channels(query: str) -> ResearchResult:
     """Resolve channel URLs and handles directly; search display names as candidates."""
     key = _youtube_key()
@@ -603,8 +727,10 @@ def search_youtube_channels(query: str) -> ResearchResult:
     safe_query = locator["query"] if locator else prepared_query
     direct_lookup = locator is not None
 
-    cache_key = _cache_key("youtube", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
+    key_scope = locator["filter"] if locator else "display_name"
+    research_key = cache_key("youtube", safe_query, key_scope)
+    cache_enabled = cache_allowed("youtube_channel", authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -713,7 +839,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
                 ),
             },
         )
-        _cache_put(cache_key, result, sensitive=authorized)
+        if cache_enabled:
+            _CACHE.put(research_key, result)
         return result
 
     if not direct_lookup:
@@ -757,7 +884,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
                     "notice": str(exc),
                 },
             )
-            _cache_put(cache_key, result, sensitive=authorized)
+            if cache_enabled:
+                _CACHE.put(research_key, result)
             return result
 
     validated_sources: list[dict[str, str]] = []
@@ -896,7 +1024,8 @@ def search_youtube_channels(query: str) -> ResearchResult:
             ),
         },
     )
-    _cache_put(cache_key, result, sensitive=authorized)
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 def _safe_url(value: Any) -> str | None:
@@ -919,7 +1048,7 @@ def _safe_url(value: Any) -> str | None:
 
 def _display_source_title(title: Any, url: str) -> str:
     """Replace provider titles that are only a raw URL with an honest document label."""
-    candidate = " ".join(str(title or "").split()).strip()
+    candidate = " ".join(re.sub(r"</?[A-Za-z][^>]*>", "", html.unescape(str(title or ""))).split()).strip()
     normalized_url = str(url or "").strip()
     if candidate and candidate.rstrip("/") != normalized_url.rstrip("/"):
         return candidate[:240]
@@ -1391,26 +1520,6 @@ _OFFICIAL_DOMAIN_GENERIC_TERMS = {
     "the", "our", "official", "source", "sources", "primary",
 }
 
-# Domínios conhecidos evitam adivinhar endereços de marcas pouco conhecidas.
-# A preferência da Tavily é suave: os demais resultados continuam disponíveis.
-_OFFICIAL_DOMAIN_ALIASES = (
-    (("lego",), "lego.com"),
-    (("mcdonald", "mcdonalds"), "mcdonalds.com"),
-    (("python",), "python.org"),
-    (("nasa",), "nasa.gov"),
-    (("apple",), "apple.com"),
-    (("microsoft",), "microsoft.com"),
-    (("google",), "google.com"),
-    (("ibm",), "ibm.com"),
-    (("sony",), "sony.com"),
-    (("nintendo",), "nintendo.com"),
-    (("samsung",), "samsung.com"),
-    (("openai",), "openai.com"),
-    (("nike",), "nike.com"),
-    (("adidas",), "adidas.com"),
-    (("toyota",), "toyota.com"),
-)
-
 _TRUSTED_INDEPENDENT_PUBLISHERS = (
     "wikipedia.org",
     "britannica.com",
@@ -1496,6 +1605,61 @@ def _source_quality_tier(source: dict[str, Any]) -> int:
 
 
 
+def _municipal_domain_matches(source: dict[str, Any], name: str, state: str) -> bool:
+    if state not in BRAZILIAN_STATES:
+        return False
+    host = _source_host(source).removeprefix("www.")
+    slug = re.sub(r"[^a-z0-9]", "", name)
+    # Match municipal domains, not unrelated state departments or lookalike domains.
+    return bool(slug and (host == f"{slug}.{state}.gov.br"
+                or host.endswith(f".{slug}.{state}.gov.br")))
+
+
+def place_overview_source(source: dict[str, Any], query: str) -> bool:
+    """Reject narrow administrative or technical documents for a general city overview."""
+    place = public_place_subject(_normalized_search_text(query))
+    if not place:
+        return True
+    query_text = _normalized_search_text(query)
+    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor)\b", query_text):
+        return True
+    parsed = urllib.parse.urlparse(str(source.get("url") or ""))
+    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + parsed.path.replace("-", " ").replace("_", " "))
+    return not bool(re.search(
+        r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
+        r"termo de referencia|diario oficial|contrato administrativo|resgate de fauna|"
+        r"relatorio de impacto ambiental|estudo de impacto ambiental)\b", descriptor))
+
+
+def safe_requested_place_page(value: str) -> str | None:
+    """Only public institutional HTTPS pages without credentials or query secrets."""
+    url = _safe_url(value)
+    if not url:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname or ""
+        if (not host.endswith(".gov.br") or parsed.username is not None or parsed.password is not None
+                or parsed.port not in (None, 443) or parsed.query or parsed.fragment
+                or not parsed.path.strip("/") or re.search(r"[\s<>\\]", url)):
+            return None
+    except ValueError:
+        return None
+    return url
+
+
+def _same_requested_page(url: str, requested: str) -> bool:
+    try:
+        a, b = urllib.parse.urlparse(url), urllib.parse.urlparse(requested)
+        return (a.scheme == b.scheme == "https" and a.hostname and b.hostname
+                and a.hostname.removeprefix("www.") == b.hostname.removeprefix("www.")
+                and a.path.rstrip("/") == b.path.rstrip("/")
+                and not a.query and not a.fragment and a.username is None and a.password is None
+                and a.port in (None,443))
+    except (ValueError, AttributeError):
+        return False
+
+
 def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     """Accept only explicitly configured first-party domains for known entities.
 
@@ -1508,6 +1672,9 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
     except ValueError:
         return False
     normalized_query = _normalized_search_text(query)
+    location = public_place_subject(normalized_query)
+    if location and _municipal_domain_matches(source, *location):
+        return True
     for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
         if publisher != official_domain:
             continue
@@ -1520,7 +1687,9 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
 
 
 _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
-    "the", "what", "who", "when", "where", "which", "how", "was", "were",
+    "agora", "curiosidade", "curiosidades", "historica", "historicas", "historico", "historicos",
+    "fato", "fatos", "faca", "seu", "sua", "conhece", "sabe",
+    "fale", "conte", "diga", "the", "what", "who", "when", "where", "which", "how", "was", "were",
     "are", "is", "does", "did", "tell", "show", "explain", "please",
     "pesquise", "pesquisar", "pesquisa", "procure", "busque", "encontre",
     "compare", "comparar", "comparando", "comparacao", "comparação",
@@ -1553,6 +1722,25 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         return False
 
     normalized_query = _normalized_search_text(query)
+    location = public_place_subject(normalized_query)
+    if location:
+        name, state = location
+        # Exact locality tokens avoid, for example, matching a short city name
+        # as a substring of an unrelated institutional page.
+        name_words = re.findall(r"\w+", name)
+        page_words = " ".join(re.findall(r"\w+", page_text))
+        if not place_overview_source(source, query):
+            return False
+        if not name_words or (not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words)
+                              and not _municipal_domain_matches(source, name, state)):
+            return False
+        states = BRAZILIAN_STATES
+        if state in states:
+            location_text = page_words + " " + (parsed.hostname or "").replace(".", " ")
+            if not any(re.search(r"\b" + re.escape(term) + r"\b", location_text)
+                       for term in (state, states[state])):
+                return False
+        return True
     subject_terms = [
         term for term in _research_query_terms(query)
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
@@ -1651,6 +1839,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         "standard", "specification", "regulation", "policy", "research",
         "study", "report", "statistics", "dataset", "biography", "profile",
         "support", "safety", "security", "press", "news", "event",
+        "a cidade", "o municipio", "municipio", "conheca",
     )
     return any(marker in path or marker in title for marker in topical_markers)
 
@@ -1822,6 +2011,7 @@ def search_tavily(
     query: str,
     *,
     topic: str = "general",
+    requested_page: str | None = None,
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
@@ -1840,8 +2030,11 @@ def search_tavily(
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    cache_key = _cache_key("tavily", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
+    if requested_page and not safe_requested_place_page(requested_page):
+        raise ResearchError("O endereço indicado não é uma página institucional HTTPS válida.")
+    research_key = cache_key("tavily", safe_query, topic, requested_page or "")
+    cache_enabled = cache_allowed(topic, authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -1856,10 +2049,22 @@ def search_tavily(
     explicit_official_request = _query_requests_official_source(safe_query)
     official_domains = list(_suggest_official_domains(safe_query)) if reference_research else []
     preferred_domains = list(official_domains)
+    public_place = public_place_subject(_normalized_search_text(safe_query)) if reference_research else None
+    if public_place:
+        preferred_domains.extend(domain for domain in ("ibge.gov.br", "gov.br") if domain not in preferred_domains)
     if reference_research and "wikipedia.org" not in preferred_domains:
         preferred_domains.append("wikipedia.org")
 
-    if reference_research:
+    if requested_page:
+        parsed = urllib.parse.urlparse(requested_page)
+        search_query = " ".join((safe_query, "site:" + parsed.hostname + parsed.path))
+        preferred_domains = [parsed.hostname]
+    elif public_place:
+        name, state = public_place
+        focus = ("município história patrimônio" if re.search(r"\b(?:curiosidade|fato|historia)\b", _normalized_search_text(safe_query))
+                 else "município prefeitura informações gerais localização")
+        search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
+    elif reference_research:
         search_terms = " site oficial fonte oficial fonte primária official source primary source"
         if explicit_official_request:
             search_terms += " official company history institutional page"
@@ -1899,13 +2104,17 @@ def search_tavily(
     )
     extracted = _extract_tavily_result(response, safe_query)
     result = replace(extracted, search_queries=(search_query,))
-    _cache_put(cache_key, result, sensitive=authorized)
+    if requested_page:
+        result = replace(result, sources=tuple(source for source in result.sources
+                                              if _same_requested_page(source["url"], requested_page)))
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 
 
 
-def search_google(query: str) -> ResearchResult:
+def search_google(query: str, *, topic: str = "general") -> ResearchResult:
     """Use Gemini Interactions with Google's own Search tool and source metadata."""
     key = _gemini_key()
     if not key:
@@ -1920,15 +2129,15 @@ def search_google(query: str) -> ResearchResult:
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    cache_key = _cache_key("google", safe_query)
-    cached = _cache_get(cache_key) if not authorized else None
-    if cached:
-        return replace(cached, cache_status="cache")
-
     model = (
         os.getenv("GEMINI_SEARCH_MODEL", "gemini-3.8-flash").strip()
         or "gemini-3.8-flash"
     )
+    research_key = cache_key("google", safe_query, topic, model)
+    cache_enabled = cache_allowed(topic, authorized)
+    cached = _CACHE.get(research_key) if cache_enabled else None
+    if cached:
+        return replace(cached, cache_status="cache")
     payload = {
         "model": model,
         "input": (
@@ -1955,7 +2164,8 @@ def search_google(query: str) -> ResearchResult:
         raise ResearchError(
             "A pesquisa Google não retornou fontes verificáveis para esta consulta."
         )
-    _cache_put(cache_key, result, sensitive=authorized)
+    if cache_enabled:
+        _CACHE.put(research_key, result)
     return result
 
 
@@ -1963,6 +2173,7 @@ def execute_research(
     question: str,
     *,
     topic: str,
+    requested_page: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Research only the current public query; do not forward conversation history."""
     query, authorized = _authorized_query(question)
@@ -1989,6 +2200,10 @@ def execute_research(
         "AUTORIZO PESQUISA EXTERNA: " + query if authorized else query
     )
     try:
+        if topic == "music_lookup":
+            return "", search_music_lookup(search_input)
+        if topic == "youtube_video":
+            return "", search_youtube_videos(search_input).metadata()
         if topic == "youtube_channel":
             safe_query, _ = _prepare_query(search_input, youtube=True)
             result = None
@@ -2010,7 +2225,7 @@ def execute_research(
                 )
                 if authorized:
                     google_query = "AUTORIZO PESQUISA EXTERNA: " + google_query
-                result = _youtube_fallback_channels(search_google(google_query))
+                result = _youtube_fallback_channels(search_google(google_query, topic=topic))
             if result is None:
                 if youtube_error is not None:
                     raise youtube_error
@@ -2030,9 +2245,12 @@ def execute_research(
                 # Tavily is the default general web provider. A quota or service
                 # error is returned to the user; never fall back to a potentially
                 # billable provider automatically.
-                result = search_tavily(search_input, topic=topic)
+                result = (search_tavily(search_input, topic=topic, requested_page=requested_page)
+                          if requested_page else search_tavily(search_input, topic=topic))
+            elif requested_page:
+                raise ResearchError("A consulta da página indicada requer a pesquisa Tavily configurada.")
             elif _gemini_search_enabled():
-                result = search_google(search_input)
+                result = search_google(search_input, topic=topic)
             elif _gemini_key():
                 raise ResearchError(
                     "A chave Tavily não está configurada e a pesquisa Google/Gemini "
@@ -2044,6 +2262,9 @@ def execute_research(
                     "Configure TAVILY_API_KEY para ativar a pesquisa na internet."
                 )
 
+        if requested_page:
+            result = replace(result, sources=tuple(item for item in result.sources
+                                                   if _same_requested_page(item.get("url", ""), requested_page)))
         metadata = result.metadata()
         if metadata["status"] == "no_results":
             # Preserve the dedicated YouTube response flow and its existing wording.
@@ -2185,7 +2406,12 @@ def execute_research(
                 metadata,
             )
 
-        if official_source_found:
+        if len(selected_sources) == 1:
+            context_lines.append(
+                "Há somente uma fonte validada. Responda apenas com os fatos que o trecho "
+                "sustenta; não afirme confirmação independente."
+            )
+        elif official_source_found:
             context_lines.append(
                 "A primeira fonte é uma página temática do domínio correspondente à entidade. "
                 "Trate-a como fonte oficial principal e use a segunda fonte independente para "
@@ -2300,7 +2526,7 @@ def execute_research(
             metadata["notice"] = (
                 f"A pesquisa encontrou apenas {len(display_sources)} fonte confiável e distinta. "
                 "São necessárias duas fontes para apresentar a resposta como pesquisa corroborada. "
-                "Não complete a resposta com conhecimento prévio ou fontes fracas."
+                "Use apenas o que a fonte sustenta, sem alegar confirmação independente."
             )
             context_lines.append(metadata["notice"])
         return "\n".join(context_lines), metadata
@@ -2318,8 +2544,9 @@ def execute_research(
             if "não está configurada" in error_text or "configure " in error_text
             else "error"
         )
-        provider_name = "YouTube Data API" if topic == "youtube_channel" else "Tavily Search"
-        if topic != "youtube_channel" and _gemini_search_enabled() and not _tavily_key():
+        youtube_topic = topic in ("youtube_channel", "youtube_video")
+        provider_name = "YouTube Data API" if youtube_topic else "Tavily Search"
+        if not youtube_topic and _gemini_search_enabled() and not _tavily_key():
             provider_name = "Google Search (Gemini Grounding)"
         metadata = {
             "status": status,

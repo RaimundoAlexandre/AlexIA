@@ -89,6 +89,92 @@ def run():
                     page.evaluate("showWelcome(false)")
                     assert page.locator("#welcome").is_hidden()
                     assert page.locator("#messages").is_visible()
+                    # Actual browser DOM and computed style for colored assistant text.
+                    page.evaluate("""() => {
+                        addMessage('assistant', '[color=red]Sol[/color] [color=blue]Céu[/color] ' +
+                            '[color=green]Folha[/color] [color=yellow]Luz[/color]', 99001);
+                        addMessage('user', '[color=red]literal[/color]', 99002);
+                        addMessage('assistant', '[color=red]<img src=x onerror=alert(1)>[/color] ' +
+                            '`[color=blue]código[/color]`', 99003);
+                    }""")
+                    color_body = page.locator("#message-99001 .message-body")
+                    assert color_body.inner_text() == "Sol Céu Folha Luz"
+                    for name, expected in (("red", "rgb(255, 119, 119)"),
+                                           ("blue", "rgb(66, 165, 245)"),
+                                           ("green", "rgb(102, 187, 106)"),
+                                           ("yellow", "rgb(255, 238, 88)")):
+                        assert color_body.locator(".message-color-" + name).evaluate(
+                            "el => getComputedStyle(el).color"
+                        ) == expected
+                    assert page.locator("#message-99002 .message-body").inner_text() == "[color=red]literal[/color]"
+                    unsafe = page.locator("#message-99003 .message-body")
+                    assert unsafe.locator("img").count() == 0
+                    assert unsafe.locator("code").inner_text() == "[color=blue]código[/color]"
+                    assert unsafe.locator(".message-color-blue").count() == 0
+                    page.evaluate("() => [99001, 99002, 99003].forEach(id => document.getElementById('message-' + id).remove())")
+                    # Reopen persisted-shaped assistant content through the real
+                    # navigation function, while simulating only the API response.
+                    page.evaluate("""async () => {
+                        const oldApi = api;
+                        const oldId = activeId;
+                        const content = '| Perspectiva | Texto |\\n| --- | --- |\\n' +
+                            '| Química | [color=red]Sinais biológicos[/color] |\\n' +
+                            '| Social | [color=green]Vínculos[/color] |\\n' +
+                            '| Religiosa | [color=blue]Crenças[/color] |';
+                        try {
+                            api = async path => path === '/conversations/99010'
+                                ? {messages: [{role:'assistant',id:99011,content,
+                                               generation_status:'completed'}]}
+                                : [];
+                            await openConversation(99010);
+                            await openConversation(99010);
+                        } finally {
+                            api = oldApi;
+                            activeId = oldId;
+                        }
+                    }""")
+                    reopened = page.locator("#message-99011 .message-body")
+                    assert reopened.locator("tbody tr").count() == 3
+                    assert reopened.locator("td .message-color-red").inner_text() == "Sinais biológicos"
+                    assert reopened.locator("td .message-color-green").evaluate(
+                        "el => getComputedStyle(el).color"
+                    ) == "rgb(102, 187, 106)"
+                    assert reopened.locator("td .message-color-blue").evaluate(
+                        "el => getComputedStyle(el).color"
+                    ) == "rgb(66, 165, 245)"
+                    assert "[color=" not in reopened.inner_text()
+                    # Text selection (the source of native copy) retains visible letters.
+                    assert reopened.locator("td .message-color-red").evaluate("""el => {
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        const selection = window.getSelection();
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        const result = selection.toString();
+                        selection.removeAllRanges();
+                        return result;
+                    }""") == "Sinais biológicos"
+                    assert reopened.locator("table").evaluate(
+                        "el => el.getBoundingClientRect().right <= window.innerWidth + 1"
+                    )
+                    page.evaluate("document.getElementById('message-99011').remove()")
+                    # Text drawings use the same literal, monospaced code path.
+                    art = "  ♥   ♥\n ♥♥♥ ♥♥♥\n  ♥♥♥♥♥\n    ♥"
+                    page.evaluate("""art => {
+                        addMessage('assistant', '```text\\n' + art + '\\n```', 99012);
+                    }""", art)
+                    code = page.locator("#message-99012 .message-body pre code")
+                    assert code.text_content() == art
+                    assert code.evaluate("el => getComputedStyle(el).whiteSpace") == "pre"
+                    page.evaluate("document.getElementById('message-99012').remove()")
+                    page.evaluate("""art => {
+                        addMessage('assistant', '```text-art-coracao-7-outline-red-01\\n' + art + '\\n```', 99013);
+                    }""", art)
+                    code = page.locator("#message-99013 .message-body pre code")
+                    assert code.text_content() == art
+                    assert code.evaluate("el => getComputedStyle(el).whiteSpace") == "pre"
+                    assert code.evaluate("el => getComputedStyle(el).color") == "rgb(255, 119, 119)"
+                    page.evaluate("document.getElementById('message-99013').remove()")
                     # Render real research metadata without network, model or database.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');
@@ -120,6 +206,52 @@ def run():
                     assert sources.locator("img").count() == 0
                     for card in cards.all():
                         assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'recorded-sources-test';
+                        document.getElementById('messages').append(wrapper);
+                        appendResearchMetadata(wrapper, {
+                            status: 'recorded_sources', provider: 'Tavily Search',
+                            sources: [{url:'https://example.org/historia?ano=1950',title:'História'}]
+                        });
+                    }""")
+                    recorded = page.locator("#recorded-sources-test .message-research")
+                    assert recorded.locator(".message-research-heading").inner_text() == "Fontes registradas · resposta anterior"
+                    assert recorded.locator(".message-research-card").get_attribute("href") == "https://example.org/historia?ano=1950"
+                    assert recorded.locator(".message-research-domain").inner_text() == "example.org"
+                    assert recorded.locator(".message-research-card").get_attribute("title") == "https://example.org/historia?ano=1950"
+                    page.evaluate("document.getElementById('recorded-sources-test').remove()")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'place-sources-test';
+                        document.getElementById('messages').append(wrapper);
+                        appendResearchMetadata(wrapper, {
+                            status:'ok', provider:'Tavily Search', place_groups:[{key:'a'}, {key:'b'}],
+                            sources: ['a','a','b','b'].map((key,i)=>({
+                                url:'https://example.org/'+key+'/'+i, title:'Fonte '+i,
+                                citation_number:i+1, place_key:key,
+                                place_label:key==='a'?'Aracati, CE':'Fortaleza, CE'
+                            }))
+                        });
+                    }""")
+                    grouped = page.locator("#place-sources-test .message-research")
+                    assert grouped.locator(".message-research-heading").inner_text() == "Fontes por cidade"
+                    assert grouped.locator(".message-research-group").all_inner_texts() == ["Aracati, CE", "Fortaleza, CE"]
+                    assert grouped.locator(".message-research-card").count() == 4
+                    for card in grouped.locator(".message-research-card").all():
+                        assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    page.evaluate("document.getElementById('place-sources-test').remove()")
+                    page.evaluate("""() => {
+                        const wrapper = document.createElement('div');
+                        wrapper.id = 'single-source-format-test';
+                        document.getElementById('messages').append(wrapper);
+                        renderMarkdown(wrapper, '**Fonte:** [Prefeitura de Fortaleza](https://www.fortaleza.ce.gov.br/a-cidade)');
+                    }""")
+                    standalone = page.locator("#single-source-format-test .message-research-card")
+                    assert standalone.count() == 1
+                    assert standalone.get_attribute("href") == "https://www.fortaleza.ce.gov.br/a-cidade"
+                    assert page.locator("#single-source-format-test .message-research-heading").inner_text() == "Links sugeridos"
+                    page.evaluate("document.getElementById('single-source-format-test').remove()")
                     # Qwen may emit a Markdown list rather than research metadata.
                     page.evaluate("""() => {
                         const wrapper = document.createElement('div');
@@ -285,12 +417,17 @@ def run():
                         print("PASS feedback categories", label)
                     if width == 1366:
                         times = page.evaluate("""async () => {
+                            // The WebSocket is disabled for this fixture. Simulate an
+                            // active tab so HTTP recovery can consult persisted history.
+                            sessionIsActive = true;
                             const results = {};
                             let serverMs = 0, failed = false, calls = 0;
                             window.api = async (path, options = {}) => {
                                 if (path.endsWith('/activity')) return {state: 'analysis'};
                                 if (path === '/conversations') return [];
-                                if (path === '/conversations/8') return {messages: failed ? [] : [
+                                if (path === '/conversations/8') return {messages: failed ? [
+                                    {role: 'user', content: 'Teste', id: 21, generation_status: 'failed'}
+                                ] : [
                                     {role: 'assistant', content: 'Resposta', id: 22}
                                 ]};
                                 if (options.method === 'POST') {
@@ -336,6 +473,37 @@ def run():
                         assert 1099 <= times["slow"] < 1950 and times["error"] < 950, times
                         assert times["calls"] == 4, times
                         print("PASS reply timing (ms)", times)
+                        recovery = page.evaluate("""async () => {
+                            let posts = 0, reads = 0;
+                            window.api = async (path, options = {}) => {
+                                if (path.endsWith('/activity')) return {state: 'analysis'};
+                                if (path === '/conversations') return [];
+                                if (path === '/conversations/8') {
+                                    reads++;
+                                    return {messages: [
+                                        {role: 'user', content: 'Teste de recuperação', id: 31,
+                                         generation_status: reads === 1 ? 'pending' : 'completed'},
+                                        ...(reads === 1 ? [] : [{role: 'assistant', content: 'Resposta recuperada',
+                                                                 id: 32, generation_status: 'completed'}])
+                                    ]};
+                                }
+                                if (options.method === 'POST') {
+                                    posts++;
+                                    throw new Error('Resposta HTTP perdida');
+                                }
+                                throw new Error(path);
+                            };
+                            activeId = 8;
+                            $('messages').replaceChildren();
+                            $('message-input').value = 'Teste de recuperação';
+                            await sendMessage();
+                            return {posts, reads, busy, draft: $('message-input').value,
+                                    userCount: document.querySelectorAll('#message-31').length,
+                                    answerCount: document.querySelectorAll('#message-32').length};
+                        }""")
+                        assert recovery == {"posts": 1, "reads": 3, "busy": False, "draft": "",
+                                            "userCount": 1, "answerCount": 1}, recovery
+                        print("PASS recovery after lost HTTP reply", recovery)
                     print(f"PASS settings layout {label}: actions visible, content scrolls")
                 finally:
                     page.close()

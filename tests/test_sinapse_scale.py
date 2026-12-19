@@ -61,6 +61,7 @@ class SinapseScaleTests(TestCase):
             database.initialize_database(path)
             stack.enter_context(patch.object(routes, "connect", partial(database.connect, path)))
             stack.enter_context(patch.object(sinapse, "INDEXES", Path(folder) / "indices"))
+            stack.enter_context(patch.object(sinapse, "REVISION_STORE", Path(folder) / "revision-store"))
             stack.callback(sinapse._prepare.cache_clear)
             clock = stack.enter_context(patch.object(sinapse, "date", wraps=date))
             clock.today.return_value = date(2026, 12, 17)

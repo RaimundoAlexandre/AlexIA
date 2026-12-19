@@ -33,6 +33,81 @@ from backend.providers.local import (
 
 
 class LocalProviderTests(unittest.TestCase):
+    def test_shared_generation_budget_caps_actual_http_completions(self):
+        from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
+
+        budget = GenerationBudget()
+        history = [{"role": "user", "content": "Explique um conceito.\n/no_think"}]
+        responses = [
+            ("Trecho parcial", "length"),
+            ("Resposta completa.", "stop"),
+            ("Outro trecho parcial", "length"),
+        ]
+        def response(content, reason):
+            return BytesIO(json.dumps({"choices": [{
+                "message": {"content": content}, "finish_reason": reason
+            }]}).encode())
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", return_value=500),
+            patch("backend.providers.local.urllib.request.urlopen",
+                  side_effect=[response(*item) for item in responses]) as post,
+            use_generation_budget(budget),
+        ):
+            self.assertEqual(generate_reply(history), "Resposta completa.")
+            self.assertEqual(budget.remaining, 1)
+            with self.assertRaisesRegex(LocalModelError, "interrompida"):
+                generate_reply(history)
+            self.assertEqual(post.call_count, 3)
+            self.assertEqual(budget.remaining, 0)
+            with self.assertRaisesRegex(LocalModelError, "Limite de gerações"):
+                generate_reply(history)
+            self.assertEqual(post.call_count, 3)
+
+
+    def test_research_complement_compacts_local_evidence_and_logs_partial_delivery(self):
+        header = "SINAPSE: referências locais complementares, não consultadas na web."
+        first = "[programacao/python-range, revisão 2026-12-17] Limite exclusivo. https://docs.python.org/3/"
+        second = "[matematica/media, revisão 2026-12-17] Média. https://m3.ime.unicamp.br/"
+        evidence = "\n".join((header, first, second))
+        research = (
+            "PESQUISA EXTERNA VERIFICÁVEL\n"
+            "- [[SRC:S01]] https://docs.python.org/ | Python | Limite exclusivo.\n"
+            "- [[SRC:S02]] https://example.org/ | Referência | Exemplo."
+        )
+        question = "Pesquise como funciona range em Python.\n/no_think"
+
+        def count(messages, port):
+            return 4096 if any(item["content"] == evidence for item in messages) else 500
+
+        response = BytesIO(json.dumps({
+            "choices": [{"message": {"content": "Resposta [[SRC:S01]]."},
+                         "finish_reason": "stop"}]
+        }).encode())
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+            patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post,
+            self.assertLogs(level="INFO") as logs,
+        ):
+            self.assertEqual(generate_reply(
+                [{"role": "user", "content": question}],
+                memory_context=research, local_evidence=evidence,
+            ), "Resposta [[SRC:S01]].")
+        post.assert_called_once()
+        messages = json.loads(post.call_args.args[0].data)["messages"]
+        self.assertEqual(messages[-2]["content"], "\n".join((header, first)))
+        self.assertIn("[[SRC:S01]]", messages[0]["content"])
+        self.assertIn("[[SRC:S02]]", messages[0]["content"])
+        self.assertIn("não fontes web", messages[0]["content"])
+        logged = "\n".join(logs.output)
+        self.assertIn("SINAPSE: evidência na geração aceita=parcial", logged)
+        self.assertNotIn(first, logged)
+        self.assertNotIn(question, logged)
+
     def test_sinapse_delivery_log_tracks_actual_prompt_without_private_text(self):
         evidence = "SINAPSE referência local exclusiva do teste"
         question = "Como usar range em Python?\n/no_think"
@@ -559,7 +634,7 @@ class LocalProviderTests(unittest.TestCase):
         self.assertIn("no máximo duas fontes distintas", prompt)
         self.assertIn("wikipédia", prompt)
         self.assertIn("[[src:snn]]", prompt)
-        self.assertIn('"fonte:" ou "fontes:"', prompt)
+        self.assertIn("não crie uma lista final de fontes", prompt)
         self.assertIn("só desenvolva uma explicação longa quando o usuário pedir", prompt)
 
     def test_system_prompt_requires_memory_evidence_verification(self):
@@ -1006,6 +1081,25 @@ class LocalProviderTests(unittest.TestCase):
         self.assertNotIn("REGRA HISTÓRICA", messages[0]["content"])
         self.assertEqual(messages[-1]["content"], current_question)
 
+
+    def test_context_budget_keeps_compacting_when_initial_limits_are_noops(self):
+        heading = "PESQUISA EXTERNA VERIFICÁVEL."
+        sources = [
+            "- [[SRC:S01]] Prefeitura | https://example.org/a | " + "Fato documentado. " * 100,
+            "- [[SRC:S02]] Enciclopédia | https://example.org/b | " + "Segundo fato verificável. " * 70,
+        ]
+        messages = _fit_messages_to_context(
+            base_system_prompt="system",
+            memory_context="\n".join([heading, *sources]),
+            history=[{"role": "user", "content": "Fale sobre a cidade."}],
+            context_size=1100, max_tokens=100, safety_margin=100,
+            token_counter=lambda items: sum(len(item["content"]) for item in items),
+        )
+        prompt = messages[0]["content"]
+        self.assertIn("[[SRC:S01]]", prompt)
+        self.assertIn("[[SRC:S02]]", prompt)
+        self.assertIn("Fato documentado.", prompt)
+        self.assertIn("Segundo fato verificável.", prompt)
 
     def test_context_budget_reports_when_even_one_research_source_cannot_fit(self):
         current_question = "Pesquise quem foi Santos Dumont."

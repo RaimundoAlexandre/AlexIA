@@ -31,6 +31,62 @@ class ResearchProviderTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
+    def test_cache_separates_tavily_topics_and_bypasses_current_results(self):
+        result = providers.ResearchResult(
+            "Tavily Search", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            for topic in ("general", "general", "programming", "programming",
+                          "currency", "currency", "current_information", "current_information"):
+                providers.search_tavily("Python", topic=topic)
+        self.assertEqual(request.call_count, 6)
+        self.assertEqual(len(providers._CACHE), 2)
+
+    def test_authorized_research_bypasses_existing_cache_and_does_not_store(self):
+        result = providers.ResearchResult(
+            "Tavily Search", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            providers.search_tavily("Python")
+            providers.search_tavily("AUTORIZO PESQUISA EXTERNA: Python")
+            providers.search_tavily("AUTORIZO PESQUISA EXTERNA: consulta privada")
+            cached = providers.search_tavily("Python")
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(len(providers._CACHE), 1)
+        self.assertEqual(cached.cache_status, "cache")
+
+    def test_empty_tavily_result_does_not_prevent_new_attempt(self):
+        result = providers.ResearchResult("Tavily Search", "Python", "")
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_tavily_result", return_value=result)):
+            providers.search_tavily("Python")
+            providers.search_tavily("Python")
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(len(providers._CACHE), 0)
+
+    def test_google_cache_distinguishes_model_and_bypasses_current_topic(self):
+        result = providers.ResearchResult(
+            "Google Search (Gemini Grounding)", "Python", "", sources=({"url": "https://example.org/"},)
+        )
+        with (patch.object(providers, "_gemini_key", return_value="test"),
+              patch.object(providers, "_gemini_search_enabled", return_value=True),
+              patch.object(providers, "_request_json", return_value={}) as request,
+              patch.object(providers, "_extract_google_result", return_value=result)):
+            with patch.dict(os.environ, {"GEMINI_SEARCH_MODEL": "model-a"}):
+                providers.search_google("Python")
+                providers.search_google("Python")
+            with patch.dict(os.environ, {"GEMINI_SEARCH_MODEL": "model-b"}):
+                providers.search_google("Python")
+                providers.search_google("Python", topic="current_information")
+                providers.search_google("Python", topic="current_information")
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual(len(providers._CACHE), 2)
+
     def test_private_data_is_detected_without_blocking_generic_cpf_questions(self):
         self.assertTrue(providers.query_contains_personal_data(
             "Meu CPF é 123.456.789-09"
@@ -168,6 +224,19 @@ class ResearchProviderTests(unittest.TestCase):
                 "https://youtube.com.evil.example/@canalvalido"
             )
         )
+
+    def test_direct_locator_checks_the_whole_host_and_not_a_url_substring(self):
+        for text in ("https://notyoutube.com/@Canal_001", "notyoutube.com/@Canal_001",
+                     "https://outra.example/youtube.com/@Canal_001",
+                     "https://outra.example/?next=https://youtube.com/@Canal_001",
+                     "https://usuario@youtube.com/@Canal_001",
+                     "https://canal.youtube.com/@Canal_001", "ftp://youtube.com/@Canal_001"):
+            with self.subTest(text=text):
+                self.assertIsNone(providers._extract_youtube_channel_locator(text))
+        for text in ("Canal (youtube.com/@Canal_001).", "https://m.youtube.com/@Canal_001/videos",
+                     "www.youtube.com/@Canal_001", "Conhece @Canal_001?"):
+            with self.subTest(text=text):
+                self.assertEqual(providers._extract_youtube_channel_locator(text)["value"], "@Canal_001")
 
     def test_youtube_search_confirms_channel_id_and_returns_public_metadata(self):
         search_payload = {
@@ -1485,6 +1554,95 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertFalse(selected[1]["official_domain_match"])
         self.assertNotIn("foodbizbrasil.com", [source["url"] for source in selected])
         self.assertNotIn("kiquo.com", [source["url"] for source in selected])
+
+    def test_public_place_single_search_prefers_institutional_and_independent_sources(self):
+        query = "Conhece a cidade de Aracati, CE?"
+        payload = {"results": [
+            {"title":"Aracati", "url":"https://cidades.ibge.gov.br/brasil/ce/aracati/panorama",
+             "content":"Aracati é um município do Ceará.", "score":0.9},
+            {"title":"Aracati", "url":"https://pt.wikipedia.org/wiki/Aracati",
+             "content":"Aracati é um município brasileiro do Ceará.", "score":0.8},
+            {"title":"Aracatu", "url":"https://pt.wikipedia.org/wiki/Aracatu",
+             "content":"Aracatu é um município da Bahia.", "score":0.99},
+        ], "usage":{"credits":1}}
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+            context, metadata = providers.execute_research(query, topic="general")
+        request.assert_called_once()
+        body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["include_domains"], ["ibge.gov.br", "gov.br", "wikipedia.org"])
+        self.assertEqual(body["include_domains_mode"], "prefer")
+        self.assertEqual(metadata["status"], "ok")
+        self.assertEqual([source["url"] for source in metadata["sources"]],
+                         ["https://cidades.ibge.gov.br/brasil/ce/aracati/panorama", "https://pt.wikipedia.org/wiki/Aracati"])
+        self.assertIn("[[SRC:S01]]", context)
+
+    def test_place_qualifier_and_bare_state_target_same_municipality(self):
+        source = {"title": "Aracati", "url": "https://aracati.ce.gov.br/omunicipio.php",
+                  "snippet": "Informações sobre o município de Aracati."}
+        for query in ("conhece a cidade Aracati também no ceara?", "Aracati, CE"):
+            self.assertTrue(providers._research_source_matches_query(source, query))
+            self.assertFalse(providers._research_source_matches_query(
+                {"title": "Aracati", "url": "https://example.org/aracati", "snippet": "Município da Bahia."}, query))
+        payload = {"results":[{"title": "Aracati", "url": source["url"], "content": source["snippet"], "score": .9}]}
+        with (patch.object(providers, "_tavily_key", return_value="test"),
+              patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+            providers.execute_research("conhece a cidade Aracati também no Ceará?", topic="general")
+        body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(body["query"], "aracati ceara município prefeitura informações gerais localização")
+        request.assert_called_once()
+
+    def test_place_overview_prefers_municipal_page_over_specialist_report(self):
+        query = "quero que me fale um pouco sobre a Cidade de Fortaleza CE"
+        sources = (
+            {"title": "PLANO DE MANEJO DE FAUNA SILVESTRE", "url": "https://urbanismoemeioambiente.fortaleza.ce.gov.br/plano.pdf",
+             "snippet": "Fortaleza, Ceará, contém vegetação litorânea.", "score": .98},
+            {"title": "A Cidade", "url": "https://www.fortaleza.ce.gov.br/a-cidade",
+             "snippet": "Fortaleza é a capital do Ceará.", "score": .70},
+            {"title": "Fortaleza", "url": "https://pt.wikipedia.org/wiki/Fortaleza",
+             "snippet": "Fortaleza é um município do Ceará.", "score": .88},
+        )
+        selected, _ = providers._select_research_sources(sources, query)
+        self.assertEqual([item["url"] for item in selected], [sources[1]["url"], sources[2]["url"]])
+        self.assertEqual(selected[0]["source_role"], "official_entity_domain")
+
+    def test_requested_municipal_page_is_scoped_and_exact(self):
+        official = "https://www.fortaleza.ce.gov.br/a-cidade"
+        for returned in (official, "https://www.fortaleza.ce.gov.br/agenda"):
+            with self.subTest(returned=returned):
+                payload = {"results":[{"title": "<u>A Cidade</u>", "url": returned, "content": "Fortaleza é a capital do Ceará.", "score": .9}]}
+                with (patch.object(providers, "_tavily_key", return_value="test"),
+                      patch.object(providers, "cache_allowed", return_value=False),
+                      patch.object(providers.urllib.request, "urlopen", return_value=FakeResponse(payload)) as request):
+                    context, metadata = providers.execute_research("Me fale sobre a cidade de Fortaleza, CE",
+                                                                   topic="general", requested_page=official)
+                request.assert_called_once()
+                body = json.loads(request.call_args.args[0].data.decode("utf-8"))
+                self.assertIn("site:www.fortaleza.ce.gov.br/a-cidade", body["query"])
+                if returned == official:
+                    self.assertEqual(metadata["sources"][0]["title"], "A Cidade")
+                    self.assertEqual(metadata["sources"][0]["url"], official)
+                else:
+                    self.assertEqual(metadata["sources"], [])
+                    self.assertEqual(metadata["status"], "no_results")
+
+    def test_public_place_relevance_requires_name_and_explicit_state(self):
+        query = "Conhece a cidade de Itu, SP?"
+        self.assertTrue(providers._research_source_matches_query(
+            {"title":"Itu", "url":"https://example.org/itu", "snippet":"Município de São Paulo."}, query))
+        self.assertFalse(providers._research_source_matches_query(
+            {"title":"Institucional", "url":"https://example.org/institucional", "snippet":"São Paulo."}, query))
+        self.assertFalse(providers._research_source_matches_query(
+            {"title":"Itu", "url":"https://example.org/itu", "snippet":"Município do Ceará."}, query))
+
+    def test_historical_query_discourse_does_not_penalize_relevant_page(self):
+        query = "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE."
+        relevant = {"title": "Aracati", "url": "https://example.org/aracati",
+                    "snippet": "A cidade de Aracati, no Ceará, tem um centro histórico."}
+        unrelated = {"title": "Aracatu", "url": "https://example.org/aracatu",
+                     "snippet": "A cidade de Aracatu possui história local."}
+        self.assertTrue(providers._research_source_matches_query(relevant, query))
+        self.assertFalse(providers._research_source_matches_query(unrelated, query))
 
     def test_research_relevance_rejects_unrelated_wikipedia_article_about_same_brand(self):
         query = (

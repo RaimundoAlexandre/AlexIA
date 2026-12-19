@@ -41,6 +41,22 @@ class PythonReviewTests(unittest.TestCase):
         self.assertIn("divisão pelo piso", context)
         self.assertNotIn("Cópia temporária", context)
 
+    def test_zero_division_is_conditional_and_located(self):
+        for code in ("result = 8 / 0", "result = 8 // 0", "result = 8 % False"):
+            with self.subTest(code=code):
+                context = review(code)
+                self.assertIn("ZeroDivisionError se avaliada", context)
+                self.assertIn("Bloco 1, linha 1", context)
+                self.assertNotIn("Nenhum problema detectado", context)
+        self.assertNotIn("ZeroDivisionError", review("result = 8 / 2"))
+        self.assertNotIn("ZeroDivisionError", review("result = custom / 0"))
+        self.assertNotIn("ZeroDivisionError", review("result = '%s' % 0"))
+        fence = chr(96) * 3
+        question = f"Analise ambos.\n{fence}python\nx = 1 / 0\n{fence}\n{fence}python\ny = 2 / 0\n{fence}"
+        context = build_python_review_context(question)
+        self.assertIn("Bloco 1, linha 1", context)
+        self.assertIn("Bloco 2, linha 1", context)
+
     def test_unrecoverable_error_is_not_invented(self):
         context = review("x = (\nprint(x)")
         self.assertIn("Sintaxe impede análise adicional", context)

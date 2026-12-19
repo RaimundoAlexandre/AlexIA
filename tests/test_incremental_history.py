@@ -58,7 +58,10 @@ class IncrementalTests(unittest.TestCase):
             past = [dict(m) for m in self.db.execute("SELECT * FROM messages WHERE conversation_id=1 ORDER BY id")]
             analysis = analyze_question(q, past)
             window = turn_index.load_history(self.db, 1, q)
-            self.assertLessEqual(len(window.selected), 6)
+            self.assertLessEqual(len(window.selected), turn_index.RECENT_MESSAGES)
+            self.assertEqual(window.selected, [{k: m[k] for k in ("id", "role", "content")}
+                                               for m in past[-turn_index.RECENT_MESSAGES:]])
+            self.assertNotIn("SEGREDO", str(window.selected))
             self.assertEqual(select_relevant_history(window.selected, analysis, current_question=q),
                              select_relevant_history(past, analysis, current_question=q))
 
@@ -76,8 +79,9 @@ class IncrementalTests(unittest.TestCase):
             "Qual a diferença entre SSD SATA e NVMe?", "Explicação sobre SSDs.",
             "Pode explicar melhor?", "Detalhes sobre SSDs.",
         ])
-        self.assertEqual(len(window.selected), 4)
-        self.assertNotIn("céu", str(window.selected))
+        # A leitura inicial preserva a sequência; a seleção final exclui o céu.
+        self.assertEqual(len(window.selected), 6)
+        self.assertNotIn("céu", str(chosen))
 
     def test_rollback_retry_and_rebuild_after_edit(self):
         self.turn("Oi")

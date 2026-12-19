@@ -7,6 +7,18 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
+from backend.analysis.music_requests import music_request
+from backend.memory.message_retrieval import history_request
+from backend.analysis.known_sites import SUMMARY, company_site, site_target
+from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
+from backend.analysis.display_artifact import display_reply
+from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
+from backend.analysis.text_art import (
+    parse_drawing, is_text_art_request, drawing_revision_anchor,
+    drawing_change_candidate, editable_drawing, has_drawing_revision_context,
+)
+
 
 @dataclass(frozen=True)
 class QuestionAnalysis:
@@ -21,6 +33,10 @@ class QuestionAnalysis:
     guidance: tuple[str, ...]
     standalone_explanation: bool = False
     external_search_prohibited: bool = False
+    clock_date_offset: int = 0
+    clock_date_words: bool = False
+    requires_factual_evidence: bool = False
+    public_place_query: str | None = None
 
 
 def _normalize(value: str) -> str:
@@ -61,6 +77,37 @@ _CONTINUITY_MARKERS = (
 _CONTINUITY = re.compile(r"\b(?:" + "|".join(map(re.escape, _CONTINUITY_MARKERS)) + r")\b")
 
 
+# Sinais linguísticos fracos: preservam contexto para o modelo, não autorizam
+# uma ação nem determinam o significado do pronome.
+_REFERENCE_SIGNAL = re.compile(
+    r"\b(?:iss[oa]|isto|aquilo|ess[ae]s?|est[ae]s?|aquele|aquela|"
+    r"el[ae]s?|del[ae]s?|nel[ae]s?|anteriores?|mesm[oa]s?)\b"
+)
+# Uma comparação autocontida pode igualar uma condição de dois objetos
+# explicitamente nomeados. Nesse caso "mesmo" não aponta para outro turno.
+_SHARED_COMPARISON_CONDITION = re.compile(
+    r"\b(?:mais|menos)\s+[^,;?!\n]{1,60}?\s+(?:do )?que\s+"
+    r"(?:o|a|os|as|um|uma|uns|umas)\s+(?!(?:outros?|outras?|mesm[oa]s?|"
+    r"anteriores?|primeir[oa]s?|segund[oa]s?)\b)[^,;?!\n]{1,80}?\s+"
+    r"(?:no|na|nos|nas|com (?:o|a|os|as)|em (?:um|uma))\s+"
+    r"(?P<same>mesm[oa]s?)\s+\w+"
+)
+
+
+def _has_reference_signal(text: str) -> bool:
+    comparison = (
+        _SHARED_COMPARISON_CONDITION.search(text)
+        if re.match(r"^(?:por que|porque|por qual motivo) (?:o|a|os|as|um|uma|uns|umas) "
+                    r"(?!(?:outros?|outras?|mesm[oa]s?|anteriores?|primeir[oa]s?|segund[oa]s?)\b)\w+", text)
+        else None
+    )
+    shared = comparison.span("same") if comparison else None
+    return any(match.span() != shared for match in _REFERENCE_SIGNAL.finditer(text))
+
+
+_ELLIPTICAL_START = re.compile(r"^\s*(?:e\s+|que tal\b|agora\s*[,;:]?\s+(?:o|a|os|as|um|uma|em)\b)")
+
+
 # Apenas uma orientação de redação. Não limita a saída nem substitui pedidos
 # de formato, tarefas compostas ou consultas que precisam de mais contexto.
 _CUSTOM_EXPLANATION = re.compile(
@@ -78,6 +125,17 @@ def _explanation_guidance(text: str) -> str:
     if (len(text) > 200 or any(ch in text for ch in ("\n", "`", "#", ":", ";"))
             or "?" in text.rstrip("?") or _CUSTOM_EXPLANATION.search(text)):
         return ""
+    # Uma breve declaração de situação seguida de uma pergunta causal
+    # com sujeito explícito ou sobre mecanismo nomeado continua autocontida.
+    # Não separe pedidos compostos nem perguntas com sujeito elíptico.
+    intro = re.fullmatch(
+        r"(?:tenho|comprei|possuo|estou (?:estudando|usando)) [^.!?]{1,95}\.\s+"
+        r"((?:por que|por qual motivo) (?:(?:o|a|os|as|um|uma) \w+|\w+s) \w+[^?]*"
+        r"|como funciona[m]? (?:o|a|os|as|um|uma) \w+[^?]*)\?",
+        text,
+    )
+    if intro:
+        text = intro.group(1)
     if text.startswith(("se ", "o que acontece se ", "o que acontece quando ")) or " se eu " in text:
         focus = ("Comece pela consequência. Se couber, diga sim ou não e explique por quê. "
                  "Evite instruções não pedidas.")
@@ -152,6 +210,46 @@ def is_research_audit_question(question: str) -> bool:
     )
 
 
+def is_source_research_correction(question: str) -> bool:
+    """Explicit request to supply missing evidence, not merely ask provenance."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    return bool(re.fullmatch(
+        r"(?:na verdade[, ]+)?(?:(?:voce|vc) (?:e que )?)?"
+        r"(?:tem que|precisa|deve) (?:me )?(?:apresentar|mostrar|fornecer|citar) "
+        r"(?:as? )?fontes?(?:[, ]+(?:exatamente )?como (?:voce |vc )?fez com .{1,80})?",
+        text,
+    ))
+
+
+def is_source_followup_question(question: str) -> bool:
+    """Requests for provenance of an answer, not a new topical search."""
+    text = " ".join(_normalize(question).split()).strip(" ?!.")
+    if re.search(r"\b(?:pesquise|busque|procure|consulte agora)\b", text):
+        return False
+    text = re.sub(r"^(?:e |mais uma coisa[, :]*)", "", text, count=1)
+    if re.fullmatch(
+        r"(?:quais? (?:foram|sao|e|foi) (?:a |as )?fontes?|"
+        r"(?:me )?(?:mostre|mande|envie|passe|cite) (?:os links d[ae]s? |as? )?fontes?|"
+        r"(?:e )?as fontes|cade (?:a |as )?fontes?)"
+        r"(?: (?:que (?:voce|vc) (?:consultou|usou|utilizou)|consultadas|utilizadas|"
+        r"da (?:ultima )?resposta|da informacao|das informacoes|dos fatos))?(?:,? (?:pf|por favor))?", text
+    ):
+        return True
+    if re.fullmatch(
+        r"de onde (?:(?:voce|vc) )?(?:tirou|obteve|retirou) "
+        r"(?:essas|estas|as) (?:informacoes|dados|fatos)(?:,? (?:pf|por favor))?", text
+    ):
+        return True
+    if is_source_research_correction(question):
+        return True
+    return bool(re.match(
+        r"^(?:(?:faltou|faltaram|(?:ainda )?(?:nao|n) vi) (?:a |as )?fontes?"
+        r"|(?:essas|estas) informacoes precisam d[ae]s? fontes?)"
+        r"(?: (?:das informacoes|dos fatos|da resposta|consultadas|utilizadas))"
+        r"(?:$|[ ,.:;])", text
+    ))
+
+
 def is_non_youtube_channel_context(text: str) -> bool:
     """Identifica sentidos não relacionados à plataforma; não decide casos ambíguos."""
     return bool(re.search(
@@ -161,6 +259,65 @@ def is_non_youtube_channel_context(text: str) -> bool:
         r"parto|dentario|radicular|auditivo|vertebral|ionico|i2c)\b",
         _normalize(text),
     ))
+
+
+# Closed grammar for civil time: no location, event, code or compound task
+# may be swallowed by these patterns. Courtesy is removed only at the edges.
+_CLOCK_DAY_OFFSETS = {"hoje": 0, "amanha": 1, "ontem": -1}
+_CLOCK_DAY = re.compile(
+    r"(?:e )?(?:(?:que|qe) dia|qua{1,2}l (?:e )?(?:o )?dia) (?:e )?"
+    r"(?P<day>hoje|amanha|ontem)"
+)
+_CLOCK_DATE = re.compile(
+    r"(?:e )?(?:qua{1,2}l (?:e )?(?:a )?|me referi a )?data"
+    r"(?: de (?P<day>hoje|amanha|ontem)| atual)"
+)
+_CLOCK_DATE_FOLLOWUP = re.compile(r"(?:e )?(?:qua{1,2}l (?:e )?a |a )data")
+_CLOCK_DATE_BARE = re.compile(r"qua{1,2}l (?:e )?a data")
+
+
+def _clock_text(text: str) -> str:
+    text = " ".join(text.split()).strip("?! .")
+    text = re.sub(r"^(?:por favor,?|me ajuda:|tenho uma duvida:|pfv?,?)\s+", "", text)
+    return re.sub(
+        r"(?:[, ]+\s*(?:por favor|pfv?|obrigad[oa])|\s*\(se puder\))$", "", text
+    ).rstrip(" ,")
+
+
+def _explicit_clock_date(text: str) -> tuple[int, bool] | None:
+    if re.fullmatch(r"(?:e )?em que dia estamos(?: hoje)?", text):
+        return 0, True
+    day = _CLOCK_DAY.fullmatch(text)
+    if day:
+        return _CLOCK_DAY_OFFSETS[day.group("day")], True
+    date = _CLOCK_DATE.fullmatch(text)
+    if date:
+        return _CLOCK_DAY_OFFSETS[date.group("day") or "hoje"], False
+    return None
+
+
+def _clock_date_request(text: str, history: list[dict[str, Any]] | None) -> tuple[int, bool] | None:
+    explicit = _explicit_clock_date(text)
+    if explicit is not None:
+        return explicit
+    if not history and _CLOCK_DATE_BARE.fullmatch(text):
+        return 0, False
+    # A bare follow-up refers only to an adjacent, completed date exchange.
+    # Do not recover dates across a topic change or from another conversation.
+    if _CLOCK_DATE_FOLLOWUP.fullmatch(text):
+        recent = history or []
+        for i in range(len(recent) - 1, 0, -2):
+            if recent[i].get("role") != "assistant" or recent[i - 1].get("role") != "user":
+                break
+            prior = _clock_text(_normalize(recent[i - 1].get("content", "")))
+            anchor = _explicit_clock_date(prior)
+            if anchor is not None:
+                return anchor[0], False
+            if i == 1 and _CLOCK_DATE_BARE.fullmatch(prior):
+                return 0, False
+            if not _CLOCK_DATE_FOLLOWUP.fullmatch(prior):
+                break
+    return None
 
 
 def analyze_question(
@@ -205,6 +362,18 @@ def analyze_question(
                       "Não retome assuntos anteriores sem solicitação.",),
         )
 
+    if place_summary_request(raw_question):
+        denied = bool(re.search(r"\b(?:sem (?:pesquisar|pesquisa|internet)|nao (?:pesquise|busque|consulte))\b", text))
+        return QuestionAnalysis(
+            intent="place_summary", topic="general",
+            requires_conversation_context=True, requires_current_information=False,
+            requires_web_search=not denied, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Use somente os municípios mencionados pelo usuário e suas evidências. "
+                      "Resuma em um parágrafo curto por município, com referências inline."),
+            external_search_prohibited=denied, requires_factual_evidence=True,
+        )
+
     if is_research_audit_question(raw_question):
         return QuestionAnalysis(
             intent="research_audit", topic="research_provenance",
@@ -212,6 +381,15 @@ def analyze_question(
             requires_web_search=False, explicit_search_requested=False,
             preference_scope=None, reasoning_mode="fast",
             guidance=("Use exclusivamente os metadados de pesquisas registradas nesta conversa.",),
+        )
+
+    if is_source_followup_question(raw_question):
+        return QuestionAnalysis(
+            intent="source_followup", topic="research_provenance",
+            requires_conversation_context=False, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast",
+            guidance=("Recupere somente as fontes registradas da resposta pertinente.",),
         )
 
     # Data/hora civil do próprio computador são informações locais verificáveis.
@@ -222,10 +400,39 @@ def analyze_question(
     # A pergunta original e eventuais expressões técnicas permanecem intactas.
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
-    if re.fullmatch(r"(?:(?:que|qe) dia (?:e )?hoje|qua{1,2}l (?:e )?a data de hoje|"
-                    r"qua{1,2}l (?:e )?o dia de hoje|qua{1,2}l (?:e )?a data atual|data de hoje)", clock_text):
+    direct = "history_recall" if history_request(raw_question) else local_intent(clock_text, raw_question)
+    if not direct and chat_color_reply(raw_question, history) is not None:
+        direct = "chat_color_capability"
+    if not direct and python_builtin_case_reply(raw_question, history) is not None:
+        direct = "python_builtin_case"
+    if site_target(clock_text) is not None:
+        direct = "site_request"
+    art_edit = drawing_change_candidate(raw_question)
+    if not direct and display_reply(raw_question, history) is not None:
+        direct = "display_artifact"
+    if not direct and art_edit and editable_drawing(history) is not None:
+        direct = "text_art_edit"
+    if not direct and has_drawing_revision_context(history, raw_question):
+        direct = "text_art_revision"
+    if not direct and parse_drawing(raw_question):
+        direct = "text_art"
+    if direct:
+        return QuestionAnalysis(
+            intent=direct, topic="local_reply",
+            requires_conversation_context=direct in ("history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact", "chat_color_capability"),
+            requires_current_information=False, requires_web_search=False,
+            explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
+            guidance=("Use apenas informações locais confirmadas para este pedido.",),
+        )
+    clock_text = _clock_text(text)
+    date_request = _clock_date_request(clock_text, history)
+    if date_request is not None:
         clock_intent = "local_date_request"
-    elif re.fullmatch(r"(?:(?:que|qe) horas (?:sao|e)(?: agora)?|"
+    elif re.fullmatch(r"(?:multiplique (?:o )?ano atual pel[ao] (?:hora inteira|hora atual|hora)"
+                      r"(?:,? (?:valor em int|em inteiro|como inteiro))?|"
+                      r"(?:calcule )?(?:o )?ano atual (?:vezes|x|\*) (?:a )?hora inteira)", clock_text):
+        clock_intent = "local_year_times_hour"
+    elif re.fullmatch(r"(?:(?:e )?(?:que|qe) horas(?: (?:sao|e))?(?: agora)?|"
                       r"qua{1,2}l (?:e )?o horario atual|qua{1,2}l (?:e )?a hora atual|"
                       r"qua{1,2}l (?:e )?a hora agora|hora atual)", clock_text):
         clock_intent = "local_time_request"
@@ -238,15 +445,15 @@ def analyze_question(
             requires_web_search=False, explicit_search_requested=False,
             preference_scope=None, reasoning_mode="fast",
             guidance=("Use o relógio local da aplicação, sem pesquisa externa.",),
+            clock_date_offset=date_request[0] if date_request else 0,
+            clock_date_words=date_request[1] if date_request else False,
         )
 
     is_preference_setting = bool(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
     )
     has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
-    explicit_youtube_reference = "youtube" in text and any(
-        term in text for term in ("canal", "canais", "video")
-    )
+    explicit_youtube_reference = "youtube" in text and has_channel_reference
     implicit_youtube_request = has_channel_reference and bool(
         re.search(
             r"\b(?:conhece|conhecer|me\s+fale|fale|me\s+conte|conte|"
@@ -278,7 +485,10 @@ def analyze_question(
         re.fullmatch(r"(?:qua{1,2}l|que) (?:e )?(?:o )?modelo(?: de ia| de inteligencia artificial)? "
                      r"(?:voce|vc) (?:usa|utiliza|esta usando|esta utilizando)(?: atualmente| agora)?", clock_text)
     )
-    is_currency = any(
+    is_currency = information_request(clock_text) and (bool(re.fullmatch(
+        r"(?:qual (?:e )?(?:o )?)?(?:valor|preco) (?:atual )?do dolar(?: (?:hoje|agora|em reais))?",
+        clock_text,
+    )) or any(
         term in text
         for term in (
             "cotacao do dolar",
@@ -289,7 +499,7 @@ def analyze_question(
             "taxa de cambio",
             "cotacao cambial",
         )
-    )
+    ))
     is_model_file_location_question = (
         "alexia" in text
         and bool(
@@ -389,31 +599,25 @@ def analyze_question(
         and (changes_model_weights or own_learning_subject or (learning_terms and feedback_reference))
     )
 
-    # "Agora, explique..." é uma transição discursiva, não uma data.
-    temporal_text = re.sub(
-        r"^\s*agora\s*[,;:]?\s+(?=(?:explique|explica|esplica|descreva|mostre|resuma|"
-        r"compare|traduza|reescreva|me diga|me explique|fale)\b)", "", clock_text
-    )
+    # Positive evidence of an informational task precedes any inference
+    # of currentness. Temporal words alone never authorize an external call.
+    text_art = is_text_art_request(raw_question)
     is_current = not (is_hardware_environment_question or is_alexia_model_question
                       or own_identity or own_storage or project_name or own_project_name_query) and (
-        is_currency
-        or bool(re.search(
-            r"\b(?:neste momento|em tempo real|agora|hoje|mais recente(?:s|mente)?|"
-            r"ultima cotacao|preco atual)\b", temporal_text,
-        ))
-        or (not is_alexia_model_question and bool(re.search(r"\batualmente\b", text)))
+        is_currency or current_information_request(clock_text)
     )
+    search_text = request_frame(text)
     search_command = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
         r"(?:(?:quero|preciso)\s+(?:que\s+(?:voce\s+)?)?)?"
         r"(?:(?:voce\s+)?(?:pode|poderia)\s+)?"
         r"(?:pesquise|pesquisar|pesquisasse|procure|busque|encontre|localize)\b",
-        text,
+        search_text,
     )
     search_request = re.match(
         r"^(?:(?:por favor|pf)\s*[,;:]?\s*)?"
         r"(?:faca|realize|execute)\s+(?:uma\s+)?pesquisa\b",
-        text,
+        search_text,
     )
     # Uma proibição explícita tem precedência sobre busca automática e comandos mistos.
     # Padrões conservadores em português; não é uma interpretação semântica universal.
@@ -430,6 +634,15 @@ def analyze_question(
         or bool(search_command or search_request)
         or text.startswith("fontes atualizadas")
     )
+    music_lookup = music_request(raw_question)
+    # The requested object matters. A channel named "Curso em Vídeo" and
+    # instructions for editing a video are not requests for a video search.
+    is_video_search = (is_explicit_search
+                       and not re.search(r"\b(?:vimeo|tiktok|instagram|facebook|dailymotion)\b", clock_text)
+                       and bool(re.search(
+        r"\b(?:pesquise|procure|busque|encontre|localize)(?: (?:pra|para) mim)?"
+        r"(?: no youtube)?(?: (?:um|o|uns|os))? videos?\b", clock_text
+    )))
     is_portability = any(
         term in text
         for term in (
@@ -527,8 +740,17 @@ def analyze_question(
         r"o que significa isso|por que isso|qual deles|qual dessas|"
         r"e nesse caso|e depois|sobre isso)\s*[?!.]*\s*", text
     ))
+    color_anchor = None
+    if history_available and color_followup_candidate(raw_question):
+        color_anchor = color_followup_anchor(
+            [item["content"] for item in (history or [])
+             if item.get("role") == "user" and isinstance(item.get("content"), str)],
+            raw_question,
+        )
     is_continuity = history_available and bool(
-        own_project_name_query or _CONTINUITY.search(text) or _refers_to_latest_explanation(raw_question)
+        art_edit or color_anchor is not None or own_project_name_query or _CONTINUITY.search(text)
+        or _refers_to_latest_explanation(raw_question)
+        or _has_reference_signal(text) or _ELLIPTICAL_START.match(text)
     )
 
     if project_name and not is_explicit_search:
@@ -546,6 +768,12 @@ def analyze_question(
     elif is_learning_capability_question:
         intent = "capability_question"
         topic = "learning_capabilities"
+    elif music_lookup:
+        intent = "music_lookup"
+        topic = "music_lookup"
+    elif is_video_search:
+        intent = "video_search"
+        topic = "youtube_video"
     elif is_youtube:
         intent = "knowledge_question"
         topic = "youtube_channel"
@@ -592,6 +820,12 @@ def analyze_question(
         r"\b(?:historia|origem|primeiro\s+voo|recorde)\b",
         r"^\s*(?:compare|comparar)\b",
     )
+    place_query = contextual_place_query(raw_question, history)
+    requires_factual_evidence = (
+        topic == "general" and not is_identity and not is_preference_setting
+        and not is_logic and not project_name and not own_project_name_query
+        and (historical_detail_request(text) or public_place_fact_request(text) or place_query is not None)
+    )
     is_objective_fact_lookup = (
         topic == "general"
         and not is_identity
@@ -599,7 +833,8 @@ def analyze_question(
         and not is_logic
         and not project_name
         and not own_project_name_query
-        and any(re.search(pattern, text) for pattern in objective_fact_patterns)
+        and (requires_factual_evidence or company_site(clock_text) is not None or (information_request(clock_text)
+             and any(re.search(pattern, text) for pattern in objective_fact_patterns)))
     )
 
     reasoning_markers = (
@@ -672,7 +907,7 @@ def analyze_question(
     requires_web_search = (
         not is_learning_capability_question
         and not external_search_prohibited
-        and (is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
+        and (music_lookup is not None or is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
     )
 
     guidance: list[str] = [
@@ -801,11 +1036,36 @@ def analyze_question(
         if explanation:
             guidance.append(explanation)
 
+    if (not requires_web_search and re.search(r"\b(?:vc|voce|sua|seu)\b", text)
+            and re.search(r"\b(?:internet|pesquisas? externas?|busca na web)\b", text)):
+        guidance.append(
+            "Separe o modelo local da aplicação: em modo Híbrido a AlexIA pode pesquisar externamente; "
+            "em modo Local não. Não negue um relato do usuário sobre pesquisas anteriores nem invente data de corte."
+        )
+    if topic == "general" and not requires_web_search and not text_art:
+        guidance.append(
+            "Em relatos pessoais, acolha sem fingir sentimentos. Em confirmações, não repita a resposta nem ofereça ajuda automaticamente."
+        )
+    if text_art:
+        guidance.append(
+            "Para arte em texto, produza um desenho monoespaçado em bloco delimitado por três crases "
+            "com linguagem text. Preserve espaços e quebras, confira a silhueta solicitada e não use "
+            "emojis como substituto. Em uma correção, mude a tentativa ou peça uma referência específica."
+        )
     if is_continuity:
+        guidance.append(
+            "Resolva referências pelo último assunto pertinente antes de pedir esclarecimento. Se o usuário pedir opinião sobre o que acabou de dizer, responda diretamente."
+        )
         guidance.append(
             "Use o contexto anterior pertinente para interpretar a continuação. Preserve requisitos e decisões "
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
             "mensagem anterior. Não repita automaticamente uma explicação anterior: confirme a coerência do mecanismo e das ressalvas."
+        )
+    if requires_factual_evidence:
+        guidance.append(
+            "Para este pedido factual específico, use apenas fatos sustentados pelas evidências "
+            "efetivamente recebidas. Vincule cada fato à fonte correspondente com seu identificador; "
+            "não acrescente datas, nomes ou curiosidades de memória. Se a evidência não responder, declare a limitação."
         )
     if requires_web_search:
         guidance.append(
@@ -836,6 +1096,8 @@ def analyze_question(
         guidance=tuple(guidance),
         standalone_explanation=bool(explanation) and intent == "general_question",
         external_search_prohibited=external_search_prohibited,
+        requires_factual_evidence=requires_factual_evidence,
+        public_place_query=place_query if requires_factual_evidence else None,
     )
 
 
@@ -873,7 +1135,7 @@ def _implicit_previous_choice(text: str) -> bool:
 
 def _refers_to_latest_explanation(question: str) -> bool:
     text = " ".join(_normalize(question).split())
-    if _implicit_previous_choice(text):
+    if SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
         return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
@@ -894,15 +1156,13 @@ def _refers_to_latest_explanation(question: str) -> bool:
 def select_relevant_history(
     history: list[dict[str, Any]] | None,
     analysis: QuestionAnalysis,
-    max_turns: int = 2,
+    max_turns: int = 5,
     *, current_question: str = "",
 ) -> list[dict[str, str]]:
-    """Keep only same-topic history; preserve full turns for explicit follow-ups.
+    """Preserve actual recent turns for interpretation, within a bounded window.
 
-    A standalone question keeps at most the latest matching user statement,
-    omitting the older assistant answer. Explicit follow-ups keep up to
-    max_turns matching user/assistant turns. This reduces prompt prefill work
-    without changing the persisted conversation history.
+    Category equality is not evidence of shared subject. The language model
+    interprets the latest request with adjacent conversational evidence.
     """
     if not history or analysis.intent in {"greeting", "local_date_request", "local_time_request"}:
         return []
@@ -925,13 +1185,35 @@ def select_relevant_history(
     if current_turn:
         turns.append(current_turn)
 
-    # Uma retomada sem assunto explícito depende da última resposta, e não
-    # da categoria genérica atribuída à frase curta pelo classificador.
-    # Se a última pergunta também era uma retomada, preserve sua âncora
-    # dentro do limite existente. Não aplique a comparações ou retornos
-    # explícitos a outro assunto, que seguem a seleção temática abaixo.
-    if (turns and analysis.requires_conversation_context
-            and _refers_to_latest_explanation(current_question)):
+    if turns and analysis.requires_conversation_context and current_question and (
+            drawing_change_candidate(current_question) and editable_drawing(history) is not None):
+        return turns[-1]
+
+    # A correction of visual formatting needs the actual previous reply.
+    # Keep the anchor and the latest turn, within the existing prompt limit.
+    if turns and analysis.requires_conversation_context:
+        color_anchor = color_followup_anchor(
+            [turn[0]["content"] for turn in turns], current_question,
+        )
+        if color_anchor is not None:
+            selected = [turns[color_anchor]]
+            if color_anchor != len(turns) - 1 and max_turns > 1:
+                selected.append(turns[-1])
+            return [message for turn in selected for message in turn]
+
+    if turns and analysis.requires_conversation_context:
+        art_anchor = drawing_revision_anchor(
+            [turn[0]["content"] for turn in turns], current_question,
+        )
+        if art_anchor is not None:
+            return [message for turn in turns[art_anchor:][-max(1, max_turns):] for message in turn]
+
+    if turns and analysis.requires_conversation_context and drawing_change_candidate(current_question):
+        return turns[-1]
+
+    # A referência inequívoca à última explicação não precisa de assuntos
+    # anteriores quando a última pergunta já é autocontida.
+    if turns and analysis.requires_conversation_context and _refers_to_latest_explanation(current_question):
         selected = [turns[-1]]
         for prior in reversed(turns[:-1]):
             if len(selected) >= max(1, max_turns):
@@ -941,42 +1223,22 @@ def select_relevant_history(
             selected.append(prior)
         return [message for turn in reversed(selected) for message in turn]
 
-    # A pergunta independente só usa a última mensagem compatível. Caminhar
-    # de trás para frente evita reclassificar todo o histórico na primeira leitura.
-    limit = max(1, max_turns) if analysis.requires_conversation_context else 1
-    latest_explanation = ""
-    matching_turns = []
-    for turn in reversed(turns):
-        previous = turn[0]["content"]
-        previous_analysis = analyze_question(previous)
-        if previous_analysis.topic != analysis.topic:
-            continue
-        if (not analysis.requires_conversation_context and current_question
-                and (analysis.standalone_explanation
-                     or analysis.topic in {"programming", "technical_advice", "logic"})
-                and _different_subjects(previous, current_question)):
-            return []
-        if analysis.requires_conversation_context and previous_analysis.standalone_explanation:
-            # Uma retomada da última explicação não deve recuperar, por
-            # coincidência de categoria, o assunto independente que veio antes.
-            if (not matching_turns and _refers_to_latest_explanation(current_question)):
-                latest_explanation = previous
-            elif latest_explanation and _different_subjects(previous, latest_explanation):
-                break
-        matching_turns.append(turn)
-        if len(matching_turns) >= limit:
-            break
+    # Compatibilidade com consumidores da função que não fornecem a pergunta.
+    # A rota pública sempre fornece a mensagem atual e não usa este atalho.
+    if not current_question:
+        matching = [turn for turn in turns
+                    if analyze_question(turn[0]["content"]).topic == analysis.topic]
+        if analysis.requires_conversation_context:
+            return [message for turn in (matching or turns[-1:])[-max(1, max_turns):]
+                    for message in turn]
+        return matching[-1][:1] if matching else []
 
-    if analysis.requires_conversation_context:
-        selected = reversed(matching_turns) if matching_turns else turns[-1:]
-        return [message for turn in selected for message in turn]
-
-    if not matching_turns:
-        return []
-
-    # For an independent question, a prior user statement can supply relevant
-    # constraints without forcing the model to reread a long earlier answer.
-    return [dict(matching_turns[-1][0])]
+    # Only a clearly independent explanatory question may omit unrelated
+    # dialogue. In every uncertain case, give Qwen the complete adjacent
+    # turns: a topic classifier cannot safely decide what a pronoun refers to.
+    if turns and not analysis.requires_conversation_context and analysis.standalone_explanation:
+        return [] if _different_subjects(turns[-1][0]["content"], current_question) else turns[-1][:1]
+    return [message for turn in turns[-max(1, max_turns):] for message in turn]
 
 
 def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
@@ -984,11 +1246,11 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
     lines = [
         "ANÁLISE DA PERGUNTA E PLANO DE RESPOSTA",
         f"INTENÇÃO={analysis.intent}",
-        f"ASSUNTO={analysis.topic}",
+        f"CATEGORIA ESTIMADA={analysis.topic}",
         "MODO DE GERAÇÃO="
         + ("RACIOCÍNIO" if analysis.reasoning_mode == "thinking" else "RÁPIDO"),
         "CONTEXTO ANTERIOR="
-        + ("NECESSÁRIO" if analysis.requires_conversation_context else "NÃO IDENTIFICADO COMO NECESSÁRIO"),
+        + ("REFERÊNCIA POSSÍVEL" if analysis.requires_conversation_context else "AVALIE PELO DIÁLOGO RECENTE"),
         "INFORMAÇÃO ATUALIZADA="
         + ("NECESSÁRIA" if analysis.requires_current_information else "NÃO EXIGIDA PELO CLASSIFICADOR"),
         "PESQUISA EXTERNA="
@@ -998,6 +1260,7 @@ def build_question_analysis_context(analysis: QuestionAnalysis) -> str:
     ]
     lines.extend(f"- {item}" for item in analysis.guidance)
     lines.append(
-        "Esta análise é uma orientação de planejamento, não uma prova de que a resposta final esteja correta."
+        "A classificação é uma hipótese, não uma prova. Interprete frases incompletas e erros de escrita pelo diálogo recente; reconheça mudança de assunto ou de objetivo. Se a ambiguidade impedir a resposta, pergunte só o necessário."
     )
     return "\n".join(lines)
+

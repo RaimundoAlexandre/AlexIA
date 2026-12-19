@@ -13,6 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from backend.memory.memory_policy import accepts_memory_update
 from backend.memory.turn_index import ensure_turn_schema
 from backend.analysis.question_analyzer import declared_project_name
 
@@ -84,6 +85,16 @@ def _normalize(value: str) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
 
 
+def _decision_clauses(text: str) -> list[str]:
+    # Split coordinated decisions only at a new decision verb, never at a
+    # conjunction joining alternatives, e.g. "Flask e FastAPI".
+    return re.split(
+        r"[.;\n]+|(?:,?\s+(?:e|mas)\s+|,\s*)"
+        r"(?=(?:nao\s+)?(?:quero|escolhi|escolho|decidi|confirmo|aprovo|"
+        r"rejeito|descarto|vamos|vou|aceito)\b)", text,
+    )
+
+
 def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     """Extract a small set of explicit, supported project facts from user text.
 
@@ -97,11 +108,11 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     # Perguntas e pedidos de explicação não são decisões de projeto.
     # Em mensagens mistas ou ambíguas, conservar o original no histórico
     # é mais seguro do que promover uma hipótese a fato confirmado.
-    if "?" in content or re.match(
+    if "?" in content or re.match(r"^\s*(?:e se|se|caso|talvez)\b", text) or re.match(
             r"^\s*(?:por que|porque|como|qual|quais|o que|oque|explique|compare|"
             r"pesquise|me explique|me diga|seria|posso|devo)\b", text):
         return []
-    clauses = re.split(r"[.;\n]+", text)
+    clauses = _decision_clauses(text)
     affirmative = [
         clause for clause in clauses
         if not re.search(r"\b(?:nao|talvez|hipotese|sugestao|poderia|avaliar)\b|^\s*se\b|\be se\b", clause)
@@ -134,14 +145,30 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
            for clause in affirmative):
         add("technology.backend", "technology", "Back-end: Python.")
 
-    if any(re.search(
-            r"\b(?:sqlite\s+como\s+banco de dados|banco de dados\s*(?:e|:|sera)\s*sqlite|"
+    database_choices = set()
+    for clause in affirmative:
+        if re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause):
+            continue
+        migration = re.search(r"\b(?:decidi|decidimos|vou|vamos) (?:trocar|substituir|migrar) "
+                              r"(?:de )?(sqlite|postgresql|mysql) (?:por|para) (sqlite|postgresql|mysql)\b", clause)
+        if migration:
+            database_choices.add(migration[2])
+            continue
+        if len(set(re.findall(r"\b(?:sqlite|postgresql|mysql)\b", clause))) != 1:
+            continue
+        match = re.search(
+            r"\b(?:banco de dados\s*(?:e|:|sera)\s*|"
             r"(?:escolhi|escolhemos|decidi usar|vou usar|vamos usar|quero usar|confirmo|"
-            r"aprovo|usa|usara|utiliza|utilizara|utilizamos|utilizo)\s+(?:o\s+)?sqlite|"
-            r"(?:aplicacao|aplicativo|app)\s+web.{0,150}\bsqlite)\b", clause)
-           and not re.search(r"\b(?:ou|versus|vs|comparar|comparacao)\b", clause)
-           for clause in affirmative):
-        add("technology.database", "technology", "Banco de dados: SQLite.")
+            r"aprovo|usa|usara|utiliza|utilizara|utilizamos|utilizo)\s+(?:o\s+)?"
+            r"|(?:aplicacao|aplicativo|app)\s+web.{0,150}\b)"
+            r"(sqlite|postgresql|mysql)\b", clause,
+        ) or re.search(r"\b(sqlite|postgresql|mysql)\s+como\s+banco de dados\b", clause)
+        if match:
+            database_choices.add(match[1])
+    if len(database_choices) == 1:
+        selected_db = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL"}[
+            next(iter(database_choices))]
+        add("technology.database", "technology", f"Banco de dados: {selected_db}.")
 
     login_is_excluded = (
         re.search(r"\bsem (?:um )?(?:sistema de )?login\b", text) is not None
@@ -448,27 +475,21 @@ def extract_user_suggestion_decisions(
         return []
 
     text = _normalize(content)
-    if re.search(
-        r"\b(nao quero|nao aprovo|rejeito|descarto|nao vamos|nao incluir|"
-        r"nao incluiria|nao aceito)\b",
-        text,
-    ):
-        status = "rejected"
-    elif re.search(
-        r"\b(deixar|deixo|deixamos|vamos deixar)\b.{0,100}\bpara depois\b"
-        r"|\b(adiar|adiamos|nao agora|mais tarde|futuramente|em outro momento)\b",
-        text,
-    ):
-        status = "deferred"
-    elif re.search(
-        r"\b(aprovo|aceito|confirmo|vamos incluir|vamos usar|quero incluir|"
-        r"quero usar|pode incluir|pode adicionar|pode fazer|decidi incluir|"
-        r"decidi usar|vamos implementar)\b",
-        text,
-    ):
-        status = "confirmed"
-    else:
+    if "?" in content or re.match(r"^\s*(?:e se|se|caso|talvez)\b", text):
         return []
+    clauses = _decision_clauses(text)
+    def clause_status(clause):
+        if re.search(r"\b(?:nao quero|nao aprovo|rejeito|descarto|nao vamos|nao incluir|"
+                     r"nao incluiria|nao aceito)\b", clause):
+            return "rejected"
+        if re.search(r"\b(?:deixar|deixo|deixamos|vamos deixar)\b.{0,100}\bpara depois\b"
+                     r"|\b(?:adiar|adiamos|nao agora|mais tarde|futuramente|em outro momento)\b", clause):
+            return "deferred"
+        if re.search(r"\b(?:aprovo|aceito|confirmo|vamos incluir|vamos usar|quero incluir|"
+                     r"quero usar|pode incluir|pode adicionar|pode fazer|decidi incluir|"
+                     r"decidi usar|vamos implementar)\b", clause):
+            return "confirmed"
+        return None
 
     topic_terms = {
         "assistant_suggestion.frontend": ("front-end", "frontend", "html", "css", "javascript"),
@@ -490,7 +511,12 @@ def extract_user_suggestion_decisions(
     decisions = []
     for memory_key, suggestion in available_suggestions.items():
         terms = topic_terms.get(memory_key, ())
-        if terms and any(term in text for term in terms):
+        statuses = {clause_status(clause) for clause in clauses
+                    if any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", clause)
+                           for term in terms)}
+        statuses.discard(None)
+        if len(statuses) == 1:
+            status = statuses.pop()
             decisions.append(
                 MemoryCandidate(
                     memory_key=suggestion.memory_key,
@@ -509,40 +535,63 @@ def _upsert_candidate(
     source_message_id: int | None,
     candidate: MemoryCandidate,
 ) -> None:
-    db.execute(
-        """
-        INSERT INTO conversation_memory (
-            conversation_id, memory_key, category, content, origin, status, source_message_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
-            category=excluded.category,
-            content=excluded.content,
-            origin=excluded.origin,
-            status=excluded.status,
-            source_message_id=COALESCE(excluded.source_message_id, conversation_memory.source_message_id),
-            updated_at=datetime('now','localtime')
-        """,
-        (
-            conversation_id,
-            candidate.memory_key,
-            candidate.category,
-            candidate.content,
-            candidate.origin,
-            candidate.status,
-            source_message_id,
-        ),
-    )
+    source_role = None
+    if source_message_id is not None:
+        source_row = db.execute(
+            "SELECT role FROM messages WHERE id=? AND conversation_id=?",
+            (source_message_id, conversation_id),
+        ).fetchone()
+        if source_row is None:
+            return
+        source_role = source_row["role"]
 
-    memory_row = db.execute(
+    previous = db.execute(
+        """
+        SELECT cm.id, cm.source_message_id, m.role AS source_role
+        FROM conversation_memory AS cm
+        LEFT JOIN messages AS m ON m.id=cm.source_message_id
+            AND m.conversation_id=cm.conversation_id
+        WHERE cm.conversation_id=? AND cm.memory_key=?
+        """,
+        (conversation_id, candidate.memory_key),
+    ).fetchone()
+    apply_update = previous is None or accepts_memory_update(
+        previous_id=previous["source_message_id"] if previous["source_role"] else None,
+        previous_role=previous["source_role"], incoming_id=source_message_id,
+        incoming_role=source_role, incoming_origin=candidate.origin,
+        incoming_status=candidate.status,
+    )
+    if apply_update:
+        db.execute(
+            """
+            INSERT INTO conversation_memory (
+                conversation_id, memory_key, category, content, origin, status, source_message_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(conversation_id, memory_key) DO UPDATE SET
+                category=excluded.category,
+                content=excluded.content,
+                origin=excluded.origin,
+                status=excluded.status,
+                source_message_id=excluded.source_message_id,
+                updated_at=datetime('now','localtime')
+            """,
+            (
+                conversation_id,
+                candidate.memory_key,
+                candidate.category,
+                candidate.content,
+                candidate.origin,
+                candidate.status,
+                source_message_id,
+            ),
+        )
+
+    memory_row = previous if previous is not None else db.execute(
         "SELECT id FROM conversation_memory WHERE conversation_id=? AND memory_key=?",
         (conversation_id, candidate.memory_key),
     ).fetchone()
     if memory_row is not None and source_message_id is not None:
-        event_type = f"status_{candidate.status}"
-        source_row = db.execute(
-            "SELECT role FROM messages WHERE id=?", (source_message_id,)
-        ).fetchone()
-        source_role = source_row["role"] if source_row is not None else None
+        event_type = f"status_{candidate.status}" if apply_update else "observed_not_applied"
         if candidate.origin == "assistant" and source_role == "user":
             evidence_type = "user_decision_rule"
         elif candidate.origin == "assistant":
@@ -647,6 +696,13 @@ def build_memory_context(
         else:
             continue
         for candidate in candidates:
+            previous = records.get(candidate.memory_key)
+            if previous is not None and not accepts_memory_update(
+                previous_id=previous.source_message_id, previous_role=previous.source_role,
+                incoming_id=message.get("id"), incoming_role=role,
+                incoming_origin=candidate.origin, incoming_status=candidate.status,
+            ):
+                continue
             records[candidate.memory_key] = MemoryCandidate(
                 memory_key=candidate.memory_key,
                 category=candidate.category,
@@ -663,6 +719,13 @@ def build_memory_context(
         extract_user_suggestion_decisions(current_user_content, available_suggestions)
     )
     for candidate in current_candidates:
+        previous = records.get(candidate.memory_key)
+        if previous is not None and not accepts_memory_update(
+            previous_id=previous.source_message_id, previous_role=previous.source_role,
+            incoming_id=None, incoming_role="user", incoming_origin=candidate.origin,
+            incoming_status=candidate.status, current_message=True,
+        ):
+            continue
         records[candidate.memory_key] = MemoryCandidate(
             memory_key=candidate.memory_key,
             category=candidate.category,
@@ -675,6 +738,11 @@ def build_memory_context(
 
     if not records:
         return ""
+
+    # The selected framework supersedes the alternatives, not their audit events.
+    framework = records.get("technology.backend_framework")
+    if framework and framework.status == "confirmed":
+        records.pop("assistant_suggestion.framework", None)
 
     priority = {"confirmed": 0, "pending": 1, "deferred": 2, "rejected": 3}
     query_terms = {
@@ -718,8 +786,8 @@ def build_memory_context(
     lines = [
         "CONTEXTO ESTRUTURADO DESTA CONVERSA",
         "ORIGEM=USUÁRIO: decisões e restrições explicitamente declaradas pelo usuário.",
-        "ORIGEM=ALEXIA: sugestões que a própria AlexIA apresentou; nunca são decisões aprovadas.",
-        "Use apenas registros CONFIRMED de origem USUÁRIO como decisões.",
+        "ORIGEM=ALEXIA: sugestões apresentadas pela AlexIA; só são aprovadas por decisão explícita do usuário.",
+        "Use como decisões registros CONFIRMED de origem USUÁRIO ou sugestões CONFIRMED com ATOR=USUÁRIO.",
         "Registros PENDING são propostas ainda não aprovadas; DEFERRED significa adiadas.",
         "Não atribua ao usuário sugestões registradas com origem ALEXIA.",
         "Não invente sugestões anteriores. Se não houver registro, diga que não há informação.",
@@ -798,3 +866,35 @@ def persist_memory_from_history(
                 current_assistant_message_id,
                 candidate,
             )
+
+
+def verified_user_decisions(db, conversation_id, before):
+    """Return only stored, conversation-scoped decisions backed by user text."""
+    rows = db.execute(
+        """SELECT cm.memory_key, m.content FROM conversation_memory cm
+        JOIN messages m ON m.id=cm.source_message_id AND m.conversation_id=cm.conversation_id
+        WHERE cm.conversation_id=? AND cm.origin='user' AND cm.status='confirmed'
+          AND m.role='user' AND m.generation_status='completed' AND m.id<?""",
+        (conversation_id, before),
+    )
+    return {
+        row["memory_key"]: candidate.content
+        for row in rows
+        for candidate in extract_user_memory_candidates(row["content"])
+        if candidate.memory_key == row["memory_key"] and candidate.status == "confirmed"
+    }
+
+
+def recorded_database_change(db, conversation_id, before, current):
+    """Check distinct earlier confirmed database decisions with original evidence."""
+    rows = db.execute(
+        """SELECT DISTINCT m.content FROM conversation_memory_events e
+        JOIN messages m ON m.id=e.source_message_id AND m.conversation_id=e.conversation_id
+        WHERE e.conversation_id=? AND e.memory_key='technology.database'
+          AND e.origin='user' AND e.status='confirmed' AND e.event_type='status_confirmed'
+          AND m.role='user' AND m.generation_status='completed' AND m.id<?""",
+        (conversation_id, before),
+    )
+    return any(candidate.memory_key == "technology.database"
+               and candidate.status == "confirmed" and candidate.content != current
+               for row in rows for candidate in extract_user_memory_candidates(row["content"]))

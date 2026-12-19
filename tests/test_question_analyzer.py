@@ -8,6 +8,25 @@ from backend.analysis.question_analyzer import (
 
 
 class QuestionAnalyzerTests(unittest.TestCase):
+    def test_clock_does_not_capture_remote_event_or_compound_requests(self):
+        for question in (
+            "Que dia é hoje em Tóquio?",
+            "Que horas são em Lisboa agora?",
+            "Que dia é hoje e qual a previsão do tempo?",
+            "Qual é a data de lançamento do jogo?",
+            "Como obter a data de hoje em Python?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).topic, "local_clock")
+        history = [
+            {"role": "user", "content": "Que dia é amanhã?"},
+            {"role": "assistant", "content": "Amanhã é 18 de dezembro de 2026."},
+            {"role": "user", "content": "Fale sobre o evento da escola."},
+            {"role": "assistant", "content": "Será uma feira."},
+        ]
+        self.assertNotEqual(analyze_question("E a data?", history=history).topic, "local_clock")
+        self.assertNotEqual(analyze_question("Qual a data?", history=history).topic, "local_clock")
+
     def test_isolated_greeting_does_not_recover_previous_question(self):
         history = [
             {"role": "user", "content": "Por que o espelho do banheiro embaça?"},
@@ -109,6 +128,28 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertEqual(
                     select_relevant_history(history, analysis, current_question=question), expected
                 )
+
+    def test_explicit_comparison_is_not_a_reference_to_previous_topic(self):
+        history = [{"role": "user", "content": "Meu projeto usa PostgreSQL."},
+                   {"role": "assistant", "content": "Entendido."}]
+        for question in (
+            "Por que o metal parece mais frio que a madeira na mesma temperatura?",
+            "Por que um objeto de ferro é mais pesado que um de alumínio com o mesmo volume?",
+            "Por que a bicicleta é menos veloz que a moto em uma mesma pista?",
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question, history)
+                self.assertFalse(analysis.requires_conversation_context)
+                self.assertTrue(analysis.standalone_explanation)
+                self.assertEqual(select_relevant_history(
+                    history, analysis, current_question=question), [])
+        for question in ("Por que isso é mais rápido que o outro no mesmo teste?",
+                         "Por que o desempenho mudou na mesma configuração?",
+                         "Por que é mais frio que a madeira na mesma temperatura?",
+                         "Por que o metal parece mais frio que o outro na mesma temperatura?",
+                         "E se usar o mesmo banco?"):
+            with self.subTest(question=question):
+                self.assertTrue(analyze_question(question, history).requires_conversation_context)
 
     def test_follow_up_skips_unrelated_explanation_unless_both_are_requested(self):
         history = [
@@ -555,6 +596,93 @@ class QuestionAnalyzerTests(unittest.TestCase):
                 self.assertEqual(result.topic, topic)
                 self.assertFalse(result.requires_web_search)
                 self.assertFalse(result.requires_current_information)
+
+    def test_source_followup_is_not_a_new_research_topic(self):
+        for question in (
+            "Faltou a fonte das informações, fatos históricos precisam das fontes.",
+            "Ainda n vi a fonte dos fatos, EX: mcdonald.com.",
+            "Mais uma coisa essas informações precisam da fonte dos fatos que vc esta apresentando.",
+            "De onde você tirou essas informações?",
+            "Quais foram as fontes?",
+            "Me mostre as fontes da última resposta.",
+            "e as fontes da informação?",
+            "na verdade vc é que tem que apresentar as fontes, exatamente como fez com a capital do CE",
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(question)
+                self.assertEqual(result.intent, "source_followup")
+                self.assertFalse(result.requires_web_search)
+        for question in (
+            "Quais são as fontes de energia?",
+            "Pesquise fontes sobre a cidade de Aracati.",
+            "Mostre as fontes de alimentação compatíveis.",
+            "Quais fontes consultadas nas respostas anteriores?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).intent, "source_followup")
+
+    def test_public_place_lookup_requires_evidence_without_capturing_fiction(self):
+        for question in ("Conhece a cidade de Aracati, CE?", "Você conhece o município de Itu?",
+                         "Me fale um pouco sobre a cidade de Salvador.",
+                         "conhece a cidade Aracati também no ceara?", "Aracati, CE",
+                         "São José dos Campos, SP"):
+            with self.subTest(question=question):
+                analysis = analyze_question(question)
+                self.assertTrue(analysis.requires_factual_evidence)
+                self.assertTrue(analysis.requires_web_search)
+        for question in ("Conhece a cidade fictícia de Aurora?", "Conhece a cidade onde moro?",
+                         "Conhece a cidade que mencionei?", "Conhece a cidade do meu livro?",
+                         "Eu moro em Aracati, CE", "Meu nome é Maria, CE"):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_factual_evidence)
+
+    def test_bare_place_followups_use_recent_geographic_context(self):
+        history = [{"role": "user", "content": "Me fale sobre a cidade de Aracati, CE."}]
+        for question in ("conhece Fortaleza?", "me fale um pouco sobre Fortaleza e pf, resuma."):
+            analysis = analyze_question(question, history=history)
+            self.assertTrue(analysis.requires_factual_evidence)
+            self.assertTrue(analysis.requires_web_search)
+            self.assertEqual(analysis.public_place_query, "Me fale sobre a cidade de Fortaleza")
+            history.append({"role": "user", "content": question})
+        self.assertFalse(analyze_question("Conhece Maria?").requires_factual_evidence)
+        history.append({"role": "user", "content": "Como criar uma função Python?"})
+        self.assertFalse(analyze_question("Conhece Maria?", history=history).requires_factual_evidence)
+
+    def test_catalogue_recognizes_natural_place_requests(self):
+        for q in ("pode me falar sobre Fortaleza?", "me fale sobre Aracati CE",
+                  "conhece Fortaleza?", "me conte um fato interessante sobre Aracati",
+                  "poderia me falar sobre Ponta Grossa?", "me fale sobre São João del Rei",
+                  "quero que me fale um pouco sobre a Cidade de Fortaleza CE", "pesquise sobre Fortaleza"):
+            with self.subTest(question=q):
+                result = analyze_question(q)
+                self.assertTrue(result.requires_factual_evidence)
+                self.assertTrue(result.requires_web_search)
+        for q in ("cade as fontes?", "cade as fontes das informações"):
+            self.assertEqual(analyze_question(q).intent, "source_followup")
+        self.assertEqual(analyze_question("faça um resumo sobre as duas cidades e não deixe as fontes de fora").intent,
+                         "place_summary")
+        self.assertEqual(analyze_question("faça um breve resumo sobre essas duas cidades e inclua as fontes das informações").intent,
+                         "place_summary")
+        self.assertEqual(analyze_question("deixe essa apresentação mais bonita e somente duas fontes por cidade por favor").intent,
+                         "place_summary")
+
+    def test_specific_history_requires_evidence_without_capturing_fiction_or_personal_projects(self):
+        for question in (
+            "Agora me fale uma curiosidade histórica sobre a cidade de Aracati - CE",
+            "Conte dois fatos históricos sobre a cidade de Curitiba.",
+            "Faça um resumo sobre a empresa Lego e seu fundador.",
+        ):
+            with self.subTest(question=question):
+                analysis = analyze_question(question)
+                self.assertTrue(analysis.requires_factual_evidence)
+                self.assertTrue(analysis.requires_web_search)
+        for question in (
+            "Conte uma curiosidade histórica fictícia.",
+            "Faça um resumo sobre meu projeto e seu fundador.",
+            "Me fale um pouco sobre o amor.",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(analyze_question(question).requires_factual_evidence)
 
     def test_ordinary_factual_questions_trigger_research_in_hybrid_mode(self):
         questions = (

@@ -24,7 +24,8 @@ class SinapseTests(unittest.TestCase):
         self.indexes = self.root / "Instalação portátil #1" / "índices"
         self.packs = self.root / "pacotes"
         shutil.copytree(sn.PACKS, self.packs)
-        for attr, path in (("INDEXES", self.indexes), ("PACKS", self.packs)):
+        for attr, path in (("INDEXES", self.indexes), ("PACKS", self.packs),
+                           ("REVISION_STORE", self.root / "revision-store")):
             switch = patch.object(sn, attr, path)
             switch.start()
             self.addCleanup(switch.stop)
@@ -267,6 +268,29 @@ class SinapseTests(unittest.TestCase):
         self.assertEqual({ref.key for ref in refs}, {"media"})
         self.assertIn("A média é **3**", self.verified("Calcule a média de 2, 3 e 4"))
 
+    def test_bundled_pack_collection_has_no_overlapping_canonical_conflicts(self):
+        from backend.memory.knowledge_audit import audit_collection
+        result = audit_collection(self.packs, sn.ROUTES)
+        self.assertTrue(result["ok"], json.dumps(result, ensure_ascii=False))
+        self.assertGreater(result["approved_records"], 0)
+        self.assertFalse(self.indexes.exists())
+
+    def test_published_revision_uses_curated_records_and_rejects_changed_specialist_contract(self):
+        from backend.memory.knowledge_publication import publish_collection
+        question = "Em Python, o que retorna list(range(2, 9, 3))?"
+        first = publish_collection(sn.REVISION_STORE, self.packs, sn.ROUTES, expected=None)
+        result = sn.consult(question, analyze_question(question))
+        self.assertIn("[2, 5, 8]", result.verified_answer)
+        path = self.packs / "programacao.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        record = next(r for r in data["records"] if r["id"] == "python-range")
+        record["value"] = "inclusive"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        publish_collection(sn.REVISION_STORE, self.packs, sn.ROUTES, expected=first)
+        result = sn.consult(question, analyze_question(question))
+        self.assertIn("incompatíveis", result.verified_answer)
+        self.assertNotIn("[2, 5, 8]", result.verified_answer)
+
     def test_conflict_blocks_even_if_high_ranked_claim_has_a_validator(self):
         path = self.packs / "programacao.json"
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -495,7 +519,7 @@ class SinapseTests(unittest.TestCase):
         for fact in data["records"]:
             fact["state"] = "pending"
         path.write_text(json.dumps(data), encoding="utf-8")
-        sn._prepare.cache_clear()
+        # A revisão deve ser observada sem reset manual do cache.
         self.assertEqual(self.context(q), "")
 
     def test_read_failure_keeps_chat_available(self):

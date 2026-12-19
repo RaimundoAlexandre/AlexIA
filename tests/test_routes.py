@@ -186,6 +186,151 @@ class MessagePersistenceTests(unittest.TestCase):
             model.assert_not_called()
             research.assert_not_called()
 
+    def test_source_followup_returns_only_adjacent_recorded_sources(self):
+        import json
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO conversations(id,title,updated_at) VALUES(2,'Outra','now')")
+            for cid, question, metadata in (
+                (1, "Assunto antigo", {"status": "ok", "sources": [{"url": "https://example.org/antiga"}]}),
+                (1, "Pesquisa pública", {"status": "ok", "provider": "Tavily Search", "sources": [
+                    {"url": "https://example.org/historia", "title": "História", "citation_number": 1},
+                    {"url": "https://example.com/fonte", "title": "Referência", "citation_number": 2},
+                    {"url": "https://example.org/oculta", "shown_to_model": False},
+                    {"url": "javascript:alert(1)"}, {"url": "https://localhost/privado"},
+                ]}),
+                (2, "Outro chat", {"status": "ok", "sources": [{"url": "https://example.org/privada"}]}),
+            ):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?, 'user', ?)", (cid, question))
+                db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(?, 'assistant', ?, ?)",
+                           (cid, "Afirmação do modelo com link inventado https://example.net/falso", json.dumps(metadata)))
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply", return_value="Link inventado") as model):
+            for question in (
+                "faltou a fonte das informações, fatos históricos precisam das fontes",
+                "ainda n vi a fonte dos fatos, EX: mcdonald.com.",
+                "De onde você tirou essas informações?",
+            ):
+                result = routes.send_message(1, MessageInput(content=question))
+                self.assertEqual(result["source"], "application")
+                self.assertEqual(result["research_metadata"]["status"], "recorded_sources")
+                self.assertEqual([s["url"] for s in result["research_metadata"]["sources"]],
+                                 ["https://example.org/historia", "https://example.com/fonte"])
+            model.assert_not_called()
+            research.assert_not_called()
+
+    def test_source_followup_does_not_reuse_old_research_after_topic_change(self):
+        import json
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Pesquisa antiga')")
+            db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(1,'assistant','Resposta',?)",
+                       (json.dumps({"status":"ok", "sources":[{"url":"https://example.org/antiga"}]}),))
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Outro assunto')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Sem pesquisa')")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as research,
+              patch.object(routes, "generate_local_reply", return_value="Inventado") as model):
+            result = routes.send_message(1, MessageInput(content="Quais foram as fontes?"))
+            self.assertIn("não há", result["assistant_message"].lower())
+            self.assertEqual(result["research_metadata"]["sources"], [])
+            model.assert_not_called()
+            research.assert_not_called()
+
+    def test_place_source_correction_researches_original_target_without_fake_provenance(self):
+        def found(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Prefeitura | https://example.org/aracati | Fato documentado.",
+                    {"status": "ok", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Prefeitura", "url": "https://example.org/aracati", "snippet": "Fato documentado."}],
+                     "model_source_ids": ["S01"]})
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','Aracati, CE')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Resposta local não verificada')")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=found) as search,
+              patch.object(routes, "generate_local_reply", return_value="Fato documentado. [[SRC:S01]]\n\nFontes: [[SRC:S01]]") as model):
+            audit = routes.send_message(1, MessageInput(content="e as fontes da informação?"))
+            self.assertIn("Não há fontes externas", audit["assistant_message"])
+            search.assert_not_called()
+            model.assert_not_called()
+            repaired = routes.send_message(1, MessageInput(content="na verdade vc é que tem que apresentar as fontes, exatamente como fez com a capital do CE"))
+            self.assertEqual(search.call_args.args[0], "Me fale sobre a cidade de aracati, CE")
+            self.assertIn("nova pesquisa", repaired["assistant_message"])
+            self.assertIn("Fato documentado. [1]", repaired["assistant_message"])
+            self.assertNotIn("Fontes:", repaired["assistant_message"])
+            self.assertEqual(repaired["research_metadata"]["sources"][0]["url"], "https://example.org/aracati")
+
+    def test_explicit_official_page_correction_uses_research_and_cards(self):
+        official = "https://www.fortaleza.ce.gov.br/a-cidade"
+        with self.connect_test_db() as db:
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user','pesquise sobre Fortaleza')")
+            db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'assistant','Resposta antiga')")
+        metadata = {"status": "insufficient_sources", "provider": "Tavily Search",
+                    "model_source_ids": ["S01"], "sources": [
+                        {"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                         "title": "A Cidade", "url": official, "snippet": "Fortaleza é a capital do Ceará."}]}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=(
+                  "PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] A Cidade | " + official + " | Fortaleza é a capital do Ceará.", metadata)) as search,
+              patch.object(routes, "generate_local_reply", return_value=(
+                  "Fortaleza é a capital do Ceará. [[SRC:S01]]\n\nFonte: [Site oficial](" + official + ")"))):
+            result = routes.send_message(1, MessageInput(content="o primeiro link não faz sentido algum o link oficial: " + official))
+            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official)
+            self.assertIn("Fortaleza é a capital do Ceará. [1]", result["assistant_message"])
+            self.assertNotIn("Fonte: ", result["assistant_message"])
+            self.assertEqual(result["research_metadata"]["place_target"], ["fortaleza", "ce"])
+            self.assertEqual(result["research_metadata"]["sources"][0]["url"], official)
+
+    def test_place_state_short_query_never_generates_without_sources(self):
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_results", "sources": []})) as search,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for message in ("conhece a cidade Aracati também no ceara?", "Aracati, CE",
+                            "quero que me fale um pouco sobre a Cidade de Fortaleza CE"):
+                result = routes.send_message(1, MessageInput(content=message))
+                self.assertNotIn("FATO INVENTADO", result["assistant_message"])
+            self.assertEqual(search.call_count, 3)
+            model.assert_not_called()
+
+    def test_two_city_summary_uses_user_subjects_and_reuses_evidence(self):
+        import json
+        with self.connect_test_db() as db:
+            for q, city in (("pode me falar sobre Fortaleza?", "Fortaleza"),
+                            ("me fale sobre Aracati CE", "Aracati"),
+                            ("conhece Fortaleza?", "Fortaleza")):
+                db.execute("INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)", (q,))
+                meta = {"status": "ok", "provider": "Tavily Search", "model_source_ids": ["S01", "S02"],
+                        "sources": [{"citation_id": f"S{i:02d}", "citation_number": i, "shown_to_model": True,
+                                     "url": f"https://example{i}.org/{city.lower()}/{i}", "title": city,
+                                     "snippet": f"{city} é um município do Ceará."} for i in (1,2)]}
+                db.execute("INSERT INTO messages(conversation_id,role,content,research_metadata) VALUES(1,'assistant',?,?)",
+                           ("São Luís é outra cidade não solicitada.", json.dumps(meta)))
+        captures = []
+        def generate(history, **kwargs):
+            captures.append(history[-1]["content"])
+            return "**Aracati**\nMunicípio do Ceará. [[SRC:S01]]\n\n**Fortaleza**\nMunicípio do Ceará. [[SRC:S03]]"
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research") as search,
+              patch.object(routes, "generate_local_reply", side_effect=generate)):
+            for q in ("faça um breve resumo sobre essas duas cidades e inclua as fontes das informações",
+                      "deixe a apresentação mais bonita",
+                      "que exagero de fontes, duas ou trez ja seriam o suficiente",
+                      "deixe essa apresentação mais bonita e somente duas fontes por cidade por favor"):
+                result = routes.send_message(1, MessageInput(content=q))
+                self.assertIn("Aracati", result["assistant_message"])
+                self.assertIn("Fortaleza", result["assistant_message"])
+                self.assertNotIn("São Luís", result["assistant_message"])
+                self.assertEqual(len(result["research_metadata"]["sources"]), 4)
+                self.assertEqual([len(g["source_ids"]) for g in result["research_metadata"]["place_groups"]], [2,2])
+            self.assertTrue(all("São Luís" not in prompt for prompt in captures))
+            search.assert_not_called()
+
     def test_local_clock_uses_system_time_without_model_or_web(self):
         from datetime import datetime, timezone, timedelta
         fixed = datetime(2026, 12, 17, 14, 35, tzinfo=timezone(timedelta(hours=-3)))
@@ -199,12 +344,45 @@ class MessagePersistenceTests(unittest.TestCase):
                 patch.object(routes, "generate_local_reply") as model,
             ):
                 clock.now.return_value.astimezone.return_value = fixed
-                for question, expected in (("que dia é hoje?", "17/12/2026"),
+                for question, expected in (("que dia é hoje?", "17 de dezembro de 2026"),
                                            ("que horas são?", "14:35")):
                     result = routes.send_message(1, MessageInput(content=question))
                     self.assertIn(expected, result["assistant_message"])
                     self.assertEqual(result["source"], "application")
                     self.assertIsNone(result["research_metadata"])
+                model.assert_not_called()
+                search.assert_not_called()
+                consult.assert_not_called()
+
+    def test_clock_informal_and_relative_dates_keep_local_route(self):
+        from datetime import datetime, timezone, timedelta
+        fixed = datetime(2026, 12, 31, 23, 59, tzinfo=timezone(timedelta(hours=-3)))
+        for mode in ("local", "hybrid"):
+            with (self.subTest(mode=mode),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode, "sinapse_enabled": "true"}),
+                  patch.object(routes.sinapse, "consult", side_effect=AssertionError("Consulta SINAPSE indevida")) as consult,
+                  patch.object(routes, "datetime") as clock,
+                  patch.object(routes, "execute_research", side_effect=AssertionError("Pesquisa indevida")) as search,
+                  patch.object(routes, "generate_local_reply", return_value="Resposta simulada.") as model):
+                clock.now.return_value.astimezone.return_value = fixed
+                for question, expected in (
+                    ("que dia é hoje pf", "31 de dezembro de 2026"),
+                    ("e qual é a data de hoje?", "31/12/2026"),
+                    ("e que dia é hoje?", "31 de dezembro de 2026"),
+                    ("que dia é amanhã?", "1 de janeiro de 2027"),
+                    ("e a data?", "01/01/2027"),
+                    ("qual a data?", "01/01/2027"),
+                    ("em que dia estamos?", "31 de dezembro de 2026"),
+                    ("qual dia é amanhã?", "1 de janeiro de 2027"),
+                    ("me referi a data de amanhã", "01/01/2027"),
+                    ("qual a data de ontem, por favor?", "30/12/2026"),
+                    ("que horas são pfv?", "23:59"),
+                ):
+                    reply = routes.send_message(1, MessageInput(content=question))
+                    self.assertIn(expected, reply["assistant_message"], question)
+                    self.assertEqual(reply["source"], "application")
+                    self.assertIsNone(reply["research_metadata"])
                 model.assert_not_called()
                 search.assert_not_called()
                 consult.assert_not_called()
@@ -476,6 +654,53 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual([m[0] for m in db.execute("SELECT content FROM messages ORDER BY id")],
                              [question, "Resposta."])
 
+    def test_successful_explicit_research_receives_optional_local_context(self):
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true",
+               "feedback_learning_enabled": "false"}
+        external = "PESQUISA EXTERNA VERIFICÁVEL\n- [FONTE 1] Python"
+        metadata = {"status": "ok", "provider": "Tavily Search",
+                    "sources": [{"url": "https://docs.python.org/3/", "title": "Python"}]}
+        local = "SINAPSE referência complementar de teste"
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=cfg),
+              patch.object(routes, "execute_research", return_value=(external, metadata)) as search,
+              patch.object(routes.sinapse, "research_context_for", return_value=local) as complement,
+              patch.object(routes.sinapse, "consult") as direct,
+              patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model):
+            result = routes.send_message(1, MessageInput(content="Pesquise como funciona range em Python."))
+        search.assert_called_once()
+        complement.assert_called_once()
+        direct.assert_not_called()
+        model.assert_called_once()
+        self.assertEqual(model.call_args.kwargs["local_evidence"], local)
+        self.assertIn(external, model.call_args.kwargs["memory_context"])
+        self.assertNotEqual(result["source"], "sinapse")
+
+    def test_failed_or_current_research_never_adds_local_complement(self):
+        cfg = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "true"}
+        cases = (
+            ("Pesquise range em Python", "", {"status": "error", "sources": []}),
+            ("Pesquise a versão mais recente de Python", "PESQUISA EXTERNA VERIFICÁVEL",
+             {"status": "ok", "provider": "Tavily Search",
+              "sources": [{"url": "https://python.org/", "title": "Python"}]}),
+        )
+        for question, external, metadata in cases:
+            with (self.subTest(question=question),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value=cfg),
+                  patch.object(routes, "execute_research", return_value=(external, metadata)) as search,
+                  patch.object(routes.sinapse, "research_context_for") as complement,
+                  patch.object(routes.sinapse, "consult") as direct,
+                  patch.object(routes, "generate_local_reply", return_value="Resposta de teste.") as model):
+                routes.send_message(1, MessageInput(content=question))
+                search.assert_called_once()
+                complement.assert_not_called()
+                direct.assert_not_called()
+                if metadata["status"] == "error":
+                    model.assert_not_called()
+                else:
+                    model.assert_called_once()
+
     def test_sinapse_skips_requested_search_and_literal_history(self):
         cfg = {"provider": "local", "mode": "local", "sinapse_enabled": "true"}
         with (
@@ -494,6 +719,68 @@ class MessagePersistenceTests(unittest.TestCase):
             lookup.assert_not_called()
             search.assert_not_called()
             model.assert_not_called()
+
+    def test_python_validation_respects_exhausted_generation_budget(self):
+        from backend.analysis.generation_budget import current_generation_budget
+
+        fence = chr(96) * 3
+        bad = f"{fence}python\nif True\n    print(1)\n{fence}\nO código funciona."
+
+        def exhausted_provider(*args, **kwargs):
+            budget = current_generation_budget()
+            for _ in range(3):
+                self.assertTrue(budget.consume())
+            self.assertEqual(budget.remaining, 0)
+            return bad
+
+        with (
+            patch.object(routes, "connect", self.connect_test_db),
+            patch.object(routes, "get_config", return_value={"provider": "local"}),
+            patch.object(routes, "generate_local_reply", side_effect=exhausted_provider) as model,
+        ):
+            result = routes.send_message(1, MessageInput(content="Crie um código Python que imprime 1."))
+        model.assert_called_once()
+        self.assertIn("Não foi possível validar", result["assistant_message"])
+        self.assertNotIn("O código funciona.", result["assistant_message"])
+        self.assertNotIn(bad, result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
+    def test_generated_prose_does_not_inherit_previous_validation_footer(self):
+        answer = ("Uma lista é uma coleção ordenada."
+                  "\n\n*Validação estática (Python 3.11): "
+                  "Nenhum problema detectado nas verificações disponíveis. Código não executado.*")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local"}),
+              patch.object(routes, "generate_local_reply", return_value=answer) as model):
+            result = routes.send_message(1, MessageInput(content="Explique o conceito de lista."))
+        model.assert_called_once()
+        self.assertEqual(result["assistant_message"], "Uma lista é uma coleção ordenada.")
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
+    def test_generated_citation_only_answer_is_not_persisted_as_completed(self):
+        config = {"provider": "local", "mode": "hybrid", "sinapse_enabled": "false"}
+        metadata = {"status": "ok", "provider": "Tavily Search",
+                    "sources": [{"citation_id": "S01", "citation_number": 1,
+                                 "url": "https://example.org/", "title": "Fonte"}],
+                    "model_source_ids": ["S01"]}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value=config),
+              patch.object(routes, "execute_research",
+                           return_value=("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Evidência", metadata)),
+              patch.object(routes, "generate_local_reply", return_value="[[SRC:S99]]") as model):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Pesquise como funciona range em Python."))
+        model.assert_called_once()
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("vazia", caught.exception.detail)
+        with self.connect_test_db() as db:
+            rows = db.execute("SELECT role,generation_status FROM messages ORDER BY id").fetchall()
+            self.assertEqual([(row["role"], row["generation_status"]) for row in rows],
+                             [("user", "failed")])
 
     def test_python_validation_repairs_once_and_persists_revalidated_answer(self):
         fence = chr(96) * 3
@@ -656,6 +943,19 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn(original, model.call_args.args[0][-1]["content"])
         self.assertEqual(result["user_message"], question)
         self.assertIn("Nenhum problema detectado", result["assistant_message"])
+
+    def test_zero_divisor_review_reaches_model_with_original_location(self):
+        fence = chr(96) * 3
+        question = f"Analise os erros.\n{fence}python\nif False:\n    x = 8 / 0\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local", "mode": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value="A expressão não é avaliada.") as model:
+            result = routes.send_message(1, MessageInput(content=question))
+        model.assert_called_once()
+        context = model.call_args.kwargs["memory_context"]
+        self.assertIn("Bloco 1, linha 2", context)
+        self.assertIn("ZeroDivisionError se avaliada", context)
+        self.assertEqual(result["user_message"], question)
 
     def test_original_python_review_not_added_to_normal_question(self):
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -864,6 +1164,22 @@ class MessagePersistenceTests(unittest.TestCase):
         )
         self.assertIn("foram removidas", metadata["citation_notice"])
 
+    def test_research_citation_validation_preserves_delimited_code(self):
+        metadata = {
+            "status": "ok",
+            "provider": "Tavily Search",
+            "sources": [{"citation_id": "S01", "citation_number": 1}],
+            "model_source_ids": ["S01"],
+        }
+        fence = chr(96) * 3
+        code = f"{fence}python\nlista = [7]\nif lista[0]:\n    print('[[SRC:S99]]  x')\n{fence}"
+        answer = f"Use {chr(96)}lista[0]{chr(96)} [[SRC:S01]]. [8]\n\n{code}"
+        expected = f"Use {chr(96)}lista[0]{chr(96)} [1].\n\n{code}"
+        self.assertEqual(routes._normalize_research_citations(answer, metadata), expected)
+        self.assertEqual(metadata["citation_integrity"], {
+            "status": "references_removed", "valid_references": 1, "removed_references": 1,
+        })
+
     def test_research_citation_validation_warns_when_model_returns_no_citations(self):
         metadata = {
             "status": "ok",
@@ -987,6 +1303,75 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertEqual(message["content"], "Pergunta para repetir")
         self.assertEqual(message["generation_status"], "failed")
         self.assertEqual(message["generation_error"], "Falha na nova geração")
+
+    def test_finalization_rolls_back_real_memory_and_index_on_failure_and_retry(self):
+        for step in ("memory", "turn"):
+            with self.subTest(step=step):
+                with self.connect_test_db() as db:
+                    cid = db.execute("INSERT INTO conversations(title) VALUES('Teste de rollback')").lastrowid
+                target = routes if step == "memory" else routes.turn_index
+                name = "persist_memory_from_history" if step == "memory" else "advance"
+                real = getattr(target, name)
+
+                def fail_after(*args, **kwargs):
+                    real(*args, **kwargs)
+                    raise RuntimeError("Falha de finalização injetada")
+
+                with (patch.object(routes, "connect", self.connect_test_db),
+                      patch.object(routes, "get_config", return_value={"provider": "demo"}),
+                      patch.object(routes, "generate_demo_reply", return_value="Resposta"),
+                      patch.object(target, name, side_effect=fail_after)):
+                    with self.assertRaisesRegex(RuntimeError, "injetada"):
+                        routes.send_message(cid, MessageInput(content="Meu projeto se chama Farol."))
+
+                with self.connect_test_db() as db:
+                    rows = db.execute(
+                        "SELECT id,role,generation_status FROM messages WHERE conversation_id=?",
+                        (cid,),
+                    ).fetchall()
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual((rows[0]["role"], rows[0]["generation_status"]), ("user", "failed"))
+                    mid = rows[0]["id"]
+                    for table in ("conversation_memory", "conversation_memory_events",
+                                  "memory_turns", "memory_progress"):
+                        self.assertEqual(db.execute(f"SELECT count(*) FROM {table} WHERE conversation_id=?",
+                                                    (cid,)).fetchone()[0], 0)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+                with (patch.object(routes, "connect", self.connect_test_db),
+                      patch.object(routes, "get_config", return_value={"provider": "demo"}),
+                      patch.object(routes, "generate_demo_reply", return_value="Resposta recuperada")):
+                    result = routes.retry_message(cid, mid)
+                    routes._mark_generation_failed(mid, "Falha de diagnóstico tardia")
+                self.assertEqual(result["user_message_id"], mid)
+                with self.connect_test_db() as db:
+                    rows = db.execute(
+                        "SELECT role,generation_status FROM messages WHERE conversation_id=? ORDER BY id",
+                        (cid,),
+                    ).fetchall()
+                    self.assertEqual([tuple(row) for row in rows], [("user", "completed"), ("assistant", "completed")])
+                    self.assertEqual(db.execute("SELECT count(*) FROM memory_progress WHERE conversation_id=?",
+                                                (cid,)).fetchone()[0], 1)
+                    self.assertGreater(db.execute("SELECT count(*) FROM conversation_memory WHERE conversation_id=?",
+                                                  (cid,)).fetchone()[0], 0)
+
+    def test_finalization_rejects_request_whose_state_changed_during_generation(self):
+        def cancel_during_generation(_content):
+            with self.connect_test_db() as db:
+                db.execute("UPDATE messages SET generation_status='failed',generation_error='Interrompida' "
+                           "WHERE conversation_id=1 AND role='user'")
+            return "Resposta que não deve ser salva"
+
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "demo"}),
+              patch.object(routes, "generate_demo_reply", side_effect=cancel_during_generation)):
+            with self.assertRaises(HTTPException) as caught:
+                routes.send_message(1, MessageInput(content="Mensagem em processamento"))
+        self.assertEqual(caught.exception.status_code, 409)
+        with self.connect_test_db() as db:
+            rows = db.execute("SELECT role,generation_status,generation_error FROM messages").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [("user", "failed", "Interrompida")])
 
     def test_successful_demo_response_persists_both_messages(self):
         with patch.object(routes, "connect", self.connect_test_db), \
@@ -2375,6 +2760,110 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("PESQUISA EXTERNA VERIFICÁVEL", captured["memory_context"])
         self.assertIs(captured["research_metadata"], result["research_metadata"])
         self.assertIn("1940", result["assistant_message"])
+
+    def test_public_place_lookup_researches_instead_of_guessing(self):
+        questions = ("conhece a cidade de Aracati, CE?", "Você conhece o município de Itu, SP?")
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_relevant_sources", "sources": []})) as research,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for question in questions:
+                reply = routes.send_message(1, MessageInput(content=question))
+                self.assertNotIn("FATO INVENTADO", reply["assistant_message"])
+                self.assertIn("fontes", reply["assistant_message"])
+            self.assertEqual(research.call_count, len(questions))
+            model.assert_not_called()
+
+    def test_single_vetted_source_yields_cited_answer_with_limitation(self):
+        def research(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Prefeitura | https://example.org/municipio | Fato documentado em 1950.",
+                    {"status": "insufficient_sources", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Prefeitura", "url": "https://example.org/municipio", "snippet": "Fato documentado em 1950."}],
+                     "model_source_ids": ["S01"]})
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research) as search,
+              patch.object(routes, "generate_local_reply", side_effect=["Fato documentado em 1950. [[SRC:S01]]", "Fato inventado em 1597. [[SRC:S01]]"])):
+            first = routes.send_message(1, MessageInput(content="Me fale sobre a cidade de Aracati, CE."))
+            self.assertIn("Fato documentado em 1950. [1]", first["assistant_message"])
+            self.assertIn("sem confirmação independente", first["assistant_message"])
+            second = routes.send_message(1, MessageInput(content="conhece Fortaleza?"))
+            self.assertNotIn("1597", second["assistant_message"])
+            self.assertEqual(search.call_args.args[0], "Me fale sobre a cidade de Fortaleza")
+
+    def test_place_evidence_rejects_unsourced_population_and_named_attraction(self):
+        metadata = {"factual_place": True, "citation_integrity": {"valid_references": 1, "removed_references": 0},
+                    "model_source_ids": ["S01"],
+                    "sources": [{"citation_id": "S01", "title": "Aracati",
+                                 "snippet": "Aracati, Ceará, tem 10 km de litoral. Canoa Quebrada é uma praia."}]}
+        self.assertTrue(routes._factual_answer_has_evidence("Aracati tem 10 km de litoral. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Aracati tem 50.000 habitantes. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Aracati tem a Praia do Forte. [1]", metadata))
+
+    def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
+        metadata = {
+            "citation_integrity": {"valid_references": [1], "removed_references": []},
+            "model_source_ids": ["S01"],
+            "sources": [{"citation_id": "S01", "title": "História", "snippet": "Evento em 1950.",
+                         "model_evidence": "História | Trecho anterior."}],
+        }
+        self.assertFalse(routes._factual_answer_has_evidence("Evento em 1950. [1]", metadata))
+
+    def test_historical_detail_never_invents_when_sources_fail(self):
+        questions = (
+            "agora me fale uma curiosidade histórica sobre a cidade de Aracati - ce",
+            "Conte dois fatos históricos sobre a cidade de Curitiba.",
+            "Faça um resumo sobre o mcdonalds e seu fundador",
+        )
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=("", {"status": "no_relevant_sources", "sources": []})) as research,
+              patch.object(routes, "generate_local_reply", return_value="FATO INVENTADO") as model):
+            for question in questions:
+                with self.subTest(question=question):
+                    result = routes.send_message(1, MessageInput(content=question))
+                    self.assertNotIn("FATO INVENTADO", result["assistant_message"])
+                    self.assertIn("fontes", result["assistant_message"].lower())
+            self.assertEqual(research.call_count, len(questions))
+            model.assert_not_called()
+
+    def test_historical_detail_requires_citation_in_generated_answer(self):
+        def research(*args, **kwargs):
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] Página | https://example.org/municipio | Fato documentado em 1950.",
+                    {"status": "ok", "provider": "Tavily Search",
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "title": "Página", "url": "https://example.org/municipio", "snippet": "Fato documentado em 1950."}],
+                     "model_source_ids": ["S01"]})
+        question = "Me conte uma curiosidade histórica sobre a cidade de Itu."
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research),
+              patch.object(routes, "generate_local_reply", side_effect=[
+                  "FATO INVENTADO [[SRC:S99]]", "A cidade surgiu em 1597. [[SRC:S01]]", "Fato documentado em 1950. [[SRC:S01]]"]) as model):
+            first = routes.send_message(1, MessageInput(content=question))
+            self.assertNotIn("FATO INVENTADO", first["assistant_message"])
+            self.assertIn("fontes", first["assistant_message"].lower())
+            second = routes.send_message(1, MessageInput(content=question))
+            self.assertNotIn("1597", second["assistant_message"])
+            third = routes.send_message(1, MessageInput(content=question))
+            self.assertIn("Fato documentado em 1950. [1]", third["assistant_message"])
+            self.assertEqual(model.call_count, 3)
+
+    def test_historical_detail_respects_local_and_explicit_no_search(self):
+        for mode, question in (
+            ("local", "Fale uma curiosidade histórica sobre a cidade de Curitiba."),
+            ("hybrid", "Fale uma curiosidade histórica sobre a cidade de Curitiba sem pesquisar."),
+        ):
+            with (self.subTest(mode=mode),
+                  patch.object(routes, "connect", self.connect_test_db),
+                  patch.object(routes, "get_config", return_value={"provider": "local", "mode": mode, "sinapse_enabled": "false"}),
+                  patch.object(routes, "execute_research") as research,
+                  patch.object(routes, "generate_local_reply") as model):
+                result = routes.send_message(1, MessageInput(content=question))
+                self.assertIn("fontes verificáveis", result["assistant_message"])
+                model.assert_not_called()
+                research.assert_not_called()
 
     def test_hybrid_general_research_failure_never_generates_or_invents_sources(self):
         failure_cases = (

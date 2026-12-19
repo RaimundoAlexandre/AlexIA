@@ -249,7 +249,8 @@ class Environment:
                                                  ("assistant", answer, "completed")], "pair_persistence")
             if scenario == "direct":
                 require(result["source"] == "sinapse" and x["expected"] in answer
-                        and "SINAPSE · Referências locais · " in answer, "direct_reply")
+                        and "SINAPSE" not in answer
+                        and ("[hardware](https://" in answer) == ("GiB" in x["question"]), "direct_reply")
             elif scenario in ("disabled", "evidence"):
                 evidence = model.call_args.kwargs.get("local_evidence", "")
                 require(result["source"] == "local" and answer == "Resposta sintética.", "model_reply")

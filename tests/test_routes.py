@@ -600,9 +600,8 @@ class MessagePersistenceTests(unittest.TestCase):
             answer = direct["assistant_message"]
             self.assertIn("A hipotenusa mede **13**", answer)
             self.assertIn("math.hypot(5, 12)", answer)
-            self.assertIn("SINAPSE", answer)
-            self.assertIn("[matemática]", answer)
-            self.assertIn("[programação]", answer)
+            self.assertNotIn("SINAPSE", answer)
+            self.assertNotIn("https://", answer)
             self.assertTrue(routes.validate_python_answer(answer, question).passed)
             model.assert_called_once()
             search.assert_not_called()

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from backend.api import routes
 from backend.core import database
 from backend.memory import sinapse
-from scripts.robustness_cases import base_groups, variant
+from scripts.acceptance.robustness_cases import base_groups, variant
 from scripts.validate_answers import seed_feedback
 
 

@@ -47,3 +47,15 @@ data/*.sqlite3-*
 # Repositório local de revisões curadas da SINAPSE
 /data/knowledge/
 /data/knowledge.required
+
+# Pacotes de atualização locais; os marcadores preservam a estrutura.
+Update/Pending/**
+!Update/Pending/.gitkeep
+Update/Approved/**
+!Update/Approved/.gitkeep
+Update/Applied/**
+!Update/Applied/.gitkeep
+
+# Estado local de ferramentas de desenvolvimento/testes.
+.pytest_cache/
+/.claude/settings.local.json

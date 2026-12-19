@@ -20,7 +20,7 @@ from backend.memory import sinapse, user_preferences
 from backend.memory.knowledge_governance import approved_rows
 from backend.research.cache import ResearchCache
 from scripts.acceptance.checks import Mismatch, require
-from scripts.acceptance_sinapse import FIXTURE_DAY
+from scripts.acceptance.sinapse_cases import FIXTURE_DAY
 
 DAY = date.fromisoformat(FIXTURE_DAY)
 

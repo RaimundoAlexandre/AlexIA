@@ -32,6 +32,52 @@ class ConversationContinuityTests(unittest.TestCase):
             result = routes.send_message(cid, routes.MessageInput(content=question))
         return result, model, web
 
+    def test_colored_table_revision_reuses_content_then_capability_chain_is_local(self):
+        from backend.providers.local import _color_format_guidance
+        question = "Explique energia solar e energia eólica em uma tabela colorida."
+        table = "| Fonte | Característica |\n| --- | --- |\n| Solar | Luz |\n| Eólica | Vento |"
+        result, model, web = self.send(question, table)
+        model.assert_called_once()
+        web.assert_not_called()
+        self.assertIn("[color=green]Exemplo[/color]", _color_format_guidance(model.call_args.args[0]))
+        self.assertEqual(result["assistant_message"], table)
+        colored = table.replace("Solar", "[color=yellow]Solar[/color]").replace(
+            "Eólica", "[color=blue]Eólica[/color]")
+        result, model, web = self.send("Eu queria as letras coloridas, não bolinhas.", colored)
+        model.assert_called_once()
+        web.assert_not_called()
+        history = model.call_args.args[0]
+        self.assertIn(table, [m["content"] for m in history])
+        self.assertIn("preserve as informações", _color_format_guidance(history))
+        self.assertEqual(result["assistant_message"], colored)
+
+        for prompt, expected in (
+            ("Você não consegue colorir palavras?", "[color=red]"),
+            ("Que pena.", "disponível"),
+            ("Mas eu gostaria muito.", "[color=green]"),
+            ("Então por que você não consegue?", "interface"),
+            ("Explique exatamente por que você não consegue.", "marcadores"),
+            ("Finalizei os testes manuais.", "encerrados"),
+        ):
+            with self.subTest(prompt=prompt):
+                result, model, web = self.send(prompt)
+                model.assert_not_called()
+                web.assert_not_called()
+                self.assertEqual(result["source"], "application")
+                self.assertIn(expected, result["assistant_message"])
+
+    def test_color_capability_does_not_intercept_new_subject_or_other_context(self):
+        _, model, _ = self.send("Você consegue colorir o texto no console Python?")
+        model.assert_called_once()
+        self.send("Você consegue colorir as letras?")
+        _, model, _ = self.send("Por que você não consegue?", cid=2)
+        model.assert_called_once()
+        self.send("Meu motor não liga.")
+        _, model, _ = self.send("Por que você não consegue?")
+        model.assert_called_once()
+        _, model, _ = self.send("Fim dos testes manuais, agora explique o erro.")
+        model.assert_called_once()
+
     def test_python_builtin_case_is_preserved_for_actual_route_reply(self):
         self.config["sinapse_enabled"] = "true"
         for question, name, correct in (

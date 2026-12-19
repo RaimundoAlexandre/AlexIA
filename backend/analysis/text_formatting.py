@@ -88,3 +88,52 @@ def color_followup_anchor(previous_questions: list[str], question: str) -> int |
         if not color_followup_candidate(previous):
             break
     return None
+
+
+# Questions about the application's actual chat renderer are closed local
+# capability questions, not requests to generate arbitrary content.
+_CHAT_COLOR_CAPABILITY = re.compile(
+    r"(?:(?:a alexia|vc|voce) )?(?:(?:nao|n) )?(?:consegue|pode|sabe) "
+    r"(?:mesmo )?(?:colorir|pintar|dar cor (?:a|ao|as)) "
+    r"(?:(?:um|o|os|as|uma|a) )?(?:textos?|letras?|palavras?|frases?)"
+    r"(?: (?:no chat|na conversa|nas respostas))?"
+)
+_COLOR_REGRET = re.compile(r"(?:que pena|uma pena)(?: (?:ne|mesmo))?")
+_COLOR_WISH = re.compile(
+    r"(?:mas )?(?:eu )?(?:gostaria|queria|preferia)(?: (?:muito|tanto|mesmo|disso|assim))*"
+)
+_COLOR_WHY = re.compile(
+    r"(?:(?:mas|enfim|entao|e) )*(?:(?:me )?(?:explique|explica|diga)"
+    r"(?: (?:exatamente|melhor|direito))? )?por *que "
+    r"(?:(?:vc|voce|a alexia|isso) )?(?:nao|n) "
+    r"(?:consegue|conseguiu|pode|funciona|funcionou)(?: mesmo)?"
+)
+_COLOR_DEMO = "[color=red]vermelho[/color], [color=blue]azul[/color] e [color=green]verde[/color]."
+
+
+def chat_color_reply(question: str, history=None) -> str | None:
+    """Answer specific chat-renderer questions; never inherit across a topic change."""
+    text = _normalize(question)
+    if _CHAT_COLOR_CAPABILITY.fullmatch(text):
+        return "Sim! Consigo colorir as letras nas mensagens do chat. Por exemplo: " + _COLOR_DEMO
+    if not any(pattern.fullmatch(text) for pattern in (_COLOR_REGRET, _COLOR_WISH, _COLOR_WHY)):
+        return None
+    previous = [item["content"] for item in (history or [])
+                if item.get("role") == "user" and isinstance(item.get("content"), str)]
+    # A real capability question must occur in this adjacent chain, not merely
+    # an unrelated reference to a color, image, program or emotional subject.
+    for question in reversed(previous[-COLOR_LOOKBACK_TURNS:]):
+        prior = _normalize(question)
+        if _CHAT_COLOR_CAPABILITY.fullmatch(prior):
+            break
+        if not any(pattern.fullmatch(prior) for pattern in (_COLOR_REGRET, _COLOR_WISH, _COLOR_WHY)):
+            return None
+    else:
+        return None
+    if _COLOR_REGRET.fullmatch(text):
+        return "Na verdade, o recurso já está disponível no chat."
+    if _COLOR_WISH.fullmatch(text):
+        return "Dá para fazer, sim! " + _COLOR_DEMO
+    return ("O modelo produz o texto com marcadores de cor; a interface do chat interpreta "
+            "esses marcadores e aplica a cor às letras. Esse recurso funciona aqui: "
+            + _COLOR_DEMO + " O console Python, por outro lado, exibe texto simples.")

@@ -306,3 +306,16 @@ test("music lookup candidates render clickable service-specific destinations", (
   assert.deepEqual(links.map(link => link.textContent), ["Abrir no YouTube", "Abrir no Spotify"]);
   assert.ok(links.every(link => link.target === "_blank" && link.rel === "noopener noreferrer"));
 });
+
+test("full table cell text is colored, not a separate marker", () => {
+  const root = render("| Perspectiva | Explicação |\n| --- | --- |\n| [color=blue]Ciência[/color] | [color=green]Evidência observável[/color] |\n| [color=purple]Crença[/color] | [color=yellow]Tradição cultural[/color] |");
+  const cells = walk(root).filter(n => n.tagName === "TD");
+  assert.equal(cells.length, 4);
+  for (const cell of cells) {
+    const colored = spans(cell);
+    assert.equal(colored.length, 1);
+    assert.ok(colored[0].className.startsWith("message-color-"));
+    assert.equal(cell.textContent, colored[0].textContent);
+    assert.ok(!cell.textContent.includes("[color="));
+  }
+});

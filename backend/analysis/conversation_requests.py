@@ -150,6 +150,9 @@ def local_intent(text, raw):
                     r"(?:,? (?:ja )?estou (?:bem |muito )?cansad[oa](?: por hoje)?)?|"
                     r"ate amanha|por hoje e so|tchau)", text):
         return "farewell"
+    if re.fullmatch(r"(?:fim d[oa]s? testes?(?: manua(?:l|is))?|"
+                    r"(?:encerrei|finalizei|terminei|conclui) (?:os |meus )?testes(?: manuais)?)", text):
+        return "test_completion"
     # An isolated topic transition is not a request to erase memory or
     # solve the previous problem. Compound messages still need normal routing.
     if re.fullmatch(

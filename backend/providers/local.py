@@ -753,7 +753,9 @@ def _trim_history(history: list[dict[str, str]], max_chars: int) -> list[dict[st
 _COLOR_FORMAT_GUIDANCE = (
     "\nA interface AlexIA renderiza cores nas letras usando [color=red]texto[/color]. "
     "Quando solicitado, aplique este formato "
-    "diretamente no texto ou na célula da tabela. Cores aceitas: red, blue, green, "
+    "diretamente nas letras, inclusive no conteúdo da célula (ex.: | [color=green]Exemplo[/color] |). "
+    "Se for uma reformatação, preserve as informações da resposta anterior e altere somente o formato; "
+    "não troque letras coloridas por bolinhas, ícones ou nomes de cores. Cores aceitas: red, blue, green, "
     "yellow, orange, purple, pink, cyan, teal, lime, white, gray, success, warning, "
     "error, info, muted. Não use HTML, códigos ANSI, emojis como substituto nem "
     "blocos de código para colorir. Feche com [/color], nunca [/color=red]; não aninhe cores "

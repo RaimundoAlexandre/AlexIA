@@ -118,6 +118,8 @@ class ConversationRequests(unittest.TestCase):
         send("Escolhi Flask para o back-end e não quero login na primeira versão.")
         send("Corrigindo uma informação: o nome do projeto agora é Atlas, não Horizonte.")
         send("E se eu trocasse SQLite por PostgreSQL, o que mudaria?")
+        send("Quero estudar como implementar login.")
+        send("Não quero decidir sobre login ainda.")
         expected = ("Nome do projeto: Atlas.\nBanco de dados: SQLite.\n"
                     "Framework Python confirmado pelo usuário: Flask.\n"
                     "Restrição confirmada: não haverá sistema de login na primeira versão.")
@@ -144,6 +146,10 @@ class ConversationRequests(unittest.TestCase):
         self.assertIn("PostgreSQL", answer)
         self.assertIn("Há registro de uma mudança confirmada", answer)
         self.assertNotIn("SQLite", answer)
+        send("Mudei de ideia: decidi incluir login na primeira versão.")
+        updated = self.local("Liste as decisões confirmadas do meu projeto em 4 linhas.")
+        self.assertIn("sistema de login está previsto", updated)
+        self.assertNotIn("não haverá sistema de login", updated)
 
     def test_recall_name_correction_and_forgetting_beyond_recent_turns(self):
         self.local("Meu nome é Helena.")

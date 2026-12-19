@@ -90,6 +90,93 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(fictional["technology.database"].status, "confirmed")
         self.assertEqual(fictional["project.name"].content, "Nome do projeto: Aurora.")
 
+    def test_login_mentions_are_not_project_decisions(self):
+        for statement in (
+            "Quero estudar como implementar login.",
+            "Quero comparar uma aplicação com login.",
+            "Não quero decidir sobre login ainda.",
+            "Quero usar SQLite, mas login ainda é uma hipótese.",
+            "Quero incluir login futuramente.",
+            "Quero uma aplicação com login ou sem login.",
+            "Sem login na segunda versão.",
+            "Quero saber como usar uma aplicação sem login.",
+        ):
+            with self.subTest(statement=statement):
+                facts = {item.memory_key: item for item in extract_user_memory_candidates(statement)}
+                self.assertNotIn("constraint.login", facts)
+        for statement, expected in (
+            ("Vou usar um sistema de login na primeira versão.", "previsto"),
+            ("Quero uma aplicação com login.", "previsto"),
+            ("Sem login nesta primeira versão.", "não haverá"),
+            ("Escolhi FastAPI para o back-end e não quero login na primeira versão.", "não haverá"),
+            ("Mudei de ideia: decidi incluir login na primeira versão.", "previsto"),
+        ):
+            with self.subTest(statement=statement):
+                facts = {item.memory_key: item for item in extract_user_memory_candidates(statement)}
+                self.assertIn(expected, facts["constraint.login"].content)
+
+    def test_login_suggestion_requires_a_decision_not_a_discussion(self):
+        suggestions = {item.memory_key: item for item in extract_assistant_suggestions(
+            "Sugiro login e autenticação.")}
+        for statement in (
+            "Não quero decidir sobre login ainda.",
+            "Quero incluir login ou não.",
+            "Quero usar SQLite, mas login ainda é uma hipótese.",
+            "Quero usar uma aplicação com login para aprender.",
+        ):
+            with self.subTest(statement=statement):
+                self.assertEqual(extract_user_suggestion_decisions(statement, suggestions), [])
+        for statement, status in (
+            ("Não quero login.", "rejected"),
+            ("Aprovo login.", "confirmed"),
+            ("Quero incluir login futuramente.", "deferred"),
+            ("Vamos deixar login para depois.", "deferred"),
+        ):
+            with self.subTest(statement=statement):
+                decisions = extract_user_suggestion_decisions(statement, suggestions)
+                self.assertEqual(len(decisions), 1)
+                self.assertEqual(decisions[0].status, status)
+
+    def test_legacy_login_suggestion_without_explicit_decision_is_not_delivered(self):
+        from backend.memory.conversation_memory import MemoryCandidate, _upsert_candidate
+        discussion = "Não quero decidir sobre login ainda."
+        source_id = self.db.execute(
+            "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+            (discussion,),
+        ).lastrowid
+        _upsert_candidate(self.db, 1, source_id, MemoryCandidate(
+            "assistant_suggestion.login", "suggestion", "Sugestão de login.",
+            "rejected", "assistant"))
+        self.assertEqual(build_memory_context(self.db, 1, [], "Qual a decisão?",
+                                              incremental=True), "")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM conversation_memory").fetchone()[0], 1)
+
+    def test_login_discussion_preserves_confirmed_decision_and_source(self):
+        initial = "Sem login nesta primeira versão."
+        discussion = "Quero estudar como implementar login."
+        change = "Mudei de ideia: decidi incluir login na primeira versão."
+        for statement in (initial, discussion, change):
+            source_id = self.db.execute(
+                "INSERT INTO messages(conversation_id,role,content) VALUES(1,'user',?)",
+                (statement,),
+            ).lastrowid
+            persist_memory_from_history(self.db, 1, [], source_id, statement, incremental=True)
+            row = self.db.execute(
+                "SELECT content, source_message_id FROM conversation_memory "
+                "WHERE conversation_id=1 AND memory_key='constraint.login'"
+            ).fetchone()
+            if statement == initial:
+                self.assertIn("não haverá", row["content"])
+                original_id = source_id
+            elif statement == discussion:
+                self.assertIn("não haverá", row["content"])
+                self.assertEqual(row["source_message_id"], original_id)
+                self.assertIn("não haverá", build_memory_context(
+                    self.db, 1, [], discussion, incremental=True))
+            else:
+                self.assertIn("previsto", row["content"])
+                self.assertEqual(row["source_message_id"], source_id)
+
     def test_framework_alternatives_and_hypotheses_are_not_confirmed(self):
         for statement in (
             "Quero usar Flask ou FastAPI.",

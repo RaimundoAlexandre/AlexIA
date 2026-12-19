@@ -95,6 +95,49 @@ def _decision_clauses(text: str) -> list[str]:
     )
 
 
+def _login_choice(clause: str, *, suggestion: bool = False) -> bool | None:
+    """Recognize explicit login decisions, not nearby mentions or future plans."""
+    statement = re.sub(r"^\s*(?:mudei de ideia|corrigindo):\s*", "", clause.strip())
+    target = r"(?:um |o )?(?:sistema de )?login"
+    if suggestion:
+        target = r"(?:um |o |a )?(?:sistema de )?(?:login|autenticacao)"
+    first_version = r"(?: (?:na|nesta|nessa|para a) primeira versao)?"
+    action = r"(?: (?:usar|ter|incluir|implementar|utilizar))?"
+    application = r"quero (?:um |uma )?(?:aplicacao|aplicativo|app)(?: web)?"
+    if re.fullmatch(
+        rf"(?:sem|nao (?:quero|queremos|tera|teremos|havera|vou|vamos){action}) {target}{first_version}",
+        statement,
+    ) or re.fullmatch(rf"{application} sem {target}{first_version}", statement):
+        return False
+    if re.fullmatch(
+        rf"(?:quero|queremos|decidi|vou|vamos|teremos|tera){action} {target}{first_version}",
+        statement,
+    ) or re.fullmatch(rf"{application} com {target}{first_version}", statement):
+        return True
+    if suggestion:
+        if re.fullmatch(rf"(?:aprovo|aceito|confirmo|pode incluir|pode adicionar) {target}{first_version}", statement):
+            return True
+        if re.fullmatch(rf"(?:nao aprovo|rejeito|descarto|nao aceito|nao incluir) {target}{first_version}", statement):
+            return False
+    return None
+
+
+def _login_suggestion_status(clause: str) -> str | None:
+    choice = _login_choice(clause, suggestion=True)
+    if choice is not None:
+        return "confirmed" if choice else "rejected"
+    target = r"(?:o |a )?(?:sistema de )?(?:login|autenticacao)"
+    if re.fullmatch(
+        rf"(?:vamos deixar|deixo|deixamos|deixar|adiar|adiamos) {target}(?: para depois| para mais tarde)?",
+        clause.strip(),
+    ) or re.fullmatch(
+        rf"(?:quero|vamos|vou) (?:incluir|implementar|usar) {target} (?:futuramente|mais tarde|em outro momento)",
+        clause.strip(),
+    ):
+        return "deferred"
+    return None
+
+
 def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
     """Extract a small set of explicit, supported project facts from user text.
 
@@ -170,22 +213,10 @@ def extract_user_memory_candidates(content: str) -> list[MemoryCandidate]:
             next(iter(database_choices))]
         add("technology.database", "technology", f"Banco de dados: {selected_db}.")
 
-    login_is_excluded = (
-        re.search(r"\bsem (?:um )?(?:sistema de )?login\b", text) is not None
-        or re.search(
-            r"\bnao (?:quero|queremos|ter|tera|teremos|usar|utilizar|incluir|havera)\b"
-            r".{0,60}\blogin\b",
-            text,
-        ) is not None
-    )
-    login_is_included = (
-        not login_is_excluded
-        and re.search(
-            r"\b(?:quero|decidi|vou|vamos|vai|incluir|inclua|teremos|tera|com)\b"
-            r".{0,50}\blogin\b",
-            text,
-        ) is not None
-    )
+    login_choices = {_login_choice(clause) for clause in clauses}
+    login_choices.discard(None)
+    login_is_excluded = login_choices == {False}
+    login_is_included = login_choices == {True}
     if login_is_excluded:
         add(
             "constraint.login",
@@ -511,7 +542,8 @@ def extract_user_suggestion_decisions(
     decisions = []
     for memory_key, suggestion in available_suggestions.items():
         terms = topic_terms.get(memory_key, ())
-        statuses = {clause_status(clause) for clause in clauses
+        status_for = _login_suggestion_status if memory_key == "assistant_suggestion.login" else clause_status
+        statuses = {status_for(clause) for clause in clauses
                     if any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", clause)
                            for term in terms)}
         statuses.discard(None)
@@ -667,6 +699,16 @@ def build_memory_context(
             # Use a afirmação atualmente sustentada, não a versão antiga mais ampla.
             row = dict(row)
             row["content"] = candidate.content
+        if (row["memory_key"] == "assistant_suggestion.login"
+                and row["origin"] == "assistant" and row["source_role"] == "user"):
+            # Older suggestion decisions used a broad keyword heuristic.
+            # Do not deliver a status unsupported by the original user text.
+            suggestion = MemoryCandidate(row["memory_key"], row["category"],
+                                         row["content"], origin="assistant")
+            decisions = extract_user_suggestion_decisions(
+                row["source_content"], {suggestion.memory_key: suggestion})
+            if not decisions or decisions[0].status != row["status"]:
+                continue
         records[row["memory_key"]] = MemoryCandidate(
             memory_key=row["memory_key"],
             category=row["category"],

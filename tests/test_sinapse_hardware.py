@@ -250,7 +250,7 @@ class MeasurementTests(unittest.TestCase):
         mode_count = len(validation.INTEGRATION_MODES)
         expected_rows = len(validation.INTEGRATION_CASES) * mode_count
         self.assertEqual(len(rows), expected_rows)
-        self.assertEqual(len(packets), expected_rows - 2)  # Mediana: duas respostas diretas SINAPSE.
+        self.assertEqual(len(packets), expected_rows - 4)  # Contagem e mediana, nos dois braços com SINAPSE.
         payloads = iter(packets)
         for i in range(0, len(rows), mode_count):
             group = rows[i:i + mode_count]
@@ -262,6 +262,9 @@ class MeasurementTests(unittest.TestCase):
                     self.assertEqual(row["lessons"], [])
                 if row["source"] == "sinapse":
                     self.assertEqual(row["attempts"], [])
+                    self.assertEqual(row["qwen_attempts"], 0)
+                    if row["case"] == 3:
+                        self.assertIn("**1** a `COUNT(email)`", row["answer"])
                     continue
                 payload = next(payloads)
                 self.assertEqual(payload["seed"], row["seed"])
@@ -270,7 +273,7 @@ class MeasurementTests(unittest.TestCase):
                 delivered = any(m["content"].startswith("SINAPSE local.")
                                 for m in payload["messages"])
                 self.assertEqual(attempt["delivery"] == "enviada", delivered)
-                if row["case"] in (1, 2, 3, 5, 7) and row["sinapse"]:
+                if row["case"] in (1, 2, 5, 6, 7, 8) and row["sinapse"]:
                     self.assertTrue(attempt["prepared"])
                     self.assertEqual(attempt["delivery"],
                                      "omitida" if row["case"] == 2 else "enviada")
@@ -280,12 +283,10 @@ class MeasurementTests(unittest.TestCase):
                 self.assertNotIn("Resposta fictícia de teste", str(payload))
                 if row["case"] == 3:
                     self.assertIn("COUNT(email)", str(payload))
-                    if row["sinapse"]:
-                        self.assertTrue(any(
-                            "[dados/sqlite-count," in m["content"]
-                            and "strings vazias" in m["content"]
-                            for m in payload["messages"]
-                        ))
+                    self.assertFalse(row["sinapse"])
+                if row["case"] in (6, 8) and row["sinapse"]:
+                    self.assertTrue(any("[hardware/ssd-interface," in m["content"]
+                                        for m in payload["messages"]))
                 if row["case"] in (5, 7) and row["sinapse"]:
                     expected = "fisica-vento" if row["case"] == 5 else "fisica-conducao"
                     self.assertTrue(any(

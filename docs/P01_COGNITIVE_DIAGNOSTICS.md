@@ -110,3 +110,78 @@ Comparar respostas pareadas antes de investigar mudanças de roteamento,
 contexto ou desempenho. Não consolidar na master nem iniciar P02 sem
 avaliar os resultados. Nenhuma conclusão sobre qualidade real do Qwen,
 economia de tempo real, RAM/VRAM ou precisão geral foi emitida.
+
+## Resultado real do primeiro ensaio e correções dirigidas
+
+Relatório do criador de 19/12/2026 (Qwen real, Windows), candidata
+`2441f4f4ccc06633f5e2a3d852d0342aa7a8c857`: 16/16 solicitações respondidas,
+zero rejeição de contexto, zero retentativa, cinco de cinco referências
+entregues integralmente. Preparação do servidor 7,74 s. Medianas OFF/ON
+2,471/2,603 s; p95 3,466/5,340 s; 8/7 gerações. Tokens totais
+11799/12889. A amostra não demonstra ganho geral de qualidade ou velocidade.
+A contingência com estimativa de tokens não se reproduziu com tokenizador
+real. Manter 4096 tokens, modelo, runtime, parâmetros e orçamento.
+
+Causas observadas e mudanças:
+
+1. Caso 3: ambas as respostas contradisseram COUNT(coluna) para string vazia,
+   mesmo com a nota correta entregue. Verificação SQLite direta somente
+   para retomada ancorada na comparação COUNT(*)/COUNT(coluna) anterior
+   explícita, mesmo identificador ASCII e valor inequívoco (string vazia,
+   NULL ou zero). Consulta fixa parametrizada em memória; sem acesso a banco
+   do usuário, sem execução de SQL fornecido pelo usuário, sem presumir
+   totais. Outros pedidos preservam a geração normal.
+2. Casos 6/8: histórico recuperado, mas nenhuma referência SSD enviada.
+   Reaproveita a referência distribuída ssd-interface apenas para
+   clarificações/escolhas pronominais com âncora explícita nas duas últimas
+   perguntas, atravessando no máximo uma clarificação genérica. Não infere
+   equipamento nem velocidades; diferencia protocolo, formato e unidades.
+3. Caso 7: Qwen contradisse a condição térmica da nota. Orientação breve
+   para preservar fatos, condições, unidades e limites das evidências
+   locais; reforço específico para física. Notas continuam dados separados,
+   não instruções. Não é verificador semântico universal e não reexecuta
+   inferência; avaliar resposta neural real.
+4. Casos 5/7: o caminho independente com evidência estava optando pelo
+   prompt geral. Agora pode usar o compacto existente somente quando
+   independente, fast, sem pesquisa ou contexto de runtime/referenciado,
+   com prioridade de evidência e uma única mensagem selecionada. Demais
+   caminhos intactos. Sem alterar janela, limites de saída ou número
+   máximo de retentativas.
+
+Comparação do payload com transporte e contador simulados (mesmos oito
+pares/seed/configuração, contador fixo 800; não é tokenização real):
+
+| Indicador | Antes | Depois |
+| --- | ---: | ---: |
+| Caso 3, SINAPSE ON: tentativas Qwen | 1 | 0 |
+| Caso 6, SINAPSE ON: nota SSD entregue | não | sim |
+| Caso 8, SINAPSE ON: nota SSD entregue | não | sim |
+| Caso 5, SINAPSE ON: caracteres do payload textual | 5423 | 2473 |
+| Caso 7, SINAPSE ON: caracteres do payload textual | 5452 | 2502 |
+| Casos 5/7: limite normal de saída | 1000 | 1000 |
+
+Caracteres contam os conteúdos das mensagens, não bytes HTTP nem tokens.
+Redução aproximada de 54% nos dois casos demonstrados; economia neural
+real e qualidade ainda não confirmadas. Controles de assunto distante,
+SQL ambíguo, dialeto distinto, diferença entre NULL/zero/string vazia,
+histórico, evidência separada e caminho não independente passaram.
+
+### Reteste dirigido substitui o ensaio completo
+
+Com a AlexIA encerrada e branch P01 atualizada, execute na raiz:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\validate_answers.py --p01-retest
+```
+
+Apenas os cinco casos alterados (3, 5, 6, 7 e 8), dez solicitações,
+mesmas perguntas, IDs, sementes, alternância de ordem e critérios.
+Enviar `Logs/p01-reteste-*.txt`. Comparar esses mesmos pares no relatório
+anterior, não os totais dos oito casos contra os cinco. Não repetir
+casos 1, 2 e 4 ou os testes manuais M01-M12 nesta etapa.
+Não consolidar na master antes da confirmação orgânica do reteste.
+
+Validação desta candidata: 898/898 testes Python aprovados (incluindo
+corpus e escala já existentes), análise estática e diff-check sem erros.
+Frontend/JS inalterados; não repetir Node nem disparar CI manualmente.
+A master permanece na versão estável 0.4.5. Reteste com Qwen real pendente.

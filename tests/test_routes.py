@@ -469,7 +469,8 @@ class MessagePersistenceTests(unittest.TestCase):
                 if enabled:
                     key = ("windows-atalho", "fisica-condensacao")[i - 1]
                     self.assertIn(key, options["local_evidence"])
-                    self.assertFalse(options.get("standalone_explanation"))
+                    self.assertTrue(options["standalone_explanation"])
+                    self.assertTrue(options["prefer_local_evidence"])
                 else:
                     self.assertTrue(options["standalone_explanation"])
                     self.assertFalse(options.get("local_evidence"))

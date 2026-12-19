@@ -2334,7 +2334,7 @@ def _send_message(
                             "reasoning_problem",
                         }):
                     generation_options["prefer_local_evidence"] = True
-            elif standalone_explanation and research_metadata is None and not python_review_context:
+            if standalone_explanation and research_metadata is None and not python_review_context:
                 generation_options["standalone_explanation"] = True
             if feedback_delivery is not None:
                 generation_options["feedback_delivery"] = feedback_delivery

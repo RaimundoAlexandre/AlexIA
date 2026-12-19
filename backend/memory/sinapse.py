@@ -319,6 +319,51 @@ def _contextual_domain(question: str, history: list[dict] | None) -> str | None:
     return None
 
 
+
+# Only a clear clarification or pronominal compatibility question may inherit
+# the SSD topic. At most one generic clarification may separate the anchor.
+_SSD_CLARIFY = re.compile(r"(?:como assim|pode explicar melhor|explica melhor|explique melhor)")
+_SSD_CHOICE = re.compile(
+    r"(?:qual (?:deles|dessas|destes|destas)|"
+    r"(?:posso|consigo) (?:instalar|usar) (?:qualquer um|algum|um) "
+    r"(?:deles|delas)(?: no meu (?:computador|pc|notebook))?)"
+)
+
+
+def _ssd_followup_anchor(question: str, history: list[dict] | None) -> str | None:
+    current = " ".join(_normalize(question).split()).rstrip(" ?!.")
+    if not (_SSD_CLARIFY.fullmatch(current) or _SSD_CHOICE.fullmatch(current)):
+        return None
+    previous_users = [m.get("content", "") for m in reversed(history or [])
+                      if m.get("role") == "user"][:2]
+    if not previous_users or any(not isinstance(p, str) for p in previous_users):
+        return None
+    recent = " ".join(_normalize(previous_users[0]).split()).rstrip(" ?!.")
+    if _SSD_CLARIFY.fullmatch(recent):
+        if len(previous_users) != 2:
+            return None
+        anchor = previous_users[1]
+    else:
+        anchor = previous_users[0]
+    if len(anchor) > 1500 or "```" in anchor or "\n" in anchor:
+        return None
+    plain = _normalize(anchor)
+    words = _terms(anchor)
+    if (not ({"sata", "nvme"} <= words or
+             ("ssd" in words and re.search(r"\bm[.\s]?2\b", plain)))
+            or _other_language(anchor, words)
+            or words & set.union(*_CONTEXT_ALIASES.values())):
+        return None
+    concepts.expand(words, plain)
+    if "hardware_ssd_interface" not in words:
+        return None
+    # Do not inherit a mixed-topic question or live system query.
+    if (any(words & markers for area, markers in ROUTES.items() if area != "hardware")
+            or words & {"hoje", "atual", "preco", "cotacao", "pesquise", "traduzir", "traduza"}):
+        return None
+    return anchor
+
+
 def retrieve(question: str, *, today: date | None = None, domain_hint: str | None = None) -> list[Reference]:
     if len(question) > 1500 or "```" in question:
         return []
@@ -395,12 +440,18 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         return Consultation()
     domain = _contextual_domain(question, history)
     retrieval_question = question
+    inherited = None
+    ssd_anchor = None
     if not ordinary and not domain:
         inherited = _inherited_operation(question, history)
         if inherited:
             domain, operation = inherited
             retrieval_question = f"{question} {operation}"
-    if not ordinary and not domain:
+        else:
+            ssd_anchor = _ssd_followup_anchor(question, history)
+            if ssd_anchor:
+                retrieval_question = ssd_anchor
+    if not ordinary and not domain and not ssd_anchor:
         # Uma continuação pode nomear explicitamente a linguagem e a operação.
         # Nesse caso não é necessário herdar o domínio do histórico.
         words = _terms(question)
@@ -412,6 +463,8 @@ def consult(question: str, analysis: QuestionAnalysis, *,
             return Consultation()
     try:
         refs = retrieve(retrieval_question, domain_hint=domain)
+        if ssd_anchor:
+            refs = [ref for ref in refs if ref.area == "hardware" and ref.key == "ssd-interface"]
     except ConflictingSources:
         return Consultation(verified_answer=(
             "Encontrei informações incompatíveis nas referências locais sobre este ponto. "
@@ -427,11 +480,18 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         # Não altere identificadores SQL por normalização Unicode antes da conferência.
         verified = (specialists.verify(question, _normalize(question), areas, keys)
                     if ordinary and domain is None else None)
+        if inherited == ("sqlite", "count"):
+            previous = next((m.get("content", "") for m in reversed(history or [])
+                             if m.get("role") == "user"), "")
+            verified = specialists.verify_count_value_followup(
+                question, _normalize(question), previous, _normalize(previous), keys)
     except (ValueError, ArithmeticError, sqlite3.Error) as exc:
         logger.warning("Verificação SINAPSE indisponível (%s)", type(exc).__name__)
         verified = None
     # Só instruções da aplicação. As referências continuam fora do prompt de sistema.
     hints = " ".join(specialists.GUIDANCE[area] for area in sorted(areas))
+    if "ssd-interface" in keys:
+        hints += " Distinga protocolo e formato; não invente velocidades nem confunda Gb/s e GB/s."
     header = f"{_HEADER} {hints}"
     lines = [header]
     for ref in refs:

@@ -16,7 +16,7 @@ from statistics import mean, median
 GUIDANCE = {
     "hardware": "Distinga memória física, compartilhada, unidades e interfaces. Não infira a configuração atual.",
     "windows": "Distinga comportamento padrão de configuração específica. Não presuma acesso ao PC nem execute alterações.",
-    "fisica": "Explique o mecanismo físico e as condições. Diferencie grandezas, não inverta causa e efeito.",
+    "fisica": "Preserve as condições físicas da referência. Diferencie grandezas e não inverta causa e efeito.",
     "programacao": "Confira versão, efeito e retorno. Diferencie análise de execução.",
     "matematica": "Confira hipóteses e unidades. Peça dados ausentes.",
     "dados": "Confira dialeto, nulos e ordem. Não suponha o esquema real.",
@@ -206,6 +206,51 @@ def _database(text: str, keys: set[str]) -> str | None:
             f"e conta **{result[1]} valores**. O `7` entra na conta duas vezes. "
             f"Uma string vazia (`''`) também conta: se for acrescentada como quarta linha, "
             f"`COUNT(*)` será {empty_result[0]} e `COUNT({m[1]})` será {empty_result[1]}.")
+
+
+# Narrow continuation of a previously explicit SQLite COUNT comparison.
+_COUNT_VALUE = re.compile(
+    r"e se (?:o valor d[oa] |o campo |a coluna |o |a )?"
+    r"([a-z_][a-z0-9_]{0,31}) (?:for|contiver|tiver|conter) "
+    r"(?:uma? )?(string vazia|texto vazio|''|\"\"|null|zero|0)"
+)
+
+
+def verify_count_value_followup(
+    original: str, normalized: str, previous: str, previous_normalized: str,
+    keys: set[str],
+) -> str | None:
+    """Verify only a named value in the adjacent, explicit COUNT comparison."""
+    if "sqlite-count" not in keys:
+        return None
+    prior = _COUNT.fullmatch(_plain_question(previous_normalized))
+    current = _COUNT_VALUE.fullmatch(_plain_question(normalized))
+    if not prior or not current or prior[1] != current[1] or prior[1] in _SQL_SPECIAL_IDENTIFIERS:
+        return None
+    # Normalized identifiers must never silently replace the original SQL name.
+    raw_prior = re.search(r"count\(([^()]*)\)(?: no sqlite)?$",
+                          _plain_question(previous), re.IGNORECASE | re.ASCII)
+    raw_current = _COUNT_VALUE.fullmatch(_plain_question(original).lower())
+    if (not raw_prior or not raw_prior[1].isascii() or raw_prior[1].lower() != prior[1]
+            or not original.isascii() or not raw_current or raw_current[1] != prior[1]):
+        return None
+    value = None if current[2] == "null" else 0 if current[2] in {"zero", "0"} else ""
+    expected = 0 if value is None else 1
+    with closing(sqlite3.connect(":memory:")) as db:
+        checked = db.execute("WITH t(x) AS (VALUES (?)) SELECT count(*),count(x) FROM t",
+                             (value,)).fetchone()
+    if checked != (1, expected):
+        return _CONFLICT
+    column = raw_prior[1]
+    if value is None:
+        label, explanation = "NULL", "é um valor nulo; COUNT(coluna) não o conta"
+    elif value == 0:
+        label, explanation = "0", "é um valor não nulo, por isso entra na contagem"
+    else:
+        label, explanation = "''", "é uma string vazia, não é NULL; por isso entra na contagem"
+    return (f"`{label}` {explanation}. Em SQLite, essa linha acrescenta "
+            f"**1** a `COUNT(*)` e **{checked[1]}** a `COUNT({column})`. "
+            "Os totais da tabela dependem das outras linhas.")
 
 
 _UNITS = {"bytes": 1, "kb": 1000, "mb": 10**6, "gb": 10**9,

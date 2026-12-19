@@ -311,6 +311,7 @@ INTEGRATION_CASES = (
 )
 INTEGRATION_MODES = ((False, False), (True, False), (False, True), (True, True))
 P01_MODES = ((False, False), (True, False))
+P01_RETEST_CASES = frozenset({3, 5, 6, 7, 8})
 
 
 def _nonnegative_int(value):
@@ -359,10 +360,12 @@ def _metric_text(value):
 
 
 
-def compare_integration(generate, *, modes=INTEGRATION_MODES):
+def compare_integration(generate, *, modes=INTEGRATION_MODES, retest=False):
     """Mede interações sem modificar configuração, banco ou prompt de produção."""
-    if modes not in (INTEGRATION_MODES, P01_MODES):
+    if modes not in (INTEGRATION_MODES, P01_MODES) or (retest and modes != P01_MODES):
         raise ValueError("Combinações de ensaio inválidas.")
+    cases = [(i, case) for i, case in enumerate(INTEGRATION_CASES, 1)
+             if not retest or i in P01_RETEST_CASES]
     rows = []
     with TemporaryDirectory() as folder:
         path = Path(folder) / "integration.sqlite3"
@@ -374,7 +377,7 @@ def compare_integration(generate, *, modes=INTEGRATION_MODES):
             if any(feedback for _, feedback in modes):
                 seed_feedback()
             try:
-                for case, (question, turns, criterion) in enumerate(INTEGRATION_CASES, 1):
+                for case, (question, turns, criterion) in cases:
                     # Rotaciona a ordem para reduzir viés de aquecimento/cache.
                     offset = (case - 1) % len(modes)
                     order = modes[offset:] + modes[:offset]
@@ -444,7 +447,7 @@ def compare_integration(generate, *, modes=INTEGRATION_MODES):
                             "seconds": elapsed, "lessons": keys, "attempts": attempts,
                             "qwen_attempts": qwen_attempts, "problem": problem,
                         })
-                        print(f"Integração {len(rows)}/{len(modes) * len(INTEGRATION_CASES)}", flush=True)
+                        print(f"Integração {len(rows)}/{len(modes) * len(cases)}", flush=True)
             finally:
                 sinapse._prepare.cache_clear()
     return rows
@@ -533,7 +536,7 @@ def format_integration_report(rows, *, p01=False):
     return "\n".join(lines) + "\n"
 
 
-def main(*, sampling=False, sinapse_quality=False, integration=False, p01=False):
+def main(*, sampling=False, sinapse_quality=False, integration=False, p01=False, p01_retest=False):
     config = check_environment()
     print("Preparando o modelo local...", flush=True)
     try:
@@ -542,16 +545,18 @@ def main(*, sampling=False, sinapse_quality=False, integration=False, p01=False)
         startup_seconds = perf_counter() - startup
         if local._process is None or local._process.poll() is not None:
             raise RuntimeError("Não consegui confirmar que o servidor pertence ao teste.")
-        if p01:
+        if p01 or p01_retest:
             report_text = format_integration_report(
-                compare_integration(local.generate_reply, modes=P01_MODES), p01=True)
+                compare_integration(local.generate_reply, modes=P01_MODES, retest=p01_retest), p01=True)
             report_text = (
                 f"Preparação inicial do servidor: {startup_seconds:.2f} s (fora dos pares).\n"
                 f"Contexto: {config['context_size']} tokens; máximo normal: {config['max_tokens']}.\n"
-                "As gerações seguintes usam servidor já carregado; cache e amostragem podem variar.\n\n"
-                + report_text
+                "As gerações seguintes usam servidor já carregado; cache e amostragem podem variar.\n"
+                + ("Reteste dirigido: casos 3, 5, 6, 7 e 8. Compare somente os mesmos casos.\n"
+                   if p01_retest else "")
+                + "\n" + report_text
             )
-            prefix = "p01-integracao"
+            prefix = "p01-reteste" if p01_retest else "p01-integracao"
         elif integration:
             report_text = format_integration_report(compare_integration(local.generate_reply))
             prefix = "integracao"
@@ -584,8 +589,9 @@ if __name__ == "__main__":
     mode.add_argument("--sinapse", action="store_true", help="Compara qualidade dos quatro especialistas")
     mode.add_argument("--integration", action="store_true", help="Compara SINAPSE e aprendizado pelo backend")
     mode.add_argument("--p01", action="store_true", help="Ensaio P01 reduzido: oito pares SINAPSE, sem aprendizado")
+    mode.add_argument("--p01-retest", action="store_true", help="Reteste do P01: apenas casos 3, 5, 6, 7 e 8")
     args = parser.parse_args()
     try:
-        main(sampling=args.sampling, sinapse_quality=args.sinapse, integration=args.integration, p01=args.p01)
+        main(sampling=args.sampling, sinapse_quality=args.sinapse, integration=args.integration, p01=args.p01, p01_retest=args.p01_retest)
     except (HTTPException, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Validação interrompida. {error}") from None

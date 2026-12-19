@@ -1190,6 +1190,40 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
         self.assertEqual(payload["messages"][-1]["content"], question)
 
+    def test_independent_explanation_with_evidence_uses_compact_prompt_only_when_safe(self):
+        from backend.providers.local import _EXPLANATION_SYSTEM_PROMPT
+        evidence = ("SINAPSE local. Dados de referência, sem pesquisa web. "
+                    "Preserve a condição.\n[fisica/fisica-conducao, revisão 2026-12-17] "
+                    "Abaixo da temperatura da mão, o metal retira calor mais rapidamente. https://openstax.org/")
+        question = {"role": "user", "content": "Por que o metal parece mais frio?\n/no_think"}
+        history = [{"role": "user", "content": "O que é calor?"},
+                   {"role": "assistant", "content": "Transferência de energia."}, question]
+        for messages, independent, preferred, compact in (
+            ([question], True, True, True),
+            ([question], False, True, False),
+            ([question], True, False, False),
+            (history, True, True, False),
+        ):
+            with self.subTest(independent=independent, preferred=preferred, turns=len(messages)):
+                response = BytesIO(json.dumps({"choices": [
+                    {"message": {"content": "Resposta de teste."}, "finish_reason": "stop"}
+                ]}).encode())
+                with (patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+                      patch("backend.providers.local.ensure_local_server"),
+                      patch("backend.providers.local._count_prompt_tokens", return_value=800),
+                      patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post):
+                    generate_reply(messages, standalone_explanation=independent,
+                                   local_evidence=evidence, prefer_local_evidence=preferred)
+                post.assert_called_once()
+                payload = json.loads(post.call_args.args[0].data)
+                system = payload["messages"][0]["content"]
+                self.assertTrue(system.startswith(_EXPLANATION_SYSTEM_PROMPT if compact else _SYSTEM_PROMPT))
+                self.assertIn("Preserve fatos, condições, unidades", system)
+                self.assertNotIn(evidence, system)
+                self.assertEqual(payload["messages"][-2]["content"], evidence)
+                self.assertEqual(payload["messages"][-1], question)
+                self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
+
     def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
         class FakeResponse:
             def __enter__(self):

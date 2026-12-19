@@ -192,7 +192,7 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("[1, 2, 3]", consult("O que retorna list(range(1, 4))?",
                                        "Explique listas em Python.").verified_answer)
 
-    def test_followup_inherits_only_anchored_operation_for_local_evidence(self):
+    def test_followup_verifies_only_anchored_count_value(self):
         prior = "Qual é a diferença entre COUNT(*) e COUNT(email) no SQLite?"
         question = "E se o valor do email for uma string vazia?"
         def consult(q, *previous):
@@ -200,8 +200,18 @@ class SinapseTests(unittest.TestCase):
             return sn.consult(q, analyze_question(q, history=history), history=history)
         result = consult(question, prior)
         self.assertIn("sqlite-count", result.context)
-        self.assertIn("strings vazias", result.context)
-        self.assertIsNone(result.verified_answer)
+        self.assertIn("string vazia", result.context)
+        self.assertIn("**1** a `COUNT(email)`", result.verified_answer)
+        phone = "Qual a diferença entre COUNT(*) e COUNT(telefone) no SQLite?"
+        for value, expected in (("uma string vazia", 1), ("NULL", 0), ("zero", 1)):
+            self.assertIn(f"**{expected}** a `COUNT(telefone)`",
+                          consult(f"E se o campo telefone contiver {value}?", phone).verified_answer)
+        for ambiguous in ("E se o valor do email for vazio?",
+                          "E se o valor do email for uma string vazia e NULL?",
+                          "E se o valor do email for uma string vazia no PostgreSQL?"):
+            self.assertIsNone(consult(ambiguous, prior).verified_answer)
+        self.assertIsNone(consult("E se o valor do email for uma string vazia?",
+                                  "Compare COUNT(email) com AVG(email) no SQLite.").verified_answer)
         for previous in ((), (prior, "Como funciona uma garrafa térmica?"),
                          ("Compare COUNT(email) e AVG(email) no SQLite.",),
                          ("Explique COUNT(email) no SQLite e Python.",)):
@@ -210,6 +220,26 @@ class SinapseTests(unittest.TestCase):
                   "E se o email for vazio no PostgreSQL?",
                   "Como enviar um email vazio?"):
             self.assertEqual(consult(q, prior).context, "")
+
+    def test_ssd_followups_recover_only_adjacent_explicit_hardware_reference(self):
+        anchor = "Qual a diferença entre SSD SATA e NVMe?"
+        def consult(q, *previous):
+            history = [{"role": "user", "content": text} for text in previous]
+            return sn.consult(q, analyze_question(q, history=history), history=history)
+        for q, prior in (
+            ("Posso instalar qualquer um deles no meu computador?", (anchor,)),
+            ("Como assim?", (anchor, "Pode explicar melhor?")),
+            ("Como assim?", ("Todo SSD M.2 é compatível com qualquer placa-mãe?",)),
+        ):
+            with self.subTest(q=q, prior=prior):
+                result = consult(q, *prior)
+                self.assertIn("ssd-interface", result.context)
+                self.assertIsNone(result.verified_answer)
+        for prior in ((), (anchor, "Como funciona um motor?"),
+                      (anchor, "Pode explicar melhor?", "Como assim?"),
+                      ("Compare SSD SATA e NVMe em Python.",)):
+            self.assertNotIn("ssd-interface", consult("Como assim?", *prior).context)
+        self.assertNotIn("ssd-interface", consult("Qual a temperatura do metal?", anchor).context)
 
     def test_concepts_without_method_names_and_inverse_operation(self):
         join = self.context("Quero juntar todos os itens de outra lista em Python. O que uso?")

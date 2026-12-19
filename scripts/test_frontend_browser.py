@@ -60,6 +60,22 @@ def run():
                     assert page.locator("#provider-notice").is_hidden()
                     assert page.locator("#messages").is_hidden()
                     assert page.locator("#welcome").is_visible()
+                    # The identity palette is applied by the cascade, not just declared.
+                    for selector, prop, expected in (
+                        ("body", "backgroundColor", "rgb(16, 23, 32)"),
+                        (".sidebar", "backgroundColor", "rgb(25, 35, 47)"),
+                        ("#composer", "backgroundColor", "rgb(25, 35, 47)"),
+                        ("#new-chat", "backgroundColor", "rgb(40, 104, 189)"),
+                        ("#send-button", "backgroundColor", "rgb(40, 104, 189)"),
+                        ("#send-button", "color", "rgb(255, 255, 255)"),
+                        ("#sinapse-title", "color", "rgb(167, 139, 250)"),
+                        ("#learning-settings-title", "color", "rgb(167, 139, 250)"),
+                        ("#source-icons-enabled", "accentColor", "rgb(40, 104, 189)"),
+                    ):
+                        assert page.locator(selector).evaluate(
+                            "(el, prop) => getComputedStyle(el)[prop]", prop
+                        ) == expected, (width, height, selector, prop)
+                    assert page.locator('meta[name="theme-color"]').get_attribute("content") == "#101720"
                     welcome_box = page.locator("#welcome").bounding_box()
                     composer_box = page.locator("#composer").bounding_box()
                     assert composer_box["height"] <= 64, (width, height, composer_box)
@@ -107,6 +123,12 @@ def run():
                             "el => getComputedStyle(el).color"
                         ) == expected
                     assert page.locator("#message-99002 .message-body").inner_text() == "[color=red]literal[/color]"
+                    assert page.locator("#message-99002 .message-content").evaluate(
+                        "el => getComputedStyle(el).backgroundColor"
+                    ) == "rgb(40, 104, 189)"
+                    assert page.locator("#message-99001 .message-content").evaluate(
+                        "el => getComputedStyle(el).backgroundColor"
+                    ) == "rgba(0, 0, 0, 0)"
                     unsafe = page.locator("#message-99003 .message-body")
                     assert unsafe.locator("img").count() == 0
                     assert unsafe.locator("code").inner_text() == "[color=blue]código[/color]"
@@ -202,6 +224,9 @@ def run():
                     assert cards.nth(0).locator(".message-research-title").inner_text() == "[2] Python"
                     assert cards.nth(1).locator(".message-research-title").inner_text().startswith("[7]")
                     assert sources.locator(".message-source-icon svg").count() == 2
+                    assert sources.locator(".message-source-icon").first.evaluate(
+                        "el => getComputedStyle(el).color"
+                    ) == "rgb(57, 189, 248)"
                     assert cards.nth(0).locator(".message-research-domain").inner_text() == "python.org · Fonte oficial"
                     assert sources.locator("img").count() == 0
                     for card in cards.all():
@@ -300,12 +325,8 @@ def run():
                     """)
                     assert page.locator('link[rel="icon"]').get_attribute("href") == "/assets/alexia-logo.svg"
                     page.evaluate("""() => {
-                        const activity = document.createElement('div');
-                        activity.className = 'activity-indicator';
-                        const mark = document.createElement('span');
-                        mark.className = 'activity-spinner';
-                        activity.append(mark);
-                        document.body.append(activity);
+                        const {indicator} = createActivityIndicator();
+                        document.body.append(indicator);
                     }""")
                     assert page.locator(".activity-spinner").evaluate(
                         "el => getComputedStyle(el).animationName") == "none"
@@ -313,6 +334,21 @@ def run():
                         "el => el.classList.add('is-visible')")
                     assert page.locator(".activity-spinner").evaluate(
                         "el => getComputedStyle(el).animationName") == "alexia-brand-breathe"
+                    # Memory is violet, every other known activity is cyan.
+                    for state, expected in (
+                        ("memory_lookup", "rgb(167, 139, 250)"),
+                        ("knowledge_lookup", "rgb(167, 139, 250)"),
+                        ("web_search", "rgb(57, 189, 248)"),
+                        ("source_compare", "rgb(57, 189, 248)"),
+                        ("verification", "rgb(57, 189, 248)"),
+                        ("analysis", "rgb(57, 189, 248)"),
+                        ("finalizing", "rgb(57, 189, 248)"),
+                        ("unknown", "rgb(57, 189, 248)"),
+                    ):
+                        label = page.locator(".activity-label")
+                        label.evaluate("(el, state) => updateActivityLabel(el, {state})", state)
+                        assert label.evaluate("el => getComputedStyle(el).color") == expected
+                        assert label.inner_text().strip()
                     page.emulate_media(reduced_motion="reduce")
                     assert page.locator(".activity-spinner").evaluate(
                         "el => getComputedStyle(el).animationName") == "none"

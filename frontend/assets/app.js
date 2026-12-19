@@ -1126,7 +1126,7 @@ function createActivityIndicator() {
 
   const label = document.createElement("span");
   label.className = "activity-label";
-  label.textContent = ACTIVITY_LABELS.preparing;
+  updateActivityLabel(label, { state: "preparing" });
 
   indicator.append(spinner, label);
   return { indicator, label };
@@ -1152,16 +1152,22 @@ function activityLabelFor(status) {
   return ACTIVITY_LABELS[state] || ACTIVITY_LABELS.analysis;
 }
 
+// The existing activity state alone determines the presentation (not model text).
+function updateActivityLabel(label, status) {
+  const nextLabel = activityLabelFor(status);
+  if (label.textContent !== nextLabel) label.textContent = nextLabel;
+  const state = status?.state;
+  const tone = state === "memory_lookup" || state === "knowledge_lookup" ? "memory" : "processing";
+  if (label.dataset.tone !== tone) label.dataset.tone = tone;
+}
+
 async function refreshActivityStatus(conversationId, labelElement) {
   if (activityStatusLoading || !labelElement?.isConnected) return;
   activityStatusLoading = true;
   try {
     const status = await api(`/conversations/${conversationId}/activity`);
     if (!labelElement.isConnected || labelElement.dataset.finished) return;
-    const nextLabel = activityLabelFor(status);
-    if (labelElement.textContent !== nextLabel) {
-      labelElement.textContent = nextLabel;
-    }
+    updateActivityLabel(labelElement, status);
   } catch {
     // A falha temporária do indicador não deve interromper a geração.
   } finally {
@@ -1196,7 +1202,7 @@ async function waitForReplyDisplay(started, label) {
   // A resposta já está salva. Não consultar mais o servidor durante a pausa visual.
   stopActivityStatusPolling(true);
   label.dataset.finished = "true";
-  label.textContent = ACTIVITY_LABELS.finalizing;
+  updateActivityLabel(label, { state: "finalizing" });
   await new Promise(resolve => window.setTimeout(resolve, Math.ceil(remaining)));
 }
 

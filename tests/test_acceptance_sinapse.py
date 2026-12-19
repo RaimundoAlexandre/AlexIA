@@ -55,31 +55,31 @@ class SinapseCorpusTests(unittest.TestCase):
     def sample(self, oracle):
         return next(c for c in self.cases if c['oracle'] == oracle)
 
-    def answer(self, text):
-        return text + '\n\nSINAPSE · Referências locais · [fonte](https://example.org)'
+    def sourced(self, text):
+        return text + '\n\nFontes · [fonte](https://example.org)'
 
     def test_number_checks_primary_result_not_incidental_value(self):
         c = self.sample('number')
         n = c['inputs']['expected']
-        self.assertTrue(check_answer(c, self.answer(f'Resultado **{n}**.')))
-        self.assertFalse(check_answer(c, self.answer(f'Resultado **9999999**. O valor {n} foi citado.')))
-        self.assertFalse(check_answer(c, f'Resultado **{n}**.'))
+        self.assertTrue(check_answer(c, f'Resultado **{n}**.'))
+        self.assertFalse(check_answer(c, f'Resultado **9999999**. O valor {n} foi citado.'))
+        self.assertFalse(check_answer(c, self.sourced(f'Resultado **{n}**.')))
 
     def test_list_and_summary_oracles(self):
         c = next(c for c in self.cases if c['oracle'] == 'range_list' and c['inputs']['expected'] == [0, 1])
-        self.assertTrue(check_answer(c, self.answer('Você vai obter `[0, 1]`.')))
+        self.assertTrue(check_answer(c, 'Você vai obter `[0, 1]`.'))
         for value in ('[0, true]', '[1, 0]', '[0, 1, 2]', '[0, 1.0]'):
-            self.assertFalse(check_answer(c, self.answer(f'Você vai obter `{value}`.')))
+            self.assertFalse(check_answer(c, f'Você vai obter `{value}`.'))
         c = self.sample('range_summary')
         n, first, last, step = c['inputs']['expected']
-        self.assertTrue(check_answer(c, self.answer(f'A lista teria {n} valores. Começa em `{first}` e termina em `{last}`, com passo `{step}`.')))
-        self.assertFalse(check_answer(c, self.answer(f'A lista teria {n} valores. Começa em `{first}` e termina em `{last+1}`, com passo `{step}`.')))
+        self.assertTrue(check_answer(c, f'A lista teria {n} valores. Começa em `{first}` e termina em `{last}`, com passo `{step}`.'))
+        self.assertFalse(check_answer(c, f'A lista teria {n} valores. Começa em `{first}` e termina em `{last+1}`, com passo `{step}`.'))
 
     def test_unit_oracle_preserves_case(self):
         c = self.sample('unit')
         n, unit = c['inputs']['expected']
-        self.assertTrue(check_answer(c, self.answer(f'Equivale a **{n} {unit}**.')))
-        self.assertFalse(check_answer(c, self.answer(f'Equivale a **{n} {unit.lower()}**.')))
+        self.assertTrue(check_answer(c, self.sourced(f'Equivale a **{n} {unit}**.')))
+        self.assertFalse(check_answer(c, self.sourced(f'Equivale a **{n} {unit.lower()}**.')))
 
     def test_abstention_is_not_a_conflict_or_error_message(self):
         c = self.sample('none')
@@ -89,11 +89,11 @@ class SinapseCorpusTests(unittest.TestCase):
 
     def test_error_and_count_oracles(self):
         c = self.sample('range_error')
-        self.assertTrue(check_answer(c, self.answer('O Python lança um `ValueError` porque o passo é zero.')))
-        self.assertFalse(check_answer(c, self.answer('`TypeError` porque o passo é zero.')))
+        self.assertTrue(check_answer(c, 'O Python lança um `ValueError` porque o passo é zero.'))
+        self.assertFalse(check_answer(c, '`TypeError` porque o passo é zero.'))
         c = self.sample('count')
-        self.assertTrue(check_answer(c, self.answer('**3 produtos**, **2** com preço.')))
-        self.assertFalse(check_answer(c, self.answer('**2 produtos**, **3** com preço.')))
+        self.assertTrue(check_answer(c, self.sourced('**3 produtos**, **2** com preço.')))
+        self.assertFalse(check_answer(c, self.sourced('**2 produtos**, **3** com preço.')))
 
 
 if __name__ == '__main__':

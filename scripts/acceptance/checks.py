@@ -28,9 +28,9 @@ def check_sinapse(case):
     question = case["inputs"]["question"]
     result = sinapse.consult(question, analyze_question(question))
     require(len(result.context) <= 750, "evidence_overflow")
+    require(check_answer(case, result.verified_answer), "unexpected_" + case["oracle"])
     if case["oracle"] != "none":
         require("https://" in result.context and "revisão" in result.context, "missing_evidence")
-    require(check_answer(case, result.verified_answer), "unexpected_" + case["oracle"])
     return "abstained" if case["oracle"] == "none" else "verified"
 
 

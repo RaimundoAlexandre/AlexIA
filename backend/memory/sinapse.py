@@ -19,6 +19,7 @@ from datetime import date
 from threading import RLock
 from pathlib import Path
 
+from backend.analysis.dialogue_style import method_followup, subject_history
 from backend.analysis.context_evidence import SHORT_LOCAL_HEADER
 from backend.analysis.cognitive_coordinator import is_research_complement_candidate
 from backend.analysis.question_analyzer import QuestionAnalysis, _refers_to_latest_explanation
@@ -278,7 +279,8 @@ def _inherited_operation(question: str, history: list[dict] | None) -> tuple[str
     if not isinstance(previous, str) or len(previous) > 1500 or "```" in previous:
         return None
     prior = _terms(previous)
-    if _other_language(previous, prior):
+    if (_other_language(previous, prior)
+            or prior & {"postgresql", "postgres", "mysql", "mariadb", "oracle", "duckdb", "sqlserver"}):
         return None
     domains = {domain for domain, aliases in _CONTEXT_ALIASES.items() if prior & aliases}
     if len(domains) != 1:
@@ -294,7 +296,9 @@ def _inherited_operation(question: str, history: list[dict] | None) -> tuple[str
         rf"\b{re.escape(operation)}\s*\(\s*([a-z_][a-z0-9_]{{1,63}})\s*\)",
         _normalize(previous),
     )) - {"null", "true", "false", "none", "valor", "valores", "coluna", "dados"}
-    if not arguments & _terms(question):
+    # An explicit request for the method may reuse a unique operation as
+    # evidence only. The specialist still requires its own exact arguments.
+    if not method_followup(question) and not arguments & _terms(question):
         return None
     return domain, operation
 
@@ -448,6 +452,7 @@ def consult(question: str, analysis: QuestionAnalysis, *,
             and not (analysis.explicit_search_requested or analysis.requires_web_search
                      or analysis.requires_current_information)):
         return Consultation()
+    history = subject_history(history)
     domain = _contextual_domain(question, history)
     retrieval_question = question
     inherited = None

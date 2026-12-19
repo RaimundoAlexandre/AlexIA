@@ -294,6 +294,47 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("[1, 2, 3]", consult("O que retorna list(range(1, 4))?",
                                        "Explique listas em Python.").verified_answer)
 
+    def test_style_turn_preserves_shared_context_across_subjects(self):
+        from backend.analysis.question_analyzer import select_relevant_history
+
+        for anchor, followup, key in (
+            ("Explique listas em Python.", "E se eu utilizar extend()?", "python-listas"),
+            ("Explique map em JavaScript.", "E como faço isso nele?", "js-map"),
+            ("Qual a diferença entre SSD SATA e NVMe?", "Como assim?", "ssd-interface"),
+            ("Qual é a diferença entre COUNT(*) e COUNT(email) no SQLite?",
+             "E se o valor do email for uma string vazia?", "sqlite-count"),
+        ):
+            with self.subTest(subject=key):
+                history = [
+                    {"role": "user", "content": anchor},
+                    {"role": "assistant", "content": "Explicação anterior"},
+                    {"role": "user", "content": "Responda sempre de forma resumida."},
+                    {"role": "assistant", "content": "Ok."},
+                ]
+                analysis = analyze_question(followup, history)
+                result = sn.consult(followup, analysis, history=history)
+                self.assertIn(key, result.context)
+                selected = select_relevant_history(history, analysis, current_question=followup)
+                self.assertEqual(selected, history[:2])
+                self.assertIn("Seja breve", " ".join(analysis.guidance))
+                if key == "sqlite-count":
+                    self.assertIn("**1** a `COUNT(email)`", result.verified_answer)
+                else:
+                    self.assertIsNone(result.verified_answer)
+
+    def test_method_followup_does_not_invent_domain_or_cross_topic(self):
+        for previous in ("Compare map e filter em JavaScript.",
+                         "Compare COUNT(email) no SQLite e no PostgreSQL.",
+                         "Responda em tópicos sobre a gravidade."):
+            history = [{"role": "user", "content": "Explique append em Python."},
+                       {"role": "user", "content": previous},
+                       {"role": "assistant", "content": "SQLite COUNT(email)"},
+                       {"role": "user", "content": "Seja mais breve."}]
+            q = "Como faço isso nele?"
+            result = sn.consult(q, analyze_question(q, history), history=history)
+            self.assertEqual(result.context, "")
+            self.assertIsNone(result.verified_answer)
+
     def test_followup_verifies_only_anchored_count_value(self):
         prior = "Qual é a diferença entre COUNT(*) e COUNT(email) no SQLite?"
         question = "E se o valor do email for uma string vazia?"

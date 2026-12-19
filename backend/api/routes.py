@@ -2003,21 +2003,8 @@ def _send_message(
                     referenced_message_characters = archived_size
             conversation_activity.set_state(conversation_id, "memory_lookup")
             question_analysis = analyze_question(content, history=history)
-            # A seleção temática pode conter lacunas. A herança de domínio
-            # só usa perguntas realmente adjacentes à mensagem atual.
-            sinapse_history = []
-            if (sinapse_enabled and provider == "local" and history
-                    and not question_analysis.requires_web_search
-                    and not question_analysis.requires_current_information
-                    and (sinapse.contextual_candidate(content)
-                         or (question_analysis.requires_conversation_context
-                             and sinapse.inherited_operation_candidate(content)))):
-                recent = db.execute(
-                    "SELECT role,content FROM messages WHERE conversation_id=? "
-                    "AND role='user' AND id<? ORDER BY id DESC LIMIT 2",
-                    (conversation_id, user_message_id),
-                ).fetchall()
-                sinapse_history = [dict(row) for row in reversed(recent)]
+            # load_history already provides adjacent turns before this message,
+            # including on retry. SINAPSE selects user anchors from that window.
             # An explicit link correction is a new, scoped research task. Never
             # let Qwen claim it read a page from a URL in the conversation.
             normalized_content = normalize_place_text(content)
@@ -2453,7 +2440,7 @@ def _send_message(
                     context=sinapse.research_context_for(content, question_analysis)
                 )
             else:
-                consultation = sinapse.consult(content, question_analysis, history=sinapse_history)
+                consultation = sinapse.consult(content, question_analysis, history=history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.

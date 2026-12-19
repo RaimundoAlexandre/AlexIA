@@ -11,7 +11,8 @@ from backend.analysis.conversation_requests import local_intent, python_builtin_
 from backend.analysis.music_requests import music_request
 from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import brief_request, recent_brief_request, geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
+from backend.analysis.dialogue_style import brief_request, recent_brief_request, method_followup, subject_history
+from backend.analysis.research_intent import geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
 from backend.analysis.text_art import (
@@ -1153,7 +1154,7 @@ def _implicit_previous_choice(text: str) -> bool:
 
 def _refers_to_latest_explanation(question: str) -> bool:
     text = " ".join(_normalize(question).split())
-    if SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
+    if method_followup(question) or SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
         return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
@@ -1185,6 +1186,8 @@ def select_relevant_history(
     if not history or analysis.intent in {"greeting", "local_date_request", "local_time_request"}:
         return []
 
+    if analysis.requires_conversation_context and _refers_to_latest_explanation(current_question):
+        history = subject_history(history)
     turns: list[list[dict[str, str]]] = []
     current_turn: list[dict[str, str]] = []
 

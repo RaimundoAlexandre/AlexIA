@@ -10,6 +10,8 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
+from backend.analysis.dialogue_style import style_only
+
 _DISCOURSE = re.compile(r"^(?:(?:agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
 _QUERY = re.compile(
     r"^(?:(?:eu\s+)?(?:quero|preciso|gostaria)\s+(?:de\s+)?(?:saber|conhecer)\s+|"
@@ -233,11 +235,6 @@ _BEACH_REQUEST = re.compile(
     r"praias? (?:de |da cidade de |do municipio de |em |nessa |dessa )?"
     r"(?P<where>[a-z'-]+(?: [a-z'-]+){0,7}?)(?: agora)?[?!.]*"
 )
-_BRIEF = re.compile(
-    r"(?:(?:pfv?|por favor),? )?(?:sempre )?responda (?:minhas perguntas )?"
-    r"(?:sempre )?(?:de forma (?:resumida|breve|curta)|resumidamente)"
-    r"(?:,? a ?menos que eu peca mais (?:informacoes|detalhes))?[?!.]*"
-)
 _RECALL_CITY = re.compile(
     r"(?:a gente acabou de falar|acabamos de falar) (?:de|sobre) "
     r"([a-z'-]+(?: [a-z'-]+){0,7}?),? (?:(?:vc|voce) )?lembra[?!.]*"
@@ -266,14 +263,6 @@ def _recent_user_texts(history):
             yield normalize_place_text(value)
 
 
-def brief_request(text):
-    return "sempre" in text and bool(_BRIEF.fullmatch(text))
-
-
-def recent_brief_request(history):
-    return any(brief_request(text) for text in _recent_user_texts(history))
-
-
 def _catalogued_followup(question, history):
     text = normalize_place_text(question)
     beach = _BEACH_REQUEST.fullmatch(text)
@@ -299,7 +288,7 @@ def _catalogued_followup(question, history):
     # Traverse only recognized, adjacent user turns. A formatting preference
     # doesn't introduce a different subject. Never inherit generated details.
     for prior in _recent_user_texts(history):
-        if _BRIEF.fullmatch(prior):
+        if style_only(prior):
             continue
         if correction:
             if _RECALL_CITY.fullmatch(prior):
@@ -333,7 +322,7 @@ def geographic_clarification(question, history):
     text = normalize_place_text(question)
     if _correction_target(text) and not _catalogued_followup(question, history):
         for prior in _recent_user_texts(history):
-            if _RECALL_CITY.fullmatch(prior) or _BRIEF.fullmatch(prior):
+            if _RECALL_CITY.fullmatch(prior) or style_only(prior):
                 continue
             if _BEACH_REQUEST.fullmatch(prior):
                 return "Qual é o município e a sigla do estado? Preciso confirmar o lugar antes de listar praias."
@@ -343,7 +332,7 @@ def geographic_clarification(question, history):
     recall = _RECALL_CITY.fullmatch(text)
     if recall and recall[1] in municipality_index():
         for prior in _recent_user_texts(history):
-            if _BRIEF.fullmatch(prior) or _BEACH_REQUEST.fullmatch(prior):
+            if style_only(prior) or _BEACH_REQUEST.fullmatch(prior):
                 continue
             short = _SHORT_CITY.fullmatch(prior)
             anchor = public_place_subject(prior)

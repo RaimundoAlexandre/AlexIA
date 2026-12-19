@@ -335,6 +335,12 @@ class SinapseTests(unittest.TestCase):
         self.assertEqual({ref.key for ref in refs}, {"media"})
         self.assertIn("A média é **3**", self.verified("Calcule a média de 2, 3 e 4"))
 
+    def test_tie_at_cutoff_preserves_strictly_higher_scoring_references(self):
+        question = "No Windows, qual a diferença entre GB e GiB para o tamanho de um arquivo no FAT32?"
+        refs = sn.retrieve(question, today=DAY)
+        self.assertEqual([ref.key for ref in refs], ["binario"])
+        self.assertEqual(sn.retrieve("Python: sort, range, append", today=DAY), [])
+
     def test_bundled_pack_collection_has_no_overlapping_canonical_conflicts(self):
         from backend.memory.knowledge_audit import audit_collection
         result = audit_collection(self.packs, sn.ROUTES)

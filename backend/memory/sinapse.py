@@ -418,7 +418,9 @@ def retrieve(question: str, *, today: date | None = None, domain_hint: str | Non
         raise ConflictingSources("contrato de verificação local")
     hits.sort(key=lambda item: (-item[0], item[1].area, item[1].key))
     if len(hits) > MAX_RECORDS and hits[MAX_RECORDS - 1][0] == hits[MAX_RECORDS][0]:
-        return []
+        cutoff = hits[MAX_RECORDS][0]
+        # Preserva apenas resultados estritamente acima do empate no corte.
+        return [ref for score, ref in hits[:MAX_RECORDS] if score > cutoff]
     return [ref for score, ref in hits[:MAX_RECORDS]]
 
 

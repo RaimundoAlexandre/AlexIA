@@ -1196,6 +1196,48 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
                 "de aprendizado; eles não guardam o texto original das respostas ou dos comentários. "
                 "As preferências explicitamente salvas ficam em registros separados e também permanecem. "
                 "Nenhuma conversa foi excluída por esta pergunta.")
+    if intent in {"app_identity", "app_version_goal"}:
+        purpose = ("Sou a AlexIA, um assistente pessoal criado por Raimundo Alexandre. "
+                   "Meu objetivo é ajudar com explicações, programação e tarefas do dia a dia. "
+                   "A aplicação executa localmente; os modelos de linguagem têm autoria própria, "
+                   "distinta da criação da AlexIA.")
+        return (f"A versão da AlexIA em execução é {health()['version']}. {purpose}"
+                if intent == "app_version_goal" else purpose)
+    if intent in {"app_model", "app_model_path"}:
+        if provider != "local":
+            return "Neste modo de demonstração, não estou usando um modelo de linguagem local."
+        status = get_local_status()
+        configured = status.get("model_path")
+        loaded = status.get("loaded_model_path")
+
+        def valid_path(value):
+            return (isinstance(value, str) and bool(value.strip())
+                    and not any(ch in value for ch in ("\r", "\n", "`")))
+
+        def model_name(value):
+            return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+        if intent == "app_model_path":
+            if not valid_path(configured):
+                return "Não consegui identificar o caminho do arquivo de modelo configurado."
+            if status.get("model_file_exists") is True:
+                file_state = "O arquivo foi encontrado nesse caminho."
+            elif status.get("model_file_exists") is False:
+                file_state = "O arquivo não foi encontrado nesse caminho."
+            else:
+                file_state = "Não consegui confirmar se o arquivo existe."
+            return (f"Caminho do arquivo de modelo configurado:\n\n```text\n{configured}\n```\n\n"
+                    f"{file_state} O caminho no disco não comprova, sozinho, que o modelo está carregado.")
+        if status.get("server_ready") is True and status.get("model_loaded") is True and valid_path(loaded):
+            if status.get("model_matches_config") is True:
+                return f"O modelo carregado atualmente é `{model_name(loaded)}`."
+            if status.get("model_matches_config") is False:
+                return (f"O servidor informa que `{model_name(loaded)}` está carregado, mas é diferente "
+                        "do modelo configurado na AlexIA; não posso confirmar seu uso pela aplicação.")
+        if valid_path(configured):
+            return (f"O modelo configurado é `{model_name(configured)}`. "
+                    "Não consegui confirmar que ele está carregado atualmente.")
+        return "Não consegui identificar o modelo configurado ou carregado atualmente."
     if intent == "app_version":
         return f"A versão da AlexIA em execução é {health()['version']}."
     if intent in {"app_capabilities", "app_limitations"}:

@@ -390,6 +390,22 @@ class SinapseTests(unittest.TestCase):
     def verified(self, question):
         return sn.consult(question, analyze_question(question)).verified_answer
 
+    def test_source_visibility_preserves_internal_evidence(self):
+        for q in ("Calcule a média de 2, 3 e 4", "Em Python, o que retorna list(range(3))?",
+                  "Calcule a hipotenusa com catetos 5 e 12 em Python."):
+            with self.subTest(q=q):
+                result = sn.consult(q, analyze_question(q))
+                self.assertNotIn("https://", result.verified_answer)
+                self.assertIn("https://", result.context)
+                self.assertIn("revisão", result.context)
+                cited = self.verified(q + " Cite as fontes.")
+                self.assertTrue(cited.startswith(result.verified_answer))
+                self.assertIn("https://", cited)
+        self.assertIn("[matemática]", cited)
+        self.assertIn("[programação]", cited)
+        self.assertIn("[hardware]", self.verified("8 GB em MB"))
+        self.assertIsNone(self.verified("Calcule a média de 2, 3 e 4. Cite as fontes e faça um poema."))
+
     def test_copied_complete_questions_keep_direct_calculation(self):
         q = "Calcule a hipotenusa com catetos 5 e 12 em Python."
         for text in [q, "> "+q, "“"+q+"”", '"'+q+'"', "**"+q+"**", q+"\u200b",
@@ -398,8 +414,7 @@ class SinapseTests(unittest.TestCase):
                 answer = self.verified(text) or ""
                 self.assertIn("A hipotenusa mede **13**", answer)
                 self.assertIn("math.hypot(5, 12)", answer)
-                self.assertIn("[matemática]", answer)
-                self.assertIn("[programação]", answer)
+                self.assertNotIn("https://", answer)
         for text in ["> "+q+"\nExplique sem código.", "Traduza: “"+q+"”", "**"+q,
                      q.replace("12", "1\u200b2"), q+" Agora troque os valores."]:
             with self.subTest(text=text):
@@ -414,8 +429,7 @@ class SinapseTests(unittest.TestCase):
         self.assertIn("raiz dessa soma", answer)
         self.assertIn("math.hypot(5, 12)", answer)
         self.assertIn("13.0", answer)
-        self.assertIn("[matemática]", answer)
-        self.assertIn("[programação]", answer)
+        self.assertNotIn("https://", answer)
         other = self.verified("Calcule a hipotenusa com catetos 8 e 15")
         self.assertIn("**17**", other)
         self.assertIn("√289", other)
@@ -456,8 +470,7 @@ class SinapseTests(unittest.TestCase):
         answer = self.verified("Calcule a hipotenusa com catetos 3 e 4 em Python.")
         self.assertIn("A hipotenusa mede **5**", answer)
         self.assertIn("math.hypot(3, 4)", answer)
-        self.assertIn("[matemática]", answer)
-        self.assertIn("[programação]", answer)
+        self.assertNotIn("https://", answer)
         self.assertIn("≈ 1,4142", self.verified("Hipotenusa com catetos 1 e 1"))
         self.assertIn("positivo", self.verified("Hipotenusa com catetos 3 e 0"))
 

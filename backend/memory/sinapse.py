@@ -430,6 +430,13 @@ class Consultation:
     verified_answer: str | None = None
 
 
+_SOURCE_SUFFIX = re.compile(
+    r"(?:[.,?]\s*|\s)(?:com|cite|inclua|mostre|indique)\s+(?:(?:a|as)\s+)?"
+    r"(?:fontes?|refer[eê]ncias?|documenta[cç][aã]o)(?:\s+oficia(?:l|is))?[.?]?\s*$",
+    re.IGNORECASE,
+)
+
+
 def consult(question: str, analysis: QuestionAnalysis, *,
             history: list[dict] | None = None) -> Consultation:
     ordinary = eligible(analysis)
@@ -480,7 +487,9 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         # A busca tolera caixa e acentos. A verificação preserva identificadores
         # sensíveis a maiúsculas, sinais e expoentes, inclusive na expressão original.
         # Não altere identificadores SQL por normalização Unicode antes da conferência.
-        verified = (specialists.verify(question, _normalize(question), areas, keys)
+        requested = _SOURCE_SUFFIX.search(question) if ordinary and domain is None else None
+        expression = question[:requested.start()] if requested else question
+        verified = (specialists.verify(expression, _normalize(expression), areas, keys)
                     if ordinary and domain is None else None)
         if inherited == ("sqlite", "count"):
             previous = next((m.get("content", "") for m in reversed(history or [])
@@ -513,9 +522,12 @@ def consult(question: str, analysis: QuestionAnalysis, *,
                 lines = candidate
                 break
     if verified:
-        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware", "windows": "Windows", "fisica": "física"}
-        sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
-        answer = f"{verified}\n\nSINAPSE · Referências locais · {sources}"
+        answer = verified
+        if requested or areas - {"matematica", "programacao"}:
+            names = {"programacao": "programação", "matematica": "matemática",
+                     "dados": "SQLite", "hardware": "hardware", "windows": "Windows", "fisica": "física"}
+            sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
+            answer += f"\n\nFontes · {sources}"
         # Manter a procedência no diagnóstico da consulta, fora da geração.
         provenance = "\n".join(f"[{r.area}/{r.key}, revisão {r.reviewed}] {r.source}" for r in refs)
         extra = f"{header} Verificação local: {verified.replace(chr(10), ' ')}\n{provenance}"

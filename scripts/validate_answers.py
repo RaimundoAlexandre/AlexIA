@@ -2,6 +2,8 @@
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from math import ceil
+import re
 from statistics import median
 import sys
 from tempfile import TemporaryDirectory
@@ -308,23 +310,74 @@ INTEGRATION_CASES = (
      "Retoma SSDs e comunicação, sem voltar ao céu; não confunde protocolo com formato físico."),
 )
 INTEGRATION_MODES = ((False, False), (True, False), (False, True), (True, True))
+P01_MODES = ((False, False), (True, False))
 
 
-def compare_integration(generate):
+def _nonnegative_int(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _completion_usage(calls):
+    """Read existing provider diagnostics; never estimate missing server usage."""
+    return [
+        {"prompt_tokens": _nonnegative_int(call.args[3]),
+         "completion_tokens": _nonnegative_int(call.args[4])}
+        for call in calls
+        if len(call.args) == 11
+        and isinstance(call.args[0], str)
+        and call.args[0].startswith("Geração local: modo=%s duração=%.2fs prompt_tokens=%s ")
+    ]
+
+
+def _pipeline_attempts(calls):
+    counts = [
+        _nonnegative_int(call.args[-1]) for call in calls
+        if (len(call.args) == 14
+            and isinstance(call.args[0], str)
+            and call.args[0].startswith("Pipeline da mensagem: total_ms=")
+            and call.args[0].endswith("qwen_attempts=%d"))
+        or (len(call.args) == 2 and call.args[0] == "Pipeline não concluído: qwen_attempts=%d")
+    ]
+    return counts[0] if len(counts) == 1 else None
+
+
+def _total_tokens(row, field):
+    count = row.get("qwen_attempts")
+    usage = [entry for attempt in row["attempts"] for entry in attempt.get("usage", [])]
+    if count is None or len(usage) != count:
+        return None
+    values = [_nonnegative_int(entry.get(field)) for entry in usage]
+    return sum(values) if all(value is not None for value in values) else None
+
+
+def _known_total(values):
+    return sum(values) if all(value is not None for value in values) else None
+
+
+def _metric_text(value):
+    return "indisponível" if value is None else str(value)
+
+
+
+def compare_integration(generate, *, modes=INTEGRATION_MODES):
     """Mede interações sem modificar configuração, banco ou prompt de produção."""
+    if modes not in (INTEGRATION_MODES, P01_MODES):
+        raise ValueError("Combinações de ensaio inválidas.")
     rows = []
     with TemporaryDirectory() as folder:
         path = Path(folder) / "integration.sqlite3"
         database.initialize_database(path)
         with (patch.object(routes, "connect", partial(database.connect, path)),
               patch.object(sinapse, "INDEXES", Path(folder) / "indices"),
+              patch.object(sinapse, "REVISION_STORE", Path(folder) / "knowledge"),
               patch.object(routes, "execute_research", side_effect=RuntimeError("Pesquisa não permitida no teste."))):
-            seed_feedback()
+            if any(feedback for _, feedback in modes):
+                seed_feedback()
             try:
                 for case, (question, turns, criterion) in enumerate(INTEGRATION_CASES, 1):
                     # Rotaciona a ordem para reduzir viés de aquecimento/cache.
-                    offset = (case - 1) % len(INTEGRATION_MODES)
-                    order = INTEGRATION_MODES[offset:] + INTEGRATION_MODES[:offset]
+                    offset = (case - 1) % len(modes)
+                    order = modes[offset:] + modes[:offset]
                     seed = 9320 + case
                     for enabled, feedback in order:
                         chat = routes.create_conversation()["conversation"]["id"]
@@ -341,36 +394,57 @@ def compare_integration(generate):
                         attempts = []
 
                         def traced_generate(history, **options):
-                            # Captura somente o diagnóstico do provedor, sem salvar prompt.
+                            # Captura somente diagnósticos, sem salvar prompt.
                             with patch.object(local.logger, "info", wraps=local.logger.info) as log:
-                                result = generate(history, sampling_seed=seed, **options)
-                            states = [call.args[1] for call in log.call_args_list
-                                      if len(call.args) == 2
-                                      and call.args[0] == "SINAPSE: evidência na geração aceita=%s"
-                                      and call.args[1] in ("enviada", "omitida")]
-                            attempts.append({
-                                "prepared": bool(options.get("local_evidence")),
-                                "delivery": states[-1] if states else None,
-                            })
-                            return result
+                                try:
+                                    return generate(history, sampling_seed=seed, **options)
+                                finally:
+                                    states = [call.args[1] for call in log.call_args_list
+                                              if len(call.args) == 2
+                                              and call.args[0] == "SINAPSE: evidência na geração aceita=%s"
+                                              and call.args[1] in ("enviada", "parcial", "omitida")]
+                                    attempts.append({
+                                        "prepared": bool(options.get("local_evidence")),
+                                        "delivery": states[-1] if states else None,
+                                        "prepared_ids": sorted(set(re.findall(
+                                            r"\[([a-z]+/[a-z0-9-]+), revisão", options.get("local_evidence") or ""
+                                        ))),
+                                        "usage": _completion_usage(log.call_args_list),
+                                    })
 
                         started = perf_counter()
-                        with patch.object(routes, "generate_local_reply", traced_generate):
-                            result = routes.send_message(chat, routes.MessageInput(content=question))
+                        problem = None
+                        result = None
+                        with (patch.object(routes, "generate_local_reply", traced_generate),
+                              patch.object(routes.logger, "info", wraps=routes.logger.info) as pipeline_log):
+                            try:
+                                result = routes.send_message(chat, routes.MessageInput(content=question))
+                            except HTTPException as exc:
+                                # A rejected prompt is a case-specific outcome,
+                                # not grounds to conceal it or to relax the context.
+                                # Other failures stop the benchmark as before.
+                                if modes != P01_MODES or not isinstance(exc.__cause__, local.PromptBudgetError):
+                                    raise
+                                problem = "PromptBudgetError"
                         elapsed = perf_counter() - started
-                        with routes.connect() as db:
-                            keys = [r[0] for r in db.execute(
-                                "SELECT lesson_key FROM assistant_feedback_learning_applications "
-                                "WHERE assistant_message_id=? ORDER BY lesson_key",
-                                (result["assistant_message_id"],),
-                            )]
+                        qwen_attempts = _pipeline_attempts(pipeline_log.call_args_list)
+                        keys = []
+                        if result is not None:
+                            with routes.connect() as db:
+                                keys = [r[0] for r in db.execute(
+                                    "SELECT lesson_key FROM assistant_feedback_learning_applications "
+                                    "WHERE assistant_message_id=? ORDER BY lesson_key",
+                                    (result["assistant_message_id"],),
+                                )]
                         rows.append({
                             "case": case, "question": question, "criterion": criterion,
                             "seed": seed, "sinapse": enabled, "feedback": feedback,
-                            "answer": result["assistant_message"], "source": result["source"],
+                            "answer": result["assistant_message"] if result else "",
+                            "source": result["source"] if result else None,
                             "seconds": elapsed, "lessons": keys, "attempts": attempts,
+                            "qwen_attempts": qwen_attempts, "problem": problem,
                         })
-                        print(f"Integração {len(rows)}/{4 * len(INTEGRATION_CASES)}", flush=True)
+                        print(f"Integração {len(rows)}/{len(modes) * len(INTEGRATION_CASES)}", flush=True)
             finally:
                 sinapse._prepare.cache_clear()
     return rows
@@ -386,24 +460,36 @@ def integration_metrics(rows):
             continue
         attempts = [attempt for row in group for attempt in row["attempts"]]
         prepared = [attempt for attempt in attempts if attempt["prepared"]]
+        durations = sorted(row["seconds"] for row in group)
         metrics.append({
             "sinapse": sinapse_enabled, "feedback": feedback_enabled,
-            "cases": len(group), "median_seconds": median(row["seconds"] for row in group),
+            "cases": len(group), "failed": sum(bool(row.get("problem")) for row in group),
+            "median_seconds": median(row["seconds"] for row in group),
+            "p95_seconds": durations[ceil(0.95 * len(durations)) - 1],
+            # Compatibility: generations historically counted provider invocations.
             "generations": len(attempts),
+            "qwen_attempts": _known_total([row.get("qwen_attempts") for row in group]),
+            "prompt_tokens": _known_total([_total_tokens(row, "prompt_tokens") for row in group]),
+            "completion_tokens": _known_total([_total_tokens(row, "completion_tokens") for row in group]),
             "prepared": len(prepared),
             "delivered": sum(a["delivery"] == "enviada" for a in prepared),
+            "partial": sum(a["delivery"] == "parcial" for a in prepared),
             "omitted": sum(a["delivery"] == "omitida" for a in prepared),
-            "unknown": sum(a["delivery"] not in {"enviada", "omitida"} for a in prepared),
+            "unknown": sum(a["delivery"] not in {"enviada", "parcial", "omitida"} for a in prepared),
             "with_lessons": sum(bool(row["lessons"]) for row in group),
-            "direct": sum(not row["attempts"] for row in group),
+            "direct": sum(not row["attempts"] and not row.get("problem") for row in group),
         })
     return metrics
 
 
-def format_integration_report(rows):
+def format_integration_report(rows, *, p01=False):
     lines = [
         "AlexIA | Ensaio integrado SINAPSE e aprendizado",
-        "Quatro combinações pelo backend real; histórico fixo, mesma semente por caso.",
+        ("Dois braços pelo backend real: SINAPSE desligada/ligada, aprendizado desligado."
+         if p01 else "Quatro combinações pelo backend real; histórico fixo, mesma semente por caso."),
+        "Histórico fixo, mesma semente por caso; pacotes SINAPSE distribuídos.",
+        "Tokens informados pelo servidor, sem estimativa de dados ausentes; inclui retentativas.",
+        "Tempos por caso incluem eventuais rejeições de contexto; p95 amostral com poucos casos.",
         "Avaliações fictícias, pesquisa proibida e banco temporário.",
         "Compare precisão, completude, continuidade e naturalidade antes de consultar a chave.",
         "A entrega de evidência não comprova obediência; votos não medem causalidade.",
@@ -415,38 +501,58 @@ def format_integration_report(rows):
         lines.extend(["", f"Caso {case} | semente {group[0]['seed']}",
                       group[0]["question"], f"Critérios: {group[0]['criterion']}"])
         for label, row in zip("ABCD", group):
-            lines.extend(["", f"Resposta {label}", row["answer"]])
+            lines.extend(["", f"Resposta {label}", row["answer"] or "[Sem resposta: orçamento de contexto excedido.]"])
             key.append(f"Caso {case}/{label}: SINAPSE={row['sinapse']}; "
                        f"feedback={row['feedback']}; origem={row['source']}; "
                        f"{row['seconds']:.2f} s; orientações={', '.join(row['lessons']) or 'nenhuma'}")
+            key.append(f"  Tentativas Qwen: {_metric_text(row.get('qwen_attempts'))}; "
+                       f"tokens prompt: {_metric_text(_total_tokens(row, 'prompt_tokens'))}; "
+                       f"tokens saída: {_metric_text(_total_tokens(row, 'completion_tokens'))}.")
             if not row["attempts"]:
                 key.append("  Sem chamada ao modelo.")
             for i, attempt in enumerate(row["attempts"], 1):
-                key.append(f"  Geração {i}: evidência preparada={attempt['prepared']}; "
-                           f"entrega={attempt['delivery'] or 'não registrada'}")
+                key.append(f"  Chamada ao provedor {i}: evidência preparada={attempt['prepared']}; "
+                           f"entrega={attempt['delivery'] or 'não registrada'}; "
+                           f"notas preparadas={', '.join(attempt.get('prepared_ids', [])) or 'nenhuma'}")
             if len(row["attempts"]) > 1:
-                key.append("  Mais de uma geração; o diagnóstico não identifica qual texto foi persistido.")
+                key.append("  Mais de uma chamada ao provedor; o diagnóstico não identifica qual texto foi persistido.")
     lines.extend(["", "CHAVE DE IDENTIFICAÇÃO — consultar após avaliar as respostas.", *key,
                   "", "MÉTRICAS POR COMBINAÇÃO — não representam taxa de acerto."])
     for m in integration_metrics(rows):
         lines.append(
             f"SINAPSE={m['sinapse']}; avaliações={m['feedback']}; casos={m['cases']}; "
-            f"mediana={m['median_seconds']:.3f}s; gerações={m['generations']}; "
+            f"falhas de contexto={m['failed']}; "
+            f"mediana={m['median_seconds']:.3f}s; p95={m['p95_seconds']:.3f}s; "
+            f"chamadas ao provedor={m['generations']}; tentativas Qwen={_metric_text(m['qwen_attempts'])}; "
+            f"tokens prompt={_metric_text(m['prompt_tokens'])}; "
+            f"tokens saída={_metric_text(m['completion_tokens'])}; "
             f"sem geração={m['direct']}; respostas com orientações={m['with_lessons']}; "
             f"evidências preparadas={m['prepared']}; enviadas={m['delivered']}; "
-            f"omitidas={m['omitted']}; entrega desconhecida={m['unknown']}"
+            f"parciais={m['partial']}; omitidas={m['omitted']}; entrega desconhecida={m['unknown']}"
         )
     return "\n".join(lines) + "\n"
 
 
-def main(*, sampling=False, sinapse_quality=False, integration=False):
-    check_environment()
+def main(*, sampling=False, sinapse_quality=False, integration=False, p01=False):
+    config = check_environment()
     print("Preparando o modelo local...", flush=True)
     try:
+        startup = perf_counter()
         local.ensure_local_server()
+        startup_seconds = perf_counter() - startup
         if local._process is None or local._process.poll() is not None:
             raise RuntimeError("Não consegui confirmar que o servidor pertence ao teste.")
-        if integration:
+        if p01:
+            report_text = format_integration_report(
+                compare_integration(local.generate_reply, modes=P01_MODES), p01=True)
+            report_text = (
+                f"Preparação inicial do servidor: {startup_seconds:.2f} s (fora dos pares).\n"
+                f"Contexto: {config['context_size']} tokens; máximo normal: {config['max_tokens']}.\n"
+                "As gerações seguintes usam servidor já carregado; cache e amostragem podem variar.\n\n"
+                + report_text
+            )
+            prefix = "p01-integracao"
+        elif integration:
             report_text = format_integration_report(compare_integration(local.generate_reply))
             prefix = "integracao"
         elif sinapse_quality:
@@ -477,8 +583,9 @@ if __name__ == "__main__":
     mode.add_argument("--sampling", action="store_true", help="Compara presence_penalty 1.5 e 0.5")
     mode.add_argument("--sinapse", action="store_true", help="Compara qualidade dos quatro especialistas")
     mode.add_argument("--integration", action="store_true", help="Compara SINAPSE e aprendizado pelo backend")
+    mode.add_argument("--p01", action="store_true", help="Ensaio P01 reduzido: oito pares SINAPSE, sem aprendizado")
     args = parser.parse_args()
     try:
-        main(sampling=args.sampling, sinapse_quality=args.sinapse, integration=args.integration)
+        main(sampling=args.sampling, sinapse_quality=args.sinapse, integration=args.integration, p01=args.p01)
     except (HTTPException, OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Validação interrompida. {error}") from None

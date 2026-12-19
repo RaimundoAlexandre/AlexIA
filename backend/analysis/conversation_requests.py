@@ -102,6 +102,19 @@ _MODEL_ORIGIN_REQUEST = re.compile(
 )
 
 
+# Information about deleting a chat is not authorization to delete one.
+_CHAT_DELETE = r"(?:excluir|apagar|deletar|remover) (?:uma |a |um |o |esta |este )?(?:conversa|chat)"
+_CHAT_STORED = r"(?:historico|mensagens|avaliacoes|feedback|aprendizado|preferencias|memoria)"
+_CHAT_SUBJECT = rf"(?:o |a |os |as |meu |minhas |meus )?{_CHAT_STORED}"
+_CHAT_DELETE_INFO = re.compile(
+    rf"(?:(?:se (?:eu )?|ao ){_CHAT_DELETE},? "
+    rf"(?:o que acontece com {_CHAT_SUBJECT}(?: e (?:com )?{_CHAT_SUBJECT})*"
+    rf"|(?:eu )?perco {_CHAT_SUBJECT}(?: e {_CHAT_SUBJECT})*"
+    rf"|{_CHAT_SUBJECT} (?:permanece[m]?|continua[m]?|e[m]? (?:apagado|excluido|removido)s?))"
+    rf"|{_CHAT_DELETE} (?:tambem )?(?:apaga|exclui|remove) {_CHAT_SUBJECT})"
+)
+
+
 def local_intent(text, raw):
     if len(text) > 180:
         return None
@@ -113,12 +126,23 @@ def local_intent(text, raw):
         return "farewell"
     if _MODEL_ORIGIN_REQUEST.fullmatch(text):
         return "model_origin"
+    if _CHAT_DELETE_INFO.fullmatch(text):
+        return "chat_deletion_info"
     if re.fullmatch(r"qual (?:e )?(?:a )?minha (?:placa de video|placa grafica|gpu)(?: atual)?", text):
         return "local_gpu"
-    if re.fullmatch(r"qual (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|ver[sc]ao(?: atual)? da alexia)", text):
+    if re.fullmatch(
+        r"(?:qual|que) (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|"
+        r"ver[sc]ao(?: atual)? (?:da (?:alexia|aplicacao)|do aplicativo))"
+        r"(?: (?:atual|em execucao|esta em execucao|esta rodando))?", text
+    ):
         return "app_version"
-    if re.fullmatch(r"quais (?:sao )?(?:as )?suas (?:limitacoes|capacidades)", text):
-        return "app_capabilities"
+    capability = re.fullmatch(
+        r"quais (?:sao )?(?:as )?(?:suas (limitacoes|capacidades)|"
+        r"(limitacoes|capacidades) (?:da (?:alexia|aplicacao)|do aplicativo))", text
+    )
+    if capability:
+        kind = capability[1] or capability[2]
+        return "app_limitations" if kind == "limitacoes" else "app_capabilities"
     if re.fullmatch(r"(?:obviamente )?(?:eu )?(?:estava falando|falei|quis dizer|me referia) "
                     r"(?:(?:de|a) )?(?:um |o )?video (?:do|no) youtube", text):
         return "video_followup"

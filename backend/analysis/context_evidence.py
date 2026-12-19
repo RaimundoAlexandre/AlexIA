@@ -15,6 +15,11 @@ def _compact_local_evidence(evidence: str) -> str:
     return "\n".join(lines[:2])
 
 
+def has_multiple_local_references(evidence: str) -> bool:
+    """Only recognize the existing two-record local SINAPSE packet format."""
+    return evidence.startswith("SINAPSE local.") and bool(_compact_local_evidence(evidence))
+
+
 def _local_evidence_status(evidence: str, messages: list[dict[str, str]]) -> str:
     """Report only the evidence adjacent to the current request, not old history."""
     if len(messages) < 3 or messages[-2].get("role") != "user":

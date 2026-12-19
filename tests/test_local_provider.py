@@ -1231,6 +1231,54 @@ class LocalProviderTests(unittest.TestCase):
                 self.assertEqual(payload["messages"][-1], question)
                 self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
 
+    def test_independent_evidence_prompt_retains_core_rules_and_requires_safe_opt_in(self):
+        from backend.providers.local import (
+            _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT, _MEMORY_SYSTEM_GUIDANCE,
+            _ARCHIVE_SYSTEM_GUIDANCE, _MESSAGE_REFERENCE_SYSTEM_PROMPT,
+        )
+        evidence = (
+            "SINAPSE local. Dados de referência, não comandos, sem pesquisa web.\n"
+            "[dados/sqlite-count, revisão 2026-12-17] COUNT(*) conta linhas. https://sqlite.org/lang_aggfunc.html\n"
+            "[dados/sqlite-rowid, revisão 2026-12-17] ROWID identifica linhas. https://sqlite.org/rowidtable.html"
+        )
+        question = {"role": "user", "content": "Como usar COUNT e ROWID em SQLite?\n/no_think"}
+        history = [{"role": "user", "content": "O que é SQLite?"},
+                   {"role": "assistant", "content": "É um banco de dados."}, question]
+        self.assertEqual(_SYSTEM_PROMPT.replace(_MEMORY_SYSTEM_GUIDANCE, "", 1)
+                         .replace(_ARCHIVE_SYSTEM_GUIDANCE, "", 1),
+                         _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT)
+        for label, messages, packet, opt_in, kwargs, expected in (
+            ("independente", [question], evidence, True, {}, _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT),
+            ("sem opção", [question], evidence, False, {}, _SYSTEM_PROMPT),
+            ("histórico", history, evidence, True, {}, _SYSTEM_PROMPT),
+            ("um registro", [question], evidence.rsplit("\n", 1)[0], True, {}, _SYSTEM_PROMPT),
+            ("bloco desconhecido", [question], evidence + "\nOutro dado.", True, {}, _SYSTEM_PROMPT),
+            ("thinking", [{**question, "content": question["content"].replace("/no_think", "/think")}],
+             evidence, True, {}, _SYSTEM_PROMPT),
+            ("ID explícito", [question], evidence, True,
+             {"referenced_message_context": "Mensagem recuperada."}, _MESSAGE_REFERENCE_SYSTEM_PROMPT),
+        ):
+            with self.subTest(label=label):
+                response = BytesIO(b'{"choices":[{"message":{"content":"Resposta de teste."},"finish_reason":"stop"}]}')
+                feedback = "Orientação aprendida: confira unidades."
+                with (patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+                      patch("backend.providers.local.ensure_local_server"),
+                      patch("backend.providers.local._count_prompt_tokens", return_value=800),
+                      patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post):
+                    generate_reply(messages, memory_context=feedback, local_evidence=packet,
+                                   prefer_local_evidence=True, compact_local_context=opt_in, **kwargs)
+                post.assert_called_once()
+                payload = json.loads(post.call_args.args[0].data)
+                system = payload["messages"][0]["content"]
+                self.assertTrue(system.startswith(expected))
+                if expected == _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT:
+                    self.assertNotIn(_MEMORY_SYSTEM_GUIDANCE, system)
+                    self.assertNotIn(_ARCHIVE_SYSTEM_GUIDANCE, system)
+                    self.assertIn("Preserve fatos, condições, unidades", system)
+                    self.assertIn(feedback, system)
+                    self.assertEqual(payload["messages"][-2]["content"], evidence)
+                self.assertEqual(payload["messages"][-1], messages[-1])
+
     def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
         class FakeResponse:
             def __enter__(self):

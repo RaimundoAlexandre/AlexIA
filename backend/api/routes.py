@@ -48,6 +48,7 @@ from backend.analysis.text_art import (
     drawing_edit_guidance, apply_semantic_drawing_edit,
 )
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
+from backend.analysis.context_evidence import has_multiple_local_references
 from backend.analysis.cognitive_coordinator import (
     ResearchAction, choose_research, is_research_complement_candidate, should_consult_sinapse,
 )
@@ -2137,9 +2138,12 @@ def _send_message(
                     ),
                 )
             )
-            standalone_explanation = question_analysis.standalone_explanation and not (
+            without_personal_context = not (
                 memory_context or user_preferences_context or preference_storage_context
                 or referenced_message_context or literal_message_reply is not None
+            )
+            standalone_explanation = (
+                question_analysis.standalone_explanation and without_personal_context
             )
             analysis_context = (
                 "\n".join(question_analysis.guidance) if standalone_explanation or context_free
@@ -2494,6 +2498,19 @@ def _send_message(
                             "reasoning_problem",
                         }):
                     generation_options["prefer_local_evidence"] = True
+                    # Opt in only for an independent, two-reference packet
+                    # with no applicable personal/archival/artifact context.
+                    # Keep the selected analysis and feedback intact; the
+                    # provider retains runtime facts and its core directions.
+                    if (without_personal_context and not selected_history
+                            and not archived_artifact_context and semantic_artifact is None
+                            and not python_review_context
+                            and not question_analysis.requires_current_information
+                            and not question_analysis.requires_web_search
+                            and not question_analysis.requires_factual_evidence
+                            and question_analysis.reasoning_mode == "fast"
+                            and has_multiple_local_references(consultation.context)):
+                        generation_options["compact_local_context"] = True
             if standalone_explanation and research_metadata is None and not python_review_context:
                 generation_options["standalone_explanation"] = True
             if feedback_delivery is not None:

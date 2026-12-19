@@ -107,3 +107,47 @@ casos e rejeitou o orçamento em um; não prova que o tokenizador real faça
 o mesmo. Não flexibilizar a reserva de saída nem a detecção de runtime
 para forçar a entrega. A próxima análise da P04 deve verificar essa etapa
 com o tokenizador real e avaliar seletivamente a redundância do prompt.
+
+## Terceira intervenção — entrega de evidências ao provedor local
+
+Reprodução pela rota real de mensagens, incluindo classificador,
+memória SQLite e acervo local SINAPSE: mesmo após preparar as duas
+referências completas, o prompt geral acrescido das orientações
+de análise podia consumir o orçamento de entrada. No cenário dirigido
+de contingência, sete perguntas chegaram à geração sem as referências
+completas e uma excedeu o orçamento. A contagem usou o estimador
+conservador existente após simular indisponibilidade do tokenizador;
+o transporte HTTP da geração também foi simulado. Não é benchmark
+de inferência real com Qwen.
+
+Separar, sem reescrever, os módulos do prompt geral dedicados a memória
+estruturada e recuperação de mensagens arquivadas. Só selecionar o perfil
+reduzido quando a rota registrar solicitação independente, rápida, sem
+histórico selecionado, memória pessoal, preferência aplicável, revisão
+Python, artefato ativo, pedido atual/factual externo ou dados de pesquisa,
+e houver dois registros locais completos. O provedor revalida formato
+das referências, histórico e modo. Mantém identidade, precisão, adaptação
+de estilo, privacidade, análise, feedback, orientações de formato,
+detecção e fatos de runtime quando pertinentes, além das regras de
+fidelidade a dados locais. O prompt geral anterior foi preservado
+byte a byte; os perfis específicos anteriores mantêm precedência.
+
+| Indicador (oito casos dirigidos) | Antes | Depois |
+| --- | ---: | ---: |
+| Duas referências completas no payload de geração | 0/8 | 8/8 |
+| Solicitações que chegaram ao transporte de geração | 7/8 | 8/8 |
+| Prompt geral base para o perfil novo (caracteres) | 4456 | 2501 |
+| Contexto / saída rápida / margem de segurança (tokens configurados) | 4096 / 1000 / 256 | 4096 / 1000 / 256 |
+
+Cada novo caso entregou a pergunta original, ambas as referências
+sem truncamento (IDs, notas, revisões e URLs) e uma única chamada
+de geração, sem pesquisa externa. Controles preservam histórico,
+memória estruturada relevante, regras gerais quando não há opt-in
+ou duas referências válidas, modo thinking e recuperação por ID.
+A orientação aprendida permanece no perfil reduzido. 30/30 testes
+de continuidade, 81/81 do provedor, 919/919 Python e Pyflakes aprovados.
+A redução de 43,9% refere-se aos caracteres do prompt base nesse
+perfil, não ao total de tokens, à latência, à VRAM ou à qualidade
+das respostas. O runtime Qwen/llama.cpp nem seu tokenizador real
+estavam disponíveis neste ambiente; validar esses pontos de forma
+agrupada ao final da P04. Não alterar a lista de prioridades.

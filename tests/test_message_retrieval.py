@@ -64,6 +64,24 @@ class MessageRetrievalTests(unittest.TestCase):
             len("Conteúdo integral da mensagem setenta e dois."),
         )
 
+    def test_history_references_are_limited_to_messages_before_current_request(self):
+        self.db.executemany(
+            "INSERT INTO messages(id, conversation_id, role, content) VALUES(?,1,?,?)",
+            [(77, "user", "PEDIDO ATUAL"), (78, "assistant", "MENSAGEM POSTERIOR")],
+        )
+        request = "Recupere as mensagens #72, #76, #77 e #78 integralmente."
+        context, characters = build_requested_message_context(
+            self.db, 1, request, before=77
+        )
+        reply = build_literal_message_reply(self.db, 1, request, before=77)
+        for output in (context, reply):
+            self.assertIn("Conteúdo integral da mensagem setenta e dois.", output)
+            self.assertIn("#76, #77, #78", output)
+            self.assertNotIn("PEDIDO ATUAL", output)
+            self.assertNotIn("MENSAGEM POSTERIOR", output)
+            self.assertNotIn("Conteúdo privado de outra conversa.", output)
+        self.assertEqual(characters, len("Conteúdo integral da mensagem setenta e dois."))
+
     def test_returns_empty_context_when_no_explicit_message_ids_are_requested(self):
         context, characters = build_requested_message_context(
             self.db,

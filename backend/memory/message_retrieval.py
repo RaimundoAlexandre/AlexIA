@@ -52,14 +52,22 @@ def _load_requested_rows(
     db: Any,
     conversation_id: int,
     requested_ids: list[int],
+    *,
+    before: int | None = None,
 ) -> dict[int, Any]:
     if not requested_ids:
         return {}
     placeholders = ",".join("?" for _ in requested_ids)
+    # The current request is already persisted when retrieval runs.
+    # A historical reference must not resolve to itself or later messages.
+    boundary = " AND id<?" if before is not None else ""
+    params = (conversation_id, *requested_ids)
+    if before is not None:
+        params += (before,)
     rows = db.execute(
         "SELECT id, role, content FROM messages "
-        f"WHERE conversation_id=? AND id IN ({placeholders})",
-        (conversation_id, *requested_ids),
+        f"WHERE conversation_id=? AND id IN ({placeholders})" + boundary,
+        params,
     ).fetchall()
     return {int(row["id"]): row for row in rows}
 
@@ -94,6 +102,8 @@ def build_literal_message_reply(
     db: Any,
     conversation_id: int,
     user_content: str,
+    *,
+    before: int | None = None,
 ) -> str | None:
     """
     Build exact-content responses in Python, bypassing LLM generation.
@@ -115,7 +125,7 @@ def build_literal_message_reply(
         return None
 
     requested_ids = all_ids[:_MAX_REFERENCED_IDS]
-    found = _load_requested_rows(db, conversation_id, requested_ids)
+    found = _load_requested_rows(db, conversation_id, requested_ids, before=before)
     parts = [
         "RECUPERAÇÃO LITERAL DO HISTÓRICO",
         "Fonte: registros originais do SQLite da conversa atual.",
@@ -173,6 +183,8 @@ def build_requested_message_context(
     db: Any,
     conversation_id: int,
     user_content: str,
+    *,
+    before: int | None = None,
 ) -> tuple[str, int]:
     """
     Load explicitly requested messages from the current conversation only.
@@ -186,7 +198,7 @@ def build_requested_message_context(
         return "", 0
 
     requested_ids = all_ids[:_MAX_REFERENCED_IDS]
-    found = _load_requested_rows(db, conversation_id, requested_ids)
+    found = _load_requested_rows(db, conversation_id, requested_ids, before=before)
 
     parts = [
         "REFERÊNCIAS EXATAS DO HISTÓRICO SOLICITADAS PELO USUÁRIO",
@@ -296,7 +308,7 @@ def build_archived_artifact_context(db, conversation_id: int, question: str, bef
     # Preserve source provenance and the same protected prompt path used by
     # explicit ID references, including its token-budget and trust boundaries.
     context, size = build_requested_message_context(
-        db, conversation_id, f"mensagens #{request['id']} #{answer['id']}"
+        db, conversation_id, f"mensagens #{request['id']} #{answer['id']}", before=before
     )
     return (heading + "\nConfira se a resposta recuperada contém a obra ou apenas "
             "um esclarecimento. Não afirme que foi criada se não estiver no registro.\n" + context,

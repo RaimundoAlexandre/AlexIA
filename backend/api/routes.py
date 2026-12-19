@@ -1970,11 +1970,13 @@ def _send_message(
 
         with connect() as db:
             literal_message_reply = build_literal_message_reply(
-                db, conversation_id, content
+                db, conversation_id, content, before=user_message_id
             )
             if literal_message_reply is None:
                 referenced_message_context, referenced_message_characters = (
-                    build_requested_message_context(db, conversation_id, content)
+                    build_requested_message_context(
+                        db, conversation_id, content, before=user_message_id
+                    )
                 )
             else:
                 referenced_message_context, referenced_message_characters = "", 0

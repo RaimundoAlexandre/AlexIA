@@ -1965,7 +1965,7 @@ class MessagePersistenceTests(unittest.TestCase):
             captured["referenced_message_characters"] = referenced_message_characters
             return "Mensagens consultadas."
 
-        request = f"Analise as mensagens #{first} e #{second} e compare o conteúdo entre elas."
+        request = f"Analise as mensagens #{first}, #{second}, #77 e #78 e compare o conteúdo entre elas."
         with (
             patch.object(routes, "connect", self.connect_test_db),
             patch.object(routes, "get_config", return_value={"provider": "local"}),
@@ -1979,6 +1979,9 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertIn("Mensagem original #76", captured["referenced_message_context"])
         self.assertIn("Conteúdo integral da segunda mensagem.", captured["referenced_message_context"])
         self.assertNotIn("SEGREDO DE OUTRA CONVERSA", captured["referenced_message_context"])
+        self.assertEqual(result["user_message_id"], 78)
+        self.assertIn("IDs não encontrados nesta conversa: #77, #78", captured["referenced_message_context"])
+        self.assertNotIn("MENSAGEM #78 | AUTOR=user", captured["referenced_message_context"])
         self.assertEqual(
             captured["referenced_message_characters"],
             len("Mensagem original #72\nConteúdo integral da primeira mensagem.")
@@ -2149,7 +2152,7 @@ class MessagePersistenceTests(unittest.TestCase):
         db.close()
 
         request = (
-            "Recupere a mensagem #72 diretamente do banco de dados desta conversa. "
+            "Recupere as mensagens #72 e #73 diretamente do banco de dados desta conversa. "
             "Apresente o conteúdo integral, o autor e o número de caracteres, "
             "sem resumir ou alterar."
         )
@@ -2166,6 +2169,9 @@ class MessagePersistenceTests(unittest.TestCase):
 
         self.assertIn(original, result["assistant_message"])
         self.assertIn("MENSAGEM #72 | AUTOR=assistant", result["assistant_message"])
+        self.assertEqual(result["user_message_id"], 73)
+        self.assertIn("MENSAGEM #73 | NÃO ENCONTRADA NESTA CONVERSA", result["assistant_message"])
+        self.assertNotIn("MENSAGEM #73 | AUTOR=user", result["assistant_message"])
         self.assertIn(f"CARACTERES_ORIGINAIS={len(original)}", result["assistant_message"])
         self.assertEqual(result["source"], "sqlite")
         self.assertEqual(result["provider"], "local")

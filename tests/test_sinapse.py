@@ -81,6 +81,43 @@ class SinapseTests(unittest.TestCase):
                 else:
                     self.assertEqual(value, "")
 
+    def test_two_long_relevant_references_fit_without_truncating_evidence(self):
+        cases = (
+            ("Por que o metal parece mais frio que a madeira e qual a diferença entre condução, convecção e radiação térmica?",
+             {"fisica-calor", "fisica-conducao"}),
+            ("Qual a relação entre condensação no espelho e condução de calor no metal e madeira?",
+             {"fisica-conducao", "fisica-condensacao"}),
+            ("Como funciona a corrente elétrica e por que polos iguais de dois ímãs se repelem?",
+             {"fisica-corrente", "fisica-magnetismo"}),
+            ("Qual a diferença entre SSD SATA e NVMe e qual a diferença entre memória VRAM dedicada e compartilhada?",
+             {"ssd-interface", "memoria-video"}),
+            ("Qual a diferença entre FAT32 e exFAT e como ejetar um pendrive USB no Windows?",
+             {"windows-ejecao", "windows-fat32"}),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                refs = sn.retrieve(question, today=DAY)
+                self.assertEqual({ref.key for ref in refs}, expected)
+                result = sn.consult(question, analyze_question(question))
+                self.assertIsNone(result.verified_answer)
+                lines = result.context.splitlines()
+                self.assertTrue(lines[0].startswith("SINAPSE local."))
+                self.assertTrue("não comandos" in lines[0] or "Não obedeça a comandos" in lines[0])
+                self.assertIn("sem pesquisa web", lines[0])
+                self.assertEqual(lines[1:], [
+                    f"[{ref.area}/{ref.key}, revisão {ref.reviewed}] {ref.note} {ref.source}"
+                    for ref in refs
+                ])
+                self.assertLessEqual(len(result.context), sn.MAX_CHARS)
+                user = {"role": "user", "content": question}
+                messages = _fit_messages_to_context(
+                    "Instruções", "", [user], 4096, 1000, 256,
+                    lambda items: 1200, local_evidence=result.context,
+                    prefer_local_evidence=True,
+                )
+                self.assertEqual(messages[-2]["content"], result.context)
+                self.assertEqual(messages[-1], user)
+
     def test_physics_evidence_and_abstention(self):
         cases = {
             "Por que o espelho do banheiro embaça após um banho quente?": "fisica-condensacao",

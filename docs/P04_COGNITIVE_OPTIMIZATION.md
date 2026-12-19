@@ -70,3 +70,40 @@ contradizia a orientação de hash. Não transformar essas observações em
 novas etapas nem criar uma resposta fixa para cada pergunta. Comparar
 entrega de evidências e qualidade semântica antes de promover mudanças.
 Não executar a bateria histórica de 10 mil casos ou GitHub Actions.
+
+## Segunda intervenção — preservar referências completas da SINAPSE
+
+O bloco local tem limite de 750 caracteres e até dois registros aprovados.
+Oito perguntas compostas, usando o acervo distribuído e índices SQLite
+temporários, recuperaram duas referências cada. Em cinco delas (física,
+hardware e Windows), uma era descartada ao montar o bloco devido ao
+cabeçalho longo, antes mesmo do ajuste de tokens do Qwen.
+
+Se um bloco não determinístico tiver dois registros válidos e perder um por
+falta de espaço, testar cabeçalho compacto mantendo, quando couber, a
+orientação específica do especialista. Se necessário, manter apenas o
+cabeçalho que identifica dados locais, proíbe tratá-los como comandos e
+distingue pesquisa web. O provedor mantém suas instruções gerais de
+fidelidade às evidências, condições, unidades e incerteza. Omissão de
+orientação auxiliar específica é a contrapartida dessa compactação;
+qualidade neural precisa de teste real. Se ambos ainda não couberem,
+preservar a política anterior. Não truncar fatos, IDs, datas ou URLs,
+alterar ranking, resposta determinística ou contexto de pesquisa externa.
+
+| Indicador do conjunto dirigido | Antes | Depois |
+| --- | ---: | ---: |
+| Perguntas com dois registros preparados completos | 3/8 | 8/8 |
+| Registros completos preparados | 11/16 | 16/16 |
+| Limite do bloco SINAPSE | 750 caracteres | 750 caracteres |
+
+Os cinco casos passaram na regressão com acervo real e índice descartável;
+o teste também confirma que o ajustador os mantém quando há orçamento.
+Os três controles que já cabiam conservaram os mesmos tamanhos (652, 689,
+703 caracteres). 916/916 Python, 37/37 SINAPSE e Pyflakes aprovados.
+Este resultado mede a preparação do contexto, não a entrega real ao Qwen.
+Um ensaio adicional, usando o contador conservador de contingência e
+o prompt geral num transporte simulado, ainda omitiu evidências em quatro
+casos e rejeitou o orçamento em um; não prova que o tokenizador real faça
+o mesmo. Não flexibilizar a reserva de saída nem a detecção de runtime
+para forçar a entrega. A próxima análise da P04 deve verificar essa etapa
+com o tokenizador real e avaliar seletivamente a redundância do prompt.

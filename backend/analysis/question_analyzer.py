@@ -415,7 +415,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact"),
+            requires_conversation_context=direct in ("recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),

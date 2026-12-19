@@ -53,6 +53,58 @@ class ConversationRequests(unittest.TestCase):
         self.assertTrue(analyze_question("Quem é o presidente agora?").requires_web_search)
 
 
+    def test_project_decisions_survive_long_chat_and_remain_local(self):
+        def send(text, reply="Resposta."):
+            self.model.return_value = reply
+            result = routes.send_message(1, routes.MessageInput(content=text))
+            self.search.assert_not_called()
+            self.model.reset_mock()
+            return result
+
+        self.local("Meu nome é Marina Costa.")
+        send("Meu projeto se chama Horizonte. Escolhi SQLite como banco de dados.")
+        send("Sugira duas opções de framework Python.", "Sugiro Flask e FastAPI.")
+        self.assertIn("Não encontrei", self.local("Qual framework eu escolhi até agora?"))
+        send("Escolhi Flask para o back-end e não quero login na primeira versão.")
+        send("Corrigindo uma informação: o nome do projeto agora é Atlas, não Horizonte.")
+        send("E se eu trocasse SQLite por PostgreSQL, o que mudaria?")
+        expected = ("Nome do projeto: Atlas.\nBanco de dados: SQLite.\n"
+                    "Framework Python confirmado pelo usuário: Flask.\n"
+                    "Restrição confirmada: não haverá sistema de login na primeira versão.")
+        self.assertEqual(self.local("Resuma as decisões confirmadas do meu projeto em quatro linhas."), expected)
+        for i in range(65):
+            send(f"Explique o conceito matemático sintético {i}.")
+        name = self.local("Você lembra qual é o meu nome e qual é o nome atualizado do meu projeto?")
+        self.assertIn("Marina Costa", name)
+        self.assertIn("Atlas", name)
+        self.assertNotIn("Horizonte", name)
+        answer = self.local("Qual banco de dados ficou confirmado para esse projeto? Eu realmente decidi trocá-lo?")
+        self.assertIn("SQLite", answer)
+        self.assertIn("Não encontrei uma troca confirmada", answer)
+        self.assertNotIn("PostgreSQL", answer)
+        self.assertNotIn("SQLite", self.local("Só para constar estou te testando"))
+        self.assertEqual(self.local("Liste as decisões confirmadas do meu projeto em 4 linhas."), expected)
+        self.assertIn("Não encontrei", self.local("Qual framework eu escolhi até agora?", 2))
+        separate = self.local("Você lembra qual é o meu nome e qual é o nome atualizado do meu projeto?", 2)
+        self.assertNotIn("Marina", separate)
+        self.assertNotIn("Atlas", separate)
+
+        send("Decidi trocar SQLite por PostgreSQL.")
+        answer = self.local("Qual banco de dados ficou confirmado para esse projeto? Eu realmente decidi trocá-lo?")
+        self.assertIn("PostgreSQL", answer)
+        self.assertIn("Há registro de uma mudança confirmada", answer)
+        self.assertNotIn("SQLite", answer)
+
+    def test_recall_name_correction_and_forgetting_beyond_recent_turns(self):
+        self.local("Meu nome é Helena.")
+        self.local("Meu nome é Bia.")
+        for i in range(61):
+            self.local("Interessante.")
+        self.assertIn("Bia", self.local("Qual é o meu nome?"))
+        routes.send_message(1, routes.MessageInput(content="Não use meu nome."))
+        self.model.reset_mock()
+        self.assertNotIn("Bia", self.local("Qual é o meu nome?"))
+
     def test_clock_integer_hour_including_midnight(self):
         with patch.object(routes, "datetime") as clock:
             for hour in (14, 0, 23):

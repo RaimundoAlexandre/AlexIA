@@ -66,6 +66,8 @@ from backend.core.tab_sessions import tab_sessions
 from backend.tools import browser_python, python_executor, python_requests
 from backend.memory.conversation_memory import (
     build_memory_context,
+    verified_user_decisions,
+    recorded_database_change,
     persist_memory_from_history,
 )
 from backend.memory.user_preferences import (
@@ -1275,6 +1277,42 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         return "Não consegui identificar a placa de vídeo pelo monitoramento local."
     if intent == "introduce_speaker":
         return f"Prazer, {declared_name(content)}!"
+    if intent == "testing_acknowledgement":
+        return "Entendi! Pode continuar com os testes quando quiser."
+    if intent in {"recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project"}:
+        decisions = verified_user_decisions(db, conversation_id, before)
+        if intent == "recall_framework":
+            return decisions.get("technology.backend_framework", "Não encontrei uma escolha de framework confirmada nesta conversa.")
+        if intent == "recall_database":
+            database = decisions.get("technology.database")
+            if not database:
+                return "Não encontrei um banco de dados confirmado nesta conversa."
+            if "?" not in content.rstrip(" ?"):
+                return database
+            changed = recorded_database_change(db, conversation_id, before, database)
+            return database + (" Há registro de uma mudança confirmada de banco de dados."
+                               if changed else " Não encontrei uma troca confirmada de banco de dados; hipóteses não alteram a decisão.")
+        if intent == "recall_speaker_project":
+            project = decisions.get("project.name", "Não encontrei um nome de projeto confirmado.")
+            return speaker_reply(db, conversation_id, before) + " " + project
+        if intent == "recall_project_summary":
+            match = re.search(r"\bem (uma|duas|tres|quatro|cinco|seis|sete|oito|nove|[1-9]) linhas?\b",
+                              _search_text(content))
+            counts = {word: index for index, word in enumerate(
+                ("uma", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove"), 1)}
+            requested = int(match[1]) if match and match[1].isdigit() else counts.get(match[1]) if match else None
+            order = ("project.name", "technology.database", "technology.backend_framework", "constraint.login")
+            # A local summary is safe when the requested length exactly matches
+            # the verified decisions, with no additional approved suggestions.
+            other_approved = db.execute(
+                "SELECT 1 FROM conversation_memory WHERE conversation_id=? "
+                "AND origin='assistant' AND status='confirmed' AND memory_key!='assistant_suggestion.framework' LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+            if requested == len(decisions) and not other_approved:
+                ordered_keys = sorted(decisions, key=lambda key: (order.index(key) if key in order else len(order), key))
+                return "\n".join(decisions[key] for key in ordered_keys)
+            return None
     if intent == "recall_speaker":
         return speaker_reply(db, conversation_id, before)
     return None

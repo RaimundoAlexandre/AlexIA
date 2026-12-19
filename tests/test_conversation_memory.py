@@ -106,6 +106,26 @@ class ConversationMemoryTests(unittest.TestCase):
                 facts = {item.memory_key: item for item in extract_user_memory_candidates(statement)}
                 self.assertEqual(facts["technology.backend_framework"].status, "confirmed")
 
+    def test_mixed_decision_and_negation_are_scoped_to_their_subject(self):
+        items = {item.memory_key: item for item in extract_user_memory_candidates(
+            "Escolhi FastAPI para o back-end e não quero login na primeira versão.")}
+        self.assertIn("FastAPI", items["technology.backend_framework"].content)
+        self.assertIn("não haverá", items["constraint.login"].content)
+        for text in ("Escolhi SQLite e PostgreSQL.", "Talvez eu escolha SQLite e quero usar FastAPI.",
+                     "Se eu escolhi SQLite e quero usar Flask"):
+            self.assertFalse(extract_user_memory_candidates(text), text)
+        suggestions = {item.memory_key: item for item in extract_assistant_suggestions(
+            "Sugiro Flask e FastAPI.\nSugiro login e autenticação.")}
+        decisions = {item.memory_key: item.status for item in extract_user_suggestion_decisions(
+            "Quero usar Flask e não quero login.", suggestions)}
+        self.assertEqual(decisions["assistant_suggestion.framework"], "confirmed")
+        self.assertEqual(decisions["assistant_suggestion.login"], "rejected")
+        self.assertEqual(extract_user_suggestion_decisions("E se eu aprovo Flask?", suggestions), [])
+        for text, expected in (("Decidi trocar SQLite por PostgreSQL.", "PostgreSQL"),
+                               ("Escolhi MySQL como banco de dados.", "MySQL")):
+            facts = {item.memory_key: item for item in extract_user_memory_candidates(text)}
+            self.assertIn(expected, facts["technology.database"].content)
+
     def test_explicit_future_project_declaration_preserves_benchmark_facts(self):
         facts = {item.memory_key: item for item in extract_user_memory_candidates(
             "O back-end da aplicação será desenvolvido em Python e usará SQLite.")}

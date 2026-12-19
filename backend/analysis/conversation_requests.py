@@ -146,6 +146,20 @@ def local_intent(text, raw):
                     r"(?:,? (?:ja )?estou (?:bem |muito )?cansad[oa](?: por hoje)?)?|"
                     r"ate amanha|por hoje e so|tchau)", text):
         return "farewell"
+    if re.fullmatch(r"(?:so para constar,? )?(?:eu )?estou te testando", text):
+        return "testing_acknowledgement"
+    if re.fullmatch(r"(?:voce |vc )?lembra qual (?:e )?o meu nome e qual (?:e )?o nome "
+                    r"(?:atualizado |atual )?do meu projeto", text):
+        return "recall_speaker_project"
+    if re.fullmatch(r"qual (?:foi o |e o )?framework (?:python )?(?:eu )?escolhi(?: ate agora)?", text):
+        return "recall_framework"
+    if re.fullmatch(r"qual banco de dados (?:ficou confirmado|eu escolhi|esta confirmado)"
+                    r"(?: para (?:esse|este|meu|nosso) projeto)?"
+                    r"(?:\? (?:eu )?realmente decidi troca-lo)?", text):
+        return "recall_database"
+    if re.fullmatch(r"(?:resuma|liste) as decisoes confirmadas do meu projeto em "
+                    r"(?:uma|duas|tres|quatro|cinco|seis|sete|oito|nove|[1-9]) linhas?", text):
+        return "recall_project_summary"
     if _MODEL_ORIGIN_REQUEST.fullmatch(text):
         return "model_origin"
     if _CHAT_DELETE_INFO.fullmatch(text):
@@ -182,17 +196,25 @@ def local_intent(text, raw):
     return None
 
 
-def speaker_reply(db, cid, before):
+def speaker_name(db, cid, before):
     rows = db.execute(
         "SELECT content FROM messages WHERE conversation_id=? AND id<? AND role='user' "
-        "AND generation_status='completed' ORDER BY id DESC LIMIT 60", (cid, before))
+        "AND generation_status='completed' "
+        "AND lower(content) LIKE '%meu%nome%' ORDER BY id DESC", (cid, before))
     for row in rows:
         text = row[0]
         if re.search(r"\b(?:esque[cç]a|esquecer|apague|n[aã]o (?:use|lembre))\b.*\bmeu nome\b", text, re.I):
             break
         name = declared_name(text)
         if name:
-            return f"Você me disse nesta conversa que seu nome é {name}."
+            return name
         if re.match(r"^\s*meu nome\b", text, re.I):
             break
-    return "Não encontrei seu nome nas mensagens recentes desta conversa. Como prefere que eu te chame?"
+    return None
+
+
+def speaker_reply(db, cid, before):
+    name = speaker_name(db, cid, before)
+    if name:
+        return f"Você me disse nesta conversa que seu nome é {name}."
+    return "Não encontrei seu nome nesta conversa. Como prefere que eu te chame?"

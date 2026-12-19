@@ -112,16 +112,112 @@ class ConversationRequests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertNotEqual(analyze_question(question).intent, "model_origin")
 
-    def test_version_and_capabilities_follow_app_state(self):
-        self.assertIn(routes.health()["version"], self.local("qual a sua verção atual?"))
-        self.assertIn("Híbrido", self.local("quais as suas capacidades?"))
-        self.cfg.update(mode="local", feedback_learning_enabled="false")
-        answer = self.local("quais as suas limitações?")
-        self.assertIn("Local", answer)
-        self.assertIn("desativado", answer)
-        self.assertIn("pesos", answer)
-        self.assertNotEqual(analyze_question("Qual a versão atual do Python?").topic, "local_reply")
+    def test_version_uses_running_application_and_not_model_or_web(self):
+        self.assertIn(routes.health()["version"], self.local("Qual a sua verção atual?"))
+        with patch.object(routes, "health", return_value={"version": "9.8.7-test"}):
+            for question in (
+                "Qual a sua verção atual?",
+                "Qual é a versão atual da aplicação?",
+                "Que versão da AlexIA está em execução?",
+                "Qual versão do aplicativo está rodando?",
+            ):
+                with self.subTest(question=question):
+                    self.search.reset_mock()
+                    self.model.reset_mock()
+                    self.assertIn("9.8.7-test", self.local(question))
+        for question in (
+            "Qual a versão atual do Python?",
+            "Qual a versão do Qwen?",
+            "Pesquise a versão atual da AlexIA.",
+            "Qual sua versão e o preço de uma assinatura?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).intent, "app_version")
 
+    def test_capabilities_and_limitations_are_distinct_and_follow_app_state(self):
+        for mode in ("local", "hybrid"):
+            with self.subTest(mode=mode):
+                self.cfg.update(mode=mode, feedback_learning_enabled="true")
+                capabilities = self.local("Quais as suas capacidades?")
+                limitations = self.local("Quais as suas limitações?")
+                self.assertNotEqual(capabilities, limitations)
+                self.assertIn("Posso explicar", capabilities)
+                self.assertIn("Posso cometer erros", limitations)
+                self.assertIn("pesos", limitations)
+                self.assertIn("Híbrido" if mode == "hybrid" else "Local", limitations)
+                self.assertIn("ativado", limitations)
+        self.cfg.update(mode="local", feedback_learning_enabled="false")
+        self.assertIn("desativado", self.local("Quais são suas limitações?"))
+        self.assertNotEqual(analyze_question("Quais as limitações do SQLite?").topic, "local_reply")
+        self.cfg.update(sinapse_enabled="true")
+        self.assertIn("SINAPSE está habilitada", self.local("Quais as capacidades da aplicação?"))
+        self.cfg.update(sinapse_enabled="false")
+        self.assertIn("SINAPSE está desabilitada", self.local("Quais as suas capacidades?"))
+        self.cfg.update(provider="demo", mode="hybrid")
+        for question in ("Quais as suas capacidades?", "Quais as suas limitações?"):
+            with self.subTest(question=question):
+                with patch.object(routes, "generate_demo_reply") as demo:
+                    answer = self.local(question)
+                demo.assert_not_called()
+                self.assertIn("demonstração", answer)
+                self.assertIn("simuladas", answer)
+                self.assertNotIn("SINAPSE está habilitada", answer)
+
+
+    def test_chat_deletion_explanation_is_read_only_and_matches_storage(self):
+        # Produce actual feedback/preferences before requesting an explanation.
+        response = routes.send_message(1, routes.MessageInput(content="Me fale sobre um canal do YouTube."))
+        routes.message_feedback(response["assistant_message_id"], routes.FeedbackInput(
+            rating=-1, comment="Os vídeos são de outro canal; confira o canal correto."
+        ))
+        routes.send_message(1, routes.MessageInput(content=(
+            "Quero estabelecer uma preferência: quando eu perguntar sobre um canal do YouTube, "
+            "sempre responda de maneira breve e apresente o link oficial."
+        )))
+        self.model.reset_mock()
+        self.search.reset_mock()
+        before = routes.feedback_learning_status()
+        self.assertGreater(before["feedback"]["total"], 0)
+        self.assertTrue(before["lessons"])
+        for question in (
+            "Se eu excluir uma conversa, o que acontece com o histórico e com as avaliações?",
+            "Ao apagar um chat, perco as avaliações?",
+            "Se eu deletar a conversa, o aprendizado permanece?",
+            "Apagar uma conversa também apaga as avaliações?",
+        ):
+            with self.subTest(question=question):
+                self.model.reset_mock()
+                self.search.reset_mock()
+                answer = self.local(question)
+                self.assertIn("sinais normalizados", answer)
+                self.assertIn("orientações consolidadas", answer)
+                self.assertIn("contadores agregados", answer)
+                self.assertIn("preferências", answer.lower())
+                self.assertIn("comentários", answer)
+                with routes.connect() as db:
+                    self.assertIsNotNone(db.execute("SELECT id FROM conversations WHERE id=1").fetchone())
+        for question in (
+            "Apague esta conversa.",
+            "Como excluir uma conversa do WhatsApp?",
+            "Ao apagar uma conversa, perco minhas fotos do WhatsApp?",
+            "Se eu excluir uma conversa, o que acontece com os arquivos do Windows?",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).intent, "chat_deletion_info")
+        with routes.connect() as db:
+            pref = db.execute("SELECT instruction FROM user_preferences").fetchone()
+            self.assertIsNotNone(pref)
+        routes.delete_conversation(1)
+        after = routes.feedback_learning_status()
+        self.assertEqual(before["feedback"], after["feedback"])
+        self.assertEqual(before["lessons"], after["lessons"])
+        with routes.connect() as db:
+            for table in ("messages", "assistant_feedback", "assistant_feedback_events",
+                          "assistant_feedback_learning_evidence", "assistant_feedback_learning_applications"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+            stored = db.execute("SELECT instruction, source_message_id FROM user_preferences").fetchone()
+            self.assertEqual(stored[0], pref[0])
+            self.assertIsNone(stored[1])
 
     def test_links_use_known_domains_only_in_the_same_chat(self):
         self.cfg["mode"] = "local"

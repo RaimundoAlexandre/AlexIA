@@ -1721,6 +1721,60 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertFalse(metadata["official_source_found"])
         self.assertFalse(metadata["primary_source_found"])
 
+    def test_foundation_followup_only_after_missing_relation_and_reuses_cache(self):
+        question = "Quando a LEGO foi fundada e quem foi seu fundador?"
+        first = {"results": [{"title": "LEGO — Wikipédia", "url": "https://pt.wikipedia.org/wiki/Lego",
+                              "content": "LEGO é uma marca de brinquedos. História: lançamento em 1934.", "score": .95}],
+                 "usage": {"credits": 1}}
+        focused = {"results": [{"title": "LEGO Group History",
+                                "url": "https://www.lego.com/en-us/aboutus/lego-group/the-lego-group-history",
+                                "content": "The LEGO Group was founded in 1932 by Ole Kirk Kristiansen.", "score": .92}],
+                   "usage": {"credits": 1}}
+        with (patch.object(providers, "_tavily_key", return_value="key"),
+              patch.object(providers, "_request_json", side_effect=[first, focused]) as request):
+            context, meta = providers.execute_research(question, topic="general")
+            self.assertIn("1932", context)
+            self.assertNotIn("1934", context)
+            self.assertTrue(meta["official_source_found"])
+            self.assertEqual(meta["foundation_followup"]["status"], "api")
+            self.assertEqual(meta["usage"], {"credits": 2})
+            self.assertEqual(request.call_count, 2)
+            body = request.call_args.kwargs["payload"]
+            self.assertEqual(body["include_domains"], ["lego.com"])
+            self.assertEqual(body["include_domains_mode"], "restrict")
+            self.assertEqual(body["search_depth"], "basic")
+            self.assertNotIn("country", body)
+            providers.execute_research(question, topic="general")
+            self.assertEqual(request.call_count, 2)
+
+    def test_foundation_followup_not_needed_when_evidence_available_or_private(self):
+        question = "Quando a LEGO foi fundada?"
+        first = {"results": [{"title": "LEGO — Wikipédia", "url": "https://pt.wikipedia.org/wiki/Lego",
+                              "content": "A LEGO foi fundada em 1932.", "score": .95}],
+                 "usage": {"credits": 1}}
+        with (patch.object(providers, "_tavily_key", return_value="key"),
+              patch.object(providers, "_request_json", return_value=first) as request):
+            _, meta = providers.execute_research(question, topic="general")
+            self.assertNotIn("foundation_followup", meta)
+            request.assert_called_once()
+        with (patch.object(providers, "_tavily_key", return_value="key"),
+              patch.object(providers, "_request_json", return_value={"results": [
+                  {"title": "LEGO — Wikipédia", "url": "https://pt.wikipedia.org/wiki/Lego",
+                   "content": "LEGO história. Lançamento em 1934."}]}) as request):
+            _, meta = providers.execute_research("AUTORIZO PESQUISA EXTERNA: " + question, topic="general")
+            self.assertNotIn("foundation_followup", meta)
+            request.assert_called_once()
+
+    def test_foundation_followup_failure_keeps_original_source_without_retry(self):
+        first = {"results": [{"title": "LEGO — Wikipédia", "url": "https://pt.wikipedia.org/wiki/Lego",
+                              "content": "LEGO história. Lançamento em 1934.", "score": .95}]}
+        with (patch.object(providers, "_tavily_key", return_value="key"),
+              patch.object(providers, "_request_json", side_effect=[first, providers.ResearchError("limite de uso configurado")]) as request):
+            _, meta = providers.execute_research("Quando a LEGO foi fundada?", topic="general")
+            self.assertEqual(meta["foundation_followup"]["status"], "unavailable")
+            self.assertEqual(meta["sources"][0]["url"], "https://pt.wikipedia.org/wiki/Lego")
+            self.assertEqual(request.call_count, 2)
+
     def test_foundation_query_formatting_words_do_not_exclude_first_party_page(self):
         from backend.research.providers import _research_source_matches_query
         query = "Quando a LEGO foi fundada e quem foi seu fundador? Apresente duas fontes confiáveis."

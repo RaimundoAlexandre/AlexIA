@@ -30,6 +30,9 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
+from backend.research.foundation import (
+    _FOUNDATION_LOOKUP, _HISTORICAL_YEAR, _foundation_years, _opening_years,
+)
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES, known_site
 from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
                                                place_format_request, place_summary_request, municipality_index)
@@ -1049,44 +1052,6 @@ def _normalize_research_citations(
 
 # Keep this narrow: dates of foundation, not dates of product launches or
 # fictional creation requests. The extra check runs only after web retrieval.
-_FOUNDATION_LOOKUP = re.compile(r"\b(?:fundad[oa]s?|fundacao)\b")
-_FOUNDATION_YEAR_PATTERNS = (
-    re.compile(r"\b(?:fundad[oa]s?|founded|established|fundacao(?: (?:ocorreu|foi))?)\s+"
-               r"(?:em|in|no ano de)\s+(1\d{3}|20\d{2})\b"),
-    re.compile(r"\b(?:fundad[oa]s?|founded) (?:por|by) [a-z]+(?: [a-z]+){0,6},? "
-               r"(?:em|in) (1\d{3}|20\d{2})\b"),
-    re.compile(r"\b(?:ano de fundacao|foundation year|founding year)\s*:\s*(1\d{3}|20\d{2})\b"),
-    re.compile(r"\b(?:em|in) (1\d{3}|20\d{2}),? (?:[a-z]+ ){0,6}"
-               r"(?:foi fundad[oa]|was founded)\b"),
-)
-_HISTORICAL_YEAR = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
-
-
-def _foundation_years(text: str) -> set[str]:
-    # Markdown emphasis around a year must not bypass relation checking.
-    plain = normalize_place_text(text.replace("*", "").replace("_", "").replace("`", ""))
-    return {year for pattern in _FOUNDATION_YEAR_PATTERNS for year in pattern.findall(plain)}
-
-
-# Opening a first restaurant is a separate historical milestone, not proof
-# of the legal incorporation date of the company.
-_OPENING_YEAR_PATTERNS = (
-    re.compile(r"\b(?:abriu|abriram|inaugurou|inauguraram|opened) (?:[a-z]+ ){0,9}"
-               r"(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)"
-               r"(?: [a-z]+){0,6} (?:em|in) (1\d{3}|20\d{2})\b"),
-    re.compile(r"\b(?:em|in) (1\d{3}|20\d{2}),? (?:[a-z]+ ){0,9}"
-               r"(?:abriu|abriram|inaugurou|inauguraram|opened) (?:[a-z]+ ){0,9}"
-               r"(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)\b"),
-    re.compile(r"\b(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)"
-               r"(?: [a-z]+){0,5} (?:aberto|inaugurado|opened) (?:em|in) (1\d{3}|20\d{2})\b"),
-)
-
-
-def _opening_years(text: str) -> set[str]:
-    plain = normalize_place_text(text.replace("*", "").replace("_", "").replace("`", ""))
-    return {year for pattern in _OPENING_YEAR_PATTERNS for year in pattern.findall(plain)}
-
-
 def _research_source_excerpt(source: dict) -> str:
     if "model_evidence" in source:
         return str(source.get("model_evidence") or "")
@@ -1139,10 +1104,78 @@ def _foundation_excerpt_reply(question: str, metadata: dict) -> str | None:
             + "\n\n".join(excerpts))
 
 
+def _research_provenance_conflict(answer: str, metadata: dict) -> bool:
+    """Reject affirmative claims of missing or multiple sources in partial web research."""
+    visible = set(metadata.get("model_source_ids") or [])
+    sources = [s for s in metadata.get("sources", []) if isinstance(s, dict)
+               and s.get("citation_id") in visible and s.get("shown_to_model") is not False]
+    if not sources or not (metadata.get("partial_primary") or metadata.get("single_source")
+                           or all(s.get("source_role") in {"official_entity_domain", "institutional_primary",
+                                                          "wikipedia_reference", "trusted_independent"}
+                                  for s in sources)):
+        return False
+    has_primary = any(s.get("source_role") in {"official_entity_domain", "institutional_primary"}
+                      for s in sources)
+    plain = normalize_place_text(answer.replace("*", "").replace("`", ""))
+    # Affirmative attribution, not honest statements that a page was missing.
+    official_pattern = (
+        r"\b(?:segundo|conforme|de acordo com|com base (?:na|no|nas|nos)|"
+        r"confirmad[oa] (?:pela|pelo)|consta (?:na|no)|"
+        r"consult(?:ei|amos)|encontr(?:ei|amos)) (?:a |o |as |os )?"
+        r"(?:pagina|site|fonte|fontes) oficia(?:l|is)\b|"
+        r"\b(?:pagina|site|fonte|fontes) oficia(?:l|is) "
+        r"(?:confirma|confirmam|informa|informam|indica|indicam|afirma|afirmam|mostra|mostram)\b"
+    )
+    official_claim = any(
+        not re.search(r"\bnao\s+$", plain[max(0, match.start() - 12):match.start()])
+        for match in re.finditer(official_pattern, plain)
+    )
+    plural_claim = re.search(
+        r"\b(?:ambas|ambos|as duas fontes|os dois sites|as fontes consultadas) "
+        r"(?:concordam|confirmam|corroboram|informam|indicam|afirmam)\b|"
+        r"\b(?:confirmad[oa]|corroborad[oa]) por (?:duas|varias|multiplas) fontes\b",
+        plain)
+    return bool((not has_primary and official_claim) or (len(sources) < 2 and plural_claim))
+
+
+def _foundation_date_reply(question: str, metadata: dict) -> str | None:
+    """Last-resort date-only response from visible explicit relation, not inferred dates."""
+    normalized = normalize_place_text(question)
+    if re.search(r"\b(?:quem|fundador(?:a|es|as)?|nome)\b", normalized):
+        return None
+    aliases = [names for names, _ in OFFICIAL_DOMAIN_ALIASES
+               if any(re.search(r"\b" + re.escape(name) + r"\b", normalized) for name in names)]
+    if len(aliases) != 1:
+        return None
+    visible = set(metadata.get("model_source_ids") or [])
+    matches = []
+    for source in metadata.get("sources", []):
+        if (not isinstance(source, dict) or source.get("citation_id") not in visible
+                or source.get("shown_to_model") is False):
+            continue
+        number = source.get("citation_number")
+        if type(number) is not int or number < 1:
+            continue
+        evidence = _research_source_excerpt(source)
+        for sentence in re.split(r"(?<=[.!?])\s+", evidence):
+            if not any(re.search(r"\b" + re.escape(name) + r"\b", normalize_place_text(sentence))
+                       for name in aliases[0]):
+                continue
+            for relation, years in (("a fundação", _foundation_years(sentence)),
+                                    ("a abertura do primeiro restaurante", _opening_years(sentence))):
+                matches.extend((relation, year, number) for year in years)
+    if not matches or len({(relation, year) for relation, year, _ in matches}) != 1:
+        return None
+    relation, year, number = matches[0]
+    return f"A fonte consultada situa {relation} em **{year}**. [{number}]"
+
+
 def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_lookup: bool = False) -> bool:
     """Minimum citation integrity and literal year check, not semantic proof."""
     integrity = metadata.get("citation_integrity") or {}
     if not integrity.get("valid_references") or integrity.get("removed_references"):
+        return False
+    if _research_provenance_conflict(answer, metadata):
         return False
     visible_ids = metadata.get("model_source_ids") or []
     visible_sources = [
@@ -2498,8 +2531,9 @@ def _send_message(
                 _FOUNDATION_LOOKUP.search(normalize_place_text(content))
                 and question_analysis.topic == "general"
             )
+            provenance_conflict = research_succeeded and _research_provenance_conflict(answer, research_metadata)
             if (local_model_used and (question_analysis.requires_factual_evidence
-                    or research_metadata.get("single_source") or foundation_lookup)
+                    or research_metadata.get("single_source") or foundation_lookup or provenance_conflict)
                     and research_succeeded and not _factual_answer_has_evidence(
                         answer, research_metadata, foundation_lookup=foundation_lookup)):
                 research_metadata["factual_evidence_status"] = "withheld"
@@ -2508,17 +2542,20 @@ def _send_message(
                           "não vou apresentar detalhes sem confirmação.")
                 if foundation_lookup:
                     excerpt_reply = _foundation_excerpt_reply(content, research_metadata)
-                    if excerpt_reply:
-                        answer = excerpt_reply
-                        research_metadata["factual_evidence_status"] = "excerpt_only"
+                    date_reply = (None if excerpt_reply or not provenance_conflict else
+                                      _foundation_date_reply(content, research_metadata))
+                    if excerpt_reply or date_reply:
+                        answer = excerpt_reply or date_reply
+                        evidence_status = "excerpt_only" if excerpt_reply else "date_only"
+                        research_metadata["factual_evidence_status"] = evidence_status
                         research_metadata["generated_citation_integrity"] = research_metadata.get("citation_integrity")
                         research_metadata["citation_integrity"] = {
-                            "status": "excerpt_only",
-                            "valid_references": len(re.findall(r"\[\d+\]$", excerpt_reply, re.MULTILINE)),
+                            "status": evidence_status,
+                            "valid_references": len(re.findall(r"\[\d+\]$", answer, re.MULTILINE)),
                             "removed_references": 0,
                         }
                         research_metadata["citation_notice"] = (
-                            "A síntese gerada foi descartada; os trechos apresentados foram vinculados diretamente às fontes.")
+                            "A síntese gerada foi descartada; o conteúdo apresentado foi vinculado diretamente às fontes.")
             if (research_succeeded and research_metadata.get("single_source")
                     and research_metadata.get("factual_evidence_status") != "withheld"):
                 answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"

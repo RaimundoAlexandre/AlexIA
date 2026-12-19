@@ -21,6 +21,7 @@ from backend.analysis.music_requests import music_request, phrase_matches, safe_
 from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
+from backend.research.foundation import _FOUNDATION_LOOKUP, _foundation_years, _opening_years
 
 _CACHE = ResearchCache()
 _REQUEST_TIMEOUT_SECONDS = 45
@@ -2013,6 +2014,7 @@ def search_tavily(
     *,
     topic: str = "general",
     requested_page: str | None = None,
+    foundation_domain: str | None = None,
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
@@ -2033,7 +2035,11 @@ def search_tavily(
 
     if requested_page and not safe_requested_place_page(requested_page):
         raise ResearchError("O endereço indicado não é uma página institucional HTTPS válida.")
-    research_key = cache_key("tavily", safe_query, topic, requested_page or "")
+    if foundation_domain and (authorized or requested_page or topic != "general"
+                              or _suggest_official_domains(safe_query) != (foundation_domain,)):
+        raise ResearchError("Consulta institucional complementar não permitida.")
+    research_key = cache_key("tavily", safe_query, topic, requested_page or "",
+                             foundation_domain or "")
     cache_enabled = cache_allowed(topic, authorized)
     cached = _CACHE.get(research_key) if cache_enabled else None
     if cached:
@@ -2056,7 +2062,10 @@ def search_tavily(
     if reference_research and "wikipedia.org" not in preferred_domains:
         preferred_domains.append("wikipedia.org")
 
-    if requested_page:
+    if foundation_domain:
+        search_query = safe_query + " company founding year founder history"
+        preferred_domains = [foundation_domain]
+    elif requested_page:
         parsed = urllib.parse.urlparse(requested_page)
         search_query = " ".join((safe_query, "site:" + parsed.hostname + parsed.path))
         preferred_domains = [parsed.hostname]
@@ -2079,7 +2088,7 @@ def search_tavily(
     payload: dict[str, Any] = {
         "query": search_query,
         "search_depth": "basic",
-        "max_results": 8 if reference_research else 4,
+        "max_results": 4 if foundation_domain else 8 if reference_research else 4,
         "topic": tavily_topic,
         "include_published_date": True,
         "include_answer": False,
@@ -2090,9 +2099,9 @@ def search_tavily(
     }
     if reference_research:
         payload["include_domains"] = preferred_domains[:4]
-        payload["include_domains_mode"] = "prefer"
+        payload["include_domains_mode"] = "restrict" if foundation_domain else "prefer"
         # Avoid a regional boost when the user explicitly asks for a first-party page.
-        if tavily_topic == "general" and not explicit_official_request:
+        if tavily_topic == "general" and not explicit_official_request and not foundation_domain:
             payload["language"] = "pt"
             payload["country"] = "brazil"
 
@@ -2107,6 +2116,9 @@ def search_tavily(
     if requested_page:
         result = replace(result, sources=tuple(source for source in result.sources
                                               if _same_requested_page(source["url"], requested_page)))
+    if foundation_domain:
+        result = replace(result, sources=tuple(source for source in result.sources
+                         if _publisher_key(source["url"]) == foundation_domain))
     if cache_enabled:
         _CACHE.put(research_key, result)
     return result
@@ -2342,6 +2354,71 @@ def execute_research(
             result.query or query,
             max_sources=2,
         )
+        # A related product/history page is not sufficient evidence of the
+        # company's founding date. Reuse all already retrieved candidates
+        # first; only if none supports the requested relation, try one Basic
+        # search restricted to a known first-party domain. No private queries,
+        # explicit-page requests, other providers or quota/error retries.
+        question_text = _normalized_search_text(query)
+        foundation_date_query = (
+            topic == "general" and not authorized and not requested_page
+            and result.provider == "Tavily Search"
+            and len(requested_official_domains) == 1
+            and _FOUNDATION_LOOKUP.search(question_text)
+            and re.search(r"\b(?:quando|em que ano|qual (?:o |foi o )?ano|que ano)\b", question_text)
+        )
+        def has_foundation_evidence(source):
+            snippet = str(source.get("snippet") or "")[:2000]
+            return bool(_foundation_years(snippet) or _opening_years(snippet))
+
+        if foundation_date_query and not any(has_foundation_evidence(s) for s in selected_sources):
+            supporting, _ = _select_research_sources(
+                tuple(s for s in evidence_sources if has_foundation_evidence(s)),
+                result.query or query, max_sources=2)
+            if supporting:
+                selected_sources = supporting
+                metadata["foundation_followup"] = {"status": "reselected_existing"}
+            elif selected_sources:
+                try:
+                    followup = search_tavily(search_input, topic="general",
+                                             foundation_domain=requested_official_domains[0])
+                except ResearchError:
+                    metadata["foundation_followup"] = {"status": "unavailable"}
+                else:
+                    metadata["foundation_followup"] = {"status": followup.cache_status,
+                                                       "candidate_total": len(followup.sources)}
+                    metadata["search_queries"] = list(dict.fromkeys(
+                        [*metadata.get("search_queries", []), *followup.search_queries]))[:8]
+                    if result.cache_status != followup.cache_status:
+                        metadata["cache_status"] = "mixed"
+                    if result.cache_status == "cache" and followup.cache_status != "cache":
+                        if followup.usage is not None:
+                            metadata["usage"] = dict(followup.usage)
+                        else:
+                            metadata.pop("usage", None)
+                    elif followup.cache_status != "cache":
+                        if isinstance(metadata.get("usage"), dict) and isinstance(followup.usage, dict):
+                            metadata["usage"] = {"credits": metadata["usage"]["credits"] + followup.usage["credits"]}
+                        else:
+                            metadata.pop("usage", None)
+                    metadata["raw_candidate_total"] = (result.raw_candidate_total or len(result.sources)) + (
+                        followup.raw_candidate_total or len(followup.sources))
+                    metadata["unreadable_candidate_total"] = (result.unreadable_candidate_total or 0) + (
+                        followup.unreadable_candidate_total or 0)
+                    # Replace duplicate URLs only when the new excerpt supplies evidence.
+                    by_url = {s["url"]: s for s in evidence_sources}
+                    for source in followup.sources:
+                        if source["url"] not in by_url or has_foundation_evidence(source):
+                            by_url[source["url"]] = source
+                    evidence_sources = tuple(by_url.values())
+                    retrieved_domains = list(dict.fromkeys(
+                        _source_host(source) for source in evidence_sources))[:8]
+                    supported, _ = _select_research_sources(
+                        tuple(s for s in evidence_sources if has_foundation_evidence(s)),
+                        result.query or query, max_sources=2)
+                    if supported:
+                        selected_sources = supported
+                    candidate_total = len(evidence_sources)
         # Track explicit first-party/institutional requests separately from
         # the default preference for authoritative sources.
         official_source_requested = _query_requests_official_source(query)

@@ -94,3 +94,45 @@ a disponibilidade do trecho real nem compreensão semântica geral.
 
 Retestar somente P02-M01 e P02-M02. M04: solicitar resultado anterior, ou
 executar uma vez se não estiver disponível. Não repetir M03 ou M05.
+
+## Segundo reteste real e correção da causa (19/12/2026)
+
+M01 permaneceu sem resposta; M02 afirmou comparação com a página oficial
+e, contraditoriamente, registrou uma única referência independente.
+A página pública indicada em M01 distingue o lançamento de 1934 da questão
+de fundação e não apresentava a data de 1932 na versão consultada:
+https://pt.wikipedia.org/wiki/Lego. A história institucional registra
+explicitamente a fundação:
+https://www.lego.com/en-us/aboutus/lego-group/the-lego-group-history.
+Isso explica por que uma página relevante ao produto pode não sustentar o
+fato solicitado. Não temos o trecho efetivamente recebido no teste real.
+
+- Validação de procedência baseada nos registros visíveis: detectar formas
+  afirmativas de atribuição a uma fonte oficial ausente e de concordância
+  entre duas fontes quando apenas uma foi entregue. Rejeitar a síntese
+  contraditória mesmo quando ano e ID de citação são válidos. Usar o fallback
+  de trechos já existente; quando adequado a uma pergunta somente de data,
+  apresentar a relação/ano literal inequívoco da fonte que nomeia a entidade,
+  sem inventar fundador ou nova citação. Avisos de ausência permanecem.
+  Não é um verificador semântico completo de todas as formulações.
+- Compartilhar os padrões existentes de fundação/abertura entre recuperação
+  e validação. Quando a seleção inicial não trouxer a relação solicitada,
+  procurar entre os candidatos já recebidos. Se continuarem insuficientes
+  e houver uma fonte temática selecionada, realizar **no máximo uma** busca
+  complementar Tavily Basic, restrita ao único domínio oficial já conhecido,
+  com até quatro resultados e sem viés regional. Só consultas públicas
+  gerais e explícitas de ano de fundação; não aplicar a consulta autorizada
+  de dados privados, página específica, cotação, outros provedores ou erros
+  da busca inicial. Não repetir em caso de falha. A consulta tem cache
+  separado; não acrescenta nova geração nem altera outros caminhos.
+  Pode consumir um crédito Basic adicional da Tavily quando necessário
+  (contrariamente ao limite de uma busca da primeira implementação).
+  Se ausente a evidência na segunda busca, manter a limitação.
+- Registrar a tentativa complementar e seus candidatos nas informações de
+  pesquisa. Não afirmar corroboração por simples relevância do artigo.
+- Reproduzir a contradição literal do M02 nos testes simulados; verificar
+  nova fonte temática para M01, cache, ausência de chamada quando a evidência
+  já existe, autorização privada e falha de cota sem retentativa.
+  909/909 testes Python, análise estática e diff-check aprovados.
+  Não houve teste real com as credenciais do proprietário ou Qwen neste
+  ambiente; confirmar M01/M02 no Windows. M04 segue sem resultado informado.

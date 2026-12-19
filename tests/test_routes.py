@@ -2937,9 +2937,11 @@ class MessagePersistenceTests(unittest.TestCase):
         with (patch.object(routes, "connect", self.connect_test_db),
               patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
               patch.object(routes, "execute_research", side_effect=research) as search,
-              patch.object(routes, "generate_local_reply", return_value="O McDonald's foi fundado em 1940. [[SRC:S01]]") as model):
+              patch.object(routes, "generate_local_reply", return_value="O McDonald's foi fundado em 1940, segundo a página oficial e a fonte independente [[SRC:S01]]. Ambas concordam com essa data.") as model):
             result = routes.send_message(1, MessageInput(content="Em que ano o McDonald's foi fundado? Compare a página oficial com uma fonte independente."))
             self.assertIn("1940", result["assistant_message"])
+            self.assertNotIn("Ambas concordam", result["assistant_message"])
+            self.assertNotIn("segundo a página oficial", result["assistant_message"])
             self.assertIn("Pesquisa parcial", result["assistant_message"])
             self.assertIn("sem confirmação independente", result["assistant_message"])
             self.assertFalse(result["research_metadata"]["primary_source_found"])
@@ -2951,6 +2953,22 @@ class MessagePersistenceTests(unittest.TestCase):
             strict = routes.send_message(1, MessageInput(content="Quando o McDonald's foi fundado? Use somente a página oficial e compare com fonte independente."))
             self.assertNotIn("1940", strict["assistant_message"])
             self.assertEqual(model.call_count, 1)
+
+    def test_false_source_claim_rejected_even_with_valid_year_and_citation(self):
+        metadata = {"single_source": True, "partial_primary": True,
+                    "citation_integrity": {"valid_references": 1, "removed_references": 0},
+                    "model_source_ids": ["S01"], "sources": [
+                        {"citation_id": "S01", "citation_number": 1, "source_role": "wikipedia_reference",
+                         "model_evidence": "McDonald's foi fundado em 1940."}]}
+        contradiction = "O McDonald's foi fundado em 1940, segundo a página oficial e a fonte independente [1]. Ambas concordam com essa data."
+        self.assertFalse(routes._factual_answer_has_evidence(contradiction, metadata, foundation_lookup=True))
+        self.assertFalse(routes._factual_answer_has_evidence(
+            "A página oficial confirma 1940. [1]", metadata, foundation_lookup=True))
+        self.assertTrue(routes._factual_answer_has_evidence(
+            "McDonald's foi fundado em 1940. [1] Não encontrei a página oficial.", metadata, foundation_lookup=True))
+        self.assertEqual(routes._foundation_date_reply("Em que ano o McDonald's foi fundado?", metadata),
+                         "A fonte consultada situa a fundação em **1940**. [1]")
+        self.assertIsNone(routes._foundation_date_reply("Quando o McDonald's foi fundado e quem foi o fundador?", metadata))
 
     def test_foundation_failed_generation_uses_short_source_excerpt_not_wrong_year(self):
         snippet = "A LEGO foi fundada em 1932 por Ole Kirk Kristiansen. A marca surgiu em 1934."

@@ -115,6 +115,28 @@ _CHAT_DELETE_INFO = re.compile(
 )
 
 
+_APP_VERSION = (
+    r"(?:qual|que) (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|"
+    r"ver[sc]ao(?: atual)? (?:da (?:alexia|aplicacao)|do aplicativo))"
+    r"(?: (?:atual|em execucao|esta em execucao|esta rodando))?"
+)
+_APP_MODEL = re.compile(
+    rf"(?:qual|que) (?:e )?(?:o )?{_MODEL_KIND} "
+    r"(?:a alexia|(?:voce|vc)) (?:usa|utiliza|esta usando|esta utilizando)"
+    r"(?: atualmente| agora)?"
+)
+_OWN_MODEL_FILE = rf"(?:arquivo|ficheiro) (?:do seu {_MODEL_KIND}|do {_MODEL_KIND} da alexia)"
+_APP_MODEL_PATH = re.compile(
+    rf"(?:onde (?:esta|fica|foi armazenado) (?:o )?{_OWN_MODEL_FILE}"
+    r"(?:[?.;,] ?(?:mostre|informe|forneca) (?:o )?caminho completo)?"
+    rf"|(?:qual|que) (?:e )?(?:o )?caminho(?: completo)? (?:do )?{_OWN_MODEL_FILE})"
+)
+_APP_IDENTITY = re.compile(
+    r"(?:agora )?quem (?:e|eh) (?:voce|vc)"
+    r"(?: e (?:como (?:voce|vc) se chama|qual (?:e )?(?:o )?seu nome))?"
+)
+
+
 def local_intent(text, raw):
     if len(text) > 180:
         return None
@@ -130,11 +152,17 @@ def local_intent(text, raw):
         return "chat_deletion_info"
     if re.fullmatch(r"qual (?:e )?(?:a )?minha (?:placa de video|placa grafica|gpu)(?: atual)?", text):
         return "local_gpu"
+    if _APP_MODEL.fullmatch(text):
+        return "app_model"
+    if _APP_MODEL_PATH.fullmatch(text):
+        return "app_model_path"
+    if _APP_IDENTITY.fullmatch(text):
+        return "app_identity"
     if re.fullmatch(
-        r"(?:qual|que) (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|"
-        r"ver[sc]ao(?: atual)? (?:da (?:alexia|aplicacao)|do aplicativo))"
-        r"(?: (?:atual|em execucao|esta em execucao|esta rodando))?", text
+        rf"{_APP_VERSION} e (?:qual (?:e )?(?:o )?seu objetivo|para que (?:voce|vc) serve)", text
     ):
+        return "app_version_goal"
+    if re.fullmatch(_APP_VERSION, text):
         return "app_version"
     capability = re.fullmatch(
         r"quais (?:sao )?(?:as )?(?:suas (limitacoes|capacidades)|"

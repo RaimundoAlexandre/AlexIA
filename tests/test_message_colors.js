@@ -20,7 +20,15 @@ class Node {
     this.text = text;
   }
   get childNodes() { return this.children; }
-  appendChild(node) { this.children.push(node); return node; }
+  appendChild(node) { this.children.push(node); node.parentElement = this; return node; }
+  // The Markdown renderer also checks standalone source-link paragraphs.
+  // Support its tag selector without replacing or skipping that code path.
+  querySelectorAll(tag) {
+    return this.children.flatMap(child => [
+      ...(child.tagName === tag.toUpperCase() ? [child] : []),
+      ...child.querySelectorAll(tag),
+    ]);
+  }
   get textContent() { return this.text + this.children.map(n => n.textContent).join(""); }
   set textContent(value) { this.text = value; this.children = []; }
   addEventListener() {}
@@ -248,5 +256,40 @@ test("partial emphasis on one colored word preserves spelling and selected edge"
     assert.equal(span.className, "message-color-red");
     assert.equal(span.textContent, "Dinossauro");
     assert.deepEqual(walk(span).filter(n => n.tagName === "STRONG").map(n => n.textContent), [expected]);
+  }
+});
+
+
+// Snapshots of the T107/T108 API replies (13-row geometry). The JavaScript
+// renderer must not reinterpret their asterisks or strip indentation.
+test("T107/T108 heart raster stays literal in preformatted monospace markup", () => {
+  const specimens = [
+  "```text-art-coracao-13-fill-none-00\n     *****     *****\n  ********** **********\n ***********************\n ***********************\n ***********************\n ***********************\n  *********************\n   *******************\n    *****************\n     ***************\n        *********\n          *****\n            *\n```",
+  "```text-art-coracao-13-outline-none-00\n     *****     *****\n  ***     ** **     ***\n *          *          *\n *                     *\n *                     *\n *                     *\n  *                   *\n   *                 *\n    *               *\n     ***         ***\n        **     **\n          ** **\n            *\n```"
+];
+  let decorations = 0;
+  ctx.window.pythonConsole = { decorate: () => decorations++ };
+  try {
+    for (const reply of specimens) {
+      const expected = reply.split("\n").slice(1, -1).join("\n");
+      const root = render(reply);
+      const pre = walk(root).find(node => node.tagName === "PRE");
+      assert.ok(pre);
+      assert.equal(pre.children.length, 1);
+      assert.equal(pre.children[0].tagName, "CODE");
+      assert.equal(pre.children[0].className, "language-text");
+      assert.equal(pre.children[0].textContent, expected);
+      assert.equal(pre.children[0].textContent.split("\n").length, 13);
+      assert.equal(spans(root).length, 0);
+      assert.equal(walk(root).filter(node => node.tagName === "EM").length, 0);
+    }
+    assert.equal(decorations, 0);
+    // Validate the shipped CSS declarations, not a real browser's computed
+    // styles or operating-system clipboard.
+    assert.match(css, /\.message-body code\s*\{[^}]*font-family:[^}]*monospace/);
+    assert.match(css, /\.message-body pre code\s*\{[^}]*white-space:\s*pre(?:;|\})/);
+    assert.match(css, /\.message-body pre\s*\{[^}]*overflow-x:\s*auto(?:;|\})/);
+  } finally {
+    delete ctx.window.pythonConsole;
   }
 });

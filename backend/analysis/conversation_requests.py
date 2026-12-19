@@ -146,6 +146,15 @@ def local_intent(text, raw):
                     r"(?:,? (?:ja )?estou (?:bem |muito )?cansad[oa](?: por hoje)?)?|"
                     r"ate amanha|por hoje e so|tchau)", text):
         return "farewell"
+    # An isolated topic transition is not a request to erase memory or
+    # solve the previous problem. Compound messages still need normal routing.
+    if re.fullmatch(
+        r"(?:(?:vamos|podemos|quero|prefiro) (?:passar (?:para|pra) (?:outro assunto|outra (?:situacao|cituacao|coisa))"
+        r"|mudar de assunto|trocar de assunto|falar (?:de|sobre) outra coisa)"
+        r"|(?:vamos|podemos) (?:ao|para o) proximo assunto|mude(?:mos)? de assunto)"
+        r"(?: agora)?", text
+    ):
+        return "topic_transition"
     if re.fullmatch(r"(?:so para constar,? )?(?:eu )?estou te testando", text):
         return "testing_acknowledgement"
     if re.fullmatch(r"(?:voce |vc )?lembra qual (?:e )?o meu nome e qual (?:e )?o nome "

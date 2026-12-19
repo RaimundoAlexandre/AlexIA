@@ -1157,6 +1157,8 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         return revise_drawing(history, content)
     if intent == "acknowledgement":
         return "Que bom que achou interessante!"
+    if intent == "topic_transition":
+        return "Tudo bem! Qual assunto você quer abordar agora?"
     if intent == "farewell":
         return "Até a próxima! Bom descanso."
     if intent == "video_followup":

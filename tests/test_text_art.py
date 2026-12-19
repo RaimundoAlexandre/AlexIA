@@ -230,6 +230,96 @@ class TextArtRouteTests(unittest.TestCase):
                         self.assertEqual(lines[-1].count("*"), 1)
                         self.assertGreaterEqual(len(lines[0].strip().split()), 2)
 
+    def test_t107_t110_revision_and_topic_transition_preserve_confirmed_memory(self):
+        cases = (
+            "desenhe pra mim em texto um coração seguindo padrão UTF-8",
+            "isso n é um coração",
+            "completamente errado",
+            "vamos passar para outra cituação",
+        )
+        for cid, mode in ((1, "hybrid"), (2, "local")):
+            with self.subTest(mode=mode):
+                self.send("Meu projeto se chama Aurora. Escolhi SQLite como banco de dados.",
+                          cid=cid, mode=mode)
+                with connect(self.db_path) as db:
+                    previous_memory = [tuple(row) for row in db.execute(
+                        "SELECT memory_key, content, status, source_message_id "
+                        "FROM conversation_memory WHERE conversation_id=? ORDER BY memory_key", (cid,))]
+                    self.assertIn("Banco de dados: SQLite.", [row[1] for row in previous_memory])
+                results = []
+                with patch.object(routes.sinapse, "consult", side_effect=AssertionError("SINAPSE consulted")):
+                    for text in cases:
+                        result, qwen, web = self.send(text, cid=cid, mode=mode)
+                        self.assertEqual((qwen, web), (0, 0))
+                        self.assertEqual(result["source"], "application")
+                        self.assertIsNone(result["research_metadata"])
+                        results.append(result)
+                        with connect(self.db_path) as db:
+                            stored = db.execute("SELECT content FROM messages WHERE id=? AND conversation_id=?",
+                                                (result["assistant_message_id"], cid)).fetchone()[0]
+                        self.assertEqual(stored, result["assistant_message"])
+
+                first, second, third, fourth = [result["assistant_message"] for result in results]
+                filled, outline = self.art(first), self.art(second)
+                self.assertNotEqual(filled, outline)
+                self.assertGreater(sum(row.count("*") for row in filled),
+                                   sum(row.count("*") for row in outline))
+                for drawing in (filled, outline):
+                    self.assertEqual(len(drawing), 13)
+                    width = 25
+                    cells = {(r, c) for r, row in enumerate(drawing) for c, char in enumerate(row) if char == "*"}
+                    self.assertEqual(cells, {(r, width - 1 - c) for r, c in cells})
+                    self.assertEqual(len(drawing[0].strip().split()), 2)
+                    self.assertEqual(drawing[-1], " " * (width // 2) + "*")
+                    # The raster has one connected shape under diagonal
+                    # adjacency, including both lobes and the lower point.
+                    seen, todo = set(), [next(iter(cells))]
+                    while todo:
+                        r, c = todo.pop()
+                        if (r, c) in seen:
+                            continue
+                        seen.add((r, c))
+                        todo.extend((r + dr, c + dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+                                    if (r + dr, c + dc) in cells and (r + dr, c + dc) not in seen)
+                    self.assertEqual(seen, cells)
+                    literal = "\n".join(drawing)
+                    self.assertEqual(literal.encode("utf-8").decode("utf-8"), literal)
+                self.assertIn("referência", third)
+                self.assertIn("desenho", third)
+                self.assertNotIn("```", third)
+                self.assertIn("assunto", fourth)
+                self.assertNotIn("desenho", fourth)
+                self.assertNotIn("referência", fourth)
+                with connect(self.db_path) as db:
+                    after = [tuple(row) for row in db.execute(
+                        "SELECT memory_key, content, status, source_message_id "
+                        "FROM conversation_memory WHERE conversation_id=? ORDER BY memory_key", (cid,))]
+                    self.assertEqual(after, previous_memory)
+                    history = turn_index.load_history(db, cid, "agora em azul").selected
+                self.assertIsNone(active_drawing(history))
+                self.assertNotIn(analyze_question("agora em azul", history=history).intent,
+                                 ("text_art_revision", "text_art_edit"))
+                self.assertNotEqual(analyze_question("completamente errado", history=history).intent,
+                                    "text_art_revision")
+                recalled, qwen, web = self.send("Qual banco de dados eu escolhi?", cid=cid, mode=mode)
+                self.assertEqual((qwen, web), (0, 0))
+                self.assertIn("SQLite", recalled["assistant_message"])
+
+    def test_topic_transition_is_closed_and_not_a_delete_or_compound_request(self):
+        for text in ("Vamos passar para outra situação", "Vamos mudar de assunto.",
+                     "Quero falar de outra coisa.", "Podemos trocar de assunto?",
+                     "Vamos ao próximo assunto.", "Mudemos de assunto."):
+            with self.subTest(text=text):
+                analysis = analyze_question(text)
+                self.assertEqual(analysis.intent, "topic_transition")
+                self.assertFalse(analysis.requires_web_search)
+        for text in ("Não vamos mudar de assunto.",
+                     "Vamos mudar de assunto e explique o que é SQLite.",
+                     "Vamos falar de outra coisa: pesquise as notícias de hoje.",
+                     "Quero mudar de assunto e apagar a conversa."):
+            with self.subTest(text=text):
+                self.assertNotEqual(analyze_question(text).intent, "topic_transition")
+
     def test_previous_incorrect_model_output_can_be_repaired_or_edited(self):
         for cid, followup, expected in (
             (1, "eu falei um coração", Drawing("coracao", color="red")),

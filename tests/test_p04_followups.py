@@ -42,3 +42,45 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual(drawing.shape, "coracao")
         self.assertGreater(len(render_drawing(drawing).splitlines()), 5)
         self.assertIsNone(parse_drawing("em fim, não desenhe um coração"))
+
+
+class GeographicEvidenceTests(unittest.TestCase):
+    def test_city_chain_ignores_unsourced_assistant_claims(self):
+        from backend.analysis.research_intent import normalize_place_text, public_place_subject
+        history = []
+        for q, target in (("e a cidade de Fortaleza CE vc conhece?", "fortaleza"),
+                          ("e Aracati?", "aracati"), ("conhece alguma praia de la?", "aracati")):
+            result = analyze_question(q, history)
+            self.assertTrue(result.requires_factual_evidence)
+            self.assertTrue(result.requires_web_search)
+            query = result.public_place_query or q
+            self.assertEqual(public_place_subject(normalize_place_text(query)), (target, "ce"))
+            history.extend([{"role": "user", "content": q},
+                            {"role": "assistant", "content": "Praias de Recife, PE."}])
+        self.assertEqual(query, "Praias da cidade de Aracati, CE")
+        for correction in ("tem certeza que existem essas praias? não lembro desses lugares",
+                           "quando falei de lá estava me referindo a outra cidade que tem praias"):
+            self.assertEqual(analyze_question(correction, history).intent, "beach_correction")
+        self.assertNotEqual(analyze_question("tem certeza que existem essas praias?", []).intent,
+                            "beach_correction")
+
+    def test_short_city_needs_unbroken_geographic_history(self):
+        h = [{"role": "user", "content": "conhece Fortaleza CE?"}]
+        self.assertIsNone(contextual_place_query("e Aracati?", []))
+        self.assertIsNone(contextual_place_query("e São Gonçalo do Amarante?", h))
+        h.append({"role": "user", "content": "qual a sua versão?"})
+        self.assertIsNone(contextual_place_query("conhece alguma praia de lá?", h))
+
+    def test_municipal_sources_need_subject_support(self):
+        from backend.research.providers import _research_source_matches_query as matches
+        source = {"url": "https://www.ceara.gov.br/", "title": "Municípios com a letra P",
+                  "snippet": "Fortaleza, Ceará"}
+        self.assertFalse(matches(source, "e a cidade de Fortaleza CE vc conhece?"))
+        source["title"] = "Mapa Cultural do Ceará - Prefeitura Municipal de Fortaleza"
+        self.assertFalse(matches(source, "conhece a cidade de Fortaleza CE?"))
+        source["title"] = "Turismo do Ceará"
+        query = "Praias da cidade de Aracati, CE"
+        source["snippet"] = "Praias de Fortaleza. Aracati fica no Ceará."
+        self.assertFalse(matches(source, query))
+        source["snippet"] = "Em Aracati, no Ceará, fica a praia de Canoa Quebrada."
+        self.assertTrue(matches(source, query))

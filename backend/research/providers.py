@@ -1629,6 +1629,7 @@ def place_overview_source(source: dict[str, Any], query: str) -> bool:
     return not bool(re.search(
         r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
         r"termo de referencia|diario oficial|contrato administrativo|resgate de fauna|"
+        r"municipios com a letra|mapa cultural .{0,60}prefeitura municipal|"
         r"relatorio de impacto ambiental|estudo de impacto ambiental)\b", descriptor))
 
 
@@ -1731,6 +1732,13 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         # as a substring of an unrelated institutional page.
         name_words = re.findall(r"\w+", name)
         page_words = " ".join(re.findall(r"\w+", page_text))
+        if normalized_query.startswith("praias da cidade de "):
+            # Require local beach evidence in the text, not just an official hostname.
+            excerpt = _normalized_search_text(str(source.get("snippet") or ""))
+            if not any(re.search(r"\bpraias?\b", sentence)
+                       and re.search(r"\b" + re.escape(name) + r"\b", sentence)
+                       for sentence in re.split(r"[.!?;\n]", excerpt)):
+                return False
         if not place_overview_source(source, query):
             return False
         if not name_words or (not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words)
@@ -2073,6 +2081,8 @@ def search_tavily(
         name, state = public_place
         focus = ("município história patrimônio" if re.search(r"\b(?:curiosidade|fato|historia)\b", _normalized_search_text(safe_query))
                  else "município prefeitura informações gerais localização")
+        if _normalized_search_text(safe_query).startswith("praias da cidade de "):
+            focus = "praias do município turismo litoral"
         search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
     elif reference_research:
         search_terms = " site oficial fonte oficial fonte primária official source primary source"

@@ -165,6 +165,12 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
     query = request_frame(text).strip(" ?!.")
     query = re.sub(r"^(?:(?:eu )?(?:quero|gostaria|preciso) que (?:(?:voce|vc) )?)", "", query)
     query = re.sub(r"^(?:(?:eu )?gostaria de )(?=(?:saber|conhecer|me falar))", "", query)
+    inverted = re.fullmatch(
+        r"(?:e )?((?:a cidade|o municipio) de [a-z '-]{2,85}?),? (?:(?:vc|voce) )?conhece", query)
+    if inverted:
+        query = "conhece " + inverted[1]
+    if query.startswith("praias da cidade de "):
+        query = "conhece a cidade de " + query[len("praias da cidade de "):]
     explicit = _PLACE_LOOKUP.fullmatch(query)
     named = _NAMED_LOOKUP.fullmatch(query)
     match = explicit or named
@@ -218,6 +224,60 @@ _BARE_PLACE = re.compile(
 )
 
 
+_SHORT_CITY = re.compile(r"e (?:a cidade de )?([\w'-]+(?: [\w'-]+){0,7})[?!.]*")
+_BEACH_FOLLOWUP = re.compile(
+    r"(?:(?:vc|voce) )?(?:conhece|sabe|cite|liste|quais sao|tem) "
+    r"(?:(?:alguma|algumas|uma|as|duas) )?praias? (?:de la|la|dessa cidade|nessa cidade)[?!.]*"
+)
+
+
+def _catalogued_followup(question, history):
+    text = normalize_place_text(question)
+    beach = _BEACH_FOLLOWUP.fullmatch(text)
+    short = _SHORT_CITY.fullmatch(text)
+    if not (beach or short) or not history:
+        return None
+    index = municipality_index()
+    target = short[1] if short else None
+    if target and target not in index:
+        return None
+    # Only consecutive user questions establish a city. Never use model prose.
+    previous = (normalize_place_text(m.get("content") or "") for m in reversed(history)
+                if m.get("role") == "user")
+    for _ in range(3):
+        prior = next(previous, "")
+        anchor = public_place_subject(prior)
+        if anchor and anchor[1] in index.get(anchor[0], ()):
+            name = target or anchor[0]
+            states = index[name]
+            if len(states) != 1 and (name != anchor[0] or not beach):
+                return None
+            state = states[0] if len(states) == 1 else anchor[1]
+            prefix = "Praias da cidade de" if beach else "Me fale sobre a cidade de"
+            return f"{prefix} {name.title()}, {state.upper()}"
+        prior_short = _SHORT_CITY.fullmatch(prior)
+        if not prior_short or prior_short[1] not in index:
+            break
+        target = target or prior_short[1]
+    return None
+
+
+def beach_correction(question, history):
+    """Withdraw unsupported details without treating a correction as a source."""
+    if not history or len(question) > 500:
+        return False
+    text = normalize_place_text(question)
+    if not re.match(r"(?:(?:vc|voce) )?tem certeza (?:de )?que (?:existem )?(?:essas|estas) praias\b|"
+                    r"quando falei de la (?:eu )?(?:estava|tava) me referindo a .+\bpraias?\b", text):
+        return False
+    if re.search(r"\b(?:pesquise|busque|confirme|verifique|fontes?)\b", text):
+        return False
+    last = history[-1]
+    previous = normalize_place_text(last.get("content") or "")
+    return (last.get("role") == "assistant" and bool(re.search(r"\bpraias?\b", previous))
+            and not re.search(r"\[\d+\]|https?://", previous))
+
+
 _SAME_STATE = re.compile(
     r"^e\s+(?:a cidade de\s+)?(?P<name>[\w'-]+(?:\s+[\w'-]+){0,7}?)"
     r",?\s+(?:que fica\s+)?(?:também\s+|tambem\s+)?no mesmo estado[?!.]*$",
@@ -252,6 +312,10 @@ def contextual_place_query(question: str, history: list[dict] | None) -> str | N
             return f"Me fale sobre a cidade de {name}, {anchor[1].upper()}"
         return None
 
+    if len(question) <= 160:
+        resolved = _catalogued_followup(question, history)
+        if resolved:
+            return resolved
     name = bare(question)
     if not name:
         return None

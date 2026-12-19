@@ -1311,6 +1311,10 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
     if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example", "race_position", "incomplete_division"}:
         result = fundamental_reply(content)
         return result[1] if result and result[0] == intent else None
+    if intent == "beach_correction":
+        return ("Retiro as informações que dei sobre essas praias. "
+                "Não tenho confirmação suficiente para atribuí-las a esse município. "
+                "Eu deveria ter verificado a localização antes de responder.")
     if intent == "chat_color_capability":
         return chat_color_reply(content, history)
     if intent == "test_completion":
@@ -2386,6 +2390,14 @@ def _send_message(
             history, question_analysis, current_question=content
         )
         model_user_content = source_retry_query or content
+        if question_analysis.public_place_query and research_succeeded and not source_retry_query:
+            # Resolve "lá" once for retrieval and generation. Past assistant
+            # guesses must not compete with the current external evidence.
+            selected_history = []
+            model_user_content = question_analysis.public_place_query
+            if model_user_content.startswith("Praias da cidade de "):
+                model_user_content += (". Cite uma praia explicitamente situada nesse município "
+                                       "pela fonte. Não inclua praias próximas, distâncias ou roteiros.")
         if place_summary_plan and research_succeeded:
             # The exact subjects come from the user's turns, not the model's history.
             selected_history = []

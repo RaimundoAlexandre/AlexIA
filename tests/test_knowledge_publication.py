@@ -11,7 +11,8 @@ class KnowledgePublicationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        # Windows pode abreviar o caminho temporário em formato 8.3.
+        root = Path(tmp.name).resolve()
         self.store, self.candidate = root / "store", root / "candidate"
         self.candidate.mkdir()
         self.areas = ("a", "b")

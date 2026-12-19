@@ -165,6 +165,7 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
     query = request_frame(text).strip(" ?!.")
     query = re.sub(r"^(?:(?:eu )?(?:quero|gostaria|preciso) que (?:(?:voce|vc) )?)", "", query)
     query = re.sub(r"^(?:(?:eu )?gostaria de )(?=(?:saber|conhecer|me falar))", "", query)
+    query = re.sub(r"^(?:eu )?(?:queria|quero|gostaria de) saber se (?=(?:(?:vc|voce) )?conhece )", "", query)
     inverted = re.fullmatch(
         r"(?:e )?((?:a cidade|o municipio) de [a-z '-]{2,85}?),? (?:(?:vc|voce) )?conhece", query)
     if inverted:
@@ -225,40 +226,130 @@ _BARE_PLACE = re.compile(
 
 
 _SHORT_CITY = re.compile(r"e (?:a cidade de )?([\w'-]+(?: [\w'-]+){0,7})[?!.]*")
-_BEACH_FOLLOWUP = re.compile(
-    r"(?:(?:vc|voce) )?(?:conhece|sabe|cite|liste|quais sao|tem) "
-    r"(?:(?:alguma|algumas|uma|as|duas) )?praias? (?:de la|la|dessa cidade|nessa cidade)[?!.]*"
+_BEACH_REQUEST = re.compile(
+    r"(?:(?:vc|voce) )?(?:(?:pode|poderia) )?(?:me )?"
+    r"(?:conhece|sabe|cite|listar?|liste|quais sao|tem|fale|falar|conte|diga) "
+    r"(?:(?:sobre |de )?(?:alguma|algumas|uma|as|das|duas) |sobre )?"
+    r"praias? (?:de |da cidade de |do municipio de |em |nessa |dessa )?"
+    r"(?P<where>[a-z'-]+(?: [a-z'-]+){0,7}?)(?: agora)?[?!.]*"
 )
+_BRIEF = re.compile(
+    r"(?:(?:pfv?|por favor),? )?(?:sempre )?responda (?:minhas perguntas )?"
+    r"(?:sempre )?(?:de forma (?:resumida|breve|curta)|resumidamente)"
+    r"(?:,? a ?menos que eu peca mais (?:informacoes|detalhes))?[?!.]*"
+)
+_RECALL_CITY = re.compile(
+    r"(?:a gente acabou de falar|acabamos de falar) (?:de|sobre) "
+    r"([a-z'-]+(?: [a-z'-]+){0,7}?),? (?:(?:vc|voce) )?lembra[?!.]*"
+)
+_CORRECT_CITY = re.compile(
+    r"(?:(?:entao|de novo|novamente),? )?"
+    r'(?:quando falei,? ["“](?P<quote>[^"”]{1,100})["”],? )?'
+    r"(?:eu )?(?:estou|estava|tava|to) me referindo (?:a|ao) "
+    r"(?P<name>[a-z'-]+(?: [a-z'-]+){0,7})[?!.]*"
+)
+
+
+def _correction_target(text):
+    match = _CORRECT_CITY.fullmatch(text)
+    if match and (not match["quote"] or _BEACH_REQUEST.fullmatch(match["quote"])):
+        return match["name"]
+    return None
+
+
+def _recent_user_texts(history):
+    for message in reversed((history or [])[-10:]):
+        if message.get("role") == "user":
+            value = message.get("content") or ""
+            if len(value) > 500:
+                break
+            yield normalize_place_text(value)
+
+
+def brief_request(text):
+    return "sempre" in text and bool(_BRIEF.fullmatch(text))
+
+
+def recent_brief_request(history):
+    return any(brief_request(text) for text in _recent_user_texts(history))
 
 
 def _catalogued_followup(question, history):
     text = normalize_place_text(question)
-    beach = _BEACH_FOLLOWUP.fullmatch(text)
+    beach = _BEACH_REQUEST.fullmatch(text)
     short = _SHORT_CITY.fullmatch(text)
-    if not (beach or short) or not history:
+    correction = _correction_target(text)
+    if not (beach or short or correction):
         return None
     index = municipality_index()
+
+    def resolved(name, state=None):
+        states = index.get(name, ())
+        if not state and len(states) == 1:
+            state = states[0]
+        if state not in states:
+            return None
+        prefix = "Praias da cidade de" if beach or correction else "Me fale sobre a cidade de"
+        return f"{prefix} {name.title()}, {state.upper()}"
+
+    if beach and beach["where"] not in {"la", "cidade"}:
+        location = public_place_subject("conhece a cidade de " + beach["where"])
+        return resolved(*location) if location else None
     target = short[1] if short else None
-    if target and target not in index:
-        return None
-    # Only consecutive user questions establish a city. Never use model prose.
-    previous = (normalize_place_text(m.get("content") or "") for m in reversed(history)
-                if m.get("role") == "user")
-    for _ in range(3):
-        prior = next(previous, "")
+    # Traverse only recognized, adjacent user turns. A formatting preference
+    # doesn't introduce a different subject. Never inherit generated details.
+    for prior in _recent_user_texts(history):
+        if _BRIEF.fullmatch(prior):
+            continue
+        if correction:
+            if _RECALL_CITY.fullmatch(prior):
+                continue
+            if not _BEACH_REQUEST.fullmatch(prior):
+                return None
+            place = public_place_subject("conhece a cidade de " + correction)
+            return resolved(*place) if place else None
+        corrected = _correction_target(prior)
+        if corrected:
+            place = public_place_subject("conhece a cidade de " + corrected)
+            return resolved(target) if target else (resolved(*place) if place else None)
+        prior_beach = _BEACH_REQUEST.fullmatch(prior)
+        if prior_beach:
+            if prior_beach["where"] in {"la", "cidade"}:
+                continue
+            return resolved(target or prior_beach["where"])
         anchor = public_place_subject(prior)
         if anchor and anchor[1] in index.get(anchor[0], ()):
-            name = target or anchor[0]
-            states = index[name]
-            if len(states) != 1 and (name != anchor[0] or not beach):
-                return None
-            state = states[0] if len(states) == 1 else anchor[1]
-            prefix = "Praias da cidade de" if beach else "Me fale sobre a cidade de"
-            return f"{prefix} {name.title()}, {state.upper()}"
+            return resolved(target) if target else resolved(*anchor)
         prior_short = _SHORT_CITY.fullmatch(prior)
         if not prior_short or prior_short[1] not in index:
             break
         target = target or prior_short[1]
+    return None
+
+
+def geographic_clarification(question, history):
+    if len(question) > 160:
+        return None
+    text = normalize_place_text(question)
+    if _correction_target(text) and not _catalogued_followup(question, history):
+        for prior in _recent_user_texts(history):
+            if _RECALL_CITY.fullmatch(prior) or _BRIEF.fullmatch(prior):
+                continue
+            if _BEACH_REQUEST.fullmatch(prior):
+                return "Qual é o município e a sigla do estado? Preciso confirmar o lugar antes de listar praias."
+            break
+    if _BEACH_REQUEST.fullmatch(text) and not _catalogued_followup(question, history):
+        return "De qual município e estado você quer conhecer as praias?"
+    recall = _RECALL_CITY.fullmatch(text)
+    if recall and recall[1] in municipality_index():
+        for prior in _recent_user_texts(history):
+            if _BRIEF.fullmatch(prior) or _BEACH_REQUEST.fullmatch(prior):
+                continue
+            short = _SHORT_CITY.fullmatch(prior)
+            anchor = public_place_subject(prior)
+            if (short and short[1] == recall[1]) or (anchor and anchor[0] == recall[1]):
+                return f"Sim, você estava falando de {recall[1].title()}."
+            break
     return None
 
 

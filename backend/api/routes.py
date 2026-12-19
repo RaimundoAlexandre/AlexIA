@@ -30,12 +30,12 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
-from backend.research.place_evidence import distances_supported, single_beach_reply
+from backend.research.place_evidence import distances_supported, beach_reply
 from backend.research.foundation import (
     _FOUNDATION_LOOKUP, _HISTORICAL_YEAR, _foundation_years, _opening_years,
 )
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES, known_site
-from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
+from backend.analysis.research_intent import (geographic_clarification, public_place_subject, normalize_place_text,
                                                place_format_request, place_summary_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply, hardware_inventory_reply, identity_detail_fields
 from backend.analysis.music_requests import music_request, music_reply
@@ -1314,6 +1314,10 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
     if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example", "race_position", "incomplete_division"}:
         result = fundamental_reply(content)
         return result[1] if result and result[0] == intent else None
+    if intent == "brief_request":
+        return "Vou ser breve. Se quiser mais detalhes, é só pedir."
+    if intent == "geographic_clarification":
+        return geographic_clarification(content, history)
     if intent == "beach_correction":
         return ("Retiro as informações que dei sobre essas praias. "
                 "Não tenho confirmação suficiente para atribuí-las a esse município. "
@@ -2400,9 +2404,10 @@ def _send_message(
             model_user_content = question_analysis.public_place_query
             if model_user_content.startswith("Praias da cidade de "):
                 if direct_reply is None:
-                    direct_reply = single_beach_reply(content, research_metadata)
-                model_user_content += (". Cite uma praia explicitamente situada nesse município "
-                                       "pela fonte. Não inclua praias próximas, distâncias ou roteiros.")
+                    direct_reply = beach_reply(content, research_metadata)
+            else:
+                model_user_content += (". Responda em até duas frases curtas, citando as fontes. "
+                                       "Evite listas de atrações e detalhes não solicitados.")
         if place_summary_plan and research_succeeded:
             # The exact subjects come from the user's turns, not the model's history.
             selected_history = []

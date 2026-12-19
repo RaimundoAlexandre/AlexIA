@@ -11,7 +11,7 @@ from backend.analysis.conversation_requests import local_intent, python_builtin_
 from backend.analysis.music_requests import music_request
 from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
+from backend.analysis.research_intent import brief_request, recent_brief_request, geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
 from backend.analysis.text_art import (
@@ -401,6 +401,10 @@ def analyze_question(
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
     direct = "history_recall" if history_request(raw_question) else local_intent(clock_text, raw_question)
+    if not direct and brief_request(clock_text):
+        direct = "brief_request"
+    if not direct and geographic_clarification(raw_question, history):
+        direct = "geographic_clarification"
     if not direct and beach_correction(raw_question, history):
         direct = "beach_correction"
     if not direct and chat_color_reply(raw_question, history) is not None:
@@ -423,7 +427,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("beach_correction", "history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact", "chat_color_capability"),
+            requires_conversation_context=direct in ("geographic_clarification", "beach_correction", "history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact", "chat_color_capability"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -1073,6 +1077,8 @@ def analyze_question(
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
             "mensagem anterior. Não repita automaticamente uma explicação anterior: confirme a coerência do mecanismo e das ressalvas."
         )
+    if recent_brief_request(history):
+        guidance.append("Seja breve, salvo pedido atual de detalhes. Não acrescente listas ou sugestões não pedidas.")
     if requires_factual_evidence:
         guidance.append(
             "Para este pedido factual específico, use apenas fatos sustentados pelas evidências "

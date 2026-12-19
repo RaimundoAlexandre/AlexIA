@@ -44,6 +44,18 @@ def single_beach_reply(question, metadata):
     """Use only complete sentences from selected sources and existing citation IDs."""
     if not re.search(r"\b(?:uma|alguma) praia\b", normalize_place_text(question)):
         return None
+    return _verified_beaches(metadata, 1)
+
+
+def beach_reply(question, metadata):
+    """Return only attributable names, with no model fallback for missing facts."""
+    text = normalize_place_text(question)
+    limit = 1 if re.search(r"\b(?:uma|alguma) praia\b", text) else 2 if "duas" in text else 3
+    return (_verified_beaches(metadata, limit)
+            or "Não consegui confirmar nas fontes quais praias ficam nesse município.")
+
+
+def _verified_beaches(metadata, limit):
     target = metadata.get("place_target")
     if not target or len(target) != 2 or not metadata.get("factual_place"):
         return None
@@ -78,7 +90,7 @@ def single_beach_reply(question, metadata):
             else:
                 matched.add(label)
                 candidates.setdefault(label, f"A {beach[0].upper()}{beach[1:]} fica em {city}. [[SRC:{key}]]")
-    reply = next((reply for reply in candidates.values() if reply), None)
-    if matched and not reply:
+    replies = [reply for reply in candidates.values() if reply]
+    if matched and not replies:
         return "As fontes divergem sobre a localização da praia. Não consegui confirmar o município."
-    return reply
+    return "\n".join(replies[:limit]) or None

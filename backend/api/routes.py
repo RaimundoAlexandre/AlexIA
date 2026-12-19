@@ -1137,7 +1137,7 @@ def _video_reply(metadata):
     return None
 
 
-def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None):
+def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None, sinapse_enabled=False):
     intent = analysis.intent
     if intent == "python_builtin_case":
         return python_builtin_case_reply(content, history)
@@ -1188,20 +1188,43 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
             return ("O modelo configurado pertence à família Qwen, desenvolvida pela equipe Qwen da Alibaba. "
                     "A aplicação AlexIA é um projeto independente, criado por Raimundo Alexandre.")
         return "Não consigo confirmar a autoria do modelo local a partir da configuração atual."
+    if intent == "chat_deletion_info":
+        return ("Ao excluir uma conversa, a AlexIA remove seu histórico de mensagens e memória "
+                "vinculada, os votos e comentários brutos, os eventos de avaliação e os detalhes "
+                "de aprendizado ligados às respostas daquele chat. "
+                "Permanecem os sinais normalizados, as orientações consolidadas e os contadores agregados "
+                "de aprendizado; eles não guardam o texto original das respostas ou dos comentários. "
+                "As preferências explicitamente salvas ficam em registros separados e também permanecem. "
+                "Nenhuma conversa foi excluída por esta pergunta.")
     if intent == "app_version":
         return f"A versão da AlexIA em execução é {health()['version']}."
-    if intent == "app_capabilities":
+    if intent in {"app_capabilities", "app_limitations"}:
+        state = "ativado" if learning and provider == "local" else "desativado"
+        learning_status = f"O aprendizado por avaliações está {state}."
+        if intent == "app_limitations":
+            if provider != "local":
+                access = "No modo de demonstração, as respostas são simuladas; não utilizo o modelo local nem faço pesquisa externa."
+            elif mode == "hybrid":
+                access = ("No modo Híbrido, a pesquisa depende de conexão, serviços configurados "
+                          "e fontes disponíveis. Dados pessoais exigem autorização para envio externo.")
+            else:
+                access = "No modo Local, não consulto a internet; informações recentes podem estar desatualizadas."
+            return (f"{access} Posso cometer erros e não garanto que as informações estejam corretas. "
+                    "O histórico e a memória têm limites; nem todo detalhe anterior é recuperado. "
+                    f"{learning_status} As avaliações não alteram os pesos do modelo.")
         if provider != "local":
-            access = "Estou no modo de demonstração, com respostas simuladas."
-        elif mode == "hybrid":
-            access = ("No modo Híbrido, posso pesquisar na internet quando os serviços estão "
-                      "configurados e a consulta é permitida.")
+            return ("No modo de demonstração, posso apresentar respostas simuladas para explorar "
+                    "a interface e o histórico local. Não utilizo o modelo local nem consulto a internet. "
+                    f"{learning_status}")
+        if mode == "hybrid":
+            access = "No modo Híbrido, posso pesquisar na internet quando os serviços estão configurados e a consulta é permitida."
         else:
             access = "No modo Local, respondo sem consultar a internet."
-        state = "ativado" if learning and provider == "local" else "desativado"
-        return (f"Posso explicar temas, resumir textos e ajudar com programação. {access} "
-                f"O aprendizado por avaliações está {state}. As avaliações não alteram os pesos "
-                "do modelo. Posso cometer erros, especialmente em informações recentes ou sem fontes.")
+        knowledge = (" A SINAPSE está habilitada para consultar referências locais."
+                     if sinapse_enabled else " A SINAPSE está desabilitada.")
+        return ("Posso explicar temas, resumir textos, ajudar com programação e recuperar informações "
+                "do histórico da conversa. A interface também oferece execução isolada de trechos Python. "
+                f"{access}{knowledge} {learning_status}")
     if intent == "local_gpu":
         gpu = get_system_resources().get("gpu") or {}
         name = gpu.get("name")
@@ -1747,7 +1770,8 @@ def _send_message(
             is_greeting = question_analysis.intent == "greeting"
             direct_reply = (
                 _conversation_reply(question_analysis, content, db, conversation_id, user_message_id,
-                                    provider, operation_mode, feedback_learning_enabled, history=history)
+                                    provider, operation_mode, feedback_learning_enabled, history=history,
+                                    sinapse_enabled=sinapse_enabled)
                 if question_analysis.topic == "local_reply" and literal_message_reply is None else None
             )
             if page_correction_reply:

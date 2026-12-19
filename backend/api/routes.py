@@ -5,6 +5,7 @@ import threading
 import unicodedata
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -32,7 +33,7 @@ from backend.analysis.response_validation import (
 from backend.analysis.known_sites import known_site
 from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
                                                place_format_request, place_summary_request, municipality_index)
-from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
+from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply, hardware_inventory_reply, identity_detail_fields
 from backend.analysis.music_requests import music_request, music_reply
 from backend.analysis.fundamental_requests import fundamental_reply
 from backend.analysis.text_formatting import chat_color_reply
@@ -40,7 +41,7 @@ from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
 )
 from backend.analysis.text_art import (
-    parse_drawing, render_drawing, revise_drawing, change_drawing, active_drawing,
+    parse_drawing, colored_shape_table, render_drawing, revise_drawing, change_drawing, active_drawing,
     drawing_edit_guidance, apply_semantic_drawing_edit,
 )
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
@@ -853,7 +854,9 @@ def list_conversations():
         rows = db.execute(
             "SELECT c.id,c.title,c.created_at,c.updated_at,"
             "(SELECT content FROM messages WHERE conversation_id=c.id "
-            "ORDER BY id DESC LIMIT 1) AS last_message "
+            "ORDER BY id DESC LIMIT 1) AS last_message, "
+            "(SELECT CASE WHEN role='user' AND generation_status='pending' THEN id END "
+            "FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1) AS pending_message_id "
             "FROM conversations c ORDER BY c.updated_at DESC,c.id DESC"
         ).fetchall()
     return [dict(row) for row in rows]
@@ -892,6 +895,19 @@ def get_conversation(conversation_id: int):
         "conversation": dict(conversation),
         "messages": [dict(row) for row in messages],
     }
+
+
+@router.get("/conversations/{conversation_id}/messages/{message_id}/status")
+def pending_message_status(conversation_id: int, message_id: int):
+    """Read persisted status without retransmitting or returning the chat history."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT generation_status FROM messages WHERE id=? AND conversation_id=? AND role='user'",
+            (message_id, conversation_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mensagem não encontrada")
+    return {"status": row[0]}
 
 
 @router.delete("/conversations/{conversation_id}")
@@ -1044,6 +1060,29 @@ def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
         if isinstance(source, dict) and source.get("citation_id") in visible_ids
         and source.get("shown_to_model") is not False
     )
+    # A year appearing elsewhere on a history page does not establish a
+    # foundation date (e.g. trademark adoption or a later product launch).
+    foundation_date = re.compile(
+        r"\b(?:fundad[oa]s?|founded|established)\s+(?:em|in|no ano de)\s+"
+        r"(1\d{3}|20\d{2})\b", re.IGNORECASE)
+    stated_foundations = set(foundation_date.findall(answer))
+    if stated_foundations:
+        cited_numbers = set(re.findall(r"\[(\d+)\]", answer))
+        # Prefer the actual cited excerpts. Older metadata without display
+        # numbers still undergoes the existing evidence boundary.
+        visible_sources = [source for source in metadata.get("sources", [])
+                           if isinstance(source, dict) and source.get("citation_id") in visible_ids
+                           and source.get("shown_to_model") is not False]
+        numbered = any(source.get("citation_number") for source in visible_sources)
+        cited_evidence = " ".join(
+            str(source.get("model_evidence") if "model_evidence" in source
+                else source.get("snippet") or "")
+            for source in visible_sources
+            if not numbered or str(source.get("citation_number")) in cited_numbers
+        )
+        confirmed = set(foundation_date.findall(cited_evidence))
+        if not stated_foundations <= confirmed:
+            return False
     # Reject invented literal historical years even when a real citation exists.
     # Other claim-level entailment remains outside this lightweight check.
     year_pattern = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
@@ -1145,7 +1184,7 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None, sinapse_enabled=False):
     intent = analysis.intent
-    if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example"}:
+    if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example", "race_position", "incomplete_division"}:
         result = fundamental_reply(content)
         return result[1] if result and result[0] == intent else None
     if intent == "chat_color_capability":
@@ -1158,6 +1197,8 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         return python_builtin_case_reply(content, history)
     if intent == "display_artifact":
         return display_reply(content, history)
+    if intent == "colored_shape_table":
+        return colored_shape_table(content)
     if intent == "text_art":
         spec = parse_drawing(content)
         return render_drawing(spec) if spec is not None else None
@@ -1213,6 +1254,22 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
                 "de aprendizado; eles não guardam o texto original das respostas ou dos comentários. "
                 "As preferências explicitamente salvas ficam em registros separados e também permanecem. "
                 "Nenhuma conversa foi excluída por esta pergunta.")
+    if intent == "app_identity_details":
+        fields = identity_detail_fields(content)
+        answers = []
+        for field in fields:
+            if field == "identity":
+                answers.append("Sou a AlexIA, um assistente pessoal.")
+            elif field == "creator":
+                answers.append("A aplicação AlexIA foi criada por Raimundo Alexandre.")
+            elif field == "version":
+                answers.append(f"Versão da aplicação: **{health()['version']}**.")
+            elif field == "model":
+                answers.append(_conversation_reply(replace(analysis, intent="app_model"), content, db,
+                                                   conversation_id, before, provider, mode, learning))
+        return "\n\n".join(answers) if answers else None
+    if intent == "hardware_inventory":
+        return hardware_inventory_reply(get_system_resources())
     if intent in {"app_identity", "app_version_goal"}:
         purpose = ("Sou a AlexIA, um assistente pessoal criado por Raimundo Alexandre. "
                    "Meu objetivo é ajudar com explicações, programação e tarefas do dia a dia. "

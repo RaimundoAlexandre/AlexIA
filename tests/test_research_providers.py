@@ -1719,6 +1719,15 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertFalse(metadata["official_source_found"])
         self.assertFalse(metadata["primary_source_found"])
 
+    def test_foundation_query_formatting_words_do_not_exclude_first_party_page(self):
+        from backend.research.providers import _research_source_matches_query
+        query = "Quando a LEGO foi fundada e quem foi seu fundador? Apresente duas fontes confiáveis."
+        source = {"url": "https://www.lego.com/en-gb/aboutus/history",
+                  "title": "LEGO Group History", "snippet": "The LEGO Group was founded in 1932 by Ole Kirk Kristiansen."}
+        self.assertTrue(_research_source_matches_query(source, query))
+        self.assertFalse(_research_source_matches_query(
+            {"url": "https://example.com/history", "title": "Other company", "snippet": "Other company was founded in 1932."}, query))
+
     def test_execute_research_returns_only_lego_official_page_and_wikipedia(self):
         result = providers.ResearchResult(
             provider="Tavily Search",

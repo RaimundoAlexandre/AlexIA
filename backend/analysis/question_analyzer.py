@@ -15,7 +15,7 @@ from backend.analysis.research_intent import information_request, current_inform
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
 from backend.analysis.text_art import (
-    parse_drawing, is_text_art_request, drawing_revision_anchor,
+    parse_drawing, colored_shape_table, is_text_art_request, drawing_revision_anchor,
     drawing_change_candidate, editable_drawing, has_drawing_revision_context,
 )
 
@@ -414,6 +414,8 @@ def analyze_question(
         direct = "text_art_edit"
     if not direct and has_drawing_revision_context(history, raw_question):
         direct = "text_art_revision"
+    if not direct and colored_shape_table(raw_question) is not None:
+        direct = "colored_shape_table"
     if not direct and parse_drawing(raw_question):
         direct = "text_art"
     if direct:

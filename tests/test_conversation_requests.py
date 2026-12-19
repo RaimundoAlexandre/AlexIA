@@ -33,6 +33,56 @@ class ConversationRequests(unittest.TestCase):
         self.assertIsNone(result["research_metadata"])
         return result["assistant_message"]
 
+    def test_inventory_identity_and_single_overtake_use_confirmed_local_data(self):
+        with patch.object(routes, "get_local_status", return_value={
+            "server_ready": True, "model_loaded": True, "model_matches_config": True,
+            "loaded_model_path": "C:/models/Fixture.gguf",
+        }):
+            reply = self.local("Quem é você, quem é seu criador, qual sua versão e qual seu modelo de linguagem?")
+            self.assertIn("Raimundo Alexandre", reply)
+            self.assertIn(routes.health()["version"], reply)
+            self.assertIn("Fixture.gguf", reply)
+        snapshot = {
+            "system": {"operating_system": "Windows", "cpu_model": "Fixture CPU"},
+            "cpu": {"physical_cores": 6, "logical_cores": 12},
+            "memory": {"total_mb": 16384, "available_mb": 8192},
+            "gpu": {"available": True, "name": "Fixture GPU", "memory_total_mb": 8192,
+                    "memory_used_mb": 4096, "memory_free_mb": 4096},
+        }
+        with patch.object(routes, "get_system_resources", return_value=snapshot):
+            reply = self.local("Qual é o hardware do computador em que você está executando?")
+            self.assertIn("Fixture CPU", reply)
+            self.assertIn("Fixture GPU", reply)
+            self.assertIn("16.0 GiB", reply)
+        for rank in ("segundo", "quinto"):
+            reply = self.local(f"Se eu ultrapassar o {rank} colocado em uma corrida, em qual posição ficarei?")
+            self.assertIn(rank[:-1] + "a posição", reply)
+        self.assertIn("divisor", self.local("Qual a raiz quadrada de 128 multiplicado pela divisão de 6"))
+        self.assertIn("interface", self.local("Por que você consegue ou não consegue colorir um texto?"))
+        self.assertIn("text-art-coracao", self.local("Crie um coração em texto e deixe-o vermelho."))
+        self.assertIn("red", self.local("agora deixeo vermelho"))
+        reply = self.local("Gere uma tabela colorida e desenhe um coração, um quadrado e um círculo nessa tabela cada um de uma cor diferente")
+        self.assertIn("| --- | --- |", reply)
+        self.assertIn("[color=red]♥[/color]", reply)
+        self.assertIn("[color=blue]■[/color]", reply)
+        self.assertIn("[color=green]●[/color]", reply)
+
+    def test_pending_status_is_scoped_to_conversation_and_latest_message(self):
+        with routes.connect() as db:
+            pending_id = db.execute(
+                "INSERT INTO messages(conversation_id,role,content,generation_status) VALUES(1,'user','test','pending')"
+            ).lastrowid
+        self.assertEqual(next(row["pending_message_id"] for row in routes.list_conversations() if row["id"] == 1),
+                         pending_id)
+        self.assertEqual(routes.pending_message_status(1, pending_id), {"status": "pending"})
+        with self.assertRaises(routes.HTTPException) as error:
+            routes.pending_message_status(2, pending_id)
+        self.assertEqual(error.exception.status_code, 404)
+        with routes.connect() as db:
+            db.execute("UPDATE messages SET generation_status='completed' WHERE id=?", (pending_id,))
+        self.assertEqual(routes.pending_message_status(1, pending_id), {"status": "completed"})
+        self.assertIsNone(next(row["pending_message_id"] for row in routes.list_conversations() if row["id"] == 1))
+
     def test_social_closing_not_freshness_and_acknowledgement_not_repetition(self):
         self.assertNotIn("criador", self.local("im teressante").lower())
         self.assertIn("descanso", self.local("vamos encerrar por aqui, já estou bem cansado por hoje"))

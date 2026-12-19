@@ -226,6 +226,35 @@ def _parse_modifiers(text: str) -> DrawingChange | None:
     return change
 
 
+
+def colored_shape_table(question: str) -> str | None:
+    """Small textual-symbol tables; do not consume additional layout requests."""
+    if len(question) > 240 or "\n" in question:
+        return None
+    text = _without_courtesy_suffix(_normalized(question))
+    match = re.fullmatch(
+        r"(?:gere|crie|faca|monte) uma tabela colorida e (?:desenhe|coloque|inclua) "
+        r"(.+?) (?:nessa|nesta|na) tabela,? cada (?:um|uma) (?:de|com) uma cor diferente",
+        text)
+    if not match:
+        return None
+    shapes = re.split(r"\s*,\s*|\s+e\s+", match[1])
+    shapes = [re.sub(r"^(?:um|uma|o|a) ", "", shape) for shape in shapes]
+    symbols = {"coracao": ("Coração", "♥"), "quadrado": ("Quadrado", "■"),
+               "circulo": ("Círculo", "●"), "triangulo": ("Triângulo", "▲"),
+               "losango": ("Losango", "◆"), "retangulo": ("Retângulo", "▬"),
+               "estrela": ("Estrela", "★")}
+    palette = ("red", "blue", "green", "yellow", "purple", "cyan", "orange")
+    if not 2 <= len(shapes) <= len(palette) or len(set(shapes)) != len(shapes) or any(
+            shape not in symbols for shape in shapes):
+        return None
+    rows = ["| Forma | Desenho |", "| --- | --- |"]
+    for shape, color in zip(shapes, palette):
+        name, symbol = symbols[shape]
+        rows.append(f"| {name} | [color={color}]{symbol}[/color] |")
+    return "\n".join(rows)
+
+
 def parse_drawing(question: str) -> Drawing | None:
     frame = _request_body(question)
     if frame is None:
@@ -235,6 +264,9 @@ def parse_drawing(question: str) -> Drawing | None:
     if not match:
         return None
     modifiers = body[match.end():].lstrip()
+    # An explicit color edit joined to a shape creation is still a single
+    # shape request. Only consume this fully bounded color modifier.
+    modifiers = re.sub(r"^(?:e )?(?:deixe|deixa|pinte|colora)[ -]?(?:o|a|ele|ela)\s+", "", modifiers)
     if modifiers.startswith(","):
         modifiers = modifiers[1:].lstrip()
     change = _parse_modifiers(modifiers)
@@ -260,6 +292,9 @@ def parse_drawing_change(question: str) -> DrawingChange | None:
                     modal == word[:i] + word[i+1] + word[i] + word[i+2:]
                     for i in range(len(word)-1))) for word in modals):
                 text = edit.rstrip()
+    # Portuguese clitic may be typed with no hyphen (deixe-o / deixeo).
+    text = re.sub(r"\b(deixe|deixa|pinte|colora)[-]([oa])(?=\s)", r"\1 ele", text)
+    text = re.sub(r"\b(deixe|deixa)([oa])(?=\s)", r"\1 ele", text)
     prefix = _EDIT_PREFIX.match(text)
     body = text[prefix.end():].strip() if prefix else text
     if not body:

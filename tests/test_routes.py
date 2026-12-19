@@ -2801,6 +2801,13 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertFalse(routes._factual_answer_has_evidence("Aracati tem 50.000 habitantes. [1]", metadata))
         self.assertFalse(routes._factual_answer_has_evidence("Aracati tem a Praia do Forte. [1]", metadata))
 
+    def test_foundation_year_requires_relation_not_merely_a_year_in_evidence(self):
+        metadata = {"citation_integrity": {"valid_references": 1, "removed_references": 0},
+                    "model_source_ids": ["S01"], "sources": [{"citation_id": "S01", "citation_number": 1,
+                    "model_evidence": "Example was founded in 1932. The brand name was adopted in 1934."}]}
+        self.assertTrue(routes._factual_answer_has_evidence("A empresa foi fundada em 1932. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("A empresa foi fundada em 1934. [1]", metadata))
+
     def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
         metadata = {
             "citation_integrity": {"valid_references": [1], "removed_references": []},

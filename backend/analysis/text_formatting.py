@@ -114,6 +114,13 @@ _COLOR_DEMO = "[color=red]vermelho[/color], [color=blue]azul[/color] e [color=gr
 def chat_color_reply(question: str, history=None) -> str | None:
     """Answer specific chat-renderer questions; never inherit across a topic change."""
     text = _normalize(question)
+    explicit_why = re.fullmatch(r"por *que (?:(?:vc|voce|a alexia) )?(?:consegue ou nao consegue|"
+                                r"consegue|nao consegue|pode ou nao pode) colorir "
+                                r"(?:(?:um|o|as|a) )?(?:textos?|letras?|palavras?|frases?)"
+                                r"(?: (?:no chat|na conversa|nas respostas))?", text)
+    if explicit_why:
+        return ("O modelo produz marcadores de cor e a interface do chat aplica a cor às letras. "
+                "Veja: " + _COLOR_DEMO + " O console Python exibe texto simples.")
     if _CHAT_COLOR_CAPABILITY.fullmatch(text):
         return "Sim! Consigo colorir as letras nas mensagens do chat. Por exemplo: " + _COLOR_DEMO
     if not any(pattern.fullmatch(text) for pattern in (_COLOR_REGRET, _COLOR_WISH, _COLOR_WHY)):

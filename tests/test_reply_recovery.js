@@ -54,3 +54,20 @@ test('known failure is returned without polling again', async () => {
   const result=await recover(1,lookup,{available:()=>true,wait:async()=>{},read:async()=>{calls++;return {messages:[user(11,'failed')]}}});
   assert.equal(result,'failed'); assert.equal(calls,1);
 });
+
+test('pending status is followed until terminal state without resubmission', async () => {
+  let reads = 0; const delays = [];
+  const result = await ctx.pollPendingStatus(async () => ({status: ++reads < 4 ? 'pending' : 'completed'}),
+    () => true, async ms => delays.push(ms), 5);
+  assert.equal(result, 'completed');
+  assert.equal(reads, 4);
+  assert.deepEqual(delays, [2000, 2000, 2000]);
+});
+test('pending status stops after navigation and temporary failures remain bounded', async () => {
+  let active = true; let reads = 0;
+  const result = await ctx.pollPendingStatus(async () => { reads++; throw Error('offline'); },
+    () => active, async () => { active = false; }, 5);
+  assert.equal(result, 'cancelled');
+  assert.equal(reads, 1);
+  assert.equal(await ctx.pollPendingStatus(async () => ({status:'pending'}), () => true, async()=>{}, 2), 'pending');
+});

@@ -27,6 +27,25 @@ def fundamental_reply(raw: str) -> tuple[str, str] | None:
         opening = "Nenhum martelo!" if tools[1] == "martelos" else "Nenhuma ferramenta desse tipo!"
         return ("ant_tools", opening + " Formigas usam principalmente as mandíbulas "
                 "para escavar, soltar e transportar material na construção do ninho.")
+    # An overtake changes rank to the rank of the overtaken competitor, not
+    # one position ahead of that competitor. Closed single-overtake questions.
+    race = re.fullmatch(
+        r"(?:se (?:eu )?|ao )(?:ultrapassar|passar) (?:o|a) "
+        r"(primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|setim[oa]|oitav[oa]|non[oa]|decim[oa]|[1-9]\d{0,2}[ºªoa]) "
+        r"(?:colocad[oa]|corredor[a]?) (?:em uma corrida,? |numa corrida,? |na corrida,? |,? ?)"
+        r"(?:em )?(?:qual|que) posicao (?:ficarei|fico|vou ficar|estarei)", text)
+    if race:
+        rank = race[1]
+        if rank[-1:] in "ºªoa" and rank[:-1].isdigit():
+            position = rank[:-1] + "ª"
+        else:
+            position = rank[:-1] + "a"
+        return ("race_position", f"Você ficará na **{position} posição**, pois assume a posição de quem ultrapassou.")
+    # Do not silently treat a division with no divisor as multiplication.
+    if re.fullmatch(r"(?:qual (?:e )?a |calcule a )?raiz quadrada de \d+(?:[,.]\d+)? "
+                    r"multiplicad[oa] (?:pela|por uma) divisao de \d+(?:[,.]\d+)?", text):
+        return ("incomplete_division", "Qual é o divisor? A divisão precisa de dois números. "
+                "Você quer multiplicar a raiz quadrada pelo número informado ou pelo resultado de uma divisão?")
     # An explicit proposal to put ice against electronics merits immediate
     # advice, not an experiment or an unsupported promise of cooling.
     if re.match(r"^(?:(?:e )?se (?:eu )?|(?:posso|devo) )?(?:colocar|coloco|puser|por|ponho|botar) "

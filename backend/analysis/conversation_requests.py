@@ -186,6 +186,12 @@ def local_intent(text, raw):
         return "app_model"
     if _APP_MODEL_PATH.fullmatch(text):
         return "app_model_path"
+    if identity_detail_fields(raw):
+        return "app_identity_details"
+    if re.fullmatch(r"qual (?:e )?(?:o )?hardware (?:do|deste) computador "
+                    r"(?:em que|no qual|onde) (?:voce|vc|a alexia) (?:esta |est[a-z]+ )?"
+                    r"(?:executando|rodando|funcionando)", text):
+        return "hardware_inventory"
     if _APP_IDENTITY.fullmatch(text):
         return "app_identity"
     if re.fullmatch(
@@ -234,3 +240,50 @@ def speaker_reply(db, cid, before):
     if name:
         return f"Você me disse nesta conversa que seu nome é {name}."
     return "Não encontrei seu nome nesta conversa. Como prefere que eu te chame?"
+
+
+def identity_detail_fields(raw):
+    """Recognize compositions of closed self-identity questions, in any order."""
+    import unicodedata
+    text = "".join(c for c in unicodedata.normalize("NFKD", raw.casefold())
+                   if not unicodedata.combining(c)).strip(" ?!.")
+    clauses = re.split(r"[,;?]+\s*(?:e\s+)?|\s+e\s+(?=quem|qual)", text)
+    patterns = {
+        "identity": r"quem (?:e|eh) (?:voce|vc|a alexia)",
+        "creator": r"quem (?:e|eh) (?:o )?seu criador|quem te criou|quem criou a alexia",
+        "version": r"qual (?:e )?(?:a )?(?:sua versao|versao da alexia)(?: atual)?",
+        "model": r"qual (?:e )?(?:o )?(?:seu modelo(?: de linguagem)?|modelo (?:de linguagem )?da alexia)(?: atual)?",
+    }
+    if not 2 <= len(clauses) <= 4:
+        return ()
+    fields = []
+    for clause in clauses:
+        key = next((key for key, pattern in patterns.items()
+                    if re.fullmatch(pattern, clause.strip(" .?!"))), None)
+        if key is None or key in fields:
+            return ()
+        fields.append(key)
+    return tuple(fields)
+
+
+def hardware_inventory_reply(snapshot):
+    """Format only measurements actually returned by the existing monitor."""
+    system = snapshot.get("system") or {}
+    cpu = snapshot.get("cpu") or {}
+    memory = snapshot.get("memory") or {}
+    gpu = snapshot.get("gpu") or {}
+    def label(value):
+        return " ".join(str(value).split())[:180] if value is not None and str(value).strip() else "não identificado"
+    def gib(value):
+        return f"{value / 1024:.1f} GiB" if type(value) in (int, float) and 0 <= value < 1e12 else "indisponível"
+    lines = [
+        "Hardware do computador onde a AlexIA está executando (leitura recente):",
+        f"- **Sistema:** {label(system.get('operating_system'))}; versão/build {label(system.get('operating_system_version'))}; arquitetura {label(system.get('machine'))}.",
+        f"- **Processador:** {label(system.get('cpu_model'))}; {label(cpu.get('physical_cores'))} núcleos físicos e {label(cpu.get('logical_cores'))} lógicos.",
+        f"- **RAM:** {gib(memory.get('total_mb'))} total; {gib(memory.get('available_mb'))} disponível.",
+    ]
+    if gpu.get("available"):
+        lines.append(f"- **GPU:** {label(gpu.get('name'))}; VRAM {gib(gpu.get('memory_total_mb'))} total, {gib(gpu.get('memory_used_mb'))} usada e {gib(gpu.get('memory_free_mb'))} livre.")
+    else:
+        lines.append("- **GPU/VRAM:** monitoramento indisponível nesta leitura; não significa ausência de GPU.")
+    return "\n".join(lines)

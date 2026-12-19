@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let activeId = null;
 let busy = false;
+let pendingHistoryWatch = null;
 let conversationNavigationRequest = 0;
 let searchRequest = 0;
 let resourceTimer = null;
@@ -150,8 +151,11 @@ async function activateApplicationSession(token) {
   }
 
   try {
-    await loadConversations();
-    if (activeId !== null) {
+    const conversations = await loadConversations();
+    const pending = conversations.find(item => item.pending_message_id);
+    if (pending && !busy) {
+      await openConversation(pending.id);
+    } else if (activeId !== null) {
       await openConversation(activeId);
     } else {
       showWelcome(true);
@@ -1068,14 +1072,18 @@ async function loadConversations() {
     button.addEventListener("click", () => openConversation(item.id));
     list.appendChild(button);
   }
-  $("delete-chat").disabled = busy || !activeId;
+  $("delete-chat").disabled = busy || !!pendingHistoryWatch || !activeId;
+  return items;
 }
 
 async function openConversation(id) {
   const requestId = ++conversationNavigationRequest;
   const data = await api(`/conversations/${id}`);
   if (requestId !== conversationNavigationRequest) return;
+  pendingHistoryWatch = null;
   activeId = id;
+  $("send-button").disabled = busy;
+  $("new-chat").disabled = busy;
   window.pythonConsole?.stop();
   $("messages").replaceChildren();
   showWelcome(data.messages.length === 0);
@@ -1093,11 +1101,21 @@ async function openConversation(id) {
       m.research_metadata
     );
   });
+  const latest = data.messages[data.messages.length - 1];
+  if (!busy && latest?.role === "user" && latest.generation_status === "pending"
+      && Number.isSafeInteger(latest.id)) {
+    const watch = {id, messageId: latest.id, navigation: requestId, token: activeSessionToken};
+    pendingHistoryWatch = watch;
+    $("send-button").disabled = true;
+    $("new-chat").disabled = true;
+    void followPendingHistory(watch);
+  }
   await loadConversations();
   setSidebarOpen(false);
 }
 
 async function newConversation() {
+  if (busy || pendingHistoryWatch) return;
   const data = await api("/conversations", { method: "POST" });
   await openConversation(data.conversation.id);
   $("message-input").focus();
@@ -1224,11 +1242,11 @@ function classifyReplyRecovery(messages, lookup) {
     ? "completed" : "unknown";
 }
 
-async function readConversationForRecovery(conversationId) {
+async function readConversationForRecovery(conversationId, path = `/conversations/${conversationId}`) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 2000);
   try {
-    return await api(`/conversations/${conversationId}`, {signal: controller.signal});
+    return await api(path, {signal: controller.signal});
   } finally {
     window.clearTimeout(timer);
   }
@@ -1255,11 +1273,51 @@ async function recoverReplyFromHistory(conversationId, lookup, {
   return state;
 }
 
+// Lightweight status reads follow the persisted user message across tabs.
+async function pollPendingStatus(read, available, wait, attempts = 320) {
+  for (let index = 0; index < attempts; index++) {
+    if (!available()) return "cancelled";
+    try {
+      const result = await read();
+      if (!available()) return "cancelled";
+      if (result?.status === "completed" || result?.status === "failed") return result.status;
+    } catch {
+      // A temporary read failure never authorizes another generation.
+    }
+    if (index + 1 < attempts) await wait(2000);
+  }
+  return "pending";
+}
+
+async function followPendingHistory(watch) {
+  const available = () => pendingHistoryWatch === watch && sessionIsActive
+    && activeSessionToken === watch.token && activeId === watch.id
+    && conversationNavigationRequest === watch.navigation;
+  try {
+    const result = await pollPendingStatus(
+      () => readConversationForRecovery(watch.id, `/conversations/${watch.id}/messages/${watch.messageId}/status`),
+      available, ms => new Promise(resolve => window.setTimeout(resolve, ms))
+    );
+    if (available() && (result === "completed" || result === "failed")) {
+      await openConversation(watch.id);
+    }
+  } catch {
+    // The persisted answer is still available by reopening the conversation.
+  } finally {
+    if (pendingHistoryWatch === watch) {
+      pendingHistoryWatch = null;
+      $("send-button").disabled = busy;
+      $("new-chat").disabled = busy;
+      $("delete-chat").disabled = busy || !activeId;
+    }
+  }
+}
+
 async function sendMessage(event) {
   event?.preventDefault();
   const input = $("message-input");
   const content = input.value.trim();
-  if (!content || busy || window.pythonConsole?.running) return;
+  if (!content || busy || pendingHistoryWatch || window.pythonConsole?.running) return;
   const started = performance.now();
 
   let requestConversationId = null;
@@ -1268,6 +1326,7 @@ async function sendMessage(event) {
   let persistedUserId;
   let pending = null;
   busy = true;
+  $("new-chat").disabled = true;
   $("send-button").disabled = true;
   $("delete-chat").disabled = true;
   $("delete-chat").title = "Aguarde a resposta terminar antes de excluir uma conversa.";
@@ -1372,7 +1431,8 @@ async function sendMessage(event) {
   } finally {
     stopActivityStatusPolling();
     busy = false;
-    $("send-button").disabled = false;
+    $("new-chat").disabled = !!pendingHistoryWatch;
+    $("send-button").disabled = !!pendingHistoryWatch;
     $("delete-chat").disabled = !activeId;
     $("delete-chat").title = "Excluir esta conversa";
     input.focus();
@@ -1380,12 +1440,13 @@ async function sendMessage(event) {
 }
 
 async function retryMessage(messageId) {
-  if (busy || !activeId || window.pythonConsole?.running) return;
+  if (busy || pendingHistoryWatch || !activeId || window.pythonConsole?.running) return;
   const started = performance.now();
 
   const conversationId = activeId;
   let pending = null;
   busy = true;
+  $("new-chat").disabled = true;
   $("send-button").disabled = true;
   $("delete-chat").disabled = true;
   $("delete-chat").title = "Aguarde a nova tentativa terminar.";
@@ -1431,7 +1492,8 @@ async function retryMessage(messageId) {
   } finally {
     stopActivityStatusPolling();
     busy = false;
-    $("send-button").disabled = false;
+    $("new-chat").disabled = !!pendingHistoryWatch;
+    $("send-button").disabled = !!pendingHistoryWatch;
     $("delete-chat").disabled = !activeId;
     $("delete-chat").title = "Excluir esta conversa";
     $("message-input").focus();
@@ -1814,7 +1876,7 @@ $("message-input").addEventListener("input", (event) => {
   event.target.style.height = `${Math.min(event.target.scrollHeight, 180, window.innerHeight * .3)}px`;
 });
 $("delete-chat").addEventListener("click", async () => {
-  if (busy || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
+  if (busy || pendingHistoryWatch || !activeId || !confirm("Excluir esta conversa permanentemente?")) return;
   const conversationId = activeId;
   $("delete-chat").disabled = true;
   try {
@@ -1930,9 +1992,11 @@ async function initializeApplication() {
   try {
     const health = await api("/health");
     $("server-status").textContent = health.status === "ok" ? "Online" : "Indisponível";
-    await loadConversations();
+    const conversations = await loadConversations();
     await loadSettings();
     showWelcome(true);
+    const pending = conversations.find(item => item.pending_message_id);
+    if (pending) await openConversation(pending.id);
     const initialMessageHash = window.location.hash.match(/^#(\d+)$/);
     if (initialMessageHash) await navigateToMessage(Number(initialMessageHash[1]));
     startResourceMonitoring();

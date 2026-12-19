@@ -911,3 +911,8 @@ body {
 
 /* Links inside explicitly colored text retain the selected color and underline. */
 .message.assistant .message-body span[class^="message-color-"] a{color:inherit}
+
+/* Keep short table headings legible and align the history-scope checkbox. */
+.message-body th { overflow-wrap: normal; word-break: normal; }
+#search-panel label:has(#search-current-only) { display: flex; align-items: center; gap: 8px; }
+#search-current-only { width: auto; margin: 0; flex: 0 0 auto; }

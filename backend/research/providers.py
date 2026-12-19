@@ -1697,6 +1697,7 @@ _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
     "confiável", "reliable", "official", "oficial", "oficiais", "primary",
     "fonte", "fontes", "site", "sites", "pagina", "página", "paginas",
     "institucional", "institutional", "second", "segunda", "duas",
+    "apresente", "forneca", "mostre", "cite", "confiaveis", "reliables", "references", "referencias",
     "documentacao", "documentation", "docs", "tutorial", "manual", "reference",
     "voo", "voos", "flight", "flights",
     "year", "years", "ano", "anos", "today", "hoje", "latest", "recent",

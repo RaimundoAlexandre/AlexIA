@@ -30,6 +30,7 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
+from backend.research.place_evidence import distances_supported, single_beach_reply
 from backend.research.foundation import (
     _FOUNDATION_LOOKUP, _HISTORICAL_YEAR, _foundation_years, _opening_years,
 )
@@ -1218,6 +1219,8 @@ def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_look
         numeric = r"(?<![\w])(?:\d+(?:[.,]\d+)+|\d{2,})(?![\w])"
         def values(value):
             return {re.sub(r"\D", "", number) for number in re.findall(numeric, value)}
+        if not distances_supported(prose, (_research_source_excerpt(s) for s in cited_sources)):
+            return False
         if not values(prose) <= values(evidence):
             return False
         names = re.findall(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?: (?:de |da |do |das |dos )?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+)+", prose)
@@ -2396,6 +2399,8 @@ def _send_message(
             selected_history = []
             model_user_content = question_analysis.public_place_query
             if model_user_content.startswith("Praias da cidade de "):
+                if direct_reply is None:
+                    direct_reply = single_beach_reply(content, research_metadata)
                 model_user_content += (". Cite uma praia explicitamente situada nesse município "
                                        "pela fonte. Não inclua praias próximas, distâncias ou roteiros.")
         if place_summary_plan and research_succeeded:

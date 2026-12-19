@@ -14,7 +14,7 @@ def select(paths):
             browser = True
         elif path.startswith(("backend/analysis/", "backend/memory/", "backend/research/")):
             patterns.update(("test_sinapse*", "test_knowledge*", "test_local_provider*",
-                             "test_routes*", "test_p04*", "test_research*", "test_question*",
+                             "test_routes*", "test_p04*", "test_place*", "test_research*", "test_question*",
                              "test_conversation*", "test_acceptance*", "test_text*",
                              "test_history*", "test_memory*", "test_cognitive*"))
         elif path.startswith("tests/test_") and path.endswith(".py") and Path(path).is_file():

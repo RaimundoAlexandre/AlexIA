@@ -342,7 +342,7 @@ def geographic_clarification(question, history):
     return None
 
 
-def beach_correction(question, history):
+def beach_correction(question, history, *, cited=False):
     """Withdraw unsupported details without treating a correction as a source."""
     if not history or len(question) > 500:
         return False
@@ -355,7 +355,7 @@ def beach_correction(question, history):
     last = history[-1]
     previous = normalize_place_text(last.get("content") or "")
     return (last.get("role") == "assistant" and bool(re.search(r"\bpraias?\b", previous))
-            and not re.search(r"\[\d+\]|https?://", previous))
+            and bool(re.search(r"\[\d+\]|https?://", previous)) == cited)
 
 
 _SAME_STATE = re.compile(

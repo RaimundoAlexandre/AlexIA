@@ -375,6 +375,19 @@ def analyze_question(
             external_search_prohibited=denied, requires_factual_evidence=True,
         )
 
+    if re.fullmatch(
+        r"(?:(?:vc|voce) )?(?:tem (?:mesmo )?certeza(?: disso| dessa resposta)?|"
+        r"(?:pode |poderia )(?:conferir|verificar|revisar)(?: isso| a resposta)?"
+        r"(?: de novo| novamente)?|(?:confira|verifique|revise) (?:de novo|novamente|a resposta))",
+        " ".join(text.split()).strip(" ?!."),
+    ) or beach_correction(raw_question, history, cited=True):
+        return QuestionAnalysis(
+            intent="answer_review", topic="research_provenance",
+            requires_conversation_context=True, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast", guidance=(),
+        )
+
     if is_research_audit_question(raw_question):
         return QuestionAnalysis(
             intent="research_audit", topic="research_provenance",

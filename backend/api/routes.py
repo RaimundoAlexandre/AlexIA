@@ -79,6 +79,7 @@ from backend.memory.conversation_memory import (
     recorded_database_change,
     persist_memory_from_history,
 )
+from backend.memory.answer_review import review_previous
 from backend.memory.user_preferences import (
     build_user_preferences_context,
     persist_explicit_user_preference,
@@ -2090,6 +2091,12 @@ def _send_message(
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
+            if question_analysis.intent == "answer_review" and literal_message_reply is None:
+                research_audit_reply, research_metadata = review_previous(
+                    db, conversation_id, user_message_id,
+                    local_enabled=sinapse_enabled and provider == "local",
+                    recorded_links=_recorded_source_links, evidence_check=_factual_answer_has_evidence,
+                )
             if question_analysis.intent == "source_followup" and literal_message_reply is None:
                 research_audit_reply, research_metadata = _build_source_followup_reply(
                     db, conversation_id, user_message_id

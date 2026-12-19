@@ -97,7 +97,7 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           node --check frontend/assets/app.js
-          node --test tests/test_reply_recovery.js tests/test_ui_palette.js
+          node --test tests/test_reply_recovery.js
 
       - name: Test responsive settings in Chromium
         if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}

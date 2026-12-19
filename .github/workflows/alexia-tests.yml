@@ -24,6 +24,9 @@ on:
       - ".github/workflows/alexia-tests.yml"
   pull_request:
     branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       full:
@@ -39,7 +42,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && 'review' || 'dev' }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -57,6 +60,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
 
       - name: Find application in the current or legacy layout
         run: |
@@ -84,23 +88,34 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: python -m compileall -q backend tests scripts
 
+      - name: Select and run affected development tests
+        id: selection
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          INCREMENTAL: ${{ github.event.pull_request.draft || (github.event_name == 'push' && github.ref != 'refs/heads/master') }}
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/ci_scope.py
+
       - name: Run automated tests
+        if: steps.selection.outputs.scope == 'full'
         working-directory: ${{ env.PROJECT_DIR }}
         run: python -m unittest discover -s tests -v
 
       - name: Benchmark deterministic pipeline (1,000 iterations per stage)
-        if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+        if: ${{ steps.selection.outputs.scope == 'full' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/master' || inputs.full) }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: python scripts/benchmark_pipeline.py --iterations 1000
 
       - name: Check frontend JavaScript syntax
+        if: steps.selection.outputs.scope != 'backend'
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           node --check frontend/assets/app.js
           node --test tests/test_reply_recovery.js
 
       - name: Test responsive settings in Chromium
-        if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+        if: ${{ steps.selection.outputs.scope == 'browser' || (steps.selection.outputs.scope == 'full' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/master' || inputs.full)) }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ -f scripts/test_frontend_browser.py ]; then
@@ -110,7 +125,7 @@ jobs:
           fi
 
   sinapse-windows:
-    if: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' || github.ref == 'refs/heads/master' || inputs.full }}
     name: SINAPSE Windows (SQLite and routing)
     runs-on: windows-latest
     timeout-minutes: 25

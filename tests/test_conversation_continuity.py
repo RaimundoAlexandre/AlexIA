@@ -95,14 +95,14 @@ class ConversationContinuityTests(unittest.TestCase):
             self.assertFalse(model.call_args.kwargs.get("prefer_local_evidence"))
 
     def test_adjacent_history_survives_category_changes_and_acknowledgements(self):
-        self.send("Mostre a foto de um cachorro.", "Não posso exibir fotos nesta instalação.")
+        prior, _, _ = self.send("Mostre a foto de um cachorro.", "Não posso exibir fotos nesta instalação.")
         self.send("Legal.", "Que bom.")
         _, model, web = self.send("E um gatinho agora?")
         web.assert_not_called()
         model.assert_called_once()
         history = model.call_args.args[0]
         self.assertIn({"role": "user", "content": "Mostre a foto de um cachorro."}, history)
-        self.assertIn({"role": "assistant", "content": "Não posso exibir fotos nesta instalação."}, history)
+        self.assertIn({"role": "assistant", "content": prior["assistant_message"]}, history)
         self.assertIn({"role": "user", "content": "Legal."}, history)
         self.assertEqual(history[-1]["content"].splitlines()[0], "E um gatinho agora?")
         self.send("Ficou interessante.", "Obrigado.")
@@ -139,7 +139,7 @@ class ConversationContinuityTests(unittest.TestCase):
                 web.assert_not_called()
 
     def test_real_provider_payload_keeps_complete_recent_turns(self):
-        self.send("Mostre a foto de uma capivara.", "Não posso exibir fotos.")
+        prior, _, _ = self.send("Mostre a foto de uma capivara.", "Não posso exibir fotos.")
         self.send("Legal.", "Obrigado.")
         response = BytesIO(json.dumps({"choices": [
             {"message": {"content": "Resposta simulada."}, "finish_reason": "stop"}
@@ -156,7 +156,7 @@ class ConversationContinuityTests(unittest.TestCase):
         web.assert_not_called()
         post.assert_called_once()
         payload = json.loads(post.call_args.args[0].data)
-        self.assertIn({"role": "assistant", "content": "Não posso exibir fotos."}, payload["messages"])
+        self.assertIn({"role": "assistant", "content": prior["assistant_message"]}, payload["messages"])
         self.assertIn({"role": "user", "content": "Mostre a foto de uma capivara."}, payload["messages"])
         self.assertEqual(payload["messages"][-1]["content"], "E uma lontra agora?\n/no_think")
 

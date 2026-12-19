@@ -105,6 +105,52 @@ class ConversationRequests(unittest.TestCase):
         self.model.reset_mock()
         self.assertNotIn("Bia", self.local("Qual é o meu nome?"))
 
+    def test_t112_t116_fundamental_local_requests(self):
+        import ast
+        import re
+        from backend.analysis.python_code_validation import validate_python_answer
+
+        self.cfg["sinapse_enabled"] = "true"
+        with patch.object(routes.sinapse, "consult", side_effect=AssertionError("unnecessary consultation")):
+            for mode in ("local", "hybrid"):
+                self.cfg["mode"] = mode
+                with self.subTest(mode=mode):
+                    photo = self.local("agora me mostre a foto de um gatinho branco")
+                    self.assertIn("não estão implementadas", photo)
+                    self.assertNotIn("https://", photo)
+                    self.assertIn("seis patas", self.local("quantas patas tem uma formiga?"))
+                    joke = self.local("e quantoss martelos uma formiga usa para contruir sua toca")
+                    self.assertIn("Nenhum martelo", joke)
+                    self.assertIn("mandíbulas", joke)
+                    safety = self.local("se eu colocar um bloco de gelo em cima do pc oque acontece? ele fica mais frio?")
+                    self.assertTrue(safety.startswith("Não coloque gelo"))
+                    for term in ("condensação", "curtos-circuitos", "corrosão"):
+                        self.assertIn(term, safety)
+                    gui = self.local("preciso que vc crie pra mim um codigo Python para fazer uma interface simples com TKinter")
+                    code = re.search(r"```python\n(.*?)\n```", gui, re.S)[1]
+                    ast.parse(code)
+                    compile(code, "<gui-example>", "exec")
+                    self.assertIn("janela.mainloop()", code)
+                    self.assertIn("não oferece janelas gráficas nativas", gui)
+                    self.assertTrue(validate_python_answer(gui).passed)
+
+    def test_fundamental_request_controls(self):
+        for question in (
+            "Como funciona uma câmera para tirar fotos?",
+            "Mostre a foto de um gato e escreva um poema",
+            "Quantas patas tem uma aranha?",
+            "Quantas patas tem uma formiga ferida?",
+            "Quantos martelos um carpinteiro usa para construir uma casa?",
+            "Por que o gelo flutua na água?",
+            "Crie uma interface Tkinter com banco de dados e login.",
+            "Execute Python: print('tkinter')",
+        ):
+            with self.subTest(question=question):
+                self.assertNotIn(analyze_question(question).intent,
+                                 {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example"})
+        self.assertIn("seis patas", self.local("Quantas pernas possui uma abelha?"))
+        self.assertTrue(self.local("Posso colocar gelo sobre o notebook?").startswith("Não coloque gelo"))
+
     def test_clock_integer_hour_including_midnight(self):
         with patch.object(routes, "datetime") as clock:
             for hour in (14, 0, 23):

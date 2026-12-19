@@ -34,6 +34,7 @@ from backend.analysis.research_intent import (public_place_subject, normalize_pl
                                                place_format_request, place_summary_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
 from backend.analysis.music_requests import music_request, music_reply
+from backend.analysis.fundamental_requests import fundamental_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
 )
@@ -1143,6 +1144,9 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None, sinapse_enabled=False):
     intent = analysis.intent
+    if intent in {"photo_unavailable", "insect_legs", "ant_tools", "ice_on_computer", "tkinter_example"}:
+        result = fundamental_reply(content)
+        return result[1] if result and result[0] == intent else None
     if intent == "history_recall":
         return build_history_reply(db, conversation_id, content, before)
     if intent == "python_builtin_case":

@@ -2,6 +2,7 @@
 import ast
 import builtins
 import re
+from backend.analysis.fundamental_requests import fundamental_reply
 
 
 _PYTHON_RESULT_REQUEST = re.compile(
@@ -138,6 +139,9 @@ _APP_IDENTITY = re.compile(
 
 
 def local_intent(text, raw):
+    basic = fundamental_reply(raw)
+    if basic:
+        return basic[0]
     if len(text) > 180:
         return None
     if re.fullmatch(r"(?:interessante|in teressante|im ?teressante|que interessante)", text):

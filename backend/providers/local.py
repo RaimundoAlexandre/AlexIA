@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from backend.core.paths import ROOT_DIR, LOCAL_CONFIG_PATH, LOGS_DIR
 from backend.analysis.context_evidence import (
-    _compact_local_evidence, _local_evidence_status, has_multiple_local_references,
+    _compact_local_evidence, _local_evidence_status, _shorten_local_header, has_multiple_local_references,
 )
 from backend.analysis.generation_budget import current_generation_budget
 from backend.analysis.question_analyzer import is_local_memory_availability, analyze_question
@@ -1059,7 +1059,10 @@ def _fit_messages_to_context(
             prefer_local_evidence and not research_records and len(remaining_history) > 1
         )
         if local_evidence and not preserve_evidence:
-            local_evidence = _compact_local_evidence(local_evidence)
+            # Preserve as duas notas antes de descartar a de menor relevância.
+            shortened = (_shorten_local_header(local_evidence)
+                         if prefer_local_evidence and not research_records else "")
+            local_evidence = shortened or _compact_local_evidence(local_evidence)
         elif len(remaining_history) > 1:
             if (
                 remaining_history[0].get("role") == "user"

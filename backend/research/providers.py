@@ -18,7 +18,7 @@ from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
 from backend.analysis.music_requests import music_request, phrase_matches, safe_label, spotify_title_artist, spotify_track_url
-from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
+from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES, municipality_index
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
 from backend.research.foundation import _FOUNDATION_LOOKUP, _foundation_years, _opening_years
@@ -1707,6 +1707,36 @@ _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
 }
 
 
+def _beach_location_supported(excerpt: str, name: str) -> bool:
+    """Require a local relationship, rather than two nearby keywords."""
+    city = re.escape(name)
+    relation = re.compile(
+        rf"\bpraias? (?:de|em|do municipio de) {city}\b|"
+        rf"\b(?:em {city}|{city},? (?:tem|possui|abriga|conta com))\b"
+        r"[^.!?;]{0,72}\bpraias?\b|"
+        r"\bpraias?\b[^.!?;]{0,85}\b(?:ficam?|situadas?|localizadas?|pertencentes?) "
+        rf"(?:em |no municipio de |ao municipio de ){city}\b"
+    )
+    for sentence in re.split(r"[.!?;\n]", excerpt):
+        if name not in sentence or "praia" not in sentence:
+            continue
+        if re.search(r"\b(?:nao|fora de|saindo de|partindo de|a caminho de|rumo a)\b", sentence):
+            continue
+        if relation.search(sentence):
+            # Reject explicit references to other catalogued municipalities.
+            places = re.findall(r"\bpraias? (?:de|em) ([a-z]+(?: [a-z]+){0,6})", sentence)
+            index = municipality_index()
+            for place in places:
+                words = place.split()
+                city_name = next((candidate for n in range(len(words), 0, -1)
+                                  if (candidate := " ".join(words[:n])) in index), None)
+                if city_name and city_name != name:
+                    break
+            else:
+                return True
+    return False
+
+
 def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     """Require topical evidence in the page, not merely a trusted publisher domain."""
     try:
@@ -1735,9 +1765,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         if normalized_query.startswith("praias da cidade de "):
             # Require local beach evidence in the text, not just an official hostname.
             excerpt = _normalized_search_text(str(source.get("snippet") or ""))
-            if not any(re.search(r"\bpraias?\b", sentence)
-                       and re.search(r"\b" + re.escape(name) + r"\b", sentence)
-                       for sentence in re.split(r"[.!?;\n]", excerpt)):
+            if not _beach_location_supported(excerpt, name):
                 return False
         if not place_overview_source(source, query):
             return False

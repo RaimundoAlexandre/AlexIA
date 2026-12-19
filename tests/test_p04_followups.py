@@ -84,3 +84,17 @@ class GeographicEvidenceTests(unittest.TestCase):
         self.assertFalse(matches(source, query))
         source["snippet"] = "Em Aracati, no Ceará, fica a praia de Canoa Quebrada."
         self.assertTrue(matches(source, query))
+
+    def test_beach_requires_local_relationship_not_just_city_mention(self):
+        from backend.research.providers import _beach_location_supported as supports
+        for text in ("saindo de aracati, visite as praias de fortaleza",
+                     "a praia fica em fortaleza, a 150 km de aracati",
+                     "essa praia nao fica em aracati",
+                     "em aracati, visite as praias de fortaleza",
+                     "praias de aracatiba"):
+            with self.subTest(text=text):
+                self.assertFalse(supports(text, "aracati"))
+        for text in ("as praias de aracati", "aracati abriga a praia de canoa quebrada",
+                     "a praia de canoa quebrada fica no municipio de aracati"):
+            with self.subTest(text=text):
+                self.assertTrue(supports(text, "aracati"))

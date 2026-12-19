@@ -30,7 +30,7 @@ from backend.analysis.python_code_validation import (
 from backend.analysis.response_validation import (
     ValidationAction, choose_python_validation_action, normalize_citation_text,
 )
-from backend.analysis.known_sites import known_site
+from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES, known_site
 from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
                                                place_format_request, place_summary_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply, hardware_inventory_reply, identity_detail_fields
@@ -1068,6 +1068,77 @@ def _foundation_years(text: str) -> set[str]:
     return {year for pattern in _FOUNDATION_YEAR_PATTERNS for year in pattern.findall(plain)}
 
 
+# Opening a first restaurant is a separate historical milestone, not proof
+# of the legal incorporation date of the company.
+_OPENING_YEAR_PATTERNS = (
+    re.compile(r"\b(?:abriu|abriram|inaugurou|inauguraram|opened) (?:[a-z]+ ){0,9}"
+               r"(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)"
+               r"(?: [a-z]+){0,6} (?:em|in) (1\d{3}|20\d{2})\b"),
+    re.compile(r"\b(?:em|in) (1\d{3}|20\d{2}),? (?:[a-z]+ ){0,9}"
+               r"(?:abriu|abriram|inaugurou|inauguraram|opened) (?:[a-z]+ ){0,9}"
+               r"(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)\b"),
+    re.compile(r"\b(?:primeiro|first|original) (?:[a-z]+(?:'[a-z]+)? ){0,3}(?:restaurante|restaurant)"
+               r"(?: [a-z]+){0,5} (?:aberto|inaugurado|opened) (?:em|in) (1\d{3}|20\d{2})\b"),
+)
+
+
+def _opening_years(text: str) -> set[str]:
+    plain = normalize_place_text(text.replace("*", "").replace("_", "").replace("`", ""))
+    return {year for pattern in _OPENING_YEAR_PATTERNS for year in pattern.findall(plain)}
+
+
+def _research_source_excerpt(source: dict) -> str:
+    if "model_evidence" in source:
+        return str(source.get("model_evidence") or "")
+    return str(source.get("title") or "") + " " + str(source.get("snippet") or "")
+
+
+def _foundation_excerpt_reply(question: str, metadata: dict) -> str | None:
+    """Offer short attributed excerpts, not an unverified generated answer.
+
+    Restrict this fallback to a single explicitly named known entity; do not
+    infer a founding date from unrelated dates or make multiple-source claims.
+    """
+    normalized = normalize_place_text(question)
+    aliases = [names for names, _ in OFFICIAL_DOMAIN_ALIASES
+               if any(re.search(r"\b" + re.escape(name) + r"\b", normalized) for name in names)]
+    if len(aliases) != 1:
+        return None
+    visible = set(metadata.get("model_source_ids") or [])
+    excerpts = []
+    for source in metadata.get("sources", []):
+        if (not isinstance(source, dict) or source.get("citation_id") not in visible
+                or source.get("shown_to_model") is False):
+            continue
+        number = source.get("citation_number")
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            continue
+        delivered = normalize_place_text(_research_source_excerpt(source))
+        snippet = " ".join(str(source.get("snippet") or "").split())
+        for sentence in re.split(r"(?<=[.!?])\s+", snippet):
+            # Complete, bounded prose only. Do not render links, instructions
+            # disguised as citation markers, or partial text cut by compaction.
+            if (len(sentence) > 260 or len(sentence.split()) > 25
+                    or not sentence.endswith((".", "!", "?"))
+                    or re.search(r"https?://|[<>{}\[\]`]", sentence, re.I)):
+                continue
+            plain = normalize_place_text(sentence)
+            if (plain not in delivered or not any(
+                    re.search(r"\b" + re.escape(name) + r"\b", plain) for name in aliases[0])
+                    or not (_foundation_years(sentence) or _opening_years(sentence))):
+                continue
+            safe = re.sub(r"([\\*_#|])", lambda match: chr(92) + match.group(0), sentence)
+            excerpts.append(f'> {safe} [{number}]')
+            break
+        if len(excerpts) == 2:
+            break
+    if not excerpts:
+        return None
+    return ("Não consegui validar uma síntese completa. Os trechos abaixo são da pesquisa "
+            "(no idioma original); consulte as fontes para confirmar o contexto.\n\n"
+            + "\n\n".join(excerpts))
+
+
 def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_lookup: bool = False) -> bool:
     """Minimum citation integrity and literal year check, not semantic proof."""
     integrity = metadata.get("citation_integrity") or {}
@@ -1085,22 +1156,22 @@ def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_look
         source for source in visible_sources
         if not numbered or str(source.get("citation_number")) in cited_numbers
     ]
-    def source_evidence(source):
-        return str((source.get("model_evidence") or "") if "model_evidence" in source
-                   else str(source.get("title") or "") + " " + str(source.get("snippet") or ""))
-
-    evidence = " ".join(source_evidence(source) for source in cited_sources)
+    evidence = " ".join(_research_source_excerpt(source) for source in cited_sources)
     # A year from an unrelated event or an uncited page is not a foundation
     # date. Check each excerpt independently (no cross-page concatenation).
     stated_foundations = _foundation_years(answer)
-    if foundation_lookup and not stated_foundations:
+    stated_openings = _opening_years(answer) if foundation_lookup else set()
+    if stated_openings and not stated_openings <= set().union(*(
+            _opening_years(_research_source_excerpt(source)) for source in cited_sources)):
+        return False
+    if foundation_lookup and not stated_foundations and not stated_openings:
         # Common concise response: "Em 1932. [1]". Only require a foundation
         # relation for a sole year; multi-event responses retain the literal check.
         years = set(re.findall(_HISTORICAL_YEAR, answer))
         if len(years) == 1:
             stated_foundations = years
     if stated_foundations:
-        confirmed = set().union(*(_foundation_years(source_evidence(source))
+        confirmed = set().union(*(_foundation_years(_research_source_excerpt(source))
                                   for source in cited_sources))
         if not stated_foundations <= confirmed:
             return False
@@ -2176,8 +2247,43 @@ def _send_message(
                 if isinstance(research_metadata, dict)
                 else None
             )
-            # A vetted single source is useful evidence, not independent
-            # corroboration. Never relax the requirement for a requested primary source.
+            # A request to compare an official page with independent coverage
+            # may still receive a clearly labelled partial answer. Keep explicit
+            # page requests and official-only requests strict. No second lookup.
+            partial_primary = (
+                isinstance(research_metadata, dict)
+                and research_metadata.get("status") == "primary_source_missing"
+                and provider == "local"
+                and question_analysis.topic == "general"
+                and not requested_page and not place_summary_plan
+                and _FOUNDATION_LOOKUP.search(normalize_place_text(content))
+                and re.search(r"\bcompar(?:e|ar|ando|acao)\b", normalize_place_text(content))
+                and not re.search(r"\b(?:somente|apenas|exclusivamente|unicamente)\b",
+                                  normalize_place_text(content))
+                and re.search(r"\b(?:independente|independentes)\b", normalize_place_text(content))
+                and isinstance(sources, list) and 1 <= len(sources) <= 2
+                and all(isinstance(source, dict)
+                        and source.get("source_role") in {"wikipedia_reference", "trusted_independent"}
+                        and source.get("citation_id") in (research_metadata.get("model_source_ids") or [])
+                        and source.get("shown_to_model") is not False
+                        and str(source.get("snippet") or "").strip() for source in sources)
+                and "PESQUISA EXTERNA VERIFICÁVEL" in research_context
+            )
+            if partial_primary:
+                research_metadata["original_status"] = "primary_source_missing"
+                research_metadata["partial_primary"] = True
+                research_metadata["status"] = "ok"
+                research_metadata["minimum_source_total"] = len(sources)
+                if len(sources) == 1:
+                    research_metadata["single_source"] = True
+                # Keep instruction in the protected header, before source records.
+                header, rest = research_context.split("\n", 1) if "\n" in research_context else (research_context, "")
+                research_context = (header + "\nA página oficial solicitada não foi localizada. "
+                    "Apresente somente uma síntese parcial dos fatos dos trechos independentes, "
+                    "com citações; distinga a abertura do primeiro restaurante da fundação jurídica. "
+                    "Não alegue comparação com uma página oficial.\n" + rest)
+            # Existing single-source path: do not promote a missing required
+            # primary source here; only the explicit partial-comparison path above can.
             if (
                 isinstance(research_metadata, dict)
                 and research_metadata.get("status") == "insufficient_sources"
@@ -2400,8 +2506,29 @@ def _send_message(
                 answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
                           "confiável às evidências disponíveis. Consulte as fontes abaixo; "
                           "não vou apresentar detalhes sem confirmação.")
-            elif research_succeeded and research_metadata.get("single_source"):
+                if foundation_lookup:
+                    excerpt_reply = _foundation_excerpt_reply(content, research_metadata)
+                    if excerpt_reply:
+                        answer = excerpt_reply
+                        research_metadata["factual_evidence_status"] = "excerpt_only"
+                        research_metadata["generated_citation_integrity"] = research_metadata.get("citation_integrity")
+                        research_metadata["citation_integrity"] = {
+                            "status": "excerpt_only",
+                            "valid_references": len(re.findall(r"\[\d+\]$", excerpt_reply, re.MULTILINE)),
+                            "removed_references": 0,
+                        }
+                        research_metadata["citation_notice"] = (
+                            "A síntese gerada foi descartada; os trechos apresentados foram vinculados diretamente às fontes.")
+            if (research_succeeded and research_metadata.get("single_source")
+                    and research_metadata.get("factual_evidence_status") != "withheld"):
                 answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"
+            if research_succeeded and research_metadata.get("partial_primary"):
+                answer = answer.rstrip() + ("\n\n*Pesquisa parcial: a página oficial solicitada não foi localizada; "
+                                            "não foi possível fazer a comparação com ela.*")
+                # Keep the original failure status in persistence/audits. The
+                # temporary ok status was only for the existing citation pipeline.
+                research_metadata["status"] = "primary_source_missing"
+                research_metadata["notice_in_response"] = True
             if (source_retry_query and research_succeeded
                     and research_metadata.get("factual_evidence_status") != "withheld"):
                 answer = "Em uma nova pesquisa sobre o município:\n\n" + answer

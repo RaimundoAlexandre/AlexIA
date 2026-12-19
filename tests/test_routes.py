@@ -2897,6 +2897,82 @@ class MessagePersistenceTests(unittest.TestCase):
             self.assertEqual(search.call_count, 2)
             self.assertEqual(model.call_count, 2)
 
+    def test_foundation_excerpt_fallback_is_attributed_and_bounded(self):
+        source = {"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                  "title": "História da LEGO", "snippet": "A LEGO foi fundada em 1932 por Ole Kirk Kristiansen. Em 1934 a marca mudou.",
+                  "model_evidence": "História | A LEGO foi fundada em 1932 por Ole Kirk Kristiansen."}
+        metadata = {"model_source_ids": ["S01"], "sources": [source]}
+        reply = routes._foundation_excerpt_reply("Quando a LEGO foi fundada?", metadata)
+        self.assertIn("1932 por Ole Kirk Kristiansen", reply)
+        self.assertIn("[1]", reply)
+        self.assertNotIn("1934", reply)
+        self.assertIsNone(routes._foundation_excerpt_reply("Quando a Microsoft foi fundada?", metadata))
+        source["model_evidence"] = "História | trecho omitido"
+        self.assertIsNone(routes._foundation_excerpt_reply("Quando a LEGO foi fundada?", metadata))
+        source.pop("model_evidence")
+        source["shown_to_model"] = False
+        self.assertIsNone(routes._foundation_excerpt_reply("Quando a LEGO foi fundada?", metadata))
+
+    def test_first_restaurant_opening_not_proof_of_company_foundation(self):
+        evidence = "In 1940, Richard and Maurice McDonald opened the first McDonald's restaurant."
+        self.assertEqual(routes._opening_years(evidence), {"1940"})
+        metadata = {"citation_integrity": {"valid_references": 1, "removed_references": 0},
+                    "model_source_ids": ["S01"], "sources": [{"citation_id": "S01", "citation_number": 1,
+                    "model_evidence": evidence}]}
+        self.assertTrue(routes._factual_answer_has_evidence(
+            "Em 1940, os irmãos abriram o primeiro restaurante. [1]", metadata, foundation_lookup=True))
+        self.assertFalse(routes._factual_answer_has_evidence(
+            "A empresa foi fundada em 1940. [1]", metadata, foundation_lookup=True))
+
+    def test_foundation_partial_primary_comparison_retains_sources_and_limitation(self):
+        def research(*args, **kwargs):
+            snippet = "McDonald's foi fundado em 1940 por dois irmãos."
+            return ("PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] História | https://en.wikipedia.org/wiki/McDonald%27s | " + snippet,
+                    {"status": "primary_source_missing", "provider": "Tavily Search",
+                     "primary_source_required": True, "primary_source_found": False,
+                     "sources": [{"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                                  "source_role": "wikipedia_reference", "title": "História",
+                                  "url": "https://en.wikipedia.org/wiki/McDonald%27s", "snippet": snippet}],
+                     "model_source_ids": ["S01"]})
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research) as search,
+              patch.object(routes, "generate_local_reply", return_value="O McDonald's foi fundado em 1940. [[SRC:S01]]") as model):
+            result = routes.send_message(1, MessageInput(content="Em que ano o McDonald's foi fundado? Compare a página oficial com uma fonte independente."))
+            self.assertIn("1940", result["assistant_message"])
+            self.assertIn("Pesquisa parcial", result["assistant_message"])
+            self.assertIn("sem confirmação independente", result["assistant_message"])
+            self.assertFalse(result["research_metadata"]["primary_source_found"])
+            self.assertEqual(result["research_metadata"]["original_status"], "primary_source_missing")
+            self.assertEqual(result["research_metadata"]["status"], "primary_source_missing")
+            self.assertIn("não foi localizada", model.call_args.kwargs["memory_context"])
+            search.assert_called_once()
+            model.assert_called_once()
+            strict = routes.send_message(1, MessageInput(content="Quando o McDonald's foi fundado? Use somente a página oficial e compare com fonte independente."))
+            self.assertNotIn("1940", strict["assistant_message"])
+            self.assertEqual(model.call_count, 1)
+
+    def test_foundation_failed_generation_uses_short_source_excerpt_not_wrong_year(self):
+        snippet = "A LEGO foi fundada em 1932 por Ole Kirk Kristiansen. A marca surgiu em 1934."
+        metadata = {"status": "insufficient_sources", "provider": "Tavily Search",
+                    "model_source_ids": ["S01"], "sources": [{"citation_id": "S01", "citation_number": 1,
+                    "shown_to_model": True, "source_role": "wikipedia_reference", "title": "LEGO",
+                    "url": "https://pt.wikipedia.org/wiki/Lego", "snippet": snippet}]}
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", return_value=(
+                  "PESQUISA EXTERNA VERIFICÁVEL\n- [[SRC:S01]] LEGO | https://pt.wikipedia.org/wiki/Lego | " + snippet,
+                  metadata)) as search,
+              patch.object(routes, "generate_local_reply", return_value="A LEGO foi fundada em 1934. [[SRC:S01]]") as model):
+            result = routes.send_message(1, MessageInput(content="Quando a LEGO foi fundada e quem foi seu fundador?"))
+            self.assertIn("1932 por Ole Kirk Kristiansen", result["assistant_message"])
+            self.assertNotIn("1934", result["assistant_message"])
+            self.assertIn("sem confirmação independente", result["assistant_message"])
+            self.assertEqual(result["research_metadata"]["factual_evidence_status"], "excerpt_only")
+            self.assertEqual(result["research_metadata"]["citation_integrity"]["valid_references"], 1)
+            search.assert_called_once()
+            model.assert_called_once()
+
     def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
         metadata = {
             "citation_integrity": {"valid_references": [1], "removed_references": []},

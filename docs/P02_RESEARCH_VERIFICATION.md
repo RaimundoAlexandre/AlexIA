@@ -56,3 +56,41 @@ Não forçar novas pesquisas para obter dois links a qualquer custo.
 A aprovação real pelo proprietário precede a integração da branch.
 Se houver falha, reproduzir somente o caso afetado. Não é uma certificação
 geral da pesquisa, nem uma medição de latência.
+
+## Reteste real inicial e ajustes dirigidos (19/12/2026)
+
+O proprietário aprovou as fontes de LEGO, McDonald's e Curso em Vídeo.
+M01 não forneceu o fato apesar da fonte selecionada; M02 encontrou somente
+a referência independente e recusou a síntese; M03 aprovado. M04 não foi
+enviado nas capturas, portanto não confirmado. M05 apresentou explicação
+local com imprecisão sobre arquivo SQLite (binário, não texto); registrar
+para P04, sem ampliar a P02. A captura não demonstra ausência de tráfego.
+
+Correções nesta mesma branch:
+- Preservar a validação de citações e datas. Distinguir relação de abertura
+  do primeiro restaurante de fundação; aceitar só a relação sustentada pelo
+  trecho citado, não transformar abertura em data jurídica de fundação.
+- Permitir uma síntese parcial em pedido de comparação histórica de fundação
+  com fonte independente quando a fonte primária solicitada não foi encontrada,
+  mantendo a seleção aprovada, o status original no registro e aviso explícito
+  no texto. Não relaxar pedidos de página específica ou exclusivamente oficial.
+  Uma geração normal substitui a recusa nesse caso, nunca uma geração adicional
+  de reparo. Preservar a política de demais pesquisas.
+- Se a síntese do modelo for rejeitada, permitir até dois pequenos trechos
+  completos (até 25 palavras por fonte; idioma original), diretamente vinculados
+  às fontes selecionadas e efetivamente entregues, com relação histórica
+  reconhecida e menção à entidade nomeada dentre os domínios conhecidos.
+  Descartar a síntese rejeitada, sem corrigir seu ano por adivinhação. Se nenhum
+  trecho se enquadrar, manter a recusa. Não confundir citação com confirmação
+  semântica. Nenhum nome ou ano de fundação codificado no fallback.
+- Não modificar seleção de fontes, YouTube, interface, regras de privacidade,
+  dependências, CI ou configurações. Nenhuma nova chamada externa.
+
+Regressão local: 905/905 testes Python aprovados; Pyflakes nos dois arquivos
+Python alterados e diff-check aprovados. Quatro testes dirigidos adicionais
+cobrem trecho/visibilidade, abertura versus fundação, comparação parcial e
+descarte de ano inventado sem repetição. Testes simulados não confirmam
+a disponibilidade do trecho real nem compreensão semântica geral.
+
+Retestar somente P02-M01 e P02-M02. M04: solicitar resultado anterior, ou
+executar uma vez se não estiver disponível. Não repetir M03 ou M05.

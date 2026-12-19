@@ -1428,6 +1428,8 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertIn("site oficial", body["query"])
         self.assertIn("official company history institutional page", body["query"])
         self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
+        self.assertNotIn("site:mcdonalds.com", body["query"])
+        self.assertEqual(mocked.call_count, 1)
         self.assertEqual(body["include_domains_mode"], "prefer")
         self.assertNotIn("country", body)
         self.assertNotIn("language", body)

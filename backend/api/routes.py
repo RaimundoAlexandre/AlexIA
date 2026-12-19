@@ -1047,45 +1047,64 @@ def _normalize_research_citations(
 
 
 
-def _factual_answer_has_evidence(answer: str, metadata: dict) -> bool:
+# Keep this narrow: dates of foundation, not dates of product launches or
+# fictional creation requests. The extra check runs only after web retrieval.
+_FOUNDATION_LOOKUP = re.compile(r"\b(?:fundad[oa]s?|fundacao)\b")
+_FOUNDATION_YEAR_PATTERNS = (
+    re.compile(r"\b(?:fundad[oa]s?|founded|established|fundacao(?: (?:ocorreu|foi))?)\s+"
+               r"(?:em|in|no ano de)\s+(1\d{3}|20\d{2})\b"),
+    re.compile(r"\b(?:fundad[oa]s?|founded) (?:por|by) [a-z]+(?: [a-z]+){0,6},? "
+               r"(?:em|in) (1\d{3}|20\d{2})\b"),
+    re.compile(r"\b(?:ano de fundacao|foundation year|founding year)\s*:\s*(1\d{3}|20\d{2})\b"),
+    re.compile(r"\b(?:em|in) (1\d{3}|20\d{2}),? (?:[a-z]+ ){0,6}"
+               r"(?:foi fundad[oa]|was founded)\b"),
+)
+_HISTORICAL_YEAR = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
+
+
+def _foundation_years(text: str) -> set[str]:
+    # Markdown emphasis around a year must not bypass relation checking.
+    plain = normalize_place_text(text.replace("*", "").replace("_", "").replace("`", ""))
+    return {year for pattern in _FOUNDATION_YEAR_PATTERNS for year in pattern.findall(plain)}
+
+
+def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_lookup: bool = False) -> bool:
     """Minimum citation integrity and literal year check, not semantic proof."""
     integrity = metadata.get("citation_integrity") or {}
     if not integrity.get("valid_references") or integrity.get("removed_references"):
         return False
     visible_ids = metadata.get("model_source_ids") or []
-    evidence = " ".join(
-        str(source.get("model_evidence") if "model_evidence" in source
-            else str(source.get("title") or "") + " " + str(source.get("snippet") or ""))
-        for source in metadata.get("sources", [])
+    visible_sources = [
+        source for source in metadata.get("sources", [])
         if isinstance(source, dict) and source.get("citation_id") in visible_ids
         and source.get("shown_to_model") is not False
-    )
-    # A year appearing elsewhere on a history page does not establish a
-    # foundation date (e.g. trademark adoption or a later product launch).
-    foundation_date = re.compile(
-        r"\b(?:fundad[oa]s?|founded|established)\s+(?:em|in|no ano de)\s+"
-        r"(1\d{3}|20\d{2})\b", re.IGNORECASE)
-    stated_foundations = set(foundation_date.findall(answer))
+    ]
+    cited_numbers = set(re.findall(r"\[(\d+)\]", answer))
+    numbered = any(source.get("citation_number") for source in visible_sources)
+    cited_sources = [
+        source for source in visible_sources
+        if not numbered or str(source.get("citation_number")) in cited_numbers
+    ]
+    def source_evidence(source):
+        return str((source.get("model_evidence") or "") if "model_evidence" in source
+                   else str(source.get("title") or "") + " " + str(source.get("snippet") or ""))
+
+    evidence = " ".join(source_evidence(source) for source in cited_sources)
+    # A year from an unrelated event or an uncited page is not a foundation
+    # date. Check each excerpt independently (no cross-page concatenation).
+    stated_foundations = _foundation_years(answer)
+    if foundation_lookup and not stated_foundations:
+        # Common concise response: "Em 1932. [1]". Only require a foundation
+        # relation for a sole year; multi-event responses retain the literal check.
+        years = set(re.findall(_HISTORICAL_YEAR, answer))
+        if len(years) == 1:
+            stated_foundations = years
     if stated_foundations:
-        cited_numbers = set(re.findall(r"\[(\d+)\]", answer))
-        # Prefer the actual cited excerpts. Older metadata without display
-        # numbers still undergoes the existing evidence boundary.
-        visible_sources = [source for source in metadata.get("sources", [])
-                           if isinstance(source, dict) and source.get("citation_id") in visible_ids
-                           and source.get("shown_to_model") is not False]
-        numbered = any(source.get("citation_number") for source in visible_sources)
-        cited_evidence = " ".join(
-            str(source.get("model_evidence") if "model_evidence" in source
-                else source.get("snippet") or "")
-            for source in visible_sources
-            if not numbered or str(source.get("citation_number")) in cited_numbers
-        )
-        confirmed = set(foundation_date.findall(cited_evidence))
+        confirmed = set().union(*(_foundation_years(source_evidence(source))
+                                  for source in cited_sources))
         if not stated_foundations <= confirmed:
             return False
-    # Reject invented literal historical years even when a real citation exists.
-    # Other claim-level entailment remains outside this lightweight check.
-    year_pattern = r"(?<!\d)(?:1\d{3}|20\d{2})(?!\d)"
+    year_pattern = _HISTORICAL_YEAR
     if metadata.get("factual_place"):
         # Preserve the literal evidence boundary for statistics and named
         # attractions/people as well as years. This is a conservative check,
@@ -2369,9 +2388,14 @@ def _send_message(
                 ).rstrip()
             answer = _normalize_research_citations(answer, research_metadata)
             answer = _strip_redundant_web_sources(answer, research_metadata)
+            foundation_lookup = bool(
+                _FOUNDATION_LOOKUP.search(normalize_place_text(content))
+                and question_analysis.topic == "general"
+            )
             if (local_model_used and (question_analysis.requires_factual_evidence
-                    or research_metadata.get("single_source"))
-                    and research_succeeded and not _factual_answer_has_evidence(answer, research_metadata)):
+                    or research_metadata.get("single_source") or foundation_lookup)
+                    and research_succeeded and not _factual_answer_has_evidence(
+                        answer, research_metadata, foundation_lookup=foundation_lookup)):
                 research_metadata["factual_evidence_status"] = "withheld"
                 answer = ("Encontrei fontes sobre o assunto, mas não consegui vincular uma resposta "
                           "confiável às evidências disponíveis. Consulte as fontes abaixo; "

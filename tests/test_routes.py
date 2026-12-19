@@ -2844,6 +2844,59 @@ class MessagePersistenceTests(unittest.TestCase):
         self.assertTrue(routes._factual_answer_has_evidence("A empresa foi fundada em 1932. [1]", metadata))
         self.assertFalse(routes._factual_answer_has_evidence("A empresa foi fundada em 1934. [1]", metadata))
 
+    def test_foundation_year_check_uses_cited_excerpts_and_markdown(self):
+        metadata = {
+            "citation_integrity": {"valid_references": 1, "removed_references": 0},
+            "model_source_ids": ["S01", "S02"],
+            "sources": [
+                {"citation_id": "S01", "citation_number": 1,
+                 "model_evidence": "A empresa foi fundada em 1932. A marca foi criada em 1934."},
+                {"citation_id": "S02", "citation_number": 2,
+                 "model_evidence": "A empresa foi fundada em 1934."},
+            ],
+        }
+        self.assertTrue(routes._factual_answer_has_evidence("Foi fundada em **1932**. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Foi fundada em **1934**. [1]", metadata))
+        self.assertFalse(routes._factual_answer_has_evidence("Em **1934**. [1]", metadata, foundation_lookup=True))
+        self.assertTrue(routes._factual_answer_has_evidence("Em **1932**. [1]", metadata, foundation_lookup=True))
+        self.assertFalse(routes._factual_answer_has_evidence("Evento em 1932. [2]", metadata))
+
+    def test_foundation_relation_accepts_common_portuguese_and_english_forms(self):
+        for excerpt in (
+            "The company was founded by Alice Silva in 1932.",
+            "Em 1932, a empresa foi fundada.",
+            "Ano de fundação: 1932.",
+        ):
+            with self.subTest(excerpt=excerpt):
+                self.assertEqual(routes._foundation_years(excerpt), {"1932"})
+        self.assertEqual(routes._foundation_years("Fundada por Alice. Em 1934 mudou de nome."), set())
+
+    def test_two_source_foundation_lookup_withholds_invented_year_without_retry(self):
+        def research(*args, **kwargs):
+            sources = [
+                {"citation_id": "S01", "citation_number": 1, "shown_to_model": True,
+                 "title": "História", "url": "https://example.org/history",
+                 "snippet": "A empresa foi fundada em 1932. Em 1934 adotou a marca."},
+                {"citation_id": "S02", "citation_number": 2, "shown_to_model": True,
+                 "title": "Referência", "url": "https://example.com/history",
+                 "snippet": "A empresa foi fundada em 1932."},
+            ]
+            return ("PESQUISA EXTERNA VERIFICÁVEL", {"status": "ok", "provider": "Tavily Search",
+                    "sources": sources, "model_source_ids": ["S01", "S02"]})
+        with (patch.object(routes, "connect", self.connect_test_db),
+              patch.object(routes, "get_config", return_value={"provider": "local", "mode": "hybrid"}),
+              patch.object(routes, "execute_research", side_effect=research) as search,
+              patch.object(routes, "generate_local_reply", side_effect=[
+                  "Foi fundada em **1934**. [[SRC:S01]]", "Foi fundada em **1932**. [[SRC:S01]]"]) as model):
+            question = "Quando a empresa LEGO foi fundada?"
+            bad = routes.send_message(1, MessageInput(content=question))
+            self.assertNotIn("1934", bad["assistant_message"])
+            self.assertEqual(bad["research_metadata"]["factual_evidence_status"], "withheld")
+            good = routes.send_message(1, MessageInput(content=question))
+            self.assertIn("1932", good["assistant_message"])
+            self.assertEqual(search.call_count, 2)
+            self.assertEqual(model.call_count, 2)
+
     def test_factual_year_check_does_not_use_excerpt_removed_from_prompt(self):
         metadata = {
             "citation_integrity": {"valid_references": [1], "removed_references": []},

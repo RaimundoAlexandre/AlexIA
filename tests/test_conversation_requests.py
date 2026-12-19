@@ -219,6 +219,77 @@ class ConversationRequests(unittest.TestCase):
             self.assertEqual(stored[0], pref[0])
             self.assertIsNone(stored[1])
 
+    def test_model_identity_and_file_path_follow_local_runtime(self):
+        path = r"C:\Pasta de teste\Modelos\Qwen3-8B-Q4_K_M.gguf"
+        status = dict(model_path=path, loaded_model_path=path, model_loaded=True,
+                      server_ready=True, model_matches_config=True, model_file_exists=True)
+        with patch.object(routes, "get_local_status", return_value=status) as probe:
+            for question in ("Qual modelo a AlexIA está usando atualmente?", "Que modelo de IA você utiliza?"):
+                with self.subTest(question=question):
+                    self.model.reset_mock()
+                    self.search.reset_mock()
+                    answer = self.local(question)
+                    self.assertIn("`Qwen3-8B-Q4_K_M.gguf`", answer)
+                    self.assertIn("carregado", answer)
+                    self.assertNotIn("Pasta de teste", answer)
+            self.model.reset_mock()
+            self.search.reset_mock()
+            for question in ("Onde está o arquivo do modelo da AlexIA? Mostre o caminho completo.",
+                             "Qual é o caminho do arquivo do seu modelo?"):
+                with self.subTest(question=question):
+                    self.model.reset_mock()
+                    self.search.reset_mock()
+                    answer = self.local(question)
+                    self.assertIn("```text\n" + path + "\n```", answer)
+                    self.assertIn("encontrado", answer)
+            status.update(model_loaded=False, server_ready=False, model_matches_config=None,
+                          loaded_model_path=None, model_file_exists=False)
+            answer = self.local("Qual modelo você usa?")
+            self.assertIn("configurado", answer)
+            self.assertIn("Não consegui confirmar", answer)
+            self.assertIn("Qwen3-8B-Q4_K_M.gguf", answer)
+            self.assertIn("não foi encontrado", self.local("Qual o caminho do arquivo do seu modelo?"))
+            status.update(server_ready=True, model_loaded=True, model_matches_config=False,
+                          loaded_model_path=r"D:\Outros\OutroModelo.gguf")
+            answer = self.local("Qual modelo você usa?")
+            self.assertIn("OutroModelo.gguf", answer)
+            self.assertIn("diferente", answer)
+            status.clear()
+            self.assertIn("Não consegui", self.local("Qual modelo você usa?"))
+            self.assertIn("Não consegui", self.local("Qual o caminho do arquivo do seu modelo?"))
+            self.cfg.update(provider="demo")
+            probe.reset_mock()
+            self.assertIn("demonstração", self.local("Qual modelo você usa?"))
+            probe.assert_not_called()
+        for question in (
+            "Qual modelo de IA o Google usa?",
+            "Qual modelo da AlexIA você recomenda comprar?",
+            "Onde está o arquivo do modelo AlphaFold?",
+            "Qual modelo você usa e qual a cotação do dólar?",
+        ):
+            self.assertNotIn(analyze_question(question).intent, {"app_model", "app_model_path"})
+
+    def test_identity_and_compound_version_goal(self):
+        for question in ("agora quem é vc e como vc se chama", "Quem é você e qual é o seu nome?"):
+            with self.subTest(question=question):
+                self.model.reset_mock()
+                self.search.reset_mock()
+                answer = self.local(question)
+                self.assertIn("AlexIA", answer)
+                self.assertIn("Raimundo Alexandre", answer)
+        with patch.object(routes, "health", return_value={"version": "8.7.6-test"}):
+            for question in ("qual sua verção e qual o seu objetivo?", "Qual é a sua versão e para que você serve?"):
+                with self.subTest(question=question):
+                    self.model.reset_mock()
+                    self.search.reset_mock()
+                    answer = self.local(question)
+                    self.assertIn("8.7.6-test", answer)
+                    self.assertIn("objetivo", answer)
+                    self.assertIn("Raimundo Alexandre", answer)
+        for question in ("Quem é o criador do Python?", "Qual sua versão e qual a versão atual do Windows?"):
+            self.assertNotIn(analyze_question(question).intent, {"app_identity", "app_version_goal"})
+
+
     def test_links_use_known_domains_only_in_the_same_chat(self):
         self.cfg["mode"] = "local"
         for text in ("Me fale sobre a empresa Microsoft", "resuma pf"):

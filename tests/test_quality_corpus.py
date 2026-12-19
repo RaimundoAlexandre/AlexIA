@@ -61,6 +61,14 @@ class QualityCorpusTests(TestCase):
                 side_effect=AssertionError("Ensaio local não pode pesquisar.")))
             model = stack.enter_context(patch.object(routes, "generate_local_reply",
                 return_value="Resposta simulada; qualidade semântica não avaliada."))
+            # The runtime is not required by this pipeline test. The own-model
+            # question must report the verified local status, not call the model.
+            path_model = r"C:\Teste AlexIA\Modelos\Qwen3-8B-Q4_K_M.gguf"
+            status = stack.enter_context(patch.object(routes, "get_local_status", return_value={
+                "model_path": path_model, "loaded_model_path": path_model,
+                "model_loaded": True, "server_ready": True, "model_matches_config": True,
+                "model_file_exists": True,
+            }))
             seed_feedback()
             routes.update_config(routes.ConfigInput(
                 mode="local", provider="local", feedback_learning_enabled=True, sinapse_enabled=True
@@ -96,7 +104,11 @@ class QualityCorpusTests(TestCase):
                             for fragment in DIRECT[n]:
                                 self.assertIn(fragment, result["assistant_message"])
                         if n not in DIRECT:
-                            self.assertEqual(result["source"], "application" if n == 73 else "local")
+                            self.assertEqual(result["source"], "application" if n in (72, 73) else "local")
+                        if n == 72:
+                            self.assertIn("`Qwen3-8B-Q4_K_M.gguf`", result["assistant_message"])
+                            self.assertNotIn(path_model, result["assistant_message"])
+                            status.assert_called_once()
                         with routes.connect() as db:
                             saved = db.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY id", (cid,)).fetchall()
                             self.assertEqual(len(saved), (position+1)*2)

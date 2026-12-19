@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from scripts.acceptance.checks import require
-from scripts.acceptance_sinapse import SEED
+from scripts.acceptance.sinapse_cases import SEED
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "Modelos/Geral/Qwen3-8B-Q4_K_M.gguf"

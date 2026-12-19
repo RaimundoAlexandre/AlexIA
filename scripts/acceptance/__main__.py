@@ -20,8 +20,8 @@ import psutil
 from scripts.acceptance import checks, model
 from scripts.acceptance.corpus import manifest
 from scripts.acceptance.storage import integrity, isolated
-from scripts.acceptance_ledger import AcceptanceLedger, validate_manifest
-from scripts.acceptance_sinapse import FIXTURE_DAY, SEED
+from scripts.acceptance.ledger import AcceptanceLedger, validate_manifest
+from scripts.acceptance.sinapse_cases import FIXTURE_DAY, SEED
 
 ROOT = Path(__file__).resolve().parents[2]
 FROZEN = "086fea6c77ad1bb0fd135a53c55cfc469e3176252f8dc0a39aa701890db2fb57"

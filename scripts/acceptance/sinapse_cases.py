@@ -6,7 +6,7 @@ from collections import Counter
 from fractions import Fraction
 from decimal import Decimal, localcontext
 
-from scripts.acceptance_ledger import validate_manifest
+from scripts.acceptance.ledger import validate_manifest
 
 SEED = 20261217
 FIXTURE_DAY = "2026-12-17"

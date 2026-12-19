@@ -139,7 +139,7 @@ SHA-256 das 10.000 definições em ordem de ID
 
 ## Infraestrutura incremental de registro
 
-O módulo scripts/acceptance_ledger.py contém o registro SQLite exclusivo
+O módulo scripts/acceptance/ledger.py contém o registro SQLite exclusivo
 de uma execução de testes. Não é importado pela aplicação e não acessa
 o banco pessoal, serviços externos nem o modelo. Cada caso possui ID,
 família, cenário, entradas e identificador de oráculo. A distribuição
@@ -180,19 +180,20 @@ das perguntas ou dados do computador nos diagnósticos.
 
 ## Separação da aceitação automática e manual
 
-Por esclarecimento do responsável pelo projeto: executar os 10.000 casos
-automaticamente, sob coordenação do assistente, sem transferir ao usuário
-a avaliação individual dos resultados. Após a implementação e a bateria
-automática, o usuário realizará 100 testes manuais adicionais. Esses 100
-casos não integram as quotas automáticas. Total planejado: 10.100.
-A execução automática depende do acesso efetivo ao repositório, runtime,
-modelo e ambientes de teste. Casos indisponíveis permanecem bloqueados
-ou não executados; não substituí-los por resultados simulados ou pedir
-que o usuário julgue os casos automáticos manualmente.
+A meta anterior de 10.000 casos automáticos mais 100 manuais foi
+substituída pela orientação vigente do responsável em 18/12/2026:
+priorizar os 100 testes manuais reais e regressões automatizadas pontuais,
+sem quantidade mínima artificial. O manifesto e seus resultados históricos
+permanecem para reprodução opcional. O ensaio de 10.000 mensagens com
+provedor simulado foi separado da descoberta padrão da suíte; quando
+explicitamente solicitado, execute
+`python -m unittest scripts.acceptance.extended_robustness -v`.
+Casos indisponíveis permanecem bloqueados ou não executados; não
+substituí-los por resultados simulados se exigirem o modelo real.
 
 ## Corpus incremental SINAPSE
 
-scripts/acceptance_sinapse.py gera 2.500 perguntas distintas com
+scripts/acceptance/sinapse_cases.py gera 2.500 perguntas distintas com
 semente 20261217 e expectativas congeladas. Distribuição: 500 range,
 400 média, 350 mediana, 300 raiz inteira, 300 hipotenusa, 350 conversões,
 40 COUNT SQLite, 260 controles de abstenção. São casos paramétricos

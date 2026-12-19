@@ -5,8 +5,8 @@ import unittest
 from collections import Counter
 from fractions import Fraction
 
-from scripts.acceptance_ledger import validate_manifest
-from scripts.acceptance_sinapse import build_cases, check_answer, DISTRIBUTION
+from scripts.acceptance.ledger import validate_manifest
+from scripts.acceptance.sinapse_cases import build_cases, check_answer, DISTRIBUTION
 
 
 class SinapseCorpusTests(unittest.TestCase):

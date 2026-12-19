@@ -218,6 +218,13 @@ _BARE_PLACE = re.compile(
 )
 
 
+_SAME_STATE = re.compile(
+    r"^e\s+(?:a cidade de\s+)?(?P<name>[\w'-]+(?:\s+[\w'-]+){0,7}?)"
+    r",?\s+(?:que fica\s+)?(?:também\s+|tambem\s+)?no mesmo estado[?!.]*$",
+    re.IGNORECASE,
+)
+
+
 def contextual_place_query(question: str, history: list[dict] | None) -> str | None:
     def normalize(value: str) -> str:
         return "".join(c for c in unicodedata.normalize("NFKD", value)
@@ -227,6 +234,22 @@ def contextual_place_query(question: str, history: list[dict] | None) -> str | N
         match = _BARE_PLACE.fullmatch(normalize(value).strip())
         if match and match.group("place")[0].isupper():
             return match.group("place")
+        return None
+
+    # Use apenas o último pedido público do usuário. Nunca herde uma UF
+    # inventada pela resposta anterior nem envie o histórico para a busca.
+    same = _SAME_STATE.fullmatch(question.strip()) if len(question) <= 160 else None
+    if same:
+        previous = next((item.get("content") for item in reversed(history or [])
+                         if item.get("role") == "user"), None)
+        if not previous:
+            return None
+        anchor = public_place_subject(normalize_place_text(previous))
+        name = " ".join(same["name"].split())
+        index = municipality_index()
+        if (anchor and anchor[1] in index.get(anchor[0], ())
+                and anchor[1] in index.get(normalize_place_text(name), ())):
+            return f"Me fale sobre a cidade de {name}, {anchor[1].upper()}"
         return None
 
     name = bare(question)

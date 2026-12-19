@@ -117,7 +117,7 @@ _CHAT_DELETE_INFO = re.compile(
 
 
 _APP_VERSION = (
-    r"(?:qual|que) (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|"
+    r"(?:e )?(?:qual|que) (?:e )?(?:a )?(?:sua ver[sc]ao(?: atual)?|"
     r"ver[sc]ao(?: atual)? (?:da (?:alexia|aplicacao)|do aplicativo))"
     r"(?: (?:atual|em execucao|esta em execucao|esta rodando))?"
 )

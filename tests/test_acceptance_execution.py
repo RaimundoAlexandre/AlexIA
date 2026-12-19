@@ -12,7 +12,7 @@ from scripts.acceptance import checks, model
 from scripts.acceptance.__main__ import FROZEN, execute, exit_status, export, offline, summarize
 from scripts.acceptance.corpus import manifest
 from scripts.acceptance.storage import isolated
-from scripts.acceptance_ledger import AcceptanceLedger, validate_manifest
+from scripts.acceptance.ledger import AcceptanceLedger, validate_manifest
 
 
 class AcceptanceExecutionTests(unittest.TestCase):

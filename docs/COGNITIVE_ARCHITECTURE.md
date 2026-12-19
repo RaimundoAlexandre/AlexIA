@@ -373,16 +373,16 @@ afirmação. A curadoria, a investigação de divergências e a procedência
 continuam necessárias. Não há ingestão automática de conteúdo web nesta
 entrega.
 
-## Requisito de aceitação: bateria final de 10.000 casos automatizados
+## Critérios de aceitação atuais e protocolo histórico
 
-Por solicitação do responsável pelo projeto em 17/12/2026, executar após
-a implementação da arquitetura, antes de considerá-la aprovada. A
-distribuição inicial proposta consta de `docs/COGNITIVE_ACCEPTANCE.md`.
-A bateria exige 10.000 casos identificáveis, com resultados registrados;
-casos não executados, indisponíveis ou interrompidos não contam como
-aprovados. Testes de regressão intermediários e retentativas não contam
-novamente como casos distintos. A bateria deve ser complementada pelos
-testes manuais finais já combinados.
+Em 18/12/2026, o responsável cancelou a meta fixa de 10.000 casos
+automatizados. A prioridade são os 100 testes manuais reais, apoiados
+por regressões automatizadas pertinentes, sem uma meta artificial de
+volume. O [protocolo anterior](COGNITIVE_ACCEPTANCE.md) e seus resultados
+continuam disponíveis para reprodução opcional; não são uma etapa
+obrigatória da rodada atual. Casos não executados, indisponíveis ou
+interrompidos não contam como aprovados. As referências aos 10.000 casos
+nas entregas abaixo são históricas e não restabelecem a exigência.
 
 
 ## Entrega incremental: precedência de decisões e memória contextual

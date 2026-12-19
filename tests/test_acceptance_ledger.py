@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.acceptance_ledger import AcceptanceLedger, QUOTAS, validate_manifest
+from scripts.acceptance.ledger import AcceptanceLedger, QUOTAS, validate_manifest
 
 
 def case(i, family="sinapse"):

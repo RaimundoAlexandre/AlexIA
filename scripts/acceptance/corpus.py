@@ -1,8 +1,8 @@
 """Fixed synthetic inputs and expectations. No imports from the application."""
 from itertools import product
 
-from scripts.acceptance_ledger import validate_manifest
-from scripts.acceptance_sinapse import build_cases
+from scripts.acceptance.ledger import validate_manifest
+from scripts.acceptance.sinapse_cases import build_cases
 
 FLAGS = ("context_free", "literal_reply", "learning_reply", "research_attempted",
          "referenced_context", "python_review", "documented_migration")

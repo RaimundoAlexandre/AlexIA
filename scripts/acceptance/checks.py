@@ -12,7 +12,7 @@ from backend.memory import sinapse
 from backend.providers.local import _fit_messages_to_context, PromptBudgetError
 from backend.research import providers
 from backend.research.cache import ResearchCache
-from scripts.acceptance_sinapse import check_answer
+from scripts.acceptance.sinapse_cases import check_answer
 
 
 class Mismatch(Exception):

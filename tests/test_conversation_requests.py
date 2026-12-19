@@ -75,6 +75,43 @@ class ConversationRequests(unittest.TestCase):
             self.assertIn("Não consegui", self.local("Qual é minha GPU?"))
         self.assertNotEqual(analyze_question("Como trocar minha placa de vídeo?").topic, "local_reply")
 
+    def test_own_model_origin_handles_agent_and_passive_questions(self):
+        # Own configured model provenance is local. An unrelated product or a
+        # compound request must remain eligible for its normal routing path.
+        with patch.object(routes, "load_local_config", return_value={
+            "model_path": "Modelos/Geral/Qwen3-8B-Q4_K_M.gguf"
+        }):
+            for question in (
+                "Quem desenvolveu o modelo que você usa?",
+                "Quem treinou seu modelo de IA?",
+                "Qual empresa desenvolveu o modelo de IA que você utiliza?",
+                "Que equipe criou o seu modelo de linguagem?",
+                "Por quem foi treinado o modelo que você está usando?",
+                "Qual é a organização responsável pelo desenvolvimento do seu modelo de IA?",
+            ):
+                with self.subTest(question=question):
+                    self.search.reset_mock()
+                    self.model.reset_mock()
+                    answer = self.local(question)
+                    self.assertIn("Alibaba", answer)
+                    self.assertIn("Raimundo Alexandre", answer)
+        self.search.reset_mock()
+        self.model.reset_mock()
+        with patch.object(routes, "load_local_config", return_value={
+            "model_path": "Modelos/Geral/OutroModelo.gguf"
+        }):
+            answer = self.local("Qual empresa desenvolveu o modelo que você usa?")
+            self.assertIn("Não consigo confirmar", answer)
+            self.assertNotIn("Alibaba", answer)
+        for question in (
+            "Quem desenvolveu o modelo AlphaFold?",
+            "Qual empresa desenvolveu o modelo de IA do Google?",
+            "Qual empresa desenvolveu o seu modelo e quanto custou o treinamento?",
+            "Pesquise quem treinou seu modelo de IA.",
+        ):
+            with self.subTest(question=question):
+                self.assertNotEqual(analyze_question(question).intent, "model_origin")
+
     def test_version_and_capabilities_follow_app_state(self):
         self.assertIn(routes.health()["version"], self.local("qual a sua verção atual?"))
         self.assertIn("Híbrido", self.local("quais as suas capacidades?"))

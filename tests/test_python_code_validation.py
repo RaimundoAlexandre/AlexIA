@@ -17,6 +17,81 @@ def block(code, language="python"):
 
 
 class PythonValidationTests(unittest.TestCase):
+    def test_inherited_private_attribute_read_and_augmented_assignment(self):
+        base = """class Base:
+    def __init__(self, amount):
+        self.__amount = amount
+    def get_amount(self):
+        return self.__amount
+"""
+        for body in ("return current.__amount", "current.__amount -= 1",
+                     "del current.__amount"):
+            with self.subTest(body=body):
+                code = base + f"class Child(Base):\n    def action(current):\n        {body}\n"
+                report = validate_python_answer(block(code), "Crie um exemplo funcional de herança em Python.")
+                issues = [issue for issue in report.issues if issue.kind == "attribute"]
+                self.assertEqual(len(issues), 1, report)
+                self.assertIn("name mangling", issues[0].detail)
+                self.assertIn("AttributeError", issues[0].detail)
+                self.assertIn("Base", issues[0].detail)
+                self.assertTrue(may_repair_python("Crie um exemplo funcional de herança em Python.", report))
+                self.assertTrue(must_withhold_python_solution("Crie um exemplo funcional de herança em Python.", report))
+                response = annotate_python_answer(block(code), report)
+                self.assertIn("pontos de atenção", response)
+                self.assertNotIn("Nenhum problema detectado", response)
+
+    def test_private_members_are_not_false_positives_in_valid_code(self):
+        base = """class Base:
+    def __init__(self, amount):
+        self.__amount = amount
+    def get_amount(self):
+        return self.__amount
+"""
+        children = (
+            "class Child(Base):\n    def action(self):\n        return self.get_amount()",
+            "class Child(Base):\n    def __init__(self):\n        self.__amount = 2\n    def action(self):\n        return self.__amount",
+            "class Child(Base):\n    __amount = 3\n    def action(self):\n        return self.__amount",
+            "class Child(Base):\n    _Child__amount = 3\n    def action(self):\n        return self.__amount",
+            "class Child(Base):\n    def action(self):\n        self.__amount = 2\n        return self.__amount",
+            "class Child(Base):\n    def __getattr__(self, name):\n        return 5\n    def action(self):\n        return self.__amount",
+            "class Child(Base):\n    def action(self):\n        self._Child__amount = 4\n        return self.__amount",
+            "class Child(Base):\n    def action(self):\n        return self._Base__amount",
+            "class Child(Base):\n    __slots__ = ('__amount',)\n    def action(self):\n        return self.__amount",
+            "class Child(Base):\n    def action(self):\n        def inner(self):\n            return self.__amount\n        return inner",
+            "class Child(Base):\n    def action(self):\n        self = Base(5)\n        return self.get_amount()",
+            "class Child(Base):\n    def action(self):\n        return self.__amount\nChild._Child__amount = 3",
+            "class Child(Base):\n    def action(self):\n        return self.__amount\nsetattr(Child, '_Child__amount', 3)",
+            "class Other:\n    pass\nclass Child(Base, Other):\n    def action(self):\n        return self.__amount",
+        )
+        for child in children:
+            with self.subTest(child=child):
+                report = validate_python_answer(block(base + child))
+                self.assertFalse(any(i.kind == "attribute" for i in report.issues), report)
+        same_mangling = base + "class _Base(Base):\n    def action(self):\n        return self.__amount"
+        self.assertTrue(validate_python_answer(block(same_mangling)).passed)
+        self.assertTrue(validate_python_answer(block(base)).passed)
+
+    def test_transitive_and_block_local_private_inheritance(self):
+        base = "class Source:\n    def __init__(self):\n        self.__counter = 1"
+        child = "class Parent(Source):\n    pass\nclass Child(Parent):\n    def action(self):\n        return self.__counter"
+        report = validate_python_answer(block(base + "\n" + child))
+        self.assertEqual([issue.kind for issue in report.issues], ["attribute"])
+        # Independent snippets must never be linked to infer attributes.
+        report = validate_python_answer(block(base) + "\n" + block(child))
+        self.assertFalse(any(issue.kind == "attribute" for issue in report.issues))
+        # Same private-looking names from unrelated classes do not matter.
+        unrelated = base + "\nclass Other:\n    def read(self):\n        return self.__counter"
+        self.assertFalse(any(issue.kind == "attribute" for issue in validate_python_answer(block(unrelated)).issues))
+
+    def test_oop_guidance_is_scoped_to_python_questions(self):
+        from backend.analysis.question_analyzer import analyze_question
+        python = analyze_question("Explique programação orientada a objetos em Python.")
+        java = analyze_question("Explique programação orientada a objetos em Java.")
+        unrelated = analyze_question("Como somar dois números em Python?")
+        self.assertTrue(any("name mangling" in line for line in python.guidance))
+        self.assertFalse(any("name mangling" in line for line in java.guidance))
+        self.assertFalse(any("name mangling" in line for line in unrelated.guidance))
+
     def test_markdown_list_prefix_is_not_python_indentation(self):
         text = "1. Soma\n\n   ```python\n   def f(x):\n       return x + 1\n   print(f(2))\n   ```"
         self.assertTrue(validate_python_answer(text).passed)

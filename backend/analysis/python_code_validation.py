@@ -349,6 +349,127 @@ def _obvious_type_issues(tree: ast.Module, block: int):
             yield CodeIssue(block, node.lineno, "type", "Soma direta entre texto e outro tipo literal incompatível.")
 
 
+
+def _private_name(class_name: str, name: str) -> str | None:
+    """Python's ordinary class-private identifier transformation."""
+    owner = class_name.lstrip("_")
+    if owner and name.startswith("__") and not name.endswith("__"):
+        return "_" + owner + name
+    return None
+
+
+def _method_nodes(method):
+    """Do not attribute nested definitions or independent lexical scopes to a method."""
+    pending = list(reversed(method.body))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
+                             ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            continue
+        yield node
+        pending.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _private_inheritance_issues(tree: ast.Module, block: int):
+    """Detect shadowed private names in simple, locally defined inheritance.
+
+    This is a conservative AST check, not general attribute resolution. A
+    subclass may define its own private attribute, and dynamic dispatch,
+    unknown bases or runtime injection can invalidate a static conclusion.
+    """
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    if len(classes) < 2:
+        return
+    from collections import Counter
+    counts = Counter(node.name for node in classes)
+    # Abstain when the code explicitly uses dynamic attribute machinery.
+    dynamic = {"setattr", "delattr", "__setattr__", "__getattribute__", "__dict__",
+               "exec", "eval", "globals", "locals", "vars"}
+    nodes = list(ast.walk(tree))
+    if any((isinstance(node, ast.Name) and node.id in dynamic)
+           or (isinstance(node, ast.Attribute) and node.attr in dynamic)
+           for node in nodes):
+        return
+    rebound = {node.id for node in nodes if isinstance(node, ast.Name)
+               and isinstance(node.ctx, ast.Store) and (node.id in counts or node.id == "object")}
+    rebound.update(node.name for node in tree.body
+                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    rebound.update(alias.asname or alias.name.split(".")[0]
+                   for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
+                   for alias in node.names)
+    # Explicit writes to a mangled attribute are legal (including monkeypatches).
+    explicit_stores = {node.attr for node in nodes if isinstance(node, ast.Attribute)
+                       and isinstance(node.ctx, ast.Store)}
+    known: dict[str, set[tuple[str, str, str]]] = {}
+    for cls in classes:
+        if counts[cls.name] != 1 or cls.name in rebound or cls.decorator_list or cls.keywords:
+            continue
+        if not cls.bases or (len(cls.bases) == 1 and isinstance(cls.bases[0], ast.Name)
+                             and cls.bases[0].id == "object" and "object" not in rebound):
+            inherited = set()
+        elif len(cls.bases) == 1 and isinstance(cls.bases[0], ast.Name) and cls.bases[0].id in known:
+            inherited = known[cls.bases[0].id]
+        else:
+            continue
+        methods = [node for node in cls.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        if any(not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                                     ast.Assign, ast.AnnAssign, ast.Expr, ast.Pass))
+               for node in cls.body):
+            continue
+        if any(method.name in {"__getattr__", "__getattribute__", "__setattr__", "__new__", "__init_subclass__"}
+               for method in methods):
+            continue
+        class_names = {node.name for node in cls.body
+                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+        # Class attribute binds and private methods also satisfy lookups.
+        for statement in cls.body:
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                class_names.update(node.id for node in ast.walk(statement)
+                                   if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store))
+        if "__slots__" in class_names:
+            continue
+        own = {name for name in class_names if _private_name(cls.name, name)}
+        accesses = []
+        for method in methods:
+            positional = method.args.posonlyargs + method.args.args
+            if not positional:
+                continue
+            receiver = positional[0].arg
+            scoped = list(_method_nodes(method))
+            augmented = {id(node.target) for node in scoped if isinstance(node, ast.AugAssign)}
+            # Even a conditional or nested store can establish a distinct
+            # private member; overapproximate writes to avoid false alarms.
+            for node in ast.walk(method):
+                if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                        and node.value.id == receiver and isinstance(node.ctx, ast.Store)
+                        and id(node) not in augmented and _private_name(cls.name, node.attr)):
+                    own.add(node.attr)
+            if method.decorator_list or any(isinstance(node, ast.Name) and node.id == receiver
+                                            and isinstance(node.ctx, ast.Store) for node in scoped):
+                continue
+            accesses.extend(node for node in scoped
+                            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                            and node.value.id == receiver and _private_name(cls.name, node.attr)
+                            and (isinstance(node.ctx, (ast.Load, ast.Del)) or id(node) in augmented))
+        known[cls.name] = inherited | {(name, _private_name(cls.name, name), cls.name) for name in own}
+        reported = set()
+        for node in accesses:
+            expected = _private_name(cls.name, node.attr)
+            if node.attr in own or expected in explicit_stores or expected in class_names or node.attr in reported:
+                continue
+            declarations = sorted(owner for name, mangled, owner in inherited if name == node.attr
+                                  and mangled != expected)
+            if declarations and not any(mangled == expected for _, mangled, _ in inherited):
+                owner = declarations[0]
+                reported.add(node.attr)
+                yield CodeIssue(
+                    block, node.lineno, "attribute",
+                    f"Acesso a {node.attr[:100]!r} em {cls.name[:100]!r}: o atributo privado de {owner[:100]!r} "
+                    "tem outro nome interno (name mangling). Pode ocorrer AttributeError; "
+                    "use um método/propriedade da classe base ou um atributo próprio inicializado."
+                )
+
+
 def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
     if not isinstance(answer, str) or not (chr(96) * 3 in answer or "~~~" in answer):
         return PythonValidation(0, "", ())
@@ -398,7 +519,8 @@ def validate_python_answer(answer: str, question: str = "") -> PythonValidation:
                 issues.append(CodeIssue(index, exc.lineno or 0, "version", f"Gramática incompatível com {target}: {str(exc.msg)[:120]}."))
             except (ValueError, TypeError, RecursionError, MemoryError, OverflowError, AssertionError):
                 issues.append(CodeIssue(index, 0, "unverified", f"Verificação de gramática para {target} indisponível."))
-        for issue in (*_name_issues(tree, index), *_pillow_issues(tree, question, index), *_obvious_type_issues(tree, index)):
+        for issue in (*_name_issues(tree, index), *_pillow_issues(tree, question, index), *_obvious_type_issues(tree, index),
+                      *_private_inheritance_issues(tree, index)):
             if len(issues) >= MAX_ISSUES:
                 issues.append(CodeIssue(index, 0, "unverified", "Limite de diagnósticos atingido."))
                 break

@@ -1008,6 +1008,14 @@ def analyze_question(
         guidance.append(
             "Explique o código e as decisões técnicas com precisão. Não invente APIs, bibliotecas ou resultados de execução; diferencie código testado de código apenas proposto."
         )
+        if re.search(r"\bpython\b", text) and re.search(
+            r"\b(?:poo|heranca|encapsulamento|orientad[ao] a objetos|name mangling|atributos? privados?)\b", text
+        ):
+            guidance.append(
+                "Em Python, _nome é uma convenção e __nome sofre name mangling por classe, "
+                "não são modificadores public/private/protected. Na subclasse, acesse o estado privado "
+                "da base por métodos/propriedades apropriados, não por self.__nome."
+            )
     elif topic == "identity":
         guidance.append(
             "Diferencie a aplicação AlexIA, seu criador e o modelo-base; não atribua ao fornecedor do modelo a autoria da aplicação. "

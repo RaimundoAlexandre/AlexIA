@@ -797,6 +797,41 @@ class MessagePersistenceTests(unittest.TestCase):
             row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
             self.assertEqual(row["content"], result["assistant_message"])
 
+    def test_private_inheritance_diagnostic_on_explanation_without_retry(self):
+        fence = chr(96) * 3
+        code = ("class Parent:\n    def __init__(self):\n        self.__balance = 1\n"
+                "class Child(Parent):\n    def spend(self):\n        self.__balance -= 1")
+        answer = f"{fence}python\nprint(1)\n{fence}\n\n**Herança**\n{fence}python\n{code}\n{fence}"
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", return_value=answer) as model:
+            result = routes.send_message(1, MessageInput(content="Explique herança e encapsulamento em Python com exemplos."))
+        model.assert_called_once()
+        self.assertIn("name mangling", result["assistant_message"])
+        self.assertIn("Bloco 2", result["assistant_message"])
+        self.assertIn("não foi executado", result["assistant_message"])
+        self.assertNotIn("Nenhum problema detectado", result["assistant_message"])
+        with self.connect_test_db() as db:
+            row = db.execute("SELECT content FROM messages WHERE role='assistant'").fetchone()
+            self.assertEqual(row["content"], result["assistant_message"])
+
+    def test_private_inheritance_requested_working_solution_follows_existing_retry_budget(self):
+        fence = chr(96) * 3
+        bad_code = ("class Parent:\n    def __init__(self):\n        self.__balance = 1\n"
+                    "class Child(Parent):\n    def spend(self):\n        self.__balance -= 1")
+        good_code = ("class Parent:\n    def __init__(self):\n        self.__balance = 1\n"
+                     "    def spend(self):\n        self.__balance -= 1\n"
+                     "class Child(Parent):\n    def spend(self):\n        super().spend()")
+        bad, good = (f"{fence}python\n{code}\n{fence}" for code in (bad_code, good_code))
+        with patch.object(routes, "connect", self.connect_test_db), \
+             patch.object(routes, "get_config", return_value={"provider": "local"}), \
+             patch.object(routes, "generate_local_reply", side_effect=[bad, good]) as model:
+            result = routes.send_message(1, MessageInput(content="Crie um exemplo funcional de herança em Python."))
+        self.assertEqual(model.call_count, 2)
+        self.assertIn(good, result["assistant_message"])
+        self.assertIn("revalidado", result["assistant_message"])
+        self.assertNotIn(bad, result["assistant_message"])
+
     def test_documented_migration_preserves_dimensions_without_model_generation(self):
         fence = chr(96) * 3
         source = (

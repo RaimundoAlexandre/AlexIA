@@ -85,6 +85,23 @@ def declared_name(message):
     return match[1]
 
 
+# Match closed questions about the assistant's configured model, not products
+# mentioned by name or requests with additional factual/research requirements.
+_MODEL_KIND = r"modelo(?: de (?:ia|linguagem|inteligencia artificial))?"
+_OWN_MODEL = (
+    rf"(?:seu {_MODEL_KIND}|{_MODEL_KIND} que (?:vc|voce) "
+    r"(?:usa|utiliza|esta usando|esta utilizando))"
+)
+_ORIGIN_ENTITY = r"(?:empresa|equipe|organizacao|instituicao|grupo|pessoa)"
+_ORIGIN_AGENT = rf"(?:quem|(?:qual|que) {_ORIGIN_ENTITY})"
+_MODEL_ORIGIN_REQUEST = re.compile(
+    rf"(?:{_ORIGIN_AGENT} (?:desenvolveu|criou|treinou) (?:o )?{_OWN_MODEL}"
+    rf"|por {_ORIGIN_AGENT} foi (?:desenvolvido|criado|treinado) (?:o )?{_OWN_MODEL}"
+    rf"|(?:qual|que) (?:e )?(?:a |o )?{_ORIGIN_ENTITY} responsavel "
+    rf"(?:pelo (?:desenvolvimento|treinamento)|pela criacao) do {_OWN_MODEL})"
+)
+
+
 def local_intent(text, raw):
     if len(text) > 180:
         return None
@@ -94,10 +111,7 @@ def local_intent(text, raw):
                     r"(?:,? (?:ja )?estou (?:bem |muito )?cansad[oa](?: por hoje)?)?|"
                     r"ate amanha|por hoje e so|tchau)", text):
         return "farewell"
-    if re.fullmatch(
-        r"quem (?:desenvolveu|criou|treinou) (?:o )?(?:seu modelo(?: de ia)?|"
-        r"modelo(?: de ia)? que (?:vc|voce) (?:usa|utiliza))", text
-    ):
+    if _MODEL_ORIGIN_REQUEST.fullmatch(text):
         return "model_origin"
     if re.fullmatch(r"qual (?:e )?(?:a )?minha (?:placa de video|placa grafica|gpu)(?: atual)?", text):
         return "local_gpu"

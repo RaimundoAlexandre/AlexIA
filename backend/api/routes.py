@@ -2177,7 +2177,7 @@ def _send_message(
             feedback_context = (
                 build_feedback_context(
                     db, content, applicable_feedback_lessons,
-                    standalone_explanation=standalone_explanation,
+                    standalone_explanation=standalone_explanation, include_metrics=False,
                 )
                 if feedback_learning_enabled and provider == "local"
                     and not context_free

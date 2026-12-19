@@ -293,3 +293,16 @@ test("T107/T108 heart raster stays literal in preformatted monospace markup", ()
     delete ctx.window.pythonConsole;
   }
 });
+
+
+test("music lookup candidates render clickable service-specific destinations", () => {
+  const video = "https://www.youtube.com/watch?v=Exemplo_001";
+  const track = "https://open.spotify.com/track/AAAAAAAAAAAAAAAAAAAAAA";
+  const root = render("**YouTube**\n\n- Gravação de teste — [Abrir no YouTube](" + video
+    + ")\n\n**Spotify**\n\n- Canção fictícia — artista indicado no resultado: Artista Fictício — [Abrir no Spotify]("
+    + track + ")");
+  const links = walk(root).filter(node => node.tagName === "A");
+  assert.deepEqual(links.map(link => link.href), [video, track]);
+  assert.deepEqual(links.map(link => link.textContent), ["Abrir no YouTube", "Abrir no Spotify"]);
+  assert.ok(links.every(link => link.target === "_blank" && link.rel === "noopener noreferrer"));
+});

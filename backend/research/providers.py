@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
+from backend.analysis.music_requests import music_request, phrase_matches, safe_label, spotify_title_artist, spotify_track_url
 from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
@@ -621,6 +622,96 @@ def search_youtube_videos(query: str) -> ResearchResult:
         _CACHE.put(identifier, result)
     return result
 
+
+
+def search_spotify_tracks(phrase: str, *, authorized: bool = False) -> ResearchResult:
+    """One existing-provider Basic search; no new credentials or paid fallback."""
+    if not authorized and query_contains_personal_data(phrase):
+        raise ResearchError("Consulta bloqueada por privacidade.")
+    key = _tavily_key()
+    if not key:
+        raise ResearchError("A pesquisa de faixas não está configurada.")
+    identifier = cache_key("tavily", phrase, "spotify_track")
+    allowed = cache_allowed("spotify_track", authorized)
+    cached = _CACHE.get(identifier) if allowed else None
+    if cached:
+        return replace(cached, cache_status="cache")
+    query = f'site:open.spotify.com/track "{phrase}"'
+    response = _request_json(
+        "https://api.tavily.com/search", method="POST",
+        payload={
+            "query": query, "search_depth": "basic", "max_results": 5,
+            "topic": "general", "include_domains": ["open.spotify.com"],
+            "include_answer": False, "include_raw_content": False,
+            "auto_parameters": False, "safe_search": True,
+        },
+        headers={"Authorization": "Bearer " + key},
+    )
+    rows = response.get("results")
+    if not isinstance(rows, list):
+        raise ResearchError("A pesquisa de faixas retornou dados inesperados.")
+    sources = {}
+    for row in rows[:5]:
+        if not isinstance(row, dict):
+            continue
+        url = spotify_track_url(row.get("url"))
+        title = safe_label(row.get("title"))
+        parsed = spotify_title_artist(title)
+        excerpt = row.get("content")
+        excerpt = html.unescape(excerpt)[:1000] if isinstance(excerpt, str) else ""
+        if not url or not parsed or not phrase_matches(phrase, parsed[0], excerpt):
+            continue
+        sources[url] = {"kind": "spotify_track", "title": title, "url": url,
+                        "domain": "open.spotify.com",
+                        "match_basis": "title" if phrase_matches(phrase, parsed[0]) else "description",
+                        "matched_phrase": phrase}
+        if len(sources) == 2:
+            break
+    result = ResearchResult("Spotify (resultados de páginas)", phrase, "", tuple(sources.values()))
+    if allowed:
+        _CACHE.put(identifier, result)
+    return result
+
+
+def search_music_lookup(question: str) -> dict:
+    """Keep the two platform outcomes separate, including partial failures."""
+    query, authorized = _authorized_query(question)
+    if not authorized and query_contains_personal_data(query):
+        return {"status": "privacy_blocked", "provider": None, "sources": [], "platform_status": {}}
+    request = music_request(query)
+    sources = []
+    statuses = {}
+    if request and request.phrase:
+        for platform in request.platforms:
+            try:
+                if platform == "youtube":
+                    focused = '"' + request.phrase + '"'
+                    result = search_youtube_videos(("AUTORIZO PESQUISA EXTERNA: " if authorized else "") + focused)
+                    candidates = []
+                    for source in result.sources:
+                        title = safe_label(source.get("title"))
+                        video = source.get("video_id")
+                        if (not title or not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video)
+                                or not phrase_matches(request.phrase, title, source.get("snippet", ""))):
+                            continue
+                        candidates.append({"kind": "youtube_video", "video_id": video, "title": title,
+                                           "url": "https://www.youtube.com/watch?v=" + video, "domain": "youtube.com",
+                                           "match_basis": "title" if phrase_matches(request.phrase, title) else "description",
+                                           "matched_phrase": request.phrase})
+                else:
+                    result = search_spotify_tracks(request.phrase, authorized=authorized)
+                    candidates = list(result.sources)
+                sources.extend(candidates[:2])
+                statuses[platform] = "ok" if candidates else "no_results"
+            except ResearchError:
+                # A quota, missing key or failure on one platform cannot
+                # discard candidates actually obtained from the other.
+                statuses[platform] = "unavailable"
+    status = ("ok" if sources else "error" if statuses and all(
+        state == "unavailable" for state in statuses.values()) else "no_results")
+    return {"status": status, "provider": "Pesquisa de música",
+            "platform_status": statuses, "sources": sources,
+            "notice": "Resultados textuais candidatos; letra, áudio e reprodução dos links não confirmados."}
 
 def search_youtube_channels(query: str) -> ResearchResult:
     """Resolve channel URLs and handles directly; search display names as candidates."""
@@ -2109,6 +2200,8 @@ def execute_research(
         "AUTORIZO PESQUISA EXTERNA: " + query if authorized else query
     )
     try:
+        if topic == "music_lookup":
+            return "", search_music_lookup(search_input)
         if topic == "youtube_video":
             return "", search_youtube_videos(search_input).metadata()
         if topic == "youtube_channel":

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
+from backend.analysis.music_requests import music_request
 from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
@@ -631,6 +632,7 @@ def analyze_question(
         or bool(search_command or search_request)
         or text.startswith("fontes atualizadas")
     )
+    music_lookup = music_request(raw_question)
     # The requested object matters. A channel named "Curso em Vídeo" and
     # instructions for editing a video are not requests for a video search.
     is_video_search = (is_explicit_search
@@ -764,6 +766,9 @@ def analyze_question(
     elif is_learning_capability_question:
         intent = "capability_question"
         topic = "learning_capabilities"
+    elif music_lookup:
+        intent = "music_lookup"
+        topic = "music_lookup"
     elif is_video_search:
         intent = "video_search"
         topic = "youtube_video"
@@ -900,7 +905,7 @@ def analyze_question(
     requires_web_search = (
         not is_learning_capability_question
         and not external_search_prohibited
-        and (is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
+        and (music_lookup is not None or is_youtube or is_current or is_explicit_search or is_objective_fact_lookup)
     )
 
     guidance: list[str] = [

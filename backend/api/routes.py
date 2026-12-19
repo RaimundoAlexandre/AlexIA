@@ -33,6 +33,7 @@ from backend.analysis.known_sites import known_site
 from backend.analysis.research_intent import (public_place_subject, normalize_place_text,
                                                place_format_request, place_summary_request, municipality_index)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply
+from backend.analysis.music_requests import music_request, music_reply
 from backend.analysis.display_artifact import (
     DisplayArtifact, active_display_artifact, display_reply, display_edit_guidance, apply_display_edit,
 )
@@ -1636,6 +1637,7 @@ def _send_message(
     page_correction_reply: str | None = None
     place_summary_plan = []
     youtube_research_reply: str | None = None
+    music_research_reply: str | None = None
     research_failure_reply: str | None = None
     local_model_used = False
     generation_budget = GenerationBudget()
@@ -1859,6 +1861,13 @@ def _send_message(
                                     sinapse_enabled=sinapse_enabled)
                 if question_analysis.topic == "local_reply" and literal_message_reply is None else None
             )
+            if question_analysis.topic == "music_lookup" and literal_message_reply is None:
+                music = music_request(content)
+                if music and (not music.phrase or provider != "local" or operation_mode != "hybrid"
+                              or question_analysis.external_search_prohibited):
+                    limit = ("Não consultei a internet neste modo ou devido à sua instrução. "
+                             "Não tenho um link ou artista confirmado.")
+                    direct_reply = music_reply(music, unavailable=limit)
             if page_correction_reply:
                 direct_reply = page_correction_reply
             if question_analysis.intent == "place_summary" and not place_summary_plan:
@@ -2114,7 +2123,13 @@ def _send_message(
                 if target:
                     research_metadata["place_target"] = list(target)
 
-            if question_analysis.topic == "youtube_video":
+            if question_analysis.topic == "music_lookup":
+                music = music_request(content)
+                if music:
+                    music_research_reply = music_reply(music, research_metadata)
+                if isinstance(research_metadata, dict):
+                    research_metadata["notice_in_response"] = True
+            elif question_analysis.topic == "youtube_video":
                 youtube_research_reply = _video_reply(research_metadata)
                 if not youtube_research_reply:
                     if research_metadata and research_metadata.get("status") == "no_results":
@@ -2201,6 +2216,8 @@ def _send_message(
             answer = research_audit_reply
         elif learning_capability_reply is not None:
             answer = learning_capability_reply
+        elif music_research_reply is not None:
+            answer = music_research_reply
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
         elif research_failure_reply is not None:
@@ -2528,6 +2545,7 @@ def _send_message(
             "sinapse" if use_verified_answer else
             "application"
             if learning_capability_reply is not None or direct_reply is not None or research_audit_reply is not None
+            or music_research_reply is not None
             else "sqlite" if literal_message_reply is not None
             else provider
         ),

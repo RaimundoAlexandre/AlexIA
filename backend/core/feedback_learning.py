@@ -120,6 +120,9 @@ def detect_feedback_topic(value: str) -> str:
 def _is_explicit_correction(value: str) -> bool:
     text = _normalize(value)
     patterns = (
+        # Repeated clarification signals a missed referent, not a new fact.
+        r"^\s*(?:de novo|novamente|mais uma vez)[,;:]?\s+(?:eu )?"
+        r"(?:estou|estava|to|tava) me referindo (?:a|ao|aos|as)\s+\w",
         r"\bna verdade\b",
         r"\bnao e (?:esse|essa|aquele|aquela|o|a)\b",
         r"\bnao era\b",

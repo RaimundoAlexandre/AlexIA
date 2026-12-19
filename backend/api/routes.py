@@ -76,6 +76,7 @@ from backend.memory.user_preferences import (
 )
 from backend.memory.message_retrieval import (
     build_literal_message_reply,
+    build_history_reply,
     build_requested_message_context,
     build_archived_artifact_context,
 )
@@ -1141,6 +1142,8 @@ def _video_reply(metadata):
 
 def _conversation_reply(analysis, content, db, conversation_id, before, provider, mode, learning, *, history=None, sinapse_enabled=False):
     intent = analysis.intent
+    if intent == "history_recall":
+        return build_history_reply(db, conversation_id, content, before)
     if intent == "python_builtin_case":
         return python_builtin_case_reply(content, history)
     if intent == "display_artifact":

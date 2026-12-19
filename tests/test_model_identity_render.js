@@ -56,3 +56,16 @@ test("model filename and absolute path retain underscores and spaces in rendered
     assert.equal(root.querySelectorAll("em").length, 0);
   }
 });
+
+test("history recall displays the original question literally, including Markdown and Unicode", () => {
+  const first = "  Qual é o valor de `x`?\n```\nÁrvore  🐍\n```\n";
+  const last = "mostre pra mim 4 palavras aleatorias e cada uma em uma cor diferente?";
+  const content = "**Primeira pergunta — mensagem #5**\n\n````\n" + first + "\n````\n\n"
+    + "**Última pergunta — mensagem #207**\n\n```\n" + last + "\n```";
+  const root = new Node("DIV");
+  ctx.renderMarkdown(root, content);
+  const codes = root.querySelectorAll("code");
+  assert.equal(codes.length, 2);
+  assert.equal(codes[0].textContent, first);
+  assert.equal(codes[1].textContent, last);
+});

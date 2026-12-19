@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.analysis.conversation_requests import local_intent, python_builtin_case_reply
+from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
@@ -398,7 +399,7 @@ def analyze_question(
     # A pergunta original e eventuais expressões técnicas permanecem intactas.
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
-    direct = local_intent(clock_text, raw_question)
+    direct = "history_recall" if history_request(raw_question) else local_intent(clock_text, raw_question)
     if not direct and python_builtin_case_reply(raw_question, history) is not None:
         direct = "python_builtin_case"
     if site_target(clock_text) is not None:
@@ -415,7 +416,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact"),
+            requires_conversation_context=direct in ("history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),

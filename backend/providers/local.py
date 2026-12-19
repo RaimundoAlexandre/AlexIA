@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1032,7 +1033,8 @@ def _fit_messages_to_context(
         return composed
 
     messages = compose()
-    while token_counter(messages) > prompt_budget:
+    counted_tokens = token_counter(messages)
+    while counted_tokens > prompt_budget:
         # A referência local é opcional. Em uma tarefa independente, porém,
         # turnos antigos dispensáveis não devem expulsá-la antes de serem
         # removidos. Continuidade e pesquisa mantêm a precedência anterior.
@@ -1097,6 +1099,7 @@ def _fit_messages_to_context(
                 "o contexto do modelo."
             )
         messages = compose()
+        counted_tokens = token_counter(messages)
 
     return messages
 
@@ -1528,6 +1531,19 @@ def generate_reply(
             include_hardware=_needs_hardware_context(trimmed_history),
         )
 
+    # Retrying with another output budget can refit the exact same prompt.
+    # Reuse successful live counts only inside this provider invocation.
+    # The bounded cache is never persisted or shared across requests.
+    @lru_cache(maxsize=8)
+    def count_cached(candidate: tuple[tuple[str, str], ...]) -> int:
+        return _count_prompt_tokens(
+            [{"role": role, "content": content} for role, content in candidate],
+            int(config["port"]),
+        )
+
+    def count_candidate(candidate: list[dict[str, str]]) -> int:
+        return count_cached(tuple((item["role"], item["content"]) for item in candidate))
+
     def fit_prompt(
         token_budget: int,
         history_messages: list[dict[str, str]] | None = None,
@@ -1541,9 +1557,7 @@ def generate_reply(
                 context_size=context_size,
                 max_tokens=token_budget,
                 safety_margin=safety_margin,
-                token_counter=lambda candidate: _count_prompt_tokens(
-                    candidate, int(config["port"])
-                ),
+                token_counter=count_candidate,
                 protected_context_message=referenced_message_context,
                 local_evidence=local_evidence,
                 prefer_local_evidence=prefer_local_evidence,

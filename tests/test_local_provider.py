@@ -1088,13 +1088,20 @@ class LocalProviderTests(unittest.TestCase):
             "- [[SRC:S01]] Prefeitura | https://example.org/a | " + "Fato documentado. " * 100,
             "- [[SRC:S02]] Enciclopédia | https://example.org/b | " + "Segundo fato verificável. " * 70,
         ]
+        counted = []
+
+        def count(items):
+            counted.append(tuple((item["role"], item["content"]) for item in items))
+            return sum(len(item["content"]) for item in items)
+
         messages = _fit_messages_to_context(
             base_system_prompt="system",
             memory_context="\n".join([heading, *sources]),
             history=[{"role": "user", "content": "Fale sobre a cidade."}],
             context_size=1100, max_tokens=100, safety_margin=100,
-            token_counter=lambda items: sum(len(item["content"]) for item in items),
+            token_counter=count,
         )
+        self.assertEqual(len(counted), len(set(counted)))
         prompt = messages[0]["content"]
         self.assertIn("[[SRC:S01]]", prompt)
         self.assertIn("[[SRC:S02]]", prompt)
@@ -1526,6 +1533,40 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(answer, "Resposta completa")
         self.assertEqual(budgets, [1000, 1536])
 
+    def test_retry_reuses_exact_prompt_count_only_within_the_current_generation(self):
+        evidence = "SINAPSE local. Referência verificável."
+        history = [{"role": "user", "content": "Explique esta referência."}]
+        counted, payloads = [], []
+        replies = [
+            ("Parcial", "length"), ("Completa", "stop"),
+            ("Nova resposta", "stop"),
+        ]
+
+        def count(messages, port):
+            counted.append(tuple((m["role"], m["content"]) for m in messages))
+            return 500
+
+        def completion(request, timeout):
+            payloads.append(json.loads(request.data))
+            answer, finish = replies.pop(0)
+            return BytesIO(json.dumps({
+                "choices": [{"message": {"content": answer}, "finish_reason": finish}],
+            }).encode())
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+            patch("backend.providers.local.urllib.request.urlopen", side_effect=completion),
+        ):
+            self.assertEqual(generate_reply(history, local_evidence=evidence), "Completa")
+            self.assertEqual(len(counted), 1)
+            self.assertEqual(payloads[0]["messages"], payloads[1]["messages"])
+            self.assertGreater(payloads[1]["max_tokens"], payloads[0]["max_tokens"])
+            self.assertEqual(generate_reply(history, local_evidence=evidence), "Nova resposta")
+            self.assertEqual(len(counted), 2)
+            self.assertEqual(counted[0], counted[1])
+
     def test_feedback_delivery_tracks_only_final_retry_prompt(self):
         from backend.providers.local import FeedbackDelivery
 
@@ -1533,6 +1574,7 @@ class LocalProviderTests(unittest.TestCase):
         removed = "Evitar repetições."
         trace = FeedbackDelivery({"kept": kept, "removed": removed})
         prompts = []
+        counted = []
         responses = [
             {"choices": [{"message": {"content": "Parcial"}, "finish_reason": "length"}]},
             {"choices": [{"message": {"content": "Final"}, "finish_reason": "stop"}]},
@@ -1543,6 +1585,7 @@ class LocalProviderTests(unittest.TestCase):
             return BytesIO(json.dumps(responses.pop(0)).encode())
 
         def count(messages, port):
+            counted.append(messages)
             # The first request fits. The retry has a larger output budget
             # and must remove the last optional memory record (the lesson).
             return 2600 if any(f"- {removed}" in m["content"]
@@ -1562,6 +1605,7 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertEqual(answer, "Final")
         self.assertEqual(len(prompts), 2)
+        self.assertEqual(counted, prompts)
         self.assertIn(f"- {removed}", prompts[0][0]["content"])
         self.assertNotIn(f"- {removed}", prompts[1][0]["content"])
         self.assertIn(f"- {removed}", prompts[1][-1]["content"])

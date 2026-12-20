@@ -10,6 +10,8 @@ A [ordem oficial atualizada no roadmap](ROADMAP.md#ordem-oficial-da-p04--revisã
 é a referência para novas intervenções. A primeira entrega é o catálogo
 controlado da SINAPSE; a segunda, o ciclo completo de aprendizado.
 As seções históricas abaixo não modificam a ordem aprovada.
+A primeira intervenção do aprendizado está documentada no
+[registro de auditoria Astra](P04_LEARNING_AUDIT.md).
 
 ## Escopo histórico aprovado antes da revisão de prioridades
 

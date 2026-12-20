@@ -1,5 +1,6 @@
 import json
 import logging
+import sqlite3
 import re
 import threading
 import unicodedata
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
-from backend.memory import sinapse, turn_index
+from backend.memory import sinapse, turn_index, knowledge_learning
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -2217,9 +2218,26 @@ def _send_message(
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
+        # Reuse verified stable general knowledge before implicit web research.
+        # Explicit research, other tasks and context-dependent questions keep
+        # their previous route. Only a recognized fact family opens the index.
+        learned_answer = None
+        if (sinapse_enabled and provider == "local" and not context_free
+                and literal_message_reply is None and not archived_artifact_context
+                and not referenced_message_context and not python_review_context
+                and not question_analysis.explicit_search_requested
+                and not question_analysis.requires_current_information
+                and not question_analysis.requires_conversation_context
+                and knowledge_learning.foundation_subject(content)):
+            try:
+                with connect() as db:
+                    learned_answer = knowledge_learning.learned_foundation_reply(db, content)
+            except sqlite3.Error as exc:
+                logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
-            literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None,
+            literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
+            or learned_answer is not None,
         )
         if research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
@@ -2431,9 +2449,9 @@ def _send_message(
                 and not referenced_message_context
             else None
         )
-        consultation = sinapse.Consultation()
+        consultation = sinapse.Consultation(verified_answer=learned_answer)
         research_complement = research_succeeded and is_research_complement_candidate(question_analysis)
-        if should_consult_sinapse(
+        if learned_answer is None and should_consult_sinapse(
                 enabled=sinapse_enabled, provider=provider, context_free=context_free,
                 literal_reply=literal_message_reply is not None,
                 learning_reply=learning_capability_reply is not None,
@@ -2725,6 +2743,22 @@ def _send_message(
             if assistant_message_id is None:
                 raise HTTPException(status_code=409,
                                     detail="A solicitação não está mais pendente.")
+            # Optional learning is isolated by a savepoint. The verified data
+            # comes from the research provider, never from the generated reply.
+            if (sinapse_enabled and provider == "local" and operation_mode == "hybrid"
+                    and research_succeeded and not question_analysis.external_search_prohibited
+                    and not question_analysis.requires_conversation_context
+                    and not question_analysis.requires_current_information
+                    and not source_retry_query and not requested_page and not place_summary_plan
+                    and knowledge_learning.foundation_subject(content, allow_search=True)):
+                db.execute("SAVEPOINT sinapse_learning")
+                try:
+                    knowledge_learning.learn_from_research(db, content, research_metadata)
+                except (sqlite3.Error, ValueError, TypeError) as exc:
+                    db.execute("ROLLBACK TO sinapse_learning")
+                    logger.warning("Aprendizado SINAPSE indisponível (%s)", type(exc).__name__)
+                finally:
+                    db.execute("RELEASE sinapse_learning")
             if local_model_used and feedback_delivery is not None:
                 record_feedback_learning_application(
                     db,

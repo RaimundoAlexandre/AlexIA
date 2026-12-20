@@ -26,6 +26,12 @@ requisitos transversais, não etapas adiáveis.
   Comprovar persistência e recuperação com assuntos inéditos em ambos os
   modos, após exclusão do chat e reinício, antes de aprovar aprendizagem.
   Ver auditoria P04; painel SINAPSE permanece como apoio prioritário.
+  Migração incremental: registros abertos têm precedência, pesquisa existente
+  reaproveitada, projeção anterior compatível substituída mediante prova,
+  contestação contextual vinculada ao plano auditado e validade sob demanda.
+  Adaptadores determinísticos de alta precisão mantidos para eficiência até
+  validação equivalente; múltiplos assuntos abertos e aliases de entidades
+  ainda pendentes. A validação real com Qwen/Tavily permanece obrigatória.
 - Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.

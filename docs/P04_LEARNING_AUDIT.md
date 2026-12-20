@@ -822,3 +822,61 @@ precisão e cobertura com o modelo real, fontes independentes e testes
 cegos em temas nunca cadastrados. Medir desempenho no dispositivo do
 proprietário e evitar declarar aprendizado a partir de resposta correta
 isolada. Nenhum teste real com o GGUF/Tavily foi realizado neste ambiente.
+
+## Migração incremental do aprendizado aberto — 20/12/2026 (continuação)
+
+- Uma intenção legada reconhecida agora pode consultar a propriedade aberta
+  equivalente antes de usar o registro anterior. Se a regra textual antiga
+  não extrair um fato de fontes já pesquisadas, o mesmo pacote é encaminhado
+  ao verificador aberto do Qwen, sem repetir a pesquisa. Perguntas de perfil
+  ("O que é...") não ficam mais necessariamente restritas à classificação
+  predefinida. A interpretação e a verificação usam operações compartilhadas.
+- Quando uma propriedade compatível recebe prova aberta válida, a projeção
+  legada correspondente é substituída atomicamente, preservando o diário de
+  observações anterior. Não gravar duas projeções para o mesmo conhecimento.
+  Relações legadas ainda certificáveis de modo determinístico continuam
+  funcionando como adaptadores econômicos; não remover seus dados nem seus
+  testes antes de comprovar cobertura equivalente. Uma contestação explícita
+  sem confirmação suficiente suspende a propriedade aberta específica,
+  preservando valor anterior e histórico; nenhuma afirmação do usuário
+  substitui a prova. Uma revisão posterior pode confirmá-la novamente.
+- Correções contextuais com referência clara e correções simples reutilizam
+  o plano público auditado do turno anterior (inclusive após rechecagem),
+  evitando nova inferência para decidir qual propriedade pesquisar. O plano
+  não contém o valor afirmado pelo usuário. A correção prioriza o plano
+  auditado sobre a interpretação legada de perfil.
+- Recuperação semântica assistida: o Qwen recebe nomes de propriedades e
+  assuntos candidatos por consulta indexada e limitada, sem valores ou
+  histórico privado. Propriedades legadas com correspondência inequívoca
+  reutilizam a mesma chave; sem correspondência segura ainda há abstenção.
+  O modo Local consulta também registros legados validados e não pesquisa a
+  internet. Verifica estado, data, prova e evento aceito do diário na leitura.
+- Validade sob demanda: 365 dias para fatos estáveis identificados pelo
+  interpretador e 30 dias para variáveis ou registros sem classificação
+  anterior. Não há varredura periódica. Uma afirmação repetida que coincide
+  com o registro pode ser aproveitada sem pesquisa; rechecagem explícita
+  ou divergência com registro existente exige evidência fresca.
+- A validação admite uma fonte oficial única apenas quando a competência
+  e relevância são confirmadas pelo catálogo de origens do provedor, além
+  de trecho literal que sustente o fato. Para outras fontes, mantém
+  corroboração independente. Reutiliza cache breve de evidências em
+  consultas ordinárias, nunca como revalidação forçada. Rejeita campos JSON
+  duplicados, trechos inventados e inversão aparente de negação. Aceita JSON
+  envolvido por uma única cerca Markdown, sem aceitar texto livre.
+- Foram acrescentadas seis regressões dirigidas: autoridade única legítima
+  versus domínio imitador, negação, validade e prova no diário, migração de
+  uma relação legada após correção com recuperação sem inferência/pesquisa,
+  pergunta de perfil antes limitada, e correção contextual com uma só
+  inferência. A suíte anterior permanece íntegra.
+
+**Limites:** o protocolo aberto ainda não é uma substituição total de todos
+os adaptadores. Continuam pendentes interpretação de múltiplos assuntos
+arbitrários no mesmo turno, aliases de entidades, vinculação semântica de
+valores com redações diferentes, URLs oficiais arbitrárias com validação
+segura, e competência de fontes oficiais fora do catálogo existente. O
+verificador neural não garante verdade absoluta; prova literal reduz
+alucinações mas não substitui avaliação semântica real. Os testes executados
+simulam Qwen/Tavily; GGUF e GPU do proprietário não estão disponíveis neste
+ambiente. Não se declara a prioridade 2 concluída sem testes reais
+interdisciplinares e medição de latência, qualidade e recuperação após
+reinício, em ambos os modos.

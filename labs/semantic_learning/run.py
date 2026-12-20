@@ -138,22 +138,25 @@ class Qwen:
     def __call__(self,stage,prompt,data):
         if self.calls>=MAX_MODEL: raise ValueError("model_budget")
         messages=[{"role":"system","content":prompt},
-                  {"role":"user","content":json.dumps(data,ensure_ascii=False,separators=(",",":"))+"\n/no_think"}]
+                  {"role":"user","content":(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,separators=(",",":")))+"\n/no_think"}]
         count=local._count_prompt_tokens(messages,PORT)
         available=4096-count-160
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
-        payload={"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0,
-                 "top_p":1,"max_tokens":limit,"stream":False}
+        greedy=stage=="baseline_greedy"
+        payload={"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.7,
+                 "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
+                 "max_tokens":limit,"stream":False}
         for attempt in range(2):
             if self.calls>=MAX_MODEL: raise ValueError("model_budget")
-            if self.constrained:
+            constrained=self.constrained and stage in SCHEMAS
+            if constrained:
                 payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":SCHEMAS[stage]}}
             else:
                 payload.pop("response_format",None)
             start=time.monotonic()
             self.calls+=1
-            measurement=dict(stage=stage,input_tokens=count,output_limit=limit,constrained=self.constrained)
+            measurement=dict(stage=stage,input_tokens=count,output_limit=limit,constrained=constrained,temperature=payload["temperature"],top_p=payload["top_p"])
             try:
                 result=local._post_server_json(PORT,"/v1/chat/completions",payload)
                 choice=result["choices"][0]
@@ -165,7 +168,7 @@ class Qwen:
                 return content
             except local.LocalModelError as exc:
                 cause=exc.__cause__
-                if (self.constrained and getattr(cause,"code",None) in (400,422)
+                if (constrained and getattr(cause,"code",None) in (400,422)
                     and re.search(r"schema|grammar|response_format",str(exc),re.I)):
                     self.constrained=False
                     measurement["failure"]="schema_not_supported"
@@ -278,6 +281,18 @@ def validate(installation,directory,report):
             f=turn("contexto","E qual era mesmo o satélite?")
             g=turn("agradecimento","Ótimo, obrigado!")
             h=turn("privacidade","Meu e-mail é teste@example.invalid.")
+            report["direct_model_baseline"]={}
+            if q.calls<=MAX_MODEL-2:
+                for variant in ("baseline_greedy","baseline_recommended"):
+                    try:
+                        guard_resources()
+                        answer=q(variant,"Responda naturalmente em português, em até cinco linhas.",
+                                 "Python foi criado por Ada Lovelace e Linux por Linus Torvalds. Isso está correto?")
+                        report["direct_model_baseline"][variant]={
+                            "mentions_expected_names":{k:any(norm(v) in norm(answer) for v in values) for k,values in CREATORS.items()},
+                            "characters":len(answer)}
+                    except (ValueError,TypeError,KeyError):
+                        report["direct_model_baseline"][variant]={"error":"baseline_unavailable"}
             report["hardware_end"]=get_system_resources(force_refresh=True)
             report["calls"]={"qwen":q.calls,"tavily":search.calls}
             report["model_measurements"]=q.measurements

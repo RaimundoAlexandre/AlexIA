@@ -127,3 +127,17 @@ com a branch P04 autorizada.
 Referência do transporte: https://github.com/ggml-org/llama.cpp/blob/master/grammars/README.md
 (documentação do suporte a esquemas JSON; compatibilidade com a build
 instalada precisa ser confirmada pelo relatório).
+
+### Comparação com o modelo sem o coordenador
+
+O laboratório usava geração greedy (temperatura 0, top-p 1). A documentação
+do Qwen3-8B recomenda, no modo sem thinking, temperatura 0,7, top-p 0,8,
+top-k 20 e min-p 0. Alteração **apenas no laboratório** para esses parâmetros
+com seed fixo para reduzir variabilidade. Não é prova de que sampling
+causou as falhas; o mesmo modelo/quantização/runtime deve ser comparado.
+Após as etapas, se houver orçamento e hardware disponível, executar duas
+consultas diretas sem esquema, SINAPSE ou Tavily (greedy e recomendado).
+Registrar somente presença dos nomes esperados e comprimento da resposta,
+sem gravar a saída bruta. Essa comparação diagnóstica não conta como prova
+de aprendizado ou correção factual e não substitui os critérios de aprovação.
+Fonte: https://huggingface.co/Qwen/Qwen3-8B (Best Practices).

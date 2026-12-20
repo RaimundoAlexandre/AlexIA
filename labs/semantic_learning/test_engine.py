@@ -116,6 +116,71 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(q.call_args.args[2]["history"],[])
         self.assertEqual(r["search_calls"],0)
 
+    def test_assertion_value_cannot_be_interpreted_as_entity(self):
+        wrong=model_plan(item("Uma Empresa"),dict(item("Vento"),category="geografia",
+                         subcategory="paises",property="sede"))
+        right=model_plan(dict(item("Nimbo"),property="fabricante"),
+                         dict(item("Vento"),category="geografia",subcategory="paises",property="sede"))
+        q=Mock(side_effect=[wrong,right])
+        search=Mock()
+        r=Coordinator(self.store,q,search,False).turn(
+            "O dispositivo Nimbo foi fabricado por Uma Empresa e a sede do grupo Vento é Outra Cidade. Confira esses fatos.")
+        self.assertEqual([x["subject"] for x in r["items"]],["Nimbo","Vento"])
+        self.assertIn("plan_rejected:asserted_entity_missing",r["events"])
+        self.assertEqual(q.call_args_list[0].args[0],"interpret_facts")
+        self.assertEqual(q.call_args_list[0].args[2]["asserted_roles"],
+                         [{"entity_span":"O dispositivo Nimbo","asserted_value":"Uma Empresa"},
+                          {"entity_span":"a sede do grupo Vento","asserted_value":"Outra Cidade"}])
+        search.assert_not_called()
+
+    def test_fact_question_cannot_escape_as_chat_with_history(self):
+        q=Mock(side_effect=['{"action":"chat","reply":"Conversa não pertinente."}',
+                            model_plan(dict(item("Horizonte"),property="capital"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Estamos falando de Neblina.","assistant":"Certo!"}]
+        r=c.turn("Agora quero saber qual é a capital de Horizonte.")
+        self.assertEqual(r["status"],"partial")
+        self.assertEqual(r["items"][0]["subject"],"Horizonte")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","interpret_facts"])
+
+    def test_named_correction_without_memory_does_not_inherit_other_subject(self):
+        q=Mock(return_value=model_plan(item("Nimbo",review=True),item("Vento",review=True)))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Nimbo e Vento?","assistant":"[resposta factual]"}]
+        r=c.turn("Você errou sobre Nimbo. O nome correto é Outra Pessoa. Verifique novamente.")
+        self.assertEqual([x["subject"] for x in r["items"]],["Nimbo"])
+        self.assertTrue(r["items"][0]["review"])
+        self.assertEqual(q.call_args.args[2]["history"],[])
+        self.assertNotIn("asserted_roles",q.call_args.args[2])
+
+    def test_referenced_question_uses_fact_schema_and_context(self):
+        q=Mock(return_value=model_plan(dict(item("Praia Nimbo"),property="município")))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quero conhecer a Praia Nimbo.","assistant":"Claro!"}]
+        r=c.turn("Ela fica em qual município?")
+        self.assertEqual(r["items"][0]["subject"],"Praia Nimbo")
+        self.assertEqual(q.call_args.args[0],"interpret_facts")
+
+    def test_bare_correction_uses_last_subject_not_generic_name(self):
+        q=Mock(return_value=model_plan(item("Nimbo",review=True)))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Nimbo?","assistant":"[resposta factual]"}]
+        c.last_targets=[{"subject":"Nimbo","property":"criador","scope":""}]
+        r=c.turn("Você errou. O nome correto é Outra Pessoa.")
+        self.assertEqual(r["items"][0]["subject"],"Nimbo")
+        self.assertTrue(r["items"][0]["review"])
+        self.assertNotIn("asserted_roles",q.call_args.args[2])
+
+    def test_conversational_request_not_forced_into_facts(self):
+        q=Mock(return_value='{"action":"chat","reply":"Claro! Qual é sua cidade?"}')
+        c=Coordinator(self.store,q,Mock())
+        for s in ("Quero passear, mas não sei onde. Pode me ajudar?",
+                  "Meu projeto é Atlas.", "Qual praia você recomenda?"):
+            r=c.turn(s)
+            self.assertEqual(r["status"],"chat")
+            self.assertEqual(q.call_args.args[0],"interpret")
+            self.assertEqual(r["search_calls"],0)
+
     def test_excerpts_do_not_bridge_private_passage(self):
         text=select_text("Example was created by Public Author. Meu e-mail é x@example.invalid. It is software.","Example criador")
         self.assertNotIn("example.invalid",text)

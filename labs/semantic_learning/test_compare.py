@@ -50,15 +50,31 @@ class CompareTest(unittest.TestCase):
         chat=json.dumps(dict(action="chat",reply="Por nada!"))
         q=Mock(side_effect=[chat,chat,model_plan(item("Rebecca")),
                             model_plan(item("Python",review=True),item("Linux")),
-                            model_plan(item("Python",review=True),item("Linux")),
                             model_plan(item("Canadá")),
                             model_plan(item("Linux"),dict(item("Austrália"),property="capital")),
                             model_plan(dict(item("Canoa Quebrada"),property="município"))])
         scores=compare.probes(q)
-        self.assertEqual([x for x in scores if not scores[x]["ok"]],["homonimo","correcao","mudanca"])
+        self.assertEqual([x for x in scores if not scores[x]["ok"]],["homonimo","mudanca"])
+        self.assertTrue(scores["correcao"]["ok"])
+        self.assertIn("historical_target_discarded",scores["correcao"]["events"])
+        self.assertEqual(len(scores["correcao"]["targets"]),1)
         self.assertTrue(all(s["events"][0]=="sinapse_lookup" for s in scores.values()))
         self.assertTrue(all({"message","history","last_targets","supplied_sources"}<=set(c.args[2])
                             for c in q.call_args_list if c.args[0]=="interpret"))
+
+    def test_repeat_fixture_uses_latest_valid_report_and_no_answers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            fixture=dict(zip(compare.FIXTURE_FIELDS,["Z"+"a"*7,"Z"+"b"*7,"Z"+"c"*7,"Z"+"d"*7,"Z"+"e"*7]))
+            for label,data in (("comparacao-20261220-170000-000001",
+                                {"models":{compare.NEW:{"fixture":fixture,"answer":"ignore"}}}),
+                               ("comparacao-20261220-170001-000001",{"models":{}})):
+                p=root/label
+                p.mkdir()
+                (p/"report.json").write_text(json.dumps(data),encoding="utf-8")
+            spec,source=compare.previous_fixture(root)
+            self.assertEqual(spec,fixture)
+            self.assertEqual(source,"comparacao-20261220-170000-000001")
 
     def test_metrics_no_gpu_is_unknown(self):
         sample=dict(ram_mb=5000,vram_mb=None,cpu=12,gpu=None,ram_reserve=True,vram_reserve=None)

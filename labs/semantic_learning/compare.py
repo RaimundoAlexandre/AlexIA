@@ -103,8 +103,8 @@ def probes(q):
          "facts",[("canoa","quebrada")],False),
     ]
     # Only scoring uses this answer key. It never routes or modifies a turn.
-    relations={"python":r"criador|criou|desenvolv|autori|autor|criacao",
-               "linux":r"criador|criou|desenvolv|autori|autor|criacao",
+    relations={"python":r"criador|criou|desenvolv|autori|autor|criacao|creator|inventor",
+               "linux":r"criador|criou|desenvolv|autori|autor|criacao|creator|inventor",
                "canada":r"capital","australia":r"capital",
                "canoa":r"municipio|cidade|localiza|situad|onde|pertenc"}
     def matches(t,group):
@@ -228,11 +228,30 @@ def summary(report):
           "| Mediana por turno (s)",report.get("median_turn_seconds"),flush=True)
 
 
+FIXTURE_FIELDS=("software","city","old","new","capital")
+
+def previous_fixture(logs):
+    """Repeat the same synthetic names from the newest complete 4B report.
+    Only the fixture is returned, never the old answers or scores."""
+    for path in sorted(logs.glob("comparacao-*/report.json"),reverse=True):
+        try:
+            data=json.loads(path.read_text(encoding="utf-8"))
+            fixture=data["models"][NEW]["fixture"]
+            if (set(fixture)==set(FIXTURE_FIELDS) and
+                all(isinstance(x,str) and re.fullmatch(r"Z[a-z]{7}",x) for x in fixture.values())
+                and len(set(fixture.values()))==len(FIXTURE_FIELDS)):
+                return dict(fixture),path.parent.name
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            continue
+    raise ValueError("Nenhum relatorio 4B anterior com fixture valida.")
+
 def main():
     parser=argparse.ArgumentParser(description="Comparacao local no laboratorio, sem Tavily.")
     parser.add_argument("--instalacao",type=Path,default=ROOT.parent/"AlexIA")
     parser.add_argument("--executar",action="store_true",help="Autoriza baixar e verificar o 4B e executar ambos")
     parser.add_argument("--somente-4b",action="store_true",help="Executa apenas o Qwen3.5-4B do laboratorio")
+    parser.add_argument("--repetir-ultimo",action="store_true",
+                        help="Repete a fixture do ultimo relatorio 4B para comparar resultados")
     args=parser.parse_args()
     if not args.executar:
         parser.print_help()
@@ -248,7 +267,7 @@ def main():
         revision=git.stdout.strip()
     except (OSError,subprocess.SubprocessError):
         pass
-    result=dict(flow_version="memory-first-v2",revision=revision,context=4096,
+    result=dict(flow_version="memory-first-v3",revision=revision,context=4096,
                 seed=42,thinking=False,tavily_calls=0,models={})
     print("Fluxo:",result["flow_version"],"| Revisao:",revision,flush=True)
     def save():
@@ -257,8 +276,13 @@ def main():
         tmp.replace(path)
     print("Relatorio:",path,flush=True)
     try:
+        if args.repetir_ultimo:
+            spec,source=previous_fixture(ROOT/"Logs")
+            result["fixture_source"]=source
+            print("Repetindo os nomes do teste:",source,flush=True)
+        else:
+            spec=dict(zip(FIXTURE_FIELDS,[name() for _ in FIXTURE_FIELDS]))
         models=preflight(installation,True,args.somente_4b)
-        spec=dict(zip(("software","city","old","new","capital"),[name() for _ in range(5)]))
         for model in models:
             print("Iniciando",model["name"],flush=True)
             guard_resources()

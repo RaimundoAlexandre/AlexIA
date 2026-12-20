@@ -82,7 +82,7 @@ class RecallTest(unittest.TestCase):
     def test_topical_change_and_pronoun(self):
         prior=[identity_data(self.t)]
         self.assertEqual(self.lookup("E quem foi seu criador?",prior),["Neblina"])
-        for msg in ("Muito obrigado!", "Neblinas", "Você errou sobre Horizonte.", "Quem é o criador de Vento?"):
+        for msg in ("Muito obrigado!", "Neblinas", "Você errou sobre Horizonte.", "Você errou sobre horizonte.", "Quem é o criador de Vento?"):
             self.assertEqual(self.lookup(msg,prior),[])
 
     def test_homonyms_and_fts_fallback(self):
@@ -190,3 +190,36 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(recovered["retrieval"]["used_event_ids"],[2])
         self.assertEqual(recovered["events"],["sinapse_lookup","select_memory","memory_plan","local_read"])
         self.assertEqual(recovered["model_calls"],1)
+
+
+    def test_contextual_question_misclassified_as_review_does_not_research(self):
+        q=Mock(return_value='{"mode":"review","ids":[1]}')
+        c=Coordinator(self.store,q,self.deny,False)
+        c.last_targets=[identity_data(self.t)]
+        r=c.turn("E quem foi mesmo seu criador?")
+        self.assertEqual(r["items"][0]["status"],"local")
+        self.assertEqual(r["search_calls"],0)
+        self.assertFalse(r["items"][0]["review"])
+
+    def test_disagreeing_assertion_misclassified_as_read_still_requires_verification(self):
+        q=Mock(return_value=READ)
+        search=Mock(return_value={})
+        r=Coordinator(self.store,q,search).turn("Neblina foi criada por Outra Pessoa.")
+        self.assertEqual(r["status"],"partial")
+        self.assertEqual(search.call_args.args[0].claim,"Outra Pessoa")
+        self.assertTrue(self.store.is_contested(self.t))
+        self.assertNotIn("Versão A",r["answer"])
+
+    def test_failed_named_correction_clears_unrelated_last_subject(self):
+        q=Mock(return_value=model_plan(item("Horizonte"),item("Inexistente")))
+        c=Coordinator(self.store,q,self.deny,False)
+        c.last_targets=[identity_data(self.t)]
+        c.history=[{"user":"Quem criou Neblina?","assistant":"Versão A"}]
+        r=c.turn("Você errou sobre Horizonte. Confira novamente.")
+        self.assertEqual(r["status"],"partial")
+        self.assertEqual([x["subject"] for x in c.last_targets],["Horizonte"])
+        # A failure with no valid named target must clear, never fall back to Neblina.
+        c.model=Mock(return_value=model_plan(item("Inexistente")))
+        r=c.turn("Você errou sobre Bruma. Confira novamente.")
+        self.assertEqual(r["status"],"interpretation_failed")
+        self.assertEqual(c.last_targets,[])

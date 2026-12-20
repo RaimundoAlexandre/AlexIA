@@ -57,7 +57,7 @@ instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
   `persistent_recall` exige os dois últimos eventos em outro processo sem busca.
   `identity` verifica o escopo vazio dos dois nomes aleatórios sem homônimos.
 - O teste usa documentos sintéticos. Os sete casos de semântica agora passam
-  pelo coordenador com banco vazio. O relatório inclui `flow_version=memory-first-v2`
+  pelo coordenador com banco vazio. O relatório inclui `flow_version=memory-first-v3`
   e a revisão Git para distinguir resultados anteriores.
   O resultado anterior do modelo bruto não é diretamente comparável. Os 14
   critérios do ciclo são verificações funcionais, sem estimativa de acerto geral.
@@ -67,6 +67,36 @@ instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
   nenhum. Na cópia antiga do 8B, os prefixos gravados nos nomes impediram a
   recuperação completa. Não há migração retroativa. O novo ensaio com os
   pesos reais e medição da GPU permanece pendente.
+
+## Revisão após o teste real v2
+
+O relatório da revisão 89f4b6e registrou 8/14 critérios. Pela primeira vez os
+eventos 2 e 3 foram efetivamente utilizados após reinício, com uma inferência e
+zero buscas. A consulta anterior ao modelo, a privacidade e as categorias
+também passaram. A primeira entidade do lote foi confundida com o valor
+alegado, a contestação explícita trouxe um alvo anterior e a consulta
+contextual tentou revalidar a entidade errada. A avaliação semântica marcou
+como incorreta a relação inglesa `creator` mesmo quando a entidade era certa.
+
+- Perguntas factuais explícitas usam o esquema de fatos desde a primeira
+  inferência. Conversa, pedidos de conselho e cortesias continuam com o fluxo
+  conversacional. Afirmações simples fornecem trechos literais separados
+  de entidade e valor; inversão ou omissão provoca um único reparo. Não há
+  regras por entidade ou assunto.
+- Uma contestação explicitamente nomeada não carrega alvos históricos
+  desnecessários. Uma pergunta simples com seleção indevida de revisão não
+  dispara pesquisa. Alegação divergente, impugnação ou fonte explícita
+  continuam obrigando verificação.
+- O caminho de leitura antes da resposta e a prova para gravação foram
+  preservados. O teste de regressão reproduz as decisões erradas observadas
+  e exige o ciclo de 14 verificações e os sete casos semânticos. Ele usa
+  respostas programadas, SQLite real e teste adicional de processo separado;
+  a aprovação real depende do Qwen, que não está instalado no ambiente
+  de desenvolvimento.
+- Para repetir exatamente os nomes aleatórios da execução anterior, acrescente
+  `--repetir-ultimo` à linha de execução. Nenhuma resposta anterior é passada
+  ao modelo e o banco novo começa vazio. O modo padrão continua com nomes
+  inéditos. O teste repetido não substitui uma avaliação com nomes novos.
 
 ### Referências investigadas
 

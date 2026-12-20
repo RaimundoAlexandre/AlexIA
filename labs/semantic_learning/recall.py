@@ -25,6 +25,19 @@ def phrase(text,part):
                                    r"(?![\w+#])",normalized(text)))
 
 
+def explicit_dispute_topic(text,previous):
+    """An explicit topic after 'sobre' cannot inherit an unrelated prior fact.
+    A demonstrative or the prior property alone may still be contextual."""
+    if not re.search(r"\b(?:errou|errad[oa]|incorret[oa]|corrij[ae]|verifique|confira)\b",normalized(text)):
+        return False
+    match=re.search(r"\bsobre\s+([^.!?,;]+)",normalized(text))
+    if not match:
+        return False
+    named=tokens(match.group(1))
+    known=set().union(*(tokens(x["subject"]+" "+x["property"]+" "+x["scope"]) for x in previous))
+    return bool(named-known)
+
+
 class Lookup:
     def __init__(self,db):
         self.db=db
@@ -91,7 +104,8 @@ class Lookup:
         # A new explicit name must not inherit the last topic merely because
         # the message also contains a pronoun or a challenge.
         named=any(w[0].isupper() and tokens(w) for w in re.findall(r"\b\w+\b",message)[1:])
-        if not hits and previous and not named and (REFERENCE.search(normalized(message)) or not message.strip()):
+        if (not hits and previous and not named and not explicit_dispute_topic(message,previous)
+                and (REFERENCE.search(normalized(message)) or not message.strip())):
             contextual=True
             for prev in previous:
                 for r in self.query(prev["subject"]+" "+prev["property"]):

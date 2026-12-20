@@ -1196,3 +1196,41 @@ mencionados na transcrição.
   para aprendizado. Testes de Qwen e Tavily nesta suíte usam transportes
   simulados. Repetir diálogos espontâneos reais e o validador de campo
   antes de concluir a prioridade 2 ou liberar treinamento.
+
+### Reteste de campo 10h26 e regressão Windows — 20/12/2026
+
+- Evidência real (validacao-sinapse-20261220-102617-163402.json):
+  lote Python/Linux recebeu dois planos não resolvidos, 1 chamada Qwen,
+  0 pesquisas, 0 fatos. A contestação nominal retornou esclarecimento
+  sem chamadas. A página oficial Python foi lida e validada (1 Qwen,
+  1 Tavily), o fato foi persistido e recuperado no processo local.
+  Linux permaneceu ausente. O resultado geral é REPROVADO.
+- Não há resposta estruturada bruta do Qwen no relatório; não é possível
+  atribuir a rejeição a um campo específico. A auditoria identificou
+  rejeições reproduzíveis de spans reconstruídos em elipses, rótulos
+  válidos de categorias e scope vazio; o prompt contextual também podia
+  ultrapassar o limite de 2.600 caracteres do transporte estruturado.
+- Ajustes: prompt menor; resolução de rótulos exclusivamente para IDs
+  autorizados; expansão de predicado compartilhado independente do assunto;
+  validação obrigatória de sujeito e alegação no trecho literal; contestação
+  nominal de item sem plano tenta reinterpretar somente o trecho indicado,
+  com pesquisa fresca. Marcação de motivos de rejeição sem registrar saída
+  bruta, dados pessoais ou valores alegados. Nenhuma alteração de taxonomia,
+  banco, orçamento de contexto de 4.096 tokens ou critérios de evidência.
+- O relatório de regressão Windows (Texto colado, 13h28) apresentou 11
+  falhas e 2 erros em 1.115 testes, com chamadas indevidas ao runtime real
+  e ao inicializador WASI. Os testes de rotas agora isolam os transportes estruturados
+  por padrão e substituem explicitamente as propostas quando testadas;
+  a inicialização opcional também é simulada no teste de servidor morto.
+- Regressões novas: elipse nominal com rótulo válido, duas verificações
+  independentes e gravação; rejeição de troca de valores; correção nominal
+  após falha de todos os planos; elipse astronômica em outra categoria.
+  Não há ajuste específico para Python, Linux ou entidade individual.
+- Validar novamente com o Qwen/Tavily reais no Windows usando
+  scripts/validate_learning_live.py --executar. Confirmar os dois fatos,
+  revalidação, fonte oficial e recuperação Local sem histórico em outro
+  processo. Ainda não há comprovação real da correção deste lote; manter
+  treinamento e conclusão da prioridade 2 bloqueados.
+
+Resultado local da revisão: 1.118 testes aprovados, com Qwen/Tavily
+simulados no teste de integração. Windows real ainda não reexecutado.

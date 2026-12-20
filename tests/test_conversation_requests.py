@@ -1,16 +1,16 @@
 import tempfile
-import unittest
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.analysis.question_analyzer import analyze_question
 from backend.api import routes
 from backend.core import database
 
 
-class ConversationRequests(unittest.TestCase):
+class ConversationRequests(OfflineRouteTestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)

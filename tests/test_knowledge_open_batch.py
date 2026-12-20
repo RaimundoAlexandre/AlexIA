@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import initialize_database, connect
 from backend.memory import knowledge_universal as universal, knowledge_open_batch as batch
@@ -171,7 +172,7 @@ class OpenBatchProtocol(unittest.TestCase):
         self.assertFalse(result.plans)
 
 
-class OpenBatchRoute(unittest.TestCase):
+class OpenBatchRoute(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     count = fixtures.IntakeRouteTests.count

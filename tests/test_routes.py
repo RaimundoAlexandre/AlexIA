@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.api.routes import ConfigInput, FeedbackInput, MessageInput
 from backend.providers.local import LocalModelError
@@ -21,7 +22,7 @@ from backend.core.feedback import ensure_feedback_schema
 from backend.core.feedback_learning import ensure_feedback_learning_schema
 
 
-class MessagePersistenceTests(unittest.TestCase):
+class MessagePersistenceTests(OfflineRouteTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp_dir.name) / "test.sqlite3"

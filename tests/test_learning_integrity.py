@@ -1,8 +1,8 @@
 """End-to-end regression of the public fact lifecycle, using temporary SQLite."""
 import json
-import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect
 from backend.memory import knowledge_universal as u
@@ -28,7 +28,7 @@ def packet(value):
                     f"Em Talassa predomina {value} entre todos os minerais.")
 
 
-class Integrity(unittest.TestCase):
+class Integrity(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     evidence = fixtures.IntakeRouteTests.evidence

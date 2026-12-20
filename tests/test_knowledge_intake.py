@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.memory import knowledge_intake as intake
@@ -58,7 +59,7 @@ class IntakeDetectionTests(unittest.TestCase):
                 self.assertIsNone(intake.detect(text, private=routes._private_text))
 
 
-class IntakeRouteTests(unittest.TestCase):
+class IntakeRouteTests(OfflineRouteTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

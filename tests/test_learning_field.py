@@ -1,8 +1,8 @@
 """Offline reproductions of the P04 field failures. SQLite and routing are real."""
 import json
-import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.memory import knowledge_universal as u
 from backend.research import providers
@@ -27,7 +27,7 @@ def official():
                 citation_number=1, shown_to_model=True)])
 
 
-class Field(unittest.TestCase):
+class Field(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     evidence = fixtures.IntakeRouteTests.evidence
@@ -98,6 +98,53 @@ class Field(unittest.TestCase):
         self.assertEqual(self.count(), 1)
         self.assertEqual([i["status"] for i in result["research_metadata"]["universal_batch"]["items"]],
                          ["verified", "not_supported"])
+
+    def test_expanded_span_and_catalog_labels(self):
+        text = "Python foi criado por Ada Lovelace e Linux por Linus Torvalds."
+        p = dict(PLAN, subject="Python", kind="statement", claimed_value="Ada Lovelace",
+                 category="Tecnologia", subcategory="Software", scope="",
+                 span="Python foi criado por Ada Lovelace")
+        q = dict(p, subject="Linux", claimed_value="Linus Torvalds",
+                 span="Linux foi criado por Linus Torvalds.")
+        a = u.parse_interpretation(json.dumps([p, q]), text)
+        self.assertTrue(all(a.plans))
+        self.assertEqual(a.plans[1].subcategory, "software")
+        invalid = u.parse_interpretation(json.dumps([p, dict(q, claimed_value="Ada Lovelace")]), text)
+        self.assertIsNone(invalid.plans[1])
+        self.assertEqual(invalid.reasons[1], "unbound_clause")
+        self.search.side_effect = [("ok", official()), ("ok", metadata("Linux",
+            "Linux was created by Linus Torvalds.", "Linux foi criado por Linus Torvalds."))]
+        proof = dict(subject="Linux", property="criador", value="Linus Torvalds",
+                     evidence={"S02":"Linux was created by Linus Torvalds.", "S03":"Linux foi criado por Linus Torvalds."})
+        with patch.object(routes, "propose_universal", side_effect=[json.dumps([p,q]),
+                json.dumps([dict(slot=1, facts=[PROOF]), dict(slot=2, facts=[proof])])]):
+            self.send(text)
+        self.assertEqual(self.search.call_count, 2)
+        self.assertEqual(self.count(), 2)
+
+    def test_named_correction_retries_unresolved_batch(self):
+        text = "Python foi criado por Ada Lovelace e Linux por Linus Torvalds."
+        with patch.object(routes, "propose_universal", return_value="[{},{}]"):
+            result = self.send(text)
+        self.assertEqual(result["research_metadata"]["universal_batch"]["items"][0]["reason"], "missing_plan_fields")
+        self.search.assert_not_called()
+        self.evidence(official())
+        with patch.object(routes, "propose_universal", side_effect=[json.dumps(dict(PLAN,
+                kind="statement", claimed_value="Ada Lovelace")), json.dumps([PROOF])]):
+            result = self.send("Você errou sobre Python. Verifique novamente.")
+        self.search.assert_called_once_with("Python criador", topic="knowledge", fresh=True)
+        self.assertIn("Guido", result["assistant_message"])
+        self.assertEqual(self.count(), 1)
+
+    def test_ellipsis_is_general_not_software_specific(self):
+        text = "Netuno foi descoberto em 1846 e Urano em 1781."
+        p = dict(subject="Netuno", property="ano de descoberta", category="ciencias",
+                 subcategory="astronomia", kind="statement", claimed_value="1846",
+                 span="Netuno foi descoberto em 1846")
+        q = dict(p, subject="Urano", claimed_value="1781", span="Urano foi descoberto em 1781.")
+        self.assertTrue(all(u.parse_interpretation(json.dumps([p,q]), text).plans))
+        self.assertEqual(u.correction_clause(text, "Você errou sobre Urano"), "Urano foi descoberto em 1781")
+        self.assertIsNone(u.correction_clause(text, "Você errou"))
 
     def test_inline_official_page_exact_only(self):
         self.evidence(official())

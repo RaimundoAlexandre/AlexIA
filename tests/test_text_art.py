@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.analysis.question_analyzer import analyze_question
@@ -14,7 +15,7 @@ from backend.analysis.text_art import (
 from backend.memory import turn_index
 
 
-class TextArtRouteTests(unittest.TestCase):
+class TextArtRouteTests(OfflineRouteTestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

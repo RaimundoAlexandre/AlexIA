@@ -46,6 +46,13 @@ requisitos transversais, não etapas adiáveis.
   verificação, qualificação de entidades, pesquisa limitada de páginas
   exatas e reuso de recomendações verificadas. 1.115 regressões passaram;
   falta validação real de títulos alternativos e diálogos inéditos.
+- Reteste real de 10h26: página oficial e recuperação de Python
+  aprovadas; lote inicial e contestação de Python reprovados antes
+  da pesquisa, Linux ausente. Corrigidas rejeições de planos por elipse
+  e rótulo conhecido, retomada nominal de plano não resolvido, tamanho
+  do prompt contextual e isolamento da regressão Windows. Repetir a
+  validação real e examinar os novos motivos de rejeição; treinamento
+  continua bloqueado. Painel SINAPSE permanece planejado.
 - Validação de 09h43 reprovada parcialmente. Python aprendido, revalidado
   e recuperado sem histórico, modelo ou rede. Linux sem confirmação semântica
   e página oficial sem trecho elegível. Seleção de frases e referências

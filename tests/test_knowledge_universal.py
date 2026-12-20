@@ -7,6 +7,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from urllib.parse import quote
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect
 from backend.memory import knowledge_universal as universal
@@ -126,7 +127,7 @@ class UniversalProtocol(unittest.TestCase):
                 self.assertFalse(universal.lookup(db, p, today=day))
 
 
-class UniversalRoute(unittest.TestCase):
+class UniversalRoute(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     evidence = fixtures.IntakeRouteTests.evidence

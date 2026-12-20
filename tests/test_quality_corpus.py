@@ -4,9 +4,9 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core import database
 from backend.memory import sinapse
@@ -23,7 +23,7 @@ DIRECT = {
 }
 
 
-class QualityCorpusTests(TestCase):
+class QualityCorpusTests(OfflineRouteTestCase):
     def test_integration_metrics_separate_unknown_delivery_from_omission(self):
         common = {"sinapse": True, "feedback": True, "lessons": []}
         rows = [

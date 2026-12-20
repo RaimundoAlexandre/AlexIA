@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.memory import knowledge_general as kg
@@ -152,7 +153,7 @@ class GeneralLearningTest(unittest.TestCase):
         self.assertEqual(self.learn(data), "not_supported")
 
 
-class GeneralRouteTest(unittest.TestCase):
+class GeneralRouteTest(OfflineRouteTestCase):
     def test_anime_discovery_and_offline_after_deletion(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "alexia.sqlite3"

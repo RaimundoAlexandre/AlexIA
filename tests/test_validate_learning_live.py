@@ -2,9 +2,9 @@
 import json
 from pathlib import Path
 import tempfile
-import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.core import database, paths
 from backend.memory import knowledge_universal as u
 from backend.providers import local
@@ -12,7 +12,7 @@ from scripts import validate_learning_live as live
 from test_knowledge_general import metadata
 
 
-class ValidationTests(unittest.TestCase):
+class ValidationTests(OfflineRouteTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

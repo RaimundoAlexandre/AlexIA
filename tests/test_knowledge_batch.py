@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.core.database import connect
@@ -70,7 +71,7 @@ class BatchGuardTests(unittest.TestCase):
         self.assertEqual(kb.candidates_from_proposal(window, duplicate), (None, None))
 
 
-class BatchRouteTests(unittest.TestCase):
+class BatchRouteTests(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     count = fixtures.IntakeRouteTests.count

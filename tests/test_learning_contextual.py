@@ -1,8 +1,8 @@
 """Regressions from spontaneous dialogue; real routes and SQLite."""
 import json
-import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect
 from backend.memory import knowledge_universal as u
@@ -13,7 +13,7 @@ import test_knowledge_intake as fixtures
 NO = ("", {"status": "no_results", "sources": []})
 
 
-class ContextualLearning(unittest.TestCase):
+class ContextualLearning(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     evidence = fixtures.IntakeRouteTests.evidence

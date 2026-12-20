@@ -168,7 +168,8 @@ def prepare(db, conversation_id, interpretation, *, allow_web, explicit_search=F
     by_key = {}
     for slot, plan in enumerate(interpretation.plans, 1):
         if not plan:
-            batch.items.append(Item(slot, None, "unresolved"))
+            reason = interpretation.reasons[slot - 1] if slot <= len(interpretation.reasons) else "unresolved"
+            batch.items.append(Item(slot, None, "unresolved", diagnostic=reason))
             continue
         key = (plan.key, plan.relation)
         if key in by_key:

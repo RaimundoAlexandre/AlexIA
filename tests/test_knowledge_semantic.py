@@ -3,6 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.analysis.generation_budget import GenerationBudget, use_generation_budget
 from backend.api import routes
 from backend.memory import knowledge_intake as intake
@@ -116,7 +117,7 @@ class SemanticProviderTests(unittest.TestCase):
 
 
 # Reuse temporary real SQLite fixture without rerunning inherited intake tests.
-class SemanticRouteTests(unittest.TestCase):
+class SemanticRouteTests(OfflineRouteTestCase):
     setUp = intake_fixtures.IntakeRouteTests.setUp
     evidence = intake_fixtures.IntakeRouteTests.evidence
     send = intake_fixtures.IntakeRouteTests.send

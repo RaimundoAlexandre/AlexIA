@@ -1,6 +1,5 @@
 """T111: two independent music destinations without invented credits."""
 import tempfile
-import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
@@ -8,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
+from offline_routes import OfflineRouteTestCase
 from backend.analysis.music_requests import music_request, spotify_track_url
 from backend.analysis.question_analyzer import analyze_question
 from backend.api import routes
@@ -23,7 +23,7 @@ TRACK = "A" * 22
 QUESTION = 'Me recomende um vídeo do YouTube e uma música do Spotify com o trecho, "' + PHRASE + '"'
 
 
-class MusicLookupTests(unittest.TestCase):
+class MusicLookupTests(OfflineRouteTestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)

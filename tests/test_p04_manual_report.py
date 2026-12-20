@@ -2,6 +2,7 @@
 import copy
 import unittest
 
+from offline_routes import OfflineRouteTestCase
 from backend.analysis.question_analyzer import analyze_question
 from backend.analysis.research_intent import public_place_subject, normalize_place_text
 from backend.api import routes
@@ -49,7 +50,7 @@ class ManualDetection(unittest.TestCase):
         self.assertTrue(routes._factual_answer_has_evidence("Pessoa Exemplo faleceu em 29 de dezembro de 2022. [1]", metadata))
 
 
-class ManualRoute(unittest.TestCase):
+class ManualRoute(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
 

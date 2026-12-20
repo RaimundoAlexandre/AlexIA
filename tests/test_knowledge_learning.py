@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.memory import knowledge_learning as kl
@@ -131,7 +132,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(self.count("sinapse_learned_events"), 0)
 
 
-class LearningRouteTests(unittest.TestCase):
+class LearningRouteTests(OfflineRouteTestCase):
     def test_hybrid_learns_without_vote_and_offline_reuses_after_delete(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "alexia.sqlite3"

@@ -1,6 +1,7 @@
 """Full API/SQLite correction cycle with controlled evidence; no live network."""
 import unittest
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect
 from test_knowledge_general import anime, metadata
@@ -8,7 +9,7 @@ import test_knowledge_intake as fixtures
 from test_knowledge_learning import research_for
 
 
-class CorrectionCycle(unittest.TestCase):
+class CorrectionCycle(OfflineRouteTestCase):
     setUp = fixtures.IntakeRouteTests.setUp
     send = fixtures.IntakeRouteTests.send
     evidence = fixtures.IntakeRouteTests.evidence

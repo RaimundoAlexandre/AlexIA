@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import initialize_database, connect
 from backend.memory import knowledge_learning as kl
@@ -60,7 +61,7 @@ class EvidenceAudit(unittest.TestCase):
         self.assertEqual(self.learn(result), "contested")
 
 
-class RouteAudit(unittest.TestCase):
+class RouteAudit(OfflineRouteTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

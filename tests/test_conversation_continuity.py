@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core.database import connect, initialize_database
 from backend.memory import turn_index
@@ -13,7 +14,7 @@ from backend.providers.local import _DEFAULTS, _trim_history, generate_reply
 from backend.analysis.text_art import Drawing, render_drawing, apply_semantic_drawing_edit
 
 
-class ConversationContinuityTests(unittest.TestCase):
+class ConversationContinuityTests(OfflineRouteTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -1938,6 +1938,7 @@ def _send_message(
     registered_retry = None
     requested_page: str | None = None
     page_correction_reply: str | None = None
+    unresolved_correction_clause: str | None = None
     place_summary_plan = []
     youtube_research_reply: str | None = None
     music_research_reply: str | None = None
@@ -2269,12 +2270,18 @@ def _send_message(
                     db, conversation_id, universal_target, private=_private_text)
                 was_batch, selected_plan = knowledge_open_batch.correction_plan(
                     db, conversation_id, universal_target, content, user_message_id, private=_private_text)
-                if was_batch and pending_batch_clarification and selected_plan is None:
+                named_clause = (knowledge_universal.correction_clause(universal_target[0], content)
+                                if was_batch and universal_target else None)
+                if named_clause and selected_plan and not knowledge_universal._contains(named_clause, selected_plan.subject):
+                    selected_plan = None
+                if was_batch and pending_batch_clarification and selected_plan is None and not named_clause:
                     # User may have changed topic rather than answered our clarification.
                     was_batch, universal_target = False, None
                 if was_batch:
                     universal_previous_plan = selected_plan
-                    universal_batch_clarify = selected_plan is None
+                    if selected_plan is None:
+                        unresolved_correction_clause = named_clause
+                    universal_batch_clarify = selected_plan is None and unresolved_correction_clause is None
                     universal_clarification_of = universal_target[1] if universal_batch_clarify and universal_target else None
                     # Never let a typed regex choose a different item from the
                     # original multi-subject turn.
@@ -2768,7 +2775,7 @@ def _send_message(
         coordinator = LearningCoordinator(connect, open_proposal, open_search, _private_text, conversation_id)
         # Open-relation path for public questions and spontaneous claims not
         # handled by existing verifiers. All decisions share the request budget.
-        universal_input = page_statement or (universal_target[0] if universal_target else
+        universal_input = page_statement or unresolved_correction_clause or (universal_target[0] if universal_target else
                                                question_analysis.public_place_query or learning_query)
         followup_context = None
         if not universal_target and not registered_retry and not requested_page and not question_analysis.public_place_query:

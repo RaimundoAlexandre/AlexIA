@@ -69,7 +69,7 @@ class Integrity(unittest.TestCase):
         self.evidence(packet("calcita"))
         with patch.object(routes, "propose_universal", return_value=json.dumps([proof(P, "calcita")])):
             corrected = self.send("Você está errada sobre Talassa. Confira novamente.")
-        self.search.assert_called_once_with("Talassa mineral dominante", topic="general", fresh=True)
+        self.search.assert_called_once_with("Talassa mineral dominante", topic="knowledge", fresh=True)
         self.assertIn("calcita", corrected["assistant_message"])
         self.assertEqual(self.count("sinapse_learned_events"), 3)
         routes.delete_conversation(1)
@@ -97,7 +97,7 @@ class Integrity(unittest.TestCase):
         self.evidence(official())
         with patch.object(routes, "propose_universal", return_value=json.dumps([PROOF])):
             self.send("Verifique esta fonte oficial: " + PAGE)
-        self.search.assert_called_once_with("Python criador", topic="general", fresh=True, requested_page=PAGE)
+        self.search.assert_called_once_with("Python criador", topic="knowledge", fresh=True, requested_page=PAGE)
         self.assertEqual(self.count(), 1)
 
     def test_singleton_list_correction_needs_no_clarification(self):
@@ -110,7 +110,7 @@ class Integrity(unittest.TestCase):
         self.evidence(packet("calcita"))
         with patch.object(routes, "propose_universal", return_value=json.dumps([proof(P, "calcita")])):
             reviewed = self.send("Você errou.")
-        self.search.assert_called_once_with("Talassa mineral dominante", topic="general", fresh=True)
+        self.search.assert_called_once_with("Talassa mineral dominante", topic="knowledge", fresh=True)
         self.assertEqual(reviewed["research_metadata"]["learning_decision"], "updated")
         self.assertEqual(self.count(), 1)
         self.assertEqual(self.count("sinapse_learned_events"), 2)

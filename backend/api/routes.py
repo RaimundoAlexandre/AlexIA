@@ -2152,8 +2152,24 @@ def _send_message(
                             knowledge_general.parse_question(target[0], allow_search=True, private=_private_text))
                     if (registered_page(urls[0], inline) and "?" in inline
                             and knowledge_universal.eligible(inline, private=_private_text)):
-                        page_statement, registered_retry = inline, urls[0]
-                        question_analysis = analyze_question(inline)
+                        # A source instruction is not part of the public question.
+                        # Resolve an unambiguous typed question before asking Qwen.
+                        question = inline.split("?", 1)[0].strip() + "?"
+                        if inline.count("?") != 1 or not registered_page(urls[0], question):
+                            question = inline
+                        page_statement, registered_retry = question, urls[0]
+                        question_analysis = analyze_question(question)
+                        creators = knowledge_general.creator_questions(question, private=_private_text)
+                        precise = knowledge_general.parse_question(question, allow_search=True, private=_private_text)
+                        if not precise and creators and len(creators) == 1:
+                            precise = creators[0]
+                        if precise and registered_page(urls[0], precise.subject):
+                            candidate = knowledge_universal.compatible_plan(precise)
+                            if candidate:
+                                universal_previous_plan = (knowledge_universal.stored_plan(
+                                    db, candidate.subject, candidate.property, private=_private_text)
+                                    or (pinned if pinned and pinned.key == candidate.key
+                                        and pinned.relation == candidate.relation else candidate))
                     elif (pinned and registered_page(urls[0], pinned.subject)
                             and not analyze_question(target[0]).external_search_prohibited):
                         universal_target, universal_previous_plan = target, pinned
@@ -2747,7 +2763,7 @@ def _send_message(
             try:
                 universal_attempted = True
                 if page_statement:
-                    universal_plan = open_interpret(page_statement)
+                    universal_plan = universal_previous_plan or open_interpret(page_statement)
                     if universal_plan and not registered_page(registered_retry, universal_plan.subject):
                         universal_plan = None
                 elif universal_previous_plan:
@@ -2818,7 +2834,7 @@ def _send_message(
                             conversation_activity.set_state(conversation_id, "web_search")
                             try:
                                 _, research_metadata = execute_research(
-                                    universal_plan.query, topic="general",
+                                    universal_plan.query, topic="knowledge",
                                     **({"requested_page": registered_retry} if registered_retry else {}),
                                     **({"fresh": True} if universal_recheck or (cached and force) else {}))
                             except Exception:

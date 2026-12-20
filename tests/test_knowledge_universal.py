@@ -148,7 +148,7 @@ class UniversalRoute(unittest.TestCase):
         self.assertIn("Source", second["assistant_message"])
         self.assertEqual(second["research_metadata"]["learning_decision"], "updated")
         self.assertEqual(second["research_metadata"]["correction_of"], first["assistant_message_id"])
-        self.search.assert_called_with("Half-Life 2 motor gráfico", topic="general", fresh=True)
+        self.search.assert_called_with("Half-Life 2 motor gráfico", topic="knowledge", fresh=True)
         routes.delete_conversation(1)
         self.search.reset_mock()
         self.config["mode"] = "local"
@@ -236,6 +236,6 @@ class UniversalRoute(unittest.TestCase):
         with patch.object(routes, "propose_universal", return_value=output) as model:
             corrected = self.send("Não, ele utiliza Source.")
         self.assertEqual(model.call_count, 1)
-        self.search.assert_called_once_with("Half-Life 2 motor gráfico", topic="general", fresh=True)
+        self.search.assert_called_once_with("Half-Life 2 motor gráfico", topic="knowledge", fresh=True)
         self.assertEqual(corrected["research_metadata"]["correction_of"], first["assistant_message_id"])
         self.assertIn("Source", corrected["assistant_message"])

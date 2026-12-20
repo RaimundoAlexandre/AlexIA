@@ -41,7 +41,9 @@ class ValidationTests(unittest.TestCase):
             db.execute("DELETE FROM conversations")
             db.execute("DELETE FROM sinapse_learned_events WHERE subject='linux'")
             self.assertFalse(live.correct(live.snapshot(db)))
-        self.assertFalse(live.offline(self.folder)["aprovado"])
+        partial = live.offline(self.folder)
+        self.assertFalse(partial["aprovado"])
+        self.assertEqual(partial["recuperados"], ["python"])
 
     def test_missing_key_does_not_start_model(self):
         state = dict(runtime_installed=True, model_installed=True, model_path="Qwen.gguf",
@@ -57,17 +59,24 @@ class ValidationTests(unittest.TestCase):
     def test_orchestration_with_simulated_transports(self):
         from backend.api import routes
         from backend.research import providers
-        from test_learning_field import official
         state = dict(runtime_installed=True, model_installed=True, model_path="Qwen.gguf",
                      server_running=False)
-        def search(query, **kw):
-            providers._request_json("https://api.tavily.com/search")
-            if kw.get("requested_page"):
-                return "ok", official()
-            topic = query.split()[0]
-            name = live.EXPECTED[topic.lower()]
-            return "ok", metadata(topic, f"{topic} foi criado por {name}.",
-                                  f"{name} is the original developer of {topic}.")
+        def transport(url, **kw):
+            self.assertEqual(url, "https://api.tavily.com/search")
+            body = kw["payload"]
+            self.assertEqual(body["include_domains_mode"], "restrict")
+            if body["include_domains"] == ["docs.python.org"]:
+                return {"results": [dict(url=live.PAGE, title="History and License",
+                                         content="Python was created by Guido van Rossum.")]}
+            self.assertIn("wikipedia.org", body["include_domains"])
+            self.assertIn("britannica.com", body["include_domains"])
+            subject = body["query"].split()[0]
+            name = live.EXPECTED[subject.lower()]
+            return {"results": [
+                dict(url="https://pt.wikipedia.org/wiki/" + subject, title=subject,
+                     content=f"{subject} foi criado por {name}."),
+                dict(url="https://www.britannica.com/topic/" + subject, title=subject,
+                     content=f"{name} developed the original version of {subject}.")]}
 
         def propose(prompt, statement):
             local._post_server_json(8081, "/v1/chat/completions", {})
@@ -91,11 +100,31 @@ class ValidationTests(unittest.TestCase):
 
         with patch.object(local, "get_local_status", return_value=state), \
              patch.object(providers, "get_research_status", return_value={"tavily_search_configured": True}), \
-             patch.object(providers, "_request_json", return_value={}), \
+             patch.object(providers, "_request_json", transport), patch.object(providers, "_tavily_key", return_value="fake"), \
              patch.object(local, "_post_server_json", return_value={"choices": [{}]}), \
-             patch.object(routes, "execute_research", search), patch.object(routes, "propose_universal", propose), \
+             patch.object(routes, "propose_universal", propose), \
              patch.object(routes, "generate_local_reply", side_effect=AssertionError("unexpected fallback")):
+            providers._CACHE.clear()
+            self.addCleanup(providers._CACHE.clear)
             report = {}
             live.live(self.folder, report)
             self.assertEqual(report["resultado"], "APROVADO", report)
             self.assertEqual(report["chamadas"]["tavily"], 4)
+
+    def test_rejections_distinguish_wrong_subject_and_unknown_publisher(self):
+        from backend.research import providers
+        payload = {"results": [
+            dict(title="Rubi", url="https://pt.wikipedia.org/wiki/Rubi", content="Uma pedra preciosa."),
+            dict(title="Vesper", url="https://example.com/vesper", content="Vesper tem um satélite.")]}
+        with patch.object(providers, "_tavily_key", return_value="fake"), \
+             patch.object(providers, "_request_json", return_value=payload):
+            self.addCleanup(providers._CACHE.clear)
+            _, meta = providers.execute_research("Vesper satélite", topic="knowledge", fresh=True)
+        self.assertEqual(meta["status"], "no_relevant_sources")
+        self.assertEqual(meta["candidate_diagnostics"], {"publisher_or_authority": 1, "topic_mismatch": 1})
+
+    def test_empty_database_is_not_a_generation_failure(self):
+        result = live.offline(self.folder)
+        self.assertFalse(result["aprovado"])
+        self.assertEqual(result["motivo"], "faltam_fatos_verificados")
+        self.assertEqual(result["tentativas_bloqueadas"], 0)

@@ -1359,6 +1359,17 @@ def _research_query_terms(query: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(term for term in terms if len(term) > 2 and term not in stopwords))
 
 
+_AUTHOR_TERMS = {"criador", "criadora", "creator", "autoria", "criacao", "desenvolvedor"}
+_AUTHOR_WORDS = re.compile(r"\b(?:criad[oa]s?|criou|criador[a]?|created|creator|designed|"
+                           r"desenvolvid[oa]|desenvolveu|developed|written by|invented|authored)\b")
+
+
+def evidence_coverage(text, terms):
+    normalized = _normalized_search_text(text)
+    return sum(term in normalized or bool(term in _AUTHOR_TERMS and _AUTHOR_WORDS.search(normalized))
+               for term in terms)
+
+
 def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -> str:
     """Choose relevant page paragraphs instead of blindly taking its introduction."""
     text = str(raw_content or "").strip()
@@ -1377,8 +1388,7 @@ def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -
 
     ranked = []
     for index, paragraph in enumerate(paragraphs):
-        normalized = _normalized_search_text(paragraph)
-        matches = sum(1 for term in terms if term in normalized)
+        matches = evidence_coverage(paragraph, terms)
         if matches:
             ranked.append((matches, index, paragraph))
     if not ranked:
@@ -1814,8 +1824,7 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     ]
     def term_matches(term: str) -> bool:
         # A property label need not be repeated verbatim in a factual sentence.
-        if term in {"criador", "criadora", "creator"} and re.search(
-                r"\b(?:criad[oa]|criou|created|creator|designed|desenvolvid[oa]|developed)\b", page_text):
+        if term in _AUTHOR_TERMS and _AUTHOR_WORDS.search(page_text):
             return True
         variants = {term, term.rstrip("s")}
         compact_page_text = re.sub(r"[^a-z0-9]", "", page_text)
@@ -2094,9 +2103,9 @@ def search_tavily(
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
-    The domain preference is deliberately non-restrictive. One query returns
-    candidates from the official domain, Wikipedia and the wider web; the
-    backend then chooses only the two best independent publishers.
+    General discovery uses soft preferences. Open learning targets publishers
+    accepted by the evidence gate. An explicitly requested page stays scoped
+    to its own domain and path.
     """
     key = _tavily_key()
     if not key:
@@ -2172,11 +2181,17 @@ def search_tavily(
         "auto_parameters": False,
         "safe_search": True,
     }
-    if reference_research:
+    if topic == "knowledge" and not requested_page and not public_place and not foundation_domain:
+        # A soft preference can fill every slot with publishers the proof gate
+        # cannot accept. Use the same curated publishers for retrieval and proof.
+        payload["include_domains"] = list(dict.fromkeys(
+            [*preferred_domains, *_TRUSTED_INDEPENDENT_PUBLISHERS, "edu.br", "gov.br"]))
+        payload["include_domains_mode"] = "restrict"
+    elif reference_research:
         payload["include_domains"] = preferred_domains[:4]
         payload["include_domains_mode"] = "restrict" if foundation_domain or requested_page else "prefer"
         # Avoid a regional boost when the user explicitly asks for a first-party page.
-        if tavily_topic == "general" and not explicit_official_request and not foundation_domain:
+        if tavily_topic == "general" and not explicit_official_request and not foundation_domain and not requested_page:
             payload["language"] = "pt"
             payload["country"] = "brazil"
 
@@ -2434,6 +2449,20 @@ def execute_research(
             result.query or query,
             max_sources=2,
         )
+        if topic == "knowledge":
+            counts = {}
+            for source in evidence_sources:
+                if _is_low_priority_research_source(source) or _is_low_quality_listing_source(source):
+                    reason = "listing_or_social"
+                elif not _research_source_matches_query(source, result.query or query):
+                    reason = "topic_mismatch"
+                elif not (_is_trusted_independent_source(source)
+                          or _official_topical_page_match(source, result.query or query)):
+                    reason = "publisher_or_authority"
+                else:
+                    reason = "candidate"
+                counts[reason] = counts.get(reason, 0) + 1
+            metadata["candidate_diagnostics"] = counts
         # A related product/history page is not sufficient evidence of the
         # company's founding date. Reuse all already retrieved candidates
         # first; only if none supports the requested relation, try one Basic

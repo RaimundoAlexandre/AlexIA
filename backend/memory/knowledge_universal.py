@@ -14,7 +14,7 @@ from backend.analysis.research_intent import normalize_place_text as norm
 from backend.memory.knowledge_taxonomy import CATEGORIES, require_location
 from backend.memory.knowledge_general import _claims, _distinct_excerpt, _RELATIONS, Question, lookup_verified
 from backend.research.providers import (
-    _is_trusted_independent_source, _publisher_key, query_contains_personal_data,
+    _is_trusted_independent_source, _publisher_key, query_contains_personal_data, evidence_coverage,
     _official_entity_domain_match, _official_topical_page_match,
 )
 
@@ -461,7 +461,7 @@ def _excerpt(snippet, plan, limit=380):
                   and _contains(m.group(1), plan.subject)]
     if not candidates:
         return snippet[:500]
-    return max(candidates, key=lambda s: sum(_contains(s, word) for word in plan.property.split()))
+    return max(candidates, key=lambda s: evidence_coverage(s, norm(plan.property).split()))
 
 
 def sources(metadata, *, plan=None, fresh_required=False, private=query_contains_personal_data):

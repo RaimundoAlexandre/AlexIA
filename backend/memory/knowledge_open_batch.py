@@ -239,7 +239,7 @@ def research(batch, execute_research, *, private=query_contains_personal_data):
         for item in group:
             item.searched = True
         try:
-            _, metadata = execute_research(query, topic="general", **({"fresh": True} if fresh else {}))
+            _, metadata = execute_research(query, topic="knowledge", **({"fresh": True} if fresh else {}))
             if not isinstance(metadata, dict):
                 metadata = {}
         except Exception:

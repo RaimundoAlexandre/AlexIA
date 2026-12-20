@@ -1022,7 +1022,7 @@ consomem cota. As consultas usam exemplos públicos fixos. Sem a opção
    afirmação verdadeira sobre Linux. Conferir os dois valores, respostas,
    fatos verificados e eventos aceitos com as mesmas identidades e provas.
 2. Contestar Python. Exigir pesquisa fresca e uma decisão de aprendizado.
-3. Fornecer a página oficial da FAQ de Python e verificar o URL exato na
+3. Fornecer a página oficial de histórico do Python e verificar o URL exato na
    evidência persistida. A indisponibilidade da página no índice pode reprovar
    esta etapa. Uma revalidação de fato correto não prova substituição de um
    erro previamente gravado.
@@ -1040,3 +1040,31 @@ A suíte passou com 1.092 testes. A automação foi testada com transporte
 simulado, SQLite real e processo novo, incluindo reprovação por ausência
 de evento aceito. Neste ambiente a execução real foi inconclusiva por
 ausência do GGUF, runtime e chave. Aguardar o relatório do Windows.
+
+## Validação de campo de 20/12 às 09h21 — reprovada
+
+O relatório de campo registrou três buscas Tavily, duas chamadas estruturadas
+do Qwen e nenhum fato aceito. Todas as buscas terminaram em no_relevant_sources,
+incluindo a nova consulta após a contestação. O pedido de página oficial não
+iniciou uma busca. O RuntimeError na leitura local corresponde a uma tentativa
+bloqueada pelo validador com o banco vazio. Não prova falha do SQLite.
+O relatório original não identifica os domínios, filtros nem o JSON do modelo.
+
+- O aprendizado aberto usa o escopo knowledge. A busca pede diretamente os
+  domínios oficiais catalogados e publicações aceitas pela política de provas.
+  Isso pode reduzir a cobertura de instituições fora da seleção. Preservados
+  a consulta municipal, o escopo exato de página e os requisitos de prova.
+  O ranqueamento de parágrafos e a seleção de frases usam os mesmos sinais
+  de autoria da seleção de páginas.
+- Uma pergunta reconhecível com endereço oficial pode iniciar a pesquisa
+  sem uma segunda interpretação da instrução pelo Qwen. Para testar autoria,
+  a referência é https://docs.python.org/3/license.html, que afirma a relação
+  diretamente. A URL por si só não confirma o fato.
+- O relatório passa a registrar domínio, contagem de candidatos, motivos
+  de descarte e propriedades. Se faltar um fato, consultar o outro em processo
+  novo sem aprovar o conjunto. Se não houver fatos, registrar o pré-requisito
+  ausente sem iniciar geração. Limite mantido de quatro requisições.
+- Suíte de 1.094 testes aprovada. Regressão com resultados brutos sintéticos no transporte, passando por
+  extração e seleção reais, checagem de eventos SQLite e leitura isolada.
+  Repetir o comando de campo no Windows. Não houve acesso ao modelo nem à
+  credencial do proprietário durante esta revisão.

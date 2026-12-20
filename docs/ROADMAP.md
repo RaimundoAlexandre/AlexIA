@@ -36,6 +36,8 @@ requisitos transversais, não etapas adiáveis.
   seletiva e recuperação Local; correções ambíguas exigem identificar o
   item. Aliases de entidades e validação real com Qwen/Tavily permanecem
   pendentes. Não considerar prioridade 2 concluída por testes simulados.
+- Validação de 09h21 reprovada. Repetir com a seleção de fontes revisada
+  e registrar os motivos de descarte e eventuais recuperações parciais.
 - Validador de campo disponível em scripts/validate_learning_live.py.
   Conferir o JSON da execução real no Windows antes de aprovar a P04.
   Procedimento e limites em docs/P04_LEARNING_AUDIT.md.

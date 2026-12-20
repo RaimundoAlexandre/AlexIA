@@ -41,7 +41,7 @@ class Field(unittest.TestCase):
         self.evidence(official())
         with patch.object(routes, "propose_universal", return_value=json.dumps([PROOF])):
             result = self.send("Verifique essa fonte oficial: " + PAGE)
-        self.search.assert_called_once_with("Python criador", topic="general", fresh=True, requested_page=PAGE)
+        self.search.assert_called_once_with("Python criador", topic="knowledge", fresh=True, requested_page=PAGE)
         self.assertIn("Guido", result["assistant_message"])
         self.assertEqual(self.count(), 1)
         self.config["mode"] = "local"
@@ -68,7 +68,7 @@ class Field(unittest.TestCase):
         proof = dict(subject="Austrália", property="capital", value="Camberra", evidence={"S01":a, "S02":b})
         with patch.object(routes, "propose_universal", return_value=json.dumps([proof])):
             result = self.send("Você errou sobre a capital da Austrália. Verifique novamente.")
-        self.search.assert_called_once_with("Austrália capital", topic="general", fresh=True)
+        self.search.assert_called_once_with("Austrália capital", topic="knowledge", fresh=True)
         self.assertIn("Camberra", result["assistant_message"])
         self.assertEqual(self.count(), 1)
 
@@ -101,20 +101,22 @@ class Field(unittest.TestCase):
 
     def test_inline_official_page_exact_only(self):
         self.evidence(official())
-        with patch.object(routes, "propose_universal", side_effect=[json.dumps(PLAN), json.dumps([PROOF])]):
+        with patch.object(routes, "propose_universal", return_value=json.dumps([PROOF])) as model:
             result = self.send("Quem criou Python? Verifique a fonte oficial: " + PAGE)
-        self.search.assert_called_once_with("Python criador", topic="general", fresh=True, requested_page=PAGE)
+        model.assert_called_once()
+        self.assertEqual(model.call_args.args[0], u.VERIFY_PROMPT)
+        self.search.assert_called_once_with("Python criador", topic="knowledge", fresh=True, requested_page=PAGE)
         self.assertEqual(self.count(), 1)
         self.assertIn("Guido", result["assistant_message"])
         self.search.reset_mock()
         self.evidence(official())
         with patch.object(routes, "propose_universal", return_value=json.dumps([PROOF])):
             self.send("Você está errada, verifique novamente.")
-        self.search.assert_called_once_with("Python criador", topic="general", fresh=True)
+        self.search.assert_called_once_with("Python criador", topic="knowledge", fresh=True)
 
     def test_different_page_does_not_count(self):
         self.evidence(official())
-        with patch.object(routes, "propose_universal", side_effect=[json.dumps(PLAN), json.dumps([PROOF])]):
+        with patch.object(routes, "propose_universal", return_value=json.dumps([PROOF])):
             self.send("Quem criou Python? Verifique a fonte oficial: " + PAGE + "x")
         self.assertEqual(self.count(), 0)
         self.assertEqual(self.search.call_count, 1)

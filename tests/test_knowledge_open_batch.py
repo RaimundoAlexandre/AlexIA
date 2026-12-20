@@ -121,7 +121,7 @@ class OpenBatchProtocol(unittest.TestCase):
         search = Mock(return_value=packet("Half-Life_2", (QA[0] + " " + other,
                                                        QA[1] + " Half-Life 2 saiu em 2004.")))
         batch.research(result, search)
-        search.assert_called_once_with("Half-Life 2 motor gráfico ano de lançamento", topic="general")
+        search.assert_called_once_with("Half-Life 2 motor gráfico ano de lançamento", topic="knowledge")
         self.assertEqual([s.id for s in result.items[0].evidence], [s.id for s in result.items[1].evidence])
 
     def test_known_item_does_not_consume_search_budget(self):
@@ -223,7 +223,7 @@ class OpenBatchRoute(unittest.TestCase):
         verified_single = json.dumps(verified(1, PB, QB, ["S01", "S02"])["facts"])
         with patch.object(routes, "propose_universal", return_value=verified_single) as model:
             corrected = self.send("Encelado")
-        self.search.assert_called_once_with("Encelado planeta orbitado", topic="general", fresh=True)
+        self.search.assert_called_once_with("Encelado planeta orbitado", topic="knowledge", fresh=True)
         self.assertEqual(model.call_count, 1)
         self.assertIn("Saturno", corrected["assistant_message"])
         self.assertNotIn("Half-Life", corrected["assistant_message"])

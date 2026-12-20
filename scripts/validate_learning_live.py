@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 EXPECTED = {"python": "Guido van Rossum", "linux": "Linus Torvalds"}
-PAGE = "https://docs.python.org/3/faq/general.html"
+PAGE = "https://docs.python.org/3/license.html"
 LIMIT = 4
 
 
@@ -69,6 +69,11 @@ def recall(folder, pipe):
         with db.connect() as conn:
             empty = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
             facts = snapshot(conn)
+        available = [k for k in reversed(EXPECTED) if facts.get(k, {}).get("correto")]
+        if not available:
+            pipe.send(dict(aprovado=False, motivo="faltam_fatos_verificados", fatos=facts,
+                           sem_historico=empty, tentativas_bloqueadas=0))
+            return
         with ExitStack() as stack:
             for obj, name in ((routes, "execute_research"), (routes, "generate_local_reply"),
                               (routes, "propose_universal"), (routes, "propose_public_claim"),
@@ -76,13 +81,17 @@ def recall(folder, pipe):
                 stack.enter_context(patch.object(obj, name, deny))
             stack.enter_context(patch("socket.socket.connect", deny))
             chat = routes.create_conversation()["conversation"]["id"]
-            result = routes.send_message(chat, routes.MessageInput(content="Quem criou Linux e Python?"))
+            question = "Quem criou " + " e ".join(k.title() for k in available) + "?"
+            result = routes.send_message(chat, routes.MessageInput(content=question))
         lines = result["assistant_message"].casefold().splitlines()
         items = (result.get("research_metadata") or {}).get("universal_batch", {})
-        ok = (empty and correct(facts) and not attempts and result["source"] == "sinapse"
-              and items.get("searches") == 0 and [i["status"] for i in items.get("items", [])] == ["local", "local"]
-              and all(any(k in line and v.casefold() in line for line in lines) for k, v in EXPECTED.items()))
-        pipe.send(dict(aprovado=ok, sem_historico=empty, tentativas_bloqueadas=len(attempts),
+        local_only = (empty and not attempts and result["source"] == "sinapse"
+                      and items.get("searches") == 0
+                      and [i["status"] for i in items.get("items", [])] == ["local"] * len(available))
+        recovered = [k for k in available if local_only and any(
+            k in line and EXPECTED[k].casefold() in line for line in lines)]
+        pipe.send(dict(aprovado=len(recovered) == len(EXPECTED), sem_historico=empty,
+                       recuperados=recovered, tentativas_bloqueadas=len(attempts),
                        origem=result["source"], fatos=facts))
     except Exception as exc:
         pipe.send(dict(aprovado=False, erro=type(exc).__name__, tentativas_bloqueadas=len(attempts)))
@@ -140,7 +149,9 @@ def live(folder, report):
         context, meta = research(query, **kw)
         stages[-1]["pesquisas"].append(dict(status=meta.get("status"), cache=meta.get("cache_status"),
             tavily=meta.get("provider") == "Tavily Search", fresca=bool(kw.get("fresh")),
-            fontes=len(meta.get("sources") or []), pagina=kw.get("requested_page") == PAGE))
+            fontes=len(meta.get("sources") or []), pagina=kw.get("requested_page") == PAGE,
+            candidatos=meta.get("raw_candidate_total"), motivos=meta.get("candidate_diagnostics", {}),
+            dominios=meta.get("retrieved_domains", []), oficial=meta.get("official_source_found")))
         return context, meta
 
     def turn(chat, label, message):
@@ -155,6 +166,9 @@ def live(folder, report):
         with db.connect() as conn:
             facts = snapshot(conn)
         answer = result["assistant_message"].casefold()
+        stage["relacoes"] = [p.get("property") for p in
+                             meta.get("universal_batch", {}).get("plans", []) or [meta.get("universal_plan") or {}]
+                             if p.get("property")]
         stage.update(segundos=round(time.monotonic()-start, 2), fatos=facts,
                      chamadas={k: calls[k] - before[k] for k in calls},
                      resposta={k: v.casefold() in answer for k, v in EXPECTED.items()},

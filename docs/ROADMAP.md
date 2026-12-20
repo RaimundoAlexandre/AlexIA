@@ -9,7 +9,7 @@ requisitos transversais, não etapas adiáveis.
 | Ordem | Prioridade | Situação |
 | --- | --- | --- |
 | 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
-| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica seletiva com Qwen para quatro relações verificáveis, orçamento compartilhado e proteção de candidatos implementada. Lotes de até três afirmações independentes, com deduplicação e no máximo duas chamadas de pesquisa por turno, implementados. Regressões de perfis públicos, URLs municipais e preferência entre chats tratadas com 8 testes dirigidos. Relações adicionais (incluindo origem/estúdio de obras), desambiguação ampla e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica seletiva com Qwen para quatro relações verificáveis, orçamento compartilhado e proteção de candidatos implementada. Lotes de até três afirmações independentes, com deduplicação e no máximo duas chamadas de pesquisa por turno, implementados. Regressões de perfis públicos, URLs municipais e preferência entre chats tratadas com 8 testes dirigidos; novo relato manual demonstrou falhas persistentes, pendentes de diagnóstico e correção na retomada. Painel de auditoria SINAPSE aprovado como apoio à validação do aprendizado. Relações adicionais (incluindo origem/estúdio de obras), desambiguação ampla e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
 | 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
 | 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
 | 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
@@ -26,6 +26,20 @@ requisitos transversais, não etapas adiáveis.
   contaminação por conteúdo externo, preservar versões e atomicidade, limitar
   tentativas e usar revalidação sob demanda (sem varreduras periódicas).
   Reutilizar Tavily e YouTube quando permitidos; avaliar alternativas gratuitas.
+- Painel de auditoria da SINAPSE (aprovado em 20/12/2026; planejado):
+  visualizar conhecimentos registrados por categoria/subcategoria, assunto,
+  valor, fontes, data de verificação, validade e estado de confiança
+  conforme os metadados disponíveis; histórico de correções e contestações;
+  recuperar evidências de uso em novas conversas, distinguindo resposta
+  direta da SINAPSE, contexto entregue ao Qwen e pesquisa externa.
+  Não atribuir aprendizado a uma resposta correta sem persistência e
+  recuperação observáveis. Proposta inicial: leitura local, filtros,
+  paginação e atualização sob demanda, usando o SQLite existente e
+  telemetria mínima sem conteúdo privado, sem pesquisa automática nem
+  custos adicionais de inferência. Excluir dados pessoais e memória
+  privada do painel de conhecimento geral. Planejar cobertura e
+  instrumentação faltantes como apoio à prioridade 2 e à validação
+  integrada, sem alterar a ordem aprovada. Nenhuma implementação iniciada.
 - Abastecimento inicial da SINAPSE (aprovado em 20/12/2026): somente após
   consolidar e validar o mecanismo de aprendizado, utilizar o próprio
   pipeline para importar progressivamente conhecimentos públicos prévios,

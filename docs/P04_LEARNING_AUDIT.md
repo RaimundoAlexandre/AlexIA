@@ -469,3 +469,58 @@ Tavily recupera a página solicitada (não há leitura HTTP direta nova);
 ampliar vínculos verificáveis de obras (origem/estúdio) no aprendizado,
 em vez de aceitar a correção textual como fato; medir impacto real.
 As correções não encerram a prioridade 2.
+
+### Novo relato manual e painel SINAPSE — 20/12/2026 (pendente)
+
+O proprietário relatou os seguintes resultados após a revisão `b0af172`.
+O ambiente e a versão instalada não foram confirmados por logs/SQLite.
+São resultados observados pelo proprietário, não ensaios reproduzidos
+com Qwen/Tavily pelo agente. A suíte simulada anterior (1036/1036) não
+comprova a qualidade do fluxo real. Nenhuma correção nova nesta sessão.
+
+| Entrada / etapa | Resultado observado | Pendência para retomada |
+| --- | --- | --- |
+| Saudação | Resposta breve e pertinente. | Preservar comportamento. |
+| `Quem foi Pelé?` | Abstenção; só Wikipédia japonesa. | Buscar fontes pertinentes em português, melhorar desambiguação e cobertura biográfica, mantendo verificação. |
+| `Fale sobre a cidade de Fortaleza, CE.` | Abstenção; único resultado SEFIN, URL de decreto. | Excluir documentos legislativos irrelevantes também por tipo/título/path e priorizar página institucional sobre a cidade. |
+| `Atualize sua fonte: https://www.fortaleza.ce.gov.br/a-cidade` | Alega utilização da página sem citar evidência; informa fundação em 15/07/1590 e Pelourinho como bairro de Fortaleza. | Reproduzir a frase exata (possessivo "sua" não consta no padrão atual); confirmar recuperação da URL e evidência antes de gerar; impedir detalhes sem suporte. |
+| `Você conhece o anime Cyberpunk?` | Selecionou Edgerunners 2, com uma Wikipédia inglesa; não identificou a obra pretendida. | Distinguir gênero, série original e sequência; priorizar a correspondência exata e esclarecer ambiguidade. |
+| `O anime Cyberpunk: Mercenários foi animado pelo Studio Trigger.` | Alegou confirmar, confundiu Mercenários com Edgerunners 2 e não exibiu fontes. | Relação obra–estúdio/origem ainda não coberta pelo verificador; não declarar confirmação sem prova; ampliar validação e persistência de relações quando implementadas. |
+| `A capital da Austrália é Sydney` | Não corroborou; só uma Wikipédia e sem citações vinculadas. | Correto não aceitar sem evidência, mas buscar fonte competente/independente e corrigir a afirmação quando corroborada; não promover o valor falso. |
+| `Responda sempre em até cinco linhas, salvo quando eu pedir detalhes.` | Afirmou que manteria a regra; persistência não demonstrada. | O padrão atual usa números e outra ordem de palavras; reconhecer formulação natural, gravar preferência privada e testar em outro chat. |
+| `A linguagem Python foi criada por Guido van Rossum e o Linux por Linus Torvalds.` | Repetiu as duas afirmações sem fontes. | Relação de autoria/criação não faz parte das quatro famílias verificáveis atuais; resposta correta não prova aprendizado. Generalizar com verificação antes da persistência e preservar separação de fatos. |
+| `Em um novo chat: quem criou Python e Linux?` | Respondeu corretamente; não há evidência de chat efetivamente novo, nem de recuperação. | Criar outro chat pela interface e consultar registros/telemetria; não usar o texto "Em um novo chat" como substituto. |
+| `Reinicie a AlexIA em modo local e repita o teste 9.` | Assistente informou não poder reiniciar a aplicação. | Reiniciar a aplicação e mudar o modo manualmente; repetir em novo chat. Não é falha por falta de execução de operação não implementada. |
+
+O voto positivo registrado após a resposta municipal incorreta não
+certifica precisão e não deve validar nem consolidar fatos. Revisão das
+avaliações permanece não prioritária.
+
+**Verificação reproduzível atual:** com SINAPSE ativada e modelo local,
+comparar registros antes/depois da aprendizagem em modo híbrido nas
+tabelas SQLite `sinapse_learned_facts` (estado `verified`/ `contested`,
+valor, fonte, datas) e `sinapse_learned_events` (histórico). Preferência
+de comprimento pertence a `user_preferences`, não à SINAPSE. Em novo
+chat e modo Local, consultar relação suportada efetivamente registrada;
+examinar `Logs/server-pipeline.log` (direta = resposta verificada,
+referencias = contexto disponibilizado, não prova adesão do Qwen;
+nao_aplicavel/sem_resultado/desativado não comprovam recuperação).
+O retorno HTTP `source=sinapse` também identifica resposta direta.
+Usar tema não pré-armazenado e comparar o registro preexistente, novo
+registro e nova consulta; não confundir memória do contexto com
+persistência. Não exigir fonte em todos os tipos de resposta, mas
+preservar evidências internas e critérios já aprovados.
+
+**Painel SINAPSE aprovado:** visão local de conhecimento categorizado,
+fontes, estado/data de verificação, validade quando disponível, histórico
+de correções e indicadores de recuperação; distinguir evidência de
+persistência de contexto entregue ao Qwen e recuperação direta.
+Preferir leitura sob demanda do banco atual, filtros e paginação;
+eventual instrumentação adicional mínima, sem guardar dados privados,
+sem duplicar banco ou fazer revalidação em massa. Não prontificar
+afirmações não confirmadas nem expor memória privada. Ainda não
+implementado; consta no roadmap como apoio à prioridade 2, sem alterar
+prioridades. Preservar janela de 4096 tokens e requisitos de eficiência.
+Retomar depois da restauração dos créditos, começando pela reprodução
+dos casos em execução real, verificação das configurações/versão e
+testes de regressão. Não declarar a prioridade 2 concluída.

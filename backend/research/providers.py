@@ -1622,13 +1622,18 @@ def place_overview_source(source: dict[str, Any], query: str) -> bool:
     if not place:
         return True
     query_text = _normalized_search_text(query)
-    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor)\b", query_text):
+    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor|lei|decreto|legislacao)\b", query_text):
         return True
     parsed = urllib.parse.urlparse(str(source.get("url") or ""))
     descriptor = _normalized_search_text(str(source.get("title") or "") + " " + parsed.path.replace("-", " ").replace("_", " "))
+    if (parsed.hostname or "").startswith(("legislacao.", "diariooficial.")):
+        return False
+    if re.search(r"(?i)(?:^|/)(?:lei|decreto|portaria)[-_ ]?\d", parsed.path):
+        return False
     return not bool(re.search(
         r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
         r"termo de referencia|diario oficial|contrato administrativo|resgate de fauna|"
+        r"lei municipal|decreto municipal|legislacao municipal|"
         r"municipios com a letra|mapa cultural .{0,60}prefeitura municipal|"
         r"relatorio de impacto ambiental|estudo de impacto ambiental)\b", descriptor))
 
@@ -2137,7 +2142,7 @@ def search_tavily(
     }
     if reference_research:
         payload["include_domains"] = preferred_domains[:4]
-        payload["include_domains_mode"] = "restrict" if foundation_domain else "prefer"
+        payload["include_domains_mode"] = "restrict" if foundation_domain or requested_page else "prefer"
         # Avoid a regional boost when the user explicitly asks for a first-party page.
         if tavily_topic == "general" and not explicit_official_request and not foundation_domain:
             payload["language"] = "pt"

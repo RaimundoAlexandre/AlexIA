@@ -12,7 +12,8 @@ from backend.analysis.music_requests import music_request
 from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
 from backend.analysis.dialogue_style import brief_request, recent_brief_request, method_followup, subject_history
-from backend.analysis.research_intent import geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
+from backend.analysis.dialogue_style import response_line_preference
+from backend.analysis.research_intent import geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, public_profile_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
 from backend.analysis.text_art import (
@@ -473,6 +474,7 @@ def analyze_question(
 
     is_preference_setting = bool(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
+        or response_line_preference(raw_question)
     )
     has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
     explicit_youtube_reference = "youtube" in text and has_channel_reference
@@ -846,7 +848,8 @@ def analyze_question(
     requires_factual_evidence = (
         topic == "general" and not is_identity and not is_preference_setting
         and not is_logic and not project_name and not own_project_name_query
-        and (historical_detail_request(text) or public_place_fact_request(text) or place_query is not None)
+        and (historical_detail_request(text) or public_place_fact_request(text)
+             or public_profile_request(text) or place_query is not None)
     )
     is_objective_fact_lookup = (
         topic == "general"

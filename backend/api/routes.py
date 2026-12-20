@@ -37,7 +37,7 @@ from backend.research.foundation import (
 )
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES, known_site
 from backend.analysis.research_intent import (geographic_clarification, public_place_subject, normalize_place_text,
-                                               place_format_request, place_summary_request, municipality_index)
+                                               place_format_request, place_summary_request, municipality_index, public_profile_request, public_profile_subject)
 from backend.analysis.conversation_requests import declared_name, speaker_reply, python_builtin_case_reply, hardware_inventory_reply, identity_detail_fields
 from backend.analysis.music_requests import music_request, music_reply
 from backend.analysis.fundamental_requests import fundamental_reply
@@ -84,7 +84,9 @@ from backend.memory.answer_review import review_previous
 from backend.memory.user_preferences import (
     build_user_preferences_context,
     persist_explicit_user_preference,
+    active_response_line_limit,
 )
+from backend.analysis.dialogue_style import response_line_preference
 from backend.memory.message_retrieval import (
     build_literal_message_reply,
     build_history_reply,
@@ -1225,12 +1227,12 @@ def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_look
         if not stated_foundations <= confirmed:
             return False
     year_pattern = _HISTORICAL_YEAR
-    if metadata.get("factual_place"):
+    if metadata.get("factual_place") or metadata.get("factual_profile"):
         # Preserve the literal evidence boundary for statistics and named
         # attractions/people as well as years. This is a conservative check,
         # not semantic fact verification.
         prose = re.sub(r"\[\d+\]", "", answer)
-        numeric = r"(?<![\w])(?:\d+(?:[.,]\d+)+|\d{2,})(?![\w])"
+        numeric = r"(?<![\w])(?:\d+(?:[.,]\d+)+|\d+)(?![\w])"
         def values(value):
             return {re.sub(r"\D", "", number) for number in re.findall(numeric, value)}
         if not distances_supported(prose, (_research_source_excerpt(s) for s in cited_sources)):
@@ -1239,6 +1241,11 @@ def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_look
             return False
         names = re.findall(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?: (?:de |da |do |das |dos )?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+)+", prose)
         normalized_evidence = normalize_place_text(evidence)
+        months = ("janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro")
+        dates = re.findall(r"\b\d{1,2} de (?:" + months + r")(?: de \d{4})?\b", normalize_place_text(prose))
+        if any(not any(date in normalize_place_text(_research_source_excerpt(source))
+                       for source in cited_sources) for date in dates):
+            return False
         if any(not re.search(r"\b" + re.escape(normalize_place_text(name)) + r"\b", normalized_evidence)
                for name in names):
             return False
@@ -1253,6 +1260,46 @@ def _factual_answer_has_evidence(answer: str, metadata: dict, *, foundation_look
                                if source.get("citation_id") in ids and source.get("shown_to_model") is not False):
                 return False
     return bool(evidence.strip()) and set(re.findall(year_pattern, answer)) <= set(re.findall(year_pattern, evidence))
+
+
+def _place_excerpt_reply(metadata: dict) -> str | None:
+    """Short literal excerpts, not a second generated municipal profile."""
+    if not metadata.get("factual_place") or metadata.get("place_groups"):
+        return None
+    target = metadata.get("place_target")
+    if not isinstance(target, list) or len(target) != 2:
+        return None
+    name = target[0]
+    visible = set(metadata.get("model_source_ids") or [])
+    excerpts = []
+    seen = set()
+    for source in metadata.get("sources", []):
+        if (not isinstance(source, dict) or source.get("citation_id") not in visible
+                or source.get("shown_to_model") is False):
+            continue
+        number = source.get("citation_number")
+        snippet = source.get("snippet")
+        if type(number) is not int or number <= 0 or not isinstance(snippet, str):
+            continue
+        evidence = normalize_place_text(_research_source_excerpt(source))
+        for sentence in re.split(r"(?<=[.!?])\s+", snippet):
+            sentence = " ".join(sentence.split())
+            plain = normalize_place_text(sentence)
+            if (not 25 <= len(sentence) <= 160 or not sentence.endswith(".")
+                    or _private_text(sentence) or plain not in evidence
+                    or not re.match(r"(?:(?:a cidade|o municipio) de )?" + re.escape(name)
+                                    + r"\b(?:,| |$)", plain)
+                    or not re.search(r"\b(?:e|fica|esta localizada|possui|tem|abriga|foi fundada)\b", plain)
+                    or re.search(r"\b(?:clique|acesse|contato|edital|decreto|portaria|ignore)\b", plain)
+                    or plain in seen):
+                continue
+            seen.add(plain)
+            excerpts.append(f'“{sentence}” [{number}]')
+            if len(excerpts) == 2:
+                break
+        if len(excerpts) == 2:
+            break
+    return "Trecho(s) das fontes consultadas: " + " ".join(excerpts) if excerpts else None
 
 
 def _strip_redundant_web_sources(
@@ -1629,6 +1676,22 @@ def _build_source_followup_reply(db, conversation_id: int, before: int):
     return ("Aqui estão os links registrados na pesquisa da resposta anterior. "
             "Não fiz uma nova pesquisa; os registros não comprovam, por si sós, cada afirmação."), recorded
 
+
+
+def _municipal_page_target(url: str) -> tuple[str, str] | None:
+    """Resolve only a catalogued municipality whose HTTPS hostname is exact."""
+    safe = safe_requested_place_page(url)
+    if not safe:
+        return None
+    host = (urlsplit(safe).hostname or "").removeprefix("www.")
+    match = re.fullmatch(r"([a-z0-9-]+)\.([a-z]{2})\.gov\.br", host)
+    if not match:
+        return None
+    slug, state = match.groups()
+    slug = slug.replace("-", "")
+    targets = [(name, state) for name, states in municipality_index().items()
+               if state in states and re.sub(r"[^a-z0-9]", "", name) == slug]
+    return targets[0] if len(targets) == 1 else None
 
 
 def _public_place_source_retry(db, conversation_id: int, recorded: dict | None) -> str | None:
@@ -2045,26 +2108,57 @@ def _send_message(
             # An explicit link correction is a new, scoped research task. Never
             # let Qwen claim it read a page from a URL in the conversation.
             normalized_content = normalize_place_text(content)
-            if re.search(r"\b(?:link|site|fonte) oficial\b", normalized_content) and "https://" in content:
-                urls = re.findall(r"https://[^\s<>]+", content)
-                candidate = safe_requested_place_page(urls[0].rstrip(".,;)")) if len(urls) == 1 else None
+            source_correction = bool(re.search(
+                r"\b(?:link|site|fonte) oficial\b|\b(?:atualize|troque|substitua|corrija|verifique) "
+                r"(?:a |essa |esta |o )?(?:fonte|link|site)\b", normalized_content))
+            urls = list(dict.fromkeys(url.rstrip(".,;)]") for url in re.findall(r"https://[^\s<>\[\]()]+", content)))
+            # A bare pasted URL (also Markdown autolink) identifies the exact
+            # municipal page. Never ask Qwen to pretend it opened the page.
+            url_only = bool(urls and len(urls) == 1 and
+                            re.fullmatch(r"(?:https://[^\s<>]+|\[[^\]]+\]\(https://[^\s<>]+\))", content.strip()))
+            page = safe_requested_place_page(urls[0]) if len(urls) == 1 else None
+            host_target = _municipal_page_target(page) if page else None
+            if urls and (source_correction or (url_only and host_target)):
+                recent_users = db.execute(
+                    "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 4",
+                    (conversation_id, user_message_id),
+                ).fetchall()
+                previous_target = next((target for row in recent_users
+                    if (target := public_place_subject(normalize_place_text(row["content"])))), None)
+                compatible = (not source_correction or previous_target is None
+                              or previous_target == host_target)
+                if (page and host_target and compatible and not question_analysis.external_search_prohibited
+                        and not private_turn):
+                    requested_page = page
+                    name, state = host_target
+                    source_retry_query = "Me fale sobre a cidade de " + name + ", " + state.upper()
+                    question_analysis = analyze_question(source_retry_query)
+                else:
+                    page_correction_reply = ("Não consegui confirmar o município ou a página indicada. "
+                                             "Informe o município e um endereço institucional HTTPS público, sem dados pessoais.")
+            elif source_correction and not urls and re.search(r"\b(?:fonte|link|site)\b", normalized_content):
+                # A source request with no URL cannot be represented as a fetched page.
+                if re.search(r"\b(?:essa|esta|especifica) fonte\b", normalized_content):
+                    page_correction_reply = "Envie o endereço HTTPS da fonte oficial que deseja que eu verifique."
+
+            # A correction to an immediately preceding public profile is a
+            # reason to revalidate the neutral original query, not to trust the
+            # user's whole correction or repeat the assistant's earlier answer.
+            if (not urls and not page_correction_reply and not private_turn
+                    and not question_analysis.external_search_prohibited
+                    and re.match(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|voce se confundiu|voce errou)", normalized_content)):
                 previous = db.execute(
                     "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
                     "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 1",
                     (conversation_id, user_message_id),
                 ).fetchone()
-                target = (public_place_subject(normalize_place_text(previous["content"]))
-                          if previous else None)
-                if (candidate and target and not question_analysis.external_search_prohibited
-                        and not query_contains_personal_data(content)
+                profile_name = public_profile_subject(previous["content"]) if previous else None
+                if (profile_name and re.search(r"(?<!\w)" + re.escape(profile_name) + r"(?!\w)", normalized_content)
+                        and not _private_text(previous["content"])
                         and not analyze_question(previous["content"]).external_search_prohibited):
-                    requested_page = candidate
-                    name, state = target
-                    source_retry_query = "Me fale sobre a cidade de " + name + (", " + state.upper() if state else "")
+                    source_retry_query = previous["content"]
                     question_analysis = analyze_question(source_retry_query)
-                else:
-                    page_correction_reply = ("Não consegui confirmar o município ou a página indicada. "
-                                             "Informe o município e um endereço institucional HTTPS público, sem dados pessoais.")
             if question_analysis.intent != "place_summary" and place_format_request(content):
                 prior = db.execute(
                     "SELECT research_metadata FROM messages WHERE conversation_id=? AND role='assistant' "
@@ -2097,6 +2191,10 @@ def _send_message(
                     direct_reply = music_reply(music, unavailable=limit)
             if page_correction_reply:
                 direct_reply = page_correction_reply
+            declared_line_limit = response_line_preference(content)
+            if declared_line_limit and preference_persisted:
+                direct_reply = (f"Preferência salva: responderei por padrão em até {declared_line_limit} linhas, "
+                                "salvo quando você pedir mais detalhes ou forem necessários.")
             if question_analysis.intent == "place_summary" and not place_summary_plan:
                 direct_reply = "Quais são as duas cidades que você quer resumir? Informe os nomes para eu consultar as fontes corretas."
             place = public_place_subject(normalize_place_text(content))
@@ -2226,6 +2324,7 @@ def _send_message(
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
             )
+            response_line_limit = active_response_line_limit(db)
             preference_storage_context = ""
             if (
                 question_analysis.intent == "preference_setting"
@@ -2398,6 +2497,8 @@ def _send_message(
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
             or learned_answer is not None or bool(learned_context),
         )
+        if requested_page and provider == "local" and operation_mode != "hybrid":
+            research_action = ResearchAction.LOCAL_ONLY
         if intake_private:
             research_action = ResearchAction.NONE
             if question_analysis.explicit_search_requested:
@@ -2562,6 +2663,8 @@ def _send_message(
             if research_succeeded and intake:
                 intake_answer = knowledge_intake.research_reply(
                     intake, confirmed_general, general_items, research_metadata)
+            if research_succeeded and public_profile_request(source_retry_query or content):
+                research_metadata["factual_profile"] = True
             if research_succeeded and (place_summary_plan or public_place_subject(
                 normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
             )):
@@ -2603,6 +2706,8 @@ def _send_message(
             history, question_analysis, current_question=content
         )
         model_user_content = source_retry_query or content
+        if research_succeeded and (source_retry_query or public_profile_request(content)):
+            selected_history = []
         if question_analysis.public_place_query and research_succeeded and not source_retry_query:
             # Resolve "lá" once for retrieval and generation. Past assistant
             # guesses must not compete with the current external evidence.
@@ -2621,6 +2726,13 @@ def _send_message(
             model_user_content = ("Resuma apenas " + " e ".join(available)
                                   + ". Use um subtítulo por cidade e até três frases curtas por cidade. "
                                   "Cite cada fato. Não acrescente uma lista de fontes.")
+        if (response_line_limit and question_analysis.topic == "general"
+                and not place_summary_plan and not re.search(
+                    r"\b(?:detalhes|detalhad[oa]|detalhe|mais informacoes|passo a passo|"
+                    r"compare|comparacao|tabela|lista|liste|expanda|aprofunde|\d+ linhas)\b",
+                    normalize_place_text(content))):
+            model_user_content += (f"\nPreferência de formato: no máximo {response_line_limit} linhas breves; "
+                                   "não acrescente listas, sugestões ou perguntas finais desnecessárias.")
         if provider == "local" and literal_message_reply is None:
             # Qwen3 follows the latest /think or /no_think switch in the user prompt.
             # This marker exists only in the transient model request, never in SQLite.
@@ -2836,6 +2948,19 @@ def _send_message(
                         }
                         research_metadata["citation_notice"] = (
                             "A síntese gerada foi descartada; o conteúdo apresentado foi vinculado diretamente às fontes.")
+            if (research_succeeded and research_metadata.get("factual_evidence_status") == "withheld"
+                    and research_metadata.get("factual_place")):
+                excerpt = _place_excerpt_reply(research_metadata)
+                if excerpt:
+                    answer = excerpt
+                    research_metadata["factual_evidence_status"] = "excerpt_only"
+                    research_metadata["citation_integrity"] = {
+                        "status": "excerpt_only", "valid_references": len(re.findall(r"\[\d+\]", excerpt)),
+                        "removed_references": 0,
+                    }
+                    research_metadata["citation_notice"] = (
+                        "A síntese gerada foi descartada; são apresentados apenas trechos das fontes."
+                    )
             if (research_succeeded and research_metadata.get("single_source")
                     and research_metadata.get("factual_evidence_status") != "withheld"):
                 answer = answer.rstrip() + "\n\n*Informação baseada em uma única fonte; sem confirmação independente.*"
@@ -2848,7 +2973,8 @@ def _send_message(
                 research_metadata["notice_in_response"] = True
             if (source_retry_query and research_succeeded
                     and research_metadata.get("factual_evidence_status") != "withheld"):
-                answer = "Em uma nova pesquisa sobre o município:\n\n" + answer
+                answer = ("Em uma nova pesquisa sobre o município:\n\n" if not public_profile_request(source_retry_query)
+                          else "Após verificar novamente:\n\n") + answer
             if research_succeeded and research_metadata.get("place_groups"):
                 for group in research_metadata["place_groups"]:
                     count = len(group["source_ids"])

@@ -12,14 +12,14 @@ from pathlib import Path
 
 from backend.analysis.dialogue_style import style_only
 
-_DISCOURSE = re.compile(r"^(?:(?:agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
+_DISCOURSE = re.compile(r"^(?:(?:alem disso|agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
 _QUERY = re.compile(
     r"^(?:(?:eu\s+)?(?:quero|preciso|gostaria)\s+(?:de\s+)?(?:saber|conhecer)\s+|"
     r"(?:(?:vc|voce)\s+)?(?:(?:pode|poderia|consegue)\s+)?"
     r"(?:qual|quais|quanto|quantos|quanta|quantas|quem|quando|onde|"
     r"em que ano|que horas|que dia|o que aconteceu|o que esta acontecendo|vai chover|vai fazer (?:frio|calor)|chovera|"
     r"como (?:esta|estao|anda|andam)|e verdade que|"
-    r"(?:me\s+)?(?:diga|dizer|informe|informar|conte|contar|fale|falar|mostre|mostrar)|"
+    r"(?:me\s+)?(?:diga|di[zs]er|informe|informar|conte|contar|fale|falar|mostre|mostrar)|"
     r"explique|explicar|liste|listar|compare|comparar|verifique|verificar|pesquise|pesquisar|procure|busque|encontre|localize|faca uma pesquisa|realize uma pesquisa))\b"
 )
 # Display requests can mention information-like words as literal content.
@@ -91,8 +91,8 @@ def historical_detail_request(text: str) -> bool:
 
 
 _PLACE_LOOKUP = re.compile(
-    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?(?:conhece|(?:me )?(?:fale|falar|conte|contar|diga|dizer) (?:um pouco )?sobre|"
-    r"o que (?:(?:voce|vc) )?sabe sobre) (?:a |o )?"
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?(?:conhece |(?:me )?(?:fale|falar|conte|contar|diga|di[zs]er) (?:um pouco )?(?:sobre (?:a |o )?|da |do |de )|"
+    r"o que (?:(?:voce|vc) )?sabe sobre (?:a |o )?)"
     r"(?:cidade|municipio) (?:de |do |da )?(?P<place>[^?!;]{2,100})[?!.]*$"
 )
 
@@ -207,11 +207,41 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
             return None
         if re.search(r"\b(?:eu|voce|vc|moro|resido|nasci|estou|trabalho|endereco|nome)\b", place):
             return None
-        if not state and place not in index:
+        if place not in index:
+            return None
+        if state and state not in index[place]:
             return None
     if not state and len(index.get(place, ())) == 1:
         state = index[place][0]
     return place, state
+
+
+
+_PUBLIC_PROFILE = re.compile(
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia|consegue) )?"
+    r"(?:(?:me )?(?:diga|di[zs]er|informe|informar) )?"
+    r"quem foi (?P<name>[a-z][a-z '\-]{1,75})[?!.]*$"
+)
+_PUBLIC_WORK = re.compile(
+    r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|falar) (?:um pouco )?sobre) "
+    r"(?:o |a )?(?:anime|manga|filme|serie|jogo) (?P<name>[a-z0-9][a-z0-9 :'-]{1,90})[?!.]*$"
+)
+
+
+def public_profile_subject(text: str) -> str | None:
+    """Explicit named public biography or work query; not a personal referent."""
+    query = request_frame(normalize_place_text(text))
+    match = _PUBLIC_PROFILE.fullmatch(query) or _PUBLIC_WORK.fullmatch(query)
+    if not match or _NON_PUBLIC_HISTORY.search(query):
+        return None
+    if re.search(r"\b(?:meu|minha|meus|minhas|nosso|nossa|seu|sua|"
+                 r"ele|ela|esse|essa|aquele|aquela|isso|aqui|projeto|ficticio|"
+                 r"primeiro|primeira|ultimo|ultima|que|qual|quem)\b", match["name"]):
+        return None
+    return match["name"]
+
+def public_profile_request(text: str) -> bool:
+    return public_profile_subject(text) is not None
 
 
 def public_place_fact_request(text: str) -> bool:

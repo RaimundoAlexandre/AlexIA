@@ -432,3 +432,40 @@ Resultado final local: 15/15 novos testes e 1028/1028 na suíte completa;
 Pyflakes dos quatro arquivos Python e git diff --check aprovados.
 CI não iniciada, conforme estado anterior. Não foi feita medição do
 Qwen, rede ou consumo de hardware real.
+
+### Regressões dos testes manuais — 20/12/2026
+
+Relato do proprietário: biografia de Pelé com datas/local incorretos;
+respostas sobre Fortaleza-CE com fonte legislativa irrelevante ou
+afirmações não sustentadas após receber o link municipal; confusão
+entre a obra Cyberpunk e o gênero; correção aceita sem verificação;
+preferência recorrente de cinco linhas esquecida entre conversas.
+
+- `research_intent.py` e `question_analyzer.py`: reconhecem perguntas
+  biográficas nominativas, obras e municípios, inclusive as variações
+  coloquiais dos exemplos, e exigem evidência para os perfis públicos.
+- `providers.py` e `routes.py`: descartam PDFs legislativos irrelevantes
+  em resumos municipais; resolvem URL municipal HTTPS pelo catálogo,
+  restringem a pesquisa à página indicada e mantêm o modo local sem
+  consulta externa. Se a resposta gerada não satisfaz a checagem, podem
+  apresentar até dois trechos literais pertinentes das fontes exibidas,
+  explicitamente como citações; não inventam um novo resumo.
+- A checagem de perfis inclui números, datas literais e nomes compostos.
+  Uma correção explícita e adjacente sobre o mesmo perfil dispara consulta
+  neutra em modo permitido, sem reutilizar a resposta anterior como
+  evidência. Não equivale a validação semântica de todas as afirmações
+  nem garante consolidação de relações ainda não suportadas.
+- `dialogue_style.py` e `user_preferences.py`: persistem preferência
+  explícita de comprimento na memória privada existente, em forma
+  canônica, e a recuperam entre chats. O limite orienta o Qwen para
+  respostas comuns, não é garantia de contagem visual de linhas.
+- `tests/test_p04_manual_report.py`: 8/8 testes direcionados, com SQLite
+  temporário, Qwen e pesquisa simulados; suíte completa 1036/1036.
+  Sem novas dependências, novo banco, categorias ou aumento dos 4096
+  tokens. CI não acionada. Sem alteração de avaliações.
+
+Pendências: repetir os testes manuais no ambiente real; confirmar que
+Tavily recupera a página solicitada (não há leitura HTTP direta nova);
+ampliar vínculos verificáveis de obras (origem/estúdio) no aprendizado,
+em vez de aceitar a correção textual como fato; medir impacto real.
+As correções não encerram a prioridade 2.

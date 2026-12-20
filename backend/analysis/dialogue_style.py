@@ -24,9 +24,24 @@ def _plain(value):
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
 
 
+
+def response_line_preference(value):
+    """Explicit recurring line limit, not a one-off formatting request."""
+    text = _plain(value).replace("daproxima ", "da proxima ").replace("amenos ", "a menos ").replace("amenas ", "a menos ")
+    text = re.sub(r"^(?:bacana|otimo|legal|perfeito|beleza)[,!. ]+", "", text)
+    match = re.fullmatch(
+        r"(?:da proxima vez|nas proximas respostas|sempre|mantenha uma regra(?: clara)? de me) "
+        r"(?:responda|resuma|responder) (?:em |com )?"
+        r"(?:no maximo (?P<a>[1-9]|1[0-9]|20) linhas?|(?P<b>[1-9]|1[0-9]|20) linhas? no maximo)"
+        r"(?:,? a menos que (?:eu peca (?:mais |novas )?(?:informacoes?|detalhes)|"
+        r"seja (?:explicitamente )?necessario(?: ou que eu peca (?:mais |novas )?(?:informacoes?|detalhes))?))?[.!?]*",
+        text,
+    )
+    return int(match["a"] or match["b"]) if match else None
+
 def style_only(value):
     text = _plain(value)
-    return bool(_BRIEF.fullmatch(text) or _FORMAT_ONLY.fullmatch(text))
+    return bool(_BRIEF.fullmatch(text) or _FORMAT_ONLY.fullmatch(text) or response_line_preference(value))
 
 
 def brief_request(text):

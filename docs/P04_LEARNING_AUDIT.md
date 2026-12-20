@@ -583,3 +583,60 @@ ausência de rede no Local. Preservar a mesma persistência, categorias,
 privacidade e orçamento de recursos; não forçar consulta da SINAPSE
 em saudações ou tarefas para as quais não há conhecimento pertinente.
 A validação integrada real permanece pendente nos dois modos.
+
+#### Idioma, formato e seleção de fontes — observações de 20/12/2026
+
+O proprietário observou a Wikipédia japonesa na pergunta em português
+sobre Pelé, fontes em inglês e um link do Cyberpunk cujo conteúdo
+exibido era código. O relato contém URL
+`en.wikipedia.org/api/rest_v1/page/summary/Cyberpunk:_Edgerunners_2`,
+um endpoint de resumo em vez da página de leitura do artigo. Não foi
+inspecionada a resposta HTTP real do provedor nesta sessão.
+
+Inspeção preliminar de `backend/research/providers.py`:
+- `search_tavily` inclui `language=pt` e `country=brazil` em
+  determinadas consultas gerais, com exceções para pedidos explícitos
+  de fontes oficiais e fundação. O efeito desses parâmetros na busca
+  real permanece por verificar; o código por si só não demonstra
+  que o provedor os respeitou.
+- Consultas gerais de referência recebem termos adicionais em português
+  e inglês. Essa expansão pode introduzir ruído e ampliar resultados
+  internacionais sem necessidade.
+- `_research_source_relevance` combina pontuação do provedor,
+  cobertura de termos e bônus de autoridade; `_select_research_sources`
+  ranqueia por qualidade e relevância, mas não explicita preferência
+  pelo idioma do usuário. `_is_wikipedia_source` trata os subdomínios
+  de idiomas como Wikipédia. Uma página institucional também pode ser
+  irrelevante para a pergunta apesar da autoridade do domínio.
+- A seleção admite URLs com um trecho textual aproveitável; o relato
+  demonstra que pelo menos um endpoint de API chegou à apresentação.
+  Não confundir obtenção de dados via API com página legível de referência.
+
+**Melhorias a avaliar na retomada**, não implementadas:
+1. Comparar consulta original, consulta neutra concisa e expansão atual,
+   usando o mesmo conjunto de casos e registrando resultados brutos
+   mínimos, fontes selecionadas e motivo de rejeição; distinguir falha
+   do provedor de falha de seleção local. Verificar documentação e
+   comportamento real dos parâmetros de idioma/localização.
+2. Preferir fontes pertinentes e oficiais no idioma do usuário e,
+   para Wikipédia, priorizar artigo no idioma correspondente quando
+   confiável. Idioma é critério de preferência, não substituto da
+   qualidade, exatidão ou independência; manter fontes estrangeiras
+   competentes quando necessárias.
+3. Reduzir termos genéricos e expansão bilíngue desnecessária; testar
+   consultas neutras focadas na entidade/relação, inclusive distinguir
+   original/sequência. Fallback limitado apenas quando justificável.
+4. Distinguir URL de API/JSON de URL de leitura. Exibir a página pública
+   canônica somente se identificada e correspondente à mesma evidência;
+   caso contrário, não substituí-la por um endereço inventado. Manter
+   rastreabilidade interna da evidência efetivamente utilizada.
+5. Repetir Pelé, Fortaleza e Cyberpunk com verificação de idioma,
+   identidade, legibilidade, pertinência, fontes independentes quando
+   requeridas e evidência vinculada. Medir latência, quantidade de
+   consultas e contaminação do contexto; preservar 4096 tokens e
+   evitar nova inferência, dependência ou busca indiscriminada.
+
+O diagnóstico é uma hipótese fundamentada na inspeção do código e
+nos relatos, não atribuição definitiva de culpa ao buscador nem
+prova de melhoria. Roadmap atualizado, sem alterar prioridades,
+código, configuração, testes ou critérios de segurança nesta sessão.

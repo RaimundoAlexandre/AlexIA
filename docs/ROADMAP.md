@@ -37,6 +37,16 @@ requisitos transversais, não etapas adiáveis.
   contaminação por conteúdo externo, preservar versões e atomicidade, limitar
   tentativas e usar revalidação sob demanda (sem varreduras periódicas).
   Reutilizar Tavily e YouTube quando permitidos; avaliar alternativas gratuitas.
+- Pesquisa e seleção de fontes (melhorias aprovadas para avaliação em
+  20/12/2026): simplificar e testar a formulação das consultas e o
+  ranqueamento; preferir fontes pertinentes em português, principalmente
+  oficiais, quando disponíveis, sem excluir fontes estrangeiras
+  competentes. Evitar termos adicionais em inglês sem necessidade e
+  apresentar páginas legíveis, não endpoints que retornam JSON/código.
+  Preservar critérios de verificação, independência, deduplicação,
+  orçamento de consultas e privacidade. Investigar primeiro a resposta
+  do provedor e a seleção local; medir qualidade, latência e consumo
+  antes/depois. Integrar à prioridade 2, sem alterar a ordem aprovada.
 - Painel de auditoria da SINAPSE (aprovado em 20/12/2026; planejado):
   visualizar conhecimentos registrados por categoria/subcategoria, assunto,
   valor, fontes, data de verificação, validade e estado de confiança

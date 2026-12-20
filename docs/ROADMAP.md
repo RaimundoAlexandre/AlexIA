@@ -41,6 +41,10 @@ requisitos transversais, não etapas adiáveis.
   A leitura de retorno e o evento aceito são exigidos antes de confirmar.
   Próximo passo da prioridade 2 é aprovar o ciclo com Qwen e Tavily reais
   e conferir a recuperação local em outro processo. Treinamento suspenso.
+- Validação de 09h43 reprovada parcialmente. Python aprendido, revalidado
+  e recuperado sem histórico, modelo ou rede. Linux sem confirmação semântica
+  e página oficial sem trecho elegível. Seleção de frases e referências
+  revisada; repetir validação de campo. Treinamento permanece suspenso.
 - Validações de 09h21 e 09h37 reprovadas. Python aprendido e revalidado
   às 09h37, depois suspenso por página sem resultados. Linux sem segunda
   evidência elegível. Corrigidos tratamento de ausência, seleção e leitura

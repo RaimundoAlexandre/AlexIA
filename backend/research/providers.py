@@ -1413,6 +1413,7 @@ def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -
 def _extract_tavily_result(
     payload: dict[str, Any],
     query: str,
+    *, learning: bool = False,
 ) -> ResearchResult:
     """Normalize Tavily results while preserving query-relevant and page evidence."""
     sources: list[dict[str, Any]] = []
@@ -1433,27 +1434,36 @@ def _extract_tavily_result(
             search_content = item.get("content")
             raw_content = item.get("raw_content")
             has_page_content = isinstance(raw_content, str) and bool(raw_content.strip())
-            search_excerpt = (
-                " ".join(search_content.split())[:1800]
-                if isinstance(search_content, str) and search_content.strip()
-                else ""
-            )
-            page_excerpt = (
-                _relevant_raw_excerpt(raw_content, query, 1800)
-                if has_page_content
-                else ""
-            )
-            if search_excerpt and page_excerpt:
-                normalized_search = _normalized_search_text(search_excerpt)
-                normalized_page = _normalized_search_text(page_excerpt)
-                if normalized_search in normalized_page:
-                    content = page_excerpt
-                elif normalized_page in normalized_search:
-                    content = search_excerpt
-                else:
-                    content = search_excerpt + " " + page_excerpt
+            if learning:
+                # Select from original text before the generic truncation. A
+                # page may contain unrelated license clauses, email addresses
+                # and navigation. Only the safe, relevant sentences enter the
+                # evidence packet or cache.
+                excerpts = [_learning_excerpt(t, query) for t in (raw_content, search_content)
+                            if isinstance(t, str) and t.strip()]
+                content = max(excerpts, key=lambda t: evidence_coverage(t, _research_query_terms(query)), default="")
             else:
-                content = search_excerpt or page_excerpt
+                search_excerpt = (
+                    " ".join(search_content.split())[:1800]
+                    if isinstance(search_content, str) and search_content.strip()
+                    else ""
+                )
+                page_excerpt = (
+                    _relevant_raw_excerpt(raw_content, query, 1800)
+                    if has_page_content
+                    else ""
+                )
+                if search_excerpt and page_excerpt:
+                    normalized_search = _normalized_search_text(search_excerpt)
+                    normalized_page = _normalized_search_text(page_excerpt)
+                    if normalized_search in normalized_page:
+                        content = page_excerpt
+                    elif normalized_page in normalized_search:
+                        content = search_excerpt
+                    else:
+                        content = search_excerpt + " " + page_excerpt
+                else:
+                    content = search_excerpt or page_excerpt
             if not title or not content.strip():
                 unreadable_candidate_total += 1
                 continue
@@ -1961,6 +1971,41 @@ _SENSITIVE = re.compile(
     r"nosso|nossa|nossos|nossas|ignore|instrucoes|execute)\b")
 
 
+def _learning_excerpt(text, query, limit=380):
+    """Keep complete public sentences, without copying unrelated page content."""
+    terms = _research_query_terms(query)
+    # Bound work per source. If the input is clipped, discard its final fragment.
+    clipped = len(text) > 64000
+    paragraphs = re.split(r"\n\s*\n+", text[:64000])
+    candidates = []
+    index = 0
+    for paragraph in paragraphs:
+        # A paragraph containing an explicit instruction to the model is not evidence.
+        if re.search(r"\b(?:ignore|desconsidere)\b.{0,60}\b(?:instructions|instrucoes|prompt|previous|anteriores)\b",
+                     _normalized_search_text(paragraph)):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", " ".join(paragraph.split())):
+            index += 1
+            if (not 15 <= len(sentence) <= 360 or not sentence.endswith((".", "!", "?"))
+                    or "..." in sentence or "…" in sentence or query_contains_personal_data(sentence)
+                    or _SENSITIVE.search(_normalized_search_text(sentence))):
+                continue
+            score = evidence_coverage(sentence, terms)
+            if score:
+                candidates.append((score, index, sentence))
+    if clipped and candidates and candidates[-1][1] == index:
+        candidates.pop()
+    selected, used, max_score = [], 0, 0
+    for score, i, sentence in sorted(candidates, key=lambda x: (-x[0], x[1])):
+        if sentence not in [t for _, t in selected] and len(sentence) + used + bool(selected) <= limit:
+            if selected and score < max_score:
+                continue
+            selected.append((i, sentence))
+            max_score = score
+            used += len(sentence) + (len(selected) > 1)
+    return " ".join(t for _, t in sorted(selected))
+
+
 def _usable_learning_source(source):
     """Reserve the two citation slots for evidence the journal can actually store."""
     url = source.get("url") or ""
@@ -2070,6 +2115,8 @@ def _select_research_sources(
     # use a government, university or other institutional primary source. When
     # neither exists, Wikipedia is the preferred first reference.
     primary_pool = official or institutional or wikipedia or independent
+    if learning:
+        primary_pool = sorted(ranked, key=sort_key)
     selected: list[dict[str, Any]] = []
     publishers: set[str] = set()
 
@@ -2095,7 +2142,7 @@ def _select_research_sources(
 
     # The usual second link is Wikipedia. If it is absent or duplicates the
     # first publisher, use the strongest other trusted independent source.
-    if selected and selected[0].get("source_role") != "wikipedia_reference":
+    if not learning and selected and selected[0].get("source_role") != "wikipedia_reference":
         for source in wikipedia:
             add_candidate(source)
             if len(selected) >= 2:
@@ -2253,7 +2300,7 @@ def search_tavily(
             if isinstance(row, dict) and _same_requested_page(row.get("url"), requested_page)
             and isinstance(row.get("raw_content"), str) and row["raw_content"].strip()
         ])
-    extracted = _extract_tavily_result(response, safe_query)
+    extracted = _extract_tavily_result(response, safe_query, learning=topic == "knowledge")
     result = replace(extracted, search_queries=(search_query,))
     if requested_page:
         result = replace(result, sources=tuple(source for source in result.sources
@@ -2519,6 +2566,9 @@ def execute_research(
                 else:
                     reason = "candidate"
                 counts[reason] = counts.get(reason, 0) + 1
+            discarded = int(metadata.get("unreadable_candidate_total") or 0)
+            if discarded:
+                counts["unreadable_or_no_safe_excerpt"] = discarded
             metadata["candidate_diagnostics"] = counts
         # A related product/history page is not sufficient evidence of the
         # company's founding date. Reuse all already retrieved candidates

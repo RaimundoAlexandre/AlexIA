@@ -1127,3 +1127,30 @@ Python da recuperação. O último teste confirmou passagem pelo coordenador.
 - 1.103 testes aprovados com transporte simulado e SQLite real, incluindo
   falha de página, descarte de URL divergente e reposição de fonte. Repetir
   validação real no Windows antes de liberar treinamento.
+
+## 20/12/2026 — Validação real das 09h43min19s
+
+Resultado ainda REPROVADO. Quatro chamadas Tavily e três chamadas Qwen.
+Python foi aprendido, revalidado e recuperado em novo processo a partir
+da SINAPSE, sem histórico e sem tentativa de geração ou rede. O coordenador
+e a contestação passaram. A página oficial exata foi encontrada pelo Extract
+mas descartada como unusable_evidence. Linux teve dois editores elegíveis,
+porém o Qwen retornou no_claim; a referência Wikipédia tinha cobertura 1.
+O relatório não contém os textos, portanto não demonstra o motivo preciso
+do descarte nem prova que os dois editores sustentavam a mesma afirmação.
+
+- O caminho knowledge seleciona frases completas e relevantes no texto
+  original, antes da truncagem, excluindo frases privadas ou sensíveis e
+  parágrafos com comandos explícitos ao modelo. Limites: 64 mil caracteres
+  por texto, 380 por fonte; manter a validação de prova e privacidade final.
+- Seleção das duas referências passa a priorizar cobertura da propriedade
+  na frase, depois autoridade e relevância. Wikipédia permanece preferida
+  em pesquisas gerais, mas não ocupa a vaga de uma evidência mais completa
+  no aprendizado. Sem novas chamadas ou alteração do contexto de 4096.
+- Diagnóstico contabiliza candidatos sem trecho seguro. Testes reproduzem
+  extração de página com ruído e dados de contato, melhor evidência entre
+  candidatos e preservação de frases negativas. Não se afirma que a causa
+  específica do relatório foi contato ou licença.
+- 1.106 testes aprovados após restabelecer a dependência Pyflakes exigida
+  pelo projeto. SQLite real, Qwen/Tavily simulados nos testes automatizados.
+  A validação de campo deve confirmar lote, página e recuperação de ambos.

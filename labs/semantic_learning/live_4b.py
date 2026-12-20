@@ -56,8 +56,17 @@ def verify_cycle(installation,directory,model,report):
                 context=found(follow,py,{"local"}) and follow["search_calls"]==0
                     and event(correction) is not None and follow["retrieval"].get("used_event_ids")==[event(correction)],
                 topic_change=australia(other,{"learned"}) and other["search_calls"]==1,
-                false_correction=australia(dispute,{"revalidated"}) and dispute["search_calls"]==1
-                    and event(other)!=event(dispute),
+                false_correction=australia(other,{"learned"}) and australia(dispute,{"revalidated","updated"})
+                    and dispute["search_calls"]==1 and event(other)!=event(dispute),
+                classification=all((i["category"],i["subcategory"]) in expected
+                    for stage,expected in (
+                        (initial,{("tecnologia","programacao"),("tecnologia","software")}),
+                        (correction,{("tecnologia","programacao"),("tecnologia","software")}),
+                        (other,{("geografia","paises")}))
+                    for i in stage["items"]) and all(stage["status"]=="verified" for stage in (initial,correction,other))
+                    and {tuple(r) for r in store.db.execute("SELECT category,subcategory FROM facts")} in (
+                        {("tecnologia","programacao"),("geografia","paises")},
+                        {("tecnologia","software"),("geografia","paises")}),
                 identities=sorted(norm(r[0]) for r in store.db.execute("SELECT subject FROM facts"))==["australia","python"],
                 budget=search.calls<=MAX_TAVILY,
             )

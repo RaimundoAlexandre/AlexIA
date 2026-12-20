@@ -57,11 +57,38 @@ def select_text(raw,query):
             selected=(chunks[i]+" "+selected) if i<best else (selected+" "+chunks[i])
     return selected
 
+# Bilingual relation vocabulary only helps rank evidence, never supplies facts.
+RELATION_TERMS={"criador":"creator created developed founder developed by",
+                "capital":"capital city seat government",
+                "fabricante":"manufacturer manufactured producer",
+                "localizacao":"location located where",
+                "municipio":"municipality city located",
+                "data":"date year founded",
+                "autor":"author written writer"}
+
+def evidence_query(t):
+    return " ".join(filter(None,(t.query(),RELATION_TERMS.get(norm(t.property),""))))
+
+def search_domains(query):
+    preferred=p._suggest_official_domains(query)
+    # Match the existing proof policy: PT/EN Wikipedia, known publishers,
+    # known first-party sites and the Brazilian institutional namespaces.
+    return list(dict.fromkeys([*preferred,"pt.wikipedia.org","en.wikipedia.org",
+        *(x for x in p._TRUSTED_INDEPENDENT_PUBLISHERS if x!="wikipedia.org"),
+        "gov.br","edu.br"]))
+
 class Tavily:
     def __init__(self,key):
         self.key=key
         self.calls=0
         self.last_diagnostics={}
+    def _request(self,exact,payload):
+        if self.calls>=MAX_TAVILY:
+            raise ValueError("search_budget")
+        self.calls+=1
+        return p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
+            method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
+
     def __call__(self,t):
         self.last_diagnostics={}
         query=t.query()
@@ -71,61 +98,81 @@ class Tavily:
         exact=bool(pages)
         if exact and not all(p.registered_page(url,t.subject+" "+t.scope) or
                              (urlsplit(url).path in ("","/") and p._official_entity_domain_match({"url":url},query)) for url in pages):
-            # Unknown authority must not become official by assertion alone.
             raise ValueError("unregistered_page")
-        if self.calls>=MAX_TAVILY:
-            raise ValueError("search_budget")
-        self.calls+=1
+        domains_target=search_domains(query) if not exact else []
         payload=({"urls":list(pages),"extract_depth":"basic","format":"text"} if exact else
                  {"query":query,"search_depth":"basic","max_results":8,"include_answer":False,
-                  "include_raw_content":"markdown","topic":"general","auto_parameters":False})
-        response=p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
-            method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
+                  "include_raw_content":"markdown","topic":"general","auto_parameters":False,
+                  "include_domains":domains_target,"include_domains_mode":"restrict"})
         candidates=[]
         rejected=Counter()
         domains=[]
-        results=response.get("results",[])
-        for row in results:
-            if not isinstance(row,dict):
-                rejected["invalid_row"]+=1
-                continue
-            url=row.get("url")
-            domain=p._source_host({"url":url})
-            if domain: domains.append(domain)
-            if not valid_url(url):
-                rejected["invalid_or_private_url"]+=1
-                continue
-            if exact and not any(p._same_requested_page(url,page) for page in pages):
-                rejected["not_requested_page"]+=1
-                continue
-            if domain and domain.endswith(".wikipedia.org") and domain not in {"pt.wikipedia.org","en.wikipedia.org"}:
-                rejected["language"]+=1
-                continue
-            official=(p.registered_page(url,t.subject+" "+t.scope) or urlsplit(url).path in ("","/")) and p._official_entity_domain_match({"url":url},query)
-            if not official and not p._is_trusted_independent_source({"url":url}):
-                rejected["publisher_not_approved"]+=1
-                continue
-            # A result can have an unusable summary and usable full-page text.
-            texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
-            rank_query=query+" "+" ".join(t.terms)
-            passages=[select_text(raw,rank_query) for raw in texts if isinstance(raw,str)]
-            tokens=set(re.findall(r"\w+",norm(rank_query)))
-            # Use the better passage, not simply the first summary returned.
-            text=max(passages,key=lambda x:len(tokens & set(re.findall(r"\w+",norm(x)))),default="")
-            if not text:
-                rejected["no_public_passage"]+=1
-                continue
-            candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
+        returned=0
+        attempts=[]
+        rank_query=evidence_query(t)+" "+" ".join(t.terms)
+        words=set(re.findall(r"\w+",norm(rank_query)))
+        entity_words=set(re.findall(r"\w+",norm(t.subject+" "+t.scope)))
+        def score(text):
+            actual=set(re.findall(r"\w+",norm(text)))
+            return (len(words & actual),len(entity_words & actual))
+        def collect(response):
+            nonlocal returned
+            results=response.get("results",[])
+            returned+=len(results)
+            for row in results:
+                if not isinstance(row,dict):
+                    rejected["invalid_row"]+=1
+                    continue
+                url=row.get("url")
+                domain=p._source_host({"url":url})
+                if domain: domains.append(domain)
+                if not valid_url(url):
+                    rejected["invalid_or_private_url"]+=1
+                    continue
+                if exact and not any(p._same_requested_page(url,page) for page in pages):
+                    rejected["not_requested_page"]+=1
+                    continue
+                if domain and domain.endswith(".wikipedia.org") and domain not in {"pt.wikipedia.org","en.wikipedia.org"}:
+                    rejected["language"]+=1
+                    continue
+                official=(p.registered_page(url,t.subject+" "+t.scope) or urlsplit(url).path in ("","/")) and p._official_entity_domain_match({"url":url},query)
+                if not official and not p._is_trusted_independent_source({"url":url}):
+                    rejected["publisher_not_approved"]+=1
+                    continue
+                texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
+                passages=[select_text(raw,rank_query) for raw in texts if isinstance(raw,str)]
+                text=max(passages,key=score,default="")
+                if not text:
+                    rejected["no_public_passage"]+=1
+                    continue
+                candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
+        collect(self._request(exact,payload))
+        attempts.append("extract" if exact else "restricted")
+        # One bounded alternative only if there are not enough eligible publishers.
+        # The alternative still uses the same trust policy and contains no claimed answer.
+        if (not exact and self.calls<MAX_TAVILY and not any(s["official"] for s in candidates)
+                and len({s["publisher"] for s in candidates})<2):
+            alternative=evidence_query(t)
+            if alternative==query:
+                alternative=query+" reference encyclopedia"
+            try:
+                collect(self._request(False,dict(payload,query=alternative)))
+                attempts.append("restricted_alternative")
+            except Exception as exc:
+                rejected["alternative_"+type(exc).__name__]+=1
+                attempts.append("alternative_failed")
         result={}
-        for s in sorted(candidates,key=lambda x:not x["official"]):
+        # Relevance before provider order; competent official pages get priority.
+        for s in sorted(candidates,key=lambda x:(not x["official"],-score(x["text"])[0],-score(x["text"])[1])):
             if not any(v["publisher"]==s["publisher"] for v in result.values()):
                 result["S"+str(len(result)+1)]=s
             else:
                 rejected["duplicate_publisher"]+=1
             if len(result)>=3: break
-        self.last_diagnostics={"returned":len(results),"eligible":len(candidates),
+        self.last_diagnostics={"returned":returned,"eligible":len(candidates),
                                "selected":len(result),"rejected":dict(rejected),
-                               "domains":sorted(set(domains))[:12]}
+                               "domains":sorted(set(domains))[:12],"attempts":attempts,
+                               "targeted_domains":domains_target}
         return result
 
 class Qwen:

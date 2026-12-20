@@ -29,7 +29,7 @@ class LiveRunnerTest(unittest.TestCase):
                     ("review",envelope(review(ids=("S1",))))]
         first=ScriptedModel([("interpret",chat),("interpret_facts",model_plan(item("Python"))),
               *evidence("Guido van Rossum"),("select_memory",verify),*evidence("Guido van Rossum"),
-              ("select_memory",read),("interpret",chat),("interpret",model_plan(au)),
+              ("select_memory",read),("interpret",chat),("interpret_facts",model_plan(au)),
               *evidence("Camberra"),("select_memory",verify),*evidence("Camberra")])
         second=ScriptedModel([("select_memory",read),("select_memory",read)])
         class Search:

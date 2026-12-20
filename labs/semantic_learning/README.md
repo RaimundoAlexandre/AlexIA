@@ -450,3 +450,35 @@ Relatório em `Logs/validacao-real-*/report.json`. As métricas de hardware
 neste roteiro são amostras por turno, não monitoramento contínuo.
 O teste automatizado do roteiro simula Qwen e Tavily e usa SQLite real;
 a validação de campo requer a execução no Windows.
+
+### Revisão v5 – pesquisa aberta, mudança de assunto e categorias
+
+Os relatórios reais do commit 574cdf4 (20/12/2026) confirmaram:
+6/11 critérios; aprendizado do Python pela documentação oficial e
+recuperação em novo processo aprovados. Busca aberta do Python: 8
+resultados, zero elegíveis (7 publicadores rejeitados e 1 URL inválida).
+Busca da Austrália: 8 resultados, zero elegíveis. O Qwen desviou a
+pergunta após "Mudando de assunto" para uma resposta não verificada;
+a primeira classificação de Python foi Educação/Gramática.
+
+- Busca restrita aos domínios compatíveis com a política de fontes já
+  existente, priorizando domínios oficiais conhecidos, Wikipedia PT/EN
+  e publicadores confiáveis. Alternativa de busca apenas se faltarem
+  publicadores elegíveis, respeitando seis chamadas Tavily. Não aceita
+  fontes desconhecidas como oficiais, nem usa a alegação como resposta.
+  Trechos ordenados por relevância e publisher deduplicado.
+- Marcadores de troca de assunto não invalidam a pergunta factual; o
+  histórico não contamina a interpretação do novo assunto.
+- Classificação orientada ao tipo da entidade; a revisão factual
+  também pode corrigir a categoria/subcategoria usando âncora literal
+  de evidência aceita. Categoria válida conforme taxonomia controlada.
+  Sem âncora válida, mantém a categoria proposta ou já armazenada.
+- Ensaio real passa a verificar explicitamente a categoria persistida.
+  Variantes Camberra/Canberra são aceitas no gabarito do teste, não
+  como regras de aprendizado. Mantidos memória primeiro, privacidade,
+  verificação das fontes, 4096 tokens e projeto original inalterado.
+
+Referência da API: https://docs.tavily.com/documentation/api-reference/endpoint/search
+(`include_domains`, `include_domains_mode=restrict`).
+66 testes locais aprovados com simulações e SQLite real; reteste real
+necessário para verificar resultados e qualidade semântica do Qwen.

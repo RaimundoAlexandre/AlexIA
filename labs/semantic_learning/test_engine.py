@@ -254,6 +254,66 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.store.index(),{})
         s.assert_not_called()
 
+    def test_discourse_prefix_keeps_fact_route_and_discards_old_subject(self):
+        q=Mock(side_effect=['{"action":"clarify","reply":"A capital é Canberra."}',
+                            model_plan(dict(item("Austrália"),property="capital",
+                                            category="geografia",subcategory="paises"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Python?","assistant":"[resposta factual]"}]
+        c.last_targets=[{"subject":"Python","scope":"","property":"criador"}]
+        r=c.turn("Mudando de assunto, qual é a capital da Austrália?")
+        self.assertEqual(r["items"][0]["subject"],"Austrália")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","interpret_facts"])
+        self.assertEqual(q.call_args_list[0].args[2]["history"],[])
+        self.assertEqual(q.call_args_list[0].args[2]["last_targets"],[])
+
+    def test_verified_evidence_repairs_classification(self):
+        wrong=dict(item("Nimbo"),category="educacao",subcategory="gramatica")
+        sources={"S1":dict(SOURCES["S1"],official=True,
+            text="Nimbo is a programming language created by Public Author.")}
+        checked=dict(review(ids=("S1",)),classification=dict(category="tecnologia",
+            subcategory="programacao",source="S1",anchor="Nimbo is a programming language"))
+        q=Mock(side_effect=[model_plan(wrong),envelope(proposal(ids=("S1",))),envelope(checked)])
+        r=Coordinator(self.store,q,Mock(return_value=sources)).turn("Quem criou a linguagem Nimbo?")
+        self.assertIn("classification_corrected",r["events"])
+        self.assertEqual((r["items"][0]["category"],r["items"][0]["subcategory"]),("tecnologia","programacao"))
+        self.assertEqual(self.store.db.execute("SELECT category,subcategory FROM facts").fetchone()[:],
+                         ("tecnologia","programacao"))
+
+    def test_classification_cannot_be_based_on_invented_anchor_or_invalid_category(self):
+        from engine import verified_location
+        t=Target(**item("Nimbo"))
+        selected=[SOURCES["S1"]]
+        for anchor,cat in (("invented text","educacao"),("Example was designed","inventada")):
+            checked=dict(review(ids=("S1",)),classification=dict(category=cat,
+                subcategory="gramatica",source="S1",anchor=anchor))
+            self.assertEqual(verified_location(t,checked,selected,SOURCES,None),("tecnologia","software"))
+
+    def test_restricted_research_fallback_and_budget(self):
+        t=Target(**item("Python"))
+        rejected={"results":[{"url":"https://awari.com.br/pagina","content":"Python was created by someone."}]}
+        accepted={"results":[{"url":"https://docs.python.org/3/license.html",
+                              "content":"Python was created by Guido van Rossum."}]}
+        search=Tavily("fake-test")
+        with patch("run.p._request_json",side_effect=[rejected,accepted]) as request:
+            sources=search(t)
+        self.assertEqual(search.calls,2)
+        self.assertTrue(sources["S1"]["official"])
+        self.assertEqual(search.last_diagnostics["attempts"],["restricted","restricted_alternative"])
+        for call in request.call_args_list:
+            payload=call.kwargs["payload"]
+            self.assertIn("python.org",payload["include_domains"])
+            self.assertIn("pt.wikipedia.org",payload["include_domains"])
+            self.assertIn("en.wikipedia.org",payload["include_domains"])
+            self.assertNotIn("awari.com.br",payload["include_domains"])
+            self.assertEqual(payload["search_depth"],"basic")
+            self.assertNotIn("Guido",payload["query"])
+        search.calls=6
+        with patch("run.p._request_json") as request:
+            with self.assertRaisesRegex(ValueError,"search_budget"):
+                search(t)
+            request.assert_not_called()
+
     def test_normalized_property_and_search_diagnostics(self):
         t=Target(**dict(item(),property="public_creator"))
         self.assertEqual(t.query(),"Example public creator")
@@ -270,7 +330,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(search.last_diagnostics["returned"],4)
         self.assertEqual(search.last_diagnostics["rejected"]["publisher_not_approved"],1)
         self.assertEqual(search.last_diagnostics["rejected"]["invalid_or_private_url"],1)
-        self.assertNotIn("include_domains",request.call_args.kwargs["payload"])
+        self.assertIn("britannica.com",request.call_args.kwargs["payload"]["include_domains"])
         self.assertEqual(request.call_args.kwargs["payload"]["include_raw_content"],"markdown")
 
     def test_constrained_transport_and_token_budget(self):

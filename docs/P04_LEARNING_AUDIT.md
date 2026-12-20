@@ -1002,3 +1002,41 @@ todas as recusas a um filtro específico.
   integral não garante sozinha a interpretação semântica. Validar seleção
   por número no Qwen real e cobertura do buscador antes de encerrar a P04.
   Não houve alteração de pesos, banco do proprietário ou contexto de 4096.
+
+## Validação local com serviços reais — 20/12/2026
+
+Feche a AlexIA. Na raiz do projeto, com a instalação e a chave Tavily
+já configuradas, execute no PowerShell 5.1:
+
+```powershell
+.\.venv\Scripts\python.exe -I .\scripts\validate_learning_live.py --executar
+```
+
+O comando usa o backend diretamente, sem navegador. Ele cria um SQLite
+temporário sem conversas anteriores, mantém o modelo configurado com
+4096 tokens e permite até quatro requisições de busca ao Tavily, que
+consomem cota. As consultas usam exemplos públicos fixos. Sem a opção
+--executar, o script só exibe ajuda.
+
+1. Verificar uma afirmação falsa sobre o criador de Python junto com uma
+   afirmação verdadeira sobre Linux. Conferir os dois valores, respostas,
+   fatos verificados e eventos aceitos com as mesmas identidades e provas.
+2. Contestar Python. Exigir pesquisa fresca e uma decisão de aprendizado.
+3. Fornecer a página oficial da FAQ de Python e verificar o URL exato na
+   evidência persistida. A indisponibilidade da página no índice pode reprovar
+   esta etapa. Uma revalidação de fato correto não prova substituição de um
+   erro previamente gravado.
+4. Apagar a conversa de teste e abrir outro processo Python no modo Local.
+   Bloquear chamadas à pesquisa e ao modelo e exigir os dois itens em ordem
+   inversa, origem sinapse, valores corretos e zero chamadas. O teste cobre
+   recuperação direta e não mede reformulações que exigem interpretação.
+
+Resultado em Logs/validacao-sinapse-*.json, sem chaves, histórico ou
+conteúdo bruto das fontes. Códigos de saída 0 aprovado, 1 reprovado e
+2 inconclusivo. O arquivo SQLite de teste é descartado. Não executar
+simultaneamente à inicialização normal da AlexIA.
+
+A suíte passou com 1.092 testes. A automação foi testada com transporte
+simulado, SQLite real e processo novo, incluindo reprovação por ausência
+de evento aceito. Neste ambiente a execução real foi inconclusiva por
+ausência do GGUF, runtime e chave. Aguardar o relatório do Windows.

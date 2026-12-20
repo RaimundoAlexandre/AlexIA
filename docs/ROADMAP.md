@@ -20,6 +20,21 @@ requisitos transversais, não etapas adiáveis.
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.
   Python controla decisões determinísticas; Qwen interpreta quando necessário.
+- Corrigir a integração da autocorreção (primeiro trabalho da retomada,
+  dentro da prioridade 2, aprovado pelo proprietário): conectar a detecção
+  de contestação à resposta anterior e à identificação do fato, consultar
+  SINAPSE, investigar com fontes pertinentes quando permitido, validar,
+  corrigir, persistir e recuperar o resultado. Remover exclusões indevidas
+  de correções e URLs indicadas do fluxo de aprendizado, preservando
+  privacidade e evidência. Ampliar relações verificáveis e consultas
+  semânticas além dos quatro tipos atuais. Revisar a espera obrigatória de
+  outro dia para corrigir fatos contestados quando já houver evidência
+  suficiente e independente. Consultar conhecimento local pertinente
+  antes da pesquisa e comprovar sua aplicação pelo Qwen. Repetir os
+  casos manuais nos modos Local e Híbrido, incluindo reinício e comparação
+  de registros SQLite. Usar as melhorias de pesquisa e o painel SINAPSE
+  como apoio à verificação desse ciclo. Diagnóstico detalhado na auditoria.
+  Nenhuma alteração de código iniciada nesta sessão.
 - Paridade de aprendizado e recuperação nos modos Local e Híbrido
   (requisito reafirmado pelo proprietário em 20/12/2026): ambos, com
   SINAPSE ativada e modelo local, devem identificar, classificar, consultar,

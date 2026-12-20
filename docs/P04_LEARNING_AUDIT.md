@@ -640,3 +640,48 @@ O diagnóstico é uma hipótese fundamentada na inspeção do código e
 nos relatos, não atribuição definitiva de culpa ao buscador nem
 prova de melhoria. Roadmap atualizado, sem alterar prioridades,
 código, configuração, testes ou critérios de segurança nesta sessão.
+
+#### Auditoria da integração da autocorreção — prioridade da retomada
+
+Inspeção estática e testes locais sobre o commit `5de2b1e`, na branch
+`feature/p04-cognitive-optimization`. As linhas abaixo referem-se a
+essa revisão. O proprietário aprovou a correção desses pontos como
+primeiro trabalho da retomada, dentro da prioridade 2 do roadmap.
+
+| Arquivo / linha | Evidência e lacuna | Correção necessária |
+| --- | --- | --- |
+| `backend/core/feedback_learning.py:940` e `backend/api/routes.py:1967` | `record_explicit_correction` registra sinal e lições comportamentais; seu retorno não aciona investigação factual no chamador. | Encaminhar contestação para um fluxo comum de revisão, recuperar o turno anterior e identificar a afirmação e o tipo de erro, independentemente da avaliação de utilidade. |
+| `backend/memory/answer_review.py:38` e `backend/api/routes.py:2228` | `review_previous` verifica referências registradas ou uma resposta direta da SINAPSE; pode retirar confirmação ou pedir esclarecimento, mas não inicia pesquisa ou grava conhecimento. A resposta de revisão torna o fluxo `context_free` na linha 2246. | Permitir que a revisão devolva uma tarefa de revalidação factual, com assunto e evidências identificados; consultar localmente e pesquisar no Híbrido, se necessário e permitido. |
+| `backend/api/routes.py:2148–2161, 2277–2291, 2650–2657, 3099–3110` | A nova pesquisa após correção de perfil exige a menção explícita ao nome. `source_retry_query` e `requested_page` excluem a entrada, extração e/ou persistência de aprendizado. | Encaminhar a pergunta reconstituída e as evidências verificadas para o mesmo ciclo de aprendizagem, inclusive URL indicada pelo usuário. Não tomar a afirmação do usuário ou a resposta do Qwen como prova. Preservar bloqueios de dados privados, autorização e pertinência da fonte. |
+| `backend/memory/knowledge_intake.py:185` e `backend/memory/knowledge_general.py:63–82, 424` | Entrada semântica limitada a quatro relações: capital, personagem/anime, fundação e tipo público. Recuperação por padrões de perguntas delimitados. | Generalizar a identificação, extração e recuperação por entidade/relação, com candidatos estruturados pelo Qwen, categorias permitidas, deduplicação e verificadores controlados; incluir origem/estúdio de obra, autoria e outras relações públicas verificáveis. |
+| `backend/memory/knowledge_general.py:309–315` | A promoção de alternativa contestada exige nova observação em dia posterior e registro anterior com mesmas fontes e valor, mesmo quando evidências independentes suficientes estão disponíveis. | Revisar a necessidade de tempo e igualdade exata do conjunto de URLs. Permitir correção no mesmo turno quando evidência competente e independente satisfizer a política aprovada, mantendo estado contestado e histórico quando houver conflito real. |
+| `backend/analysis/cognitive_coordinator.py:31–38` e `backend/api/routes.py:2495–2515, 2758–2789, 2863–2873` | A recuperação especializada ocorre antes da pesquisa, mas a consulta geral da SINAPSE vem depois e pode ser excluída por `research_attempted`. A entrega de contexto ao Qwen não comprova adesão a ele. | Consultar conhecimento pertinente antes de decidir pesquisar, combinar evidências locais e externas quando necessário, proteger fatos confirmados contra contradições da geração e auditar a recuperação. Preservar exclusões válidas de tarefas sem pertinência factual e pedidos explícitos de atualização. |
+
+**Reprodução local do roteamento:** com funções reais de análise e
+detecção, "Você errou." e "Isso está errado." retornaram sinal de
+correção verdadeiro em `record_explicit_correction` (detector
+`_is_explicit_correction`), mas intenção `general_question`,
+`requires_web_search=False`, sem candidato direto/semântico.
+As afirmações de Studio Trigger e autoria de Python/Linux dos
+testes manuais também não produziram candidatos nesses detectores.
+A afirmação explícita sobre a capital da Austrália (Canberra)
+produziu candidato, demonstrando a cobertura seletiva já existente.
+Esses resultados são diagnósticos de roteamento, não execução completa
+com Qwen e pesquisa real.
+
+**Testes:** `test_knowledge_general.py` (13/13) e
+`test_p04_review.py` (3/3) passaram nesta auditoria. A aprovação
+dos 16 testes demonstra o comportamento testado dos componentes,
+mas não resolve as lacunas de integração. Nenhuma correção funcional,
+nova dependência ou alteração de configuração foi feita.
+
+**Critérios para validar a retomada:** simular e testar, em execução
+real, contestação sem assunto explícito, correção incorreta sugerida
+pelo usuário, correção correta com evidência, fonte indicada, múltiplas
+afirmações, persistência verificada nas tabelas existentes, recuperação
+em chat novo e após reinício nos dois modos. No Local, manter ausência
+de rede; no Híbrido, evitar pesquisa quando conhecimento válido basta.
+Preservar histórico, categorias aprovadas, proteção de dados e os
+4096 tokens. Usar o painel SINAPSE planejado para demonstrar
+persistência, recuperação e contestação, mantendo o trabalho no
+aprendizado como prioridade máxima após a padronização das categorias.

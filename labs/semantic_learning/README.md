@@ -1,3 +1,82 @@
+# Laboratório isolado P04 — ciclo básico
+
+Status: **regressões locais aprovadas, validação com Qwen real pendente.**
+A branch principal de desenvolvimento P04 e a instalação original não foram alteradas.
+Sem treinamento dos pesos, novos modelos, novas dependências ou aumento do contexto de 4096 tokens.
+
+## Executar a prova controlada (Windows, PowerShell 5.1)
+
+Feche a AlexIA original, use o ambiente Python e modelo já instalados nela.
+O worktree AlexIA-laboratorio já deve existir conforme as execuções anteriores.
+
+```powershell
+cd "$HOME\Documents\GitHub\AlexIA"
+git -C ..\AlexIA-laboratorio fetch origin experiment/p04-semantic-lab:refs/remotes/origin/experiment/p04-semantic-lab
+git -C ..\AlexIA-laboratorio switch --detach origin/experiment/p04-semantic-lab
+.\.venv\Scripts\python.exe -I ..\AlexIA-laboratorio\labs\semantic_learning\run_controlled.py --instalacao (Get-Location).Path --executar --internet
+```
+
+Remover `--internet` executa exclusivamente com Qwen real, SQLite real e fontes
+sintéticas locais, sem Tavily. Com a opção, uma consulta real a uma página oficial
+só ocorre se **todos** os critérios controlados passarem. O relatório fica em
+`AlexIA-laboratorio/Logs/aprendizado-controlado-*/report.json`. Enviar esse arquivo.
+Não executar instalador; nenhum download de modelo necessário. O teste fecha o
+servidor experimental e abre outro em um processo novo para a recuperação.
+Não usa conversas reais e não altera o banco original.
+
+## Gate de aceitação e auditoria
+
+O relatório de 20/12/2026 11:22 demonstrou aprendizado de Python e Linux, mas não
+aprovou o ciclo. A avaliação rejeitava incorretamente o nome completo de Linus
+Benedict Torvalds. Contestação e fonte explícita também acionaram Linux sem pedido.
+Novas categorias, contexto e recuperação foram bloqueados por `unbound_url`.
+Sem o JSON bruto gerado, não é possível atribuir esse erro exclusivamente ao Qwen.
+O contrato misturava interpretação, URLs, identidade, busca e todo o índice.
+A comparação direta mostrou que o modelo conseguia mencionar os criadores em ambos
+os samplings, sem demonstrar aprendizado.
+
+Revisão atual:
+- Comunicação e contexto: Qwen produz a intenção e alvos. Contexto limitado a
+  mensagens recentes e alvos anteriores, sem as fontes/respostas factuais antigas.
+  Checagem de cobertura considera omissões e alvos extras em todas as listas.
+- Pesquisa: Python extrai links literais do usuário, nunca links produzidos pelo
+  modelo. Até três páginas para um alvo; pesquisa aberta, sem lista de domínios
+  imposta ao buscador, mantendo validação de autoridade; Wikipédia em pt/en.
+  Seleção do trecho com maior cobertura lexical entre resumo e página.
+- Memória: chave exata primeiro; quando necessário, candidatos por termos de
+  entidade e escolha semântica pelo Qwen, preservando a identidade canônica.
+  Não enviar valores armazenados ou todo o índice na interpretação.
+- Aprendizado: provas independentes ou uma fonte oficial competente, verificação
+  semântica e literal, gravação transacional do fato e evento; corrigido o
+  comportamento de fatos contestados sem evidência nova (preservar histórico,
+  impedir reutilização automática até revalidar sob demanda).
+- Validação: gerar cinco nomes aleatórios a cada execução, dois alvos de categorias
+  diferentes e uma alteração de fonte controlada. Exigir ausência de resposta
+  factual antes do aprendizado, dois fatos persistidos, correção efetivamente
+  diferente, consulta contextual, saudação/agradecimento, privacidade, diário
+  de três eventos e recuperação por paráfrase em novo processo Python e llama.cpp
+  sem pesquisa ou histórico. Não se concede crédito por respostas pré-treinadas.
+- 21 regressões com transporte simulado aprovadas no ambiente de desenvolvimento.
+  Inspeção estática pyflakes aprovada. O modelo GGUF não está disponível nesse
+  ambiente; só a execução acima mede a qualidade do Qwen, tempo e hardware reais.
+  O ensaio limita chamadas Qwen a 36 por instância, sem paralelismo, e monitora
+  RAM/VRAM antes de cada inferência. O alvo de reserva de 20% continua o mesmo;
+  os pisos de parada experimentais não são uma garantia contra picos ou travamentos.
+
+Limitações: a pesquisa real conserva a política existente de autoridade
+conhecida, portanto não prova a oficialidade de qualquer domínio desconhecido;
+fontes sintéticas apenas comprovam o mecanismo, não a classificação de autoridade
+real. Recuperação aproximada ainda exige algum termo de entidade compartilhado;
+sem comprovação de escala nem suporte arbitrário a aliases. Dois alvos por turno;
+não é ainda um chat de uso geral completo. Dados pessoais bloqueados por filtros
+conhecidos, não garantia exaustiva de privacidade. Não integrar até validação real
+e revisão dos resultados. O modo anterior permanece disponível apenas para
+comparação histórica.
+
+---
+
+## Histórico dos experimentos anteriores (procedimentos antigos, não repetir)
+
 # Laboratório semântico P04 (isolado)
 
 **Hipótese**, ainda não uma solução validada em campo: Qwen interpreta toda mensagem

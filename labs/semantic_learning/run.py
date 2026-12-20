@@ -10,6 +10,7 @@ import re
 import socket
 import sys
 import time
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -22,7 +23,7 @@ from engine import Coordinator, Store, SCHEMAS, norm, private, valid_url
 
 PORT=8082
 MAX_TAVILY=6
-MAX_MODEL=24
+MAX_MODEL=36
 MIN_RAM_MB=1536
 MIN_VRAM_MB=512
 PAGE="https://docs.python.org/3/license.html"
@@ -66,19 +67,18 @@ class Tavily:
         query=t.query()
         if private(query) or not query or len(query)>270:
             raise ValueError("private_query")
-        exact=bool(t.page)
-        if exact and not p.registered_page(t.page,t.subject+" "+t.scope):
+        pages=t.pages or ((t.page,) if t.page else ())
+        exact=bool(pages)
+        if exact and not all(p.registered_page(url,t.subject+" "+t.scope) or
+                             (urlsplit(url).path in ("","/") and p._official_entity_domain_match({"url":url},query)) for url in pages):
             # Unknown authority must not become official by assertion alone.
             raise ValueError("unregistered_page")
         if self.calls>=MAX_TAVILY:
             raise ValueError("search_budget")
         self.calls+=1
-        payload=({"urls":[t.page],"extract_depth":"basic","format":"text"} if exact else
+        payload=({"urls":list(pages),"extract_depth":"basic","format":"text"} if exact else
                  {"query":query,"search_depth":"basic","max_results":8,"include_answer":False,
-                  "include_raw_content":"markdown","topic":"general","auto_parameters":False,
-                  "include_domains":list(dict.fromkeys([*p._suggest_official_domains(query),
-                      "pt.wikipedia.org","en.wikipedia.org",
-                      *(d for d in p._TRUSTED_INDEPENDENT_PUBLISHERS if d!="wikipedia.org"),"edu.br","gov.br"]))})
+                  "include_raw_content":"markdown","topic":"general","auto_parameters":False})
         response=p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
             method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
         candidates=[]
@@ -95,25 +95,23 @@ class Tavily:
             if not valid_url(url):
                 rejected["invalid_or_private_url"]+=1
                 continue
-            if exact and not p._same_requested_page(url,t.page):
+            if exact and not any(p._same_requested_page(url,page) for page in pages):
                 rejected["not_requested_page"]+=1
                 continue
-            official=p.registered_page(url,t.subject+" "+t.scope) and p._official_entity_domain_match({"url":url},query)
+            if domain and domain.endswith(".wikipedia.org") and domain not in {"pt.wikipedia.org","en.wikipedia.org"}:
+                rejected["language"]+=1
+                continue
+            official=(p.registered_page(url,t.subject+" "+t.scope) or urlsplit(url).path in ("","/")) and p._official_entity_domain_match({"url":url},query)
             if not official and not p._is_trusted_independent_source({"url":url}):
                 rejected["publisher_not_approved"]+=1
                 continue
             # A result can have an unusable summary and usable full-page text.
             texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
-            text=""
             rank_query=query+" "+" ".join(t.terms)
-            for raw in texts:
-                if not isinstance(raw,str): continue
-                passage=select_text(raw,rank_query)
-                if passage:
-                    text=passage
-                    # Prefer the search summary only if it yielded a complete
-                    # public passage; otherwise use the raw text.
-                    break
+            passages=[select_text(raw,rank_query) for raw in texts if isinstance(raw,str)]
+            tokens=set(re.findall(r"\w+",norm(rank_query)))
+            # Use the better passage, not simply the first summary returned.
+            text=max(passages,key=lambda x:len(tokens & set(re.findall(r"\w+",norm(x)))),default="")
             if not text:
                 rejected["no_public_passage"]+=1
                 continue
@@ -137,6 +135,7 @@ class Qwen:
         self.constrained=True
     def __call__(self,stage,prompt,data):
         if self.calls>=MAX_MODEL: raise ValueError("model_budget")
+        guard_resources()
         messages=[{"role":"system","content":prompt},
                   {"role":"user","content":(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,separators=(",",":")))+"\n/no_think"}]
         count=local._count_prompt_tokens(messages,PORT)
@@ -251,7 +250,7 @@ def matches(stage,expected,states):
             and norm(i.get("value","")) in {norm(v) for v in values} and i.get("status") in states
             for i in items) for subject,values in expected.items()))
 
-CREATORS={"Python":["Guido van Rossum"],"Linux":["Linus Torvalds"]}
+CREATORS={"Python":["Guido van Rossum"],"Linux":["Linus Torvalds","Linus Benedict Torvalds"]}
 OTHER={"Canadá":["Ottawa"],"Terra":["Lua","a Lua"]}
 
 def validate(installation,directory,report):

@@ -3,7 +3,7 @@
 No dependency on routes, the production intake, or the production database.
 Only explicitly injected local inference and public search are available.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone, timedelta
 from difflib import SequenceMatcher
 import json
@@ -18,30 +18,29 @@ from backend.research import providers as p
 CATALOG = "; ".join(f"{k}:{','.join(v[1])}" for k, v in CATEGORIES.items())
 # No empty factual example: structural variants constrain the decoder, while
 # the instructions leave identification of intent and relations to Qwen.
-PLAN = """Interprete a mensagem atual, não responda fatos de memória. Use contexto e índice
-somente para resolver referências. Escolha uma ação:
-facts: qualquer pergunta, afirmação pública, pedido de fonte ou correção verificável,
-mesmo quando o usuário afirma algo possivelmente falso. Inclua TODOS os alvos pedidos,
-inclusive os ainda ausentes do índice; até dois. Nunca devolva facts com itens vazios.
-chat: mensagem social sem pedido factual; reply é resposta natural curta.
-clarify: apenas se realmente ambígua, privada ou impossível de identificar; reply pergunta.
-Para facts, retorne {"action":"facts","items":[ITEM,...]}; sem reply.
-ITEM tem subject (entidade), property (propriedade curta em português, sem underscores),
-scope (nome próprio que distingue homônimos, ou ""; nunca um tipo genérico),
-category/subcategory (IDs do catálogo), volatility (stable/variable), claim (valor que
-o usuário alega, ou ""), review (true se pede verificação/correção/página), page (URL
-literal indicada ou ""), ref (ID do mesmo fato no índice, ou null), terms (até quatro
-sinônimos da propriedade em português/inglês, sem resposta nem valor alegado).
-Se houver ref, copie subject, scope, property, category, subcategory do índice.
-Para chat/clarify, retorne {"action":"chat","reply":"resposta breve"} ou
-{"action":"clarify","reply":"pergunta breve"}. Não invente fatos nem guarde hipóteses,
-preferências, projetos pessoais ou dados privados. Catálogo: """ + CATALOG
+PLAN = """Você é AlexIA, assistente em português. Interprete APENAS a mensagem atual.
+Use o contexto anterior só quando a mensagem fizer referência a ele. Se a mensagem
+muda de assunto, ignore o contexto. Responda saudações, agradecimentos, pedidos
+de redação e conversas pessoais naturalmente (chat), sem pesquisar nem inventar
+fatos. Se a mensagem pede ou afirma conhecimento público verificável, use facts.
+Uma correção ou contestação é facts com review=true, inclusive sem novo valor.
+Responda clarify se a entidade não puder ser identificada.
+Liste todos e SOMENTE os fatos solicitados (até dois). subject é a entidade,
+property é a relação em português, scope é um nome que desambigua, ou vazio.
+claim é o valor afirmado pelo usuário, ou vazio. Não responda o valor pesquisado.
+review é true somente para correção ou pedido explícito de verificar.
+Escolha category/subcategory do catálogo e volatility stable ou variable.
+Não inclua URLs, IDs de memória nem termos de busca. JSON conforme esquema.
+Para chat/clarify, inclua reply breve. Catálogo: """ + CATALOG
 
-COVERAGE = """Verifique somente a cobertura semântica: a lista de alvos contempla TODOS
-os conhecimentos públicos pedidos ou afirmados na mensagem atual? Use o contexto para
-referências. Não ignore um alvo por estar ausente no índice. Não acrescente fatos nem
-responda a pergunta. JSON {"complete":true} se todos os alvos estão presentes,
-{"complete":false} se algum foi omitido ou a relação não corresponde ao pedido."""
+COVERAGE = """Verifique se os alvos correspondem EXATAMENTE aos fatos da mensagem
+atual: todos os solicitados e nenhum extra. Use o contexto só para referências.
+Não julgue a veracidade. JSON {"complete":true} ou {"complete":false}."""
+
+MATCH = """Associe cada pedido exclusivamente a um fato candidato sobre a MESMA
+entidade (incluindo escopo) e a MESMA propriedade, mesmo quando parafraseados.
+Não associe só por assunto semelhante. Se não houver correspondência inequívoca,
+retorne id null. Não responda o fato. JSON {"items":[{"slot":1,"id":null}]}."""
 
 def obj(properties,required=None):
     return {"type":"object","properties":properties,
@@ -58,13 +57,13 @@ SLOT={"type":"integer","minimum":1,"maximum":2}
 TARGET_SCHEMA=obj(dict(subject=string(100,1),property=string(70,1),scope=string(100),
     category={"type":"string","enum":list(CATEGORIES)},
     subcategory={"type":"string","enum":sorted({k for _,children in CATEGORIES.values() for k in children})},
-    volatility={"type":"string","enum":["stable","variable"]},claim=string(160),review=BOOL,
-    page=string(300),ref={"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
-    terms=array(string(45,1),0,4)))
+    volatility={"type":"string","enum":["stable","variable"]},claim=string(160),review=BOOL
+))
 SCHEMAS={
     "interpret":{"anyOf":[obj({"action":{"type":"string","const":"facts"},"items":array(TARGET_SCHEMA,1,2)}),
                           obj({"action":{"type":"string","enum":["chat","clarify"]},"reply":string(250,1)})]},
     "coverage":obj({"complete":BOOL}),
+    "match":obj({"items":array(obj({"slot":SLOT,"id":{"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}}),0,2)}),
     "extract":obj({"items":array(obj(dict(slot=SLOT,value=string(160,1),sources=array(string(8,1),1,3),
         anchors=array(obj(dict(id=string(8,1),text=string(160,1))),0,3)),
         ["slot","value","sources"]),0,2)}),
@@ -153,6 +152,7 @@ class Target:
     page: str
     ref: int | None
     terms: tuple = ()
+    pages: tuple = ()
 
     def identity(self):
         return (norm(self.subject),norm(self.scope),norm(self.property))
@@ -172,8 +172,9 @@ def valid_url(url):
     except (TypeError,ValueError,AttributeError):
         return False
 
-def target(row,index,context):
-    if not isinstance(row,dict) or set(row)-{"terms"}!=set(Target.__annotations__)-{"terms"}:
+def target(row):
+    fields=set(TARGET_SCHEMA["properties"])
+    if not isinstance(row,dict) or set(row)!=fields:
         raise ValueError("plan_fields")
     for field,limit,empty in (("subject",100,False),("property",70,False),("scope",100,True),("claim",160,True),
                              ("category",50,False),("subcategory",50,False)):
@@ -181,24 +182,22 @@ def target(row,index,context):
             raise ValueError("plan_field_"+field)
     if row["volatility"] not in ("stable","variable") or type(row["review"]) is not bool:
         raise ValueError("plan_type")
-    if row["page"]!="" and (not valid_url(row["page"]) or row["page"] not in context):
-        raise ValueError("unbound_url")
-    terms=row.get("terms",[])
-    if not isinstance(terms,list) or len(terms)>4 or not all(safe(term,45) for term in terms):
-        raise ValueError("search_terms")
     cat,child=canonical(row)
-    t=Target(**dict(row,property=" ".join(row["property"].replace("_"," ").split()),
-                    category=cat,subcategory=child,terms=tuple(terms)))
-    if t.ref is not None:
-        if type(t.ref) is not int or t.ref not in index:
-            raise ValueError("unknown_ref")
-        saved=index[t.ref]
-        # Qwen resolves equivalence; it must copy the canonical identity of the selected ID.
-        if t.identity()!=tuple(norm(saved[k]) for k in ("subject","scope","property")):
-            raise ValueError("ref_identity_mismatch")
-        if (cat,child)!=(saved["category"],saved["subcategory"]):
-            raise ValueError("ref_taxonomy")
-    return t
+    return Target(**dict(row,property=" ".join(row["property"].replace("_"," ").split()),
+                         category=cat,subcategory=child,page="",ref=None))
+
+def supplied_pages(message):
+    # Only literal user-supplied HTTPS addresses. Never execute model-generated URLs.
+    found=list(dict.fromkeys(x.rstrip(".,;!)?") for x in re.findall(r"https://[^\s<>\]\[()]+",message)))
+    if any(not valid_url(x) for x in found):
+        raise ValueError("invalid_user_url")
+    return found
+
+def identity_data(t):
+    return dict(subject=t.subject,scope=t.scope,property=t.property)
+
+def words(s):
+    return set(re.findall(r"\w+",norm(s)))
 
 class Store:
     """Separate experimental DB. Only accepted proof transactions create facts."""
@@ -211,10 +210,28 @@ class Store:
         CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, subject TEXT, scope TEXT, property TEXT,
          category TEXT, subcategory TEXT, volatility TEXT, value TEXT, proof TEXT, key TEXT UNIQUE,
          event_id INTEGER NOT NULL REFERENCES events(id), verified TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS contested(key TEXT PRIMARY KEY);
         """)
     def index(self):
         return {r["id"]:dict(r) for r in self.db.execute(
             "SELECT id,subject,scope,property,category,subcategory FROM facts ORDER BY id DESC LIMIT 20")}
+    def candidates(self,t):
+        # Bounded shortlist by entity overlap; semantic equivalence is decided separately.
+        names=words(t.subject+" "+t.scope)
+        props=words(t.property)
+        candidates=[]
+        for row in self.db.execute("SELECT id,subject,scope,property,category,subcategory,volatility FROM facts"):
+            r=dict(row)
+            overlap=names & words(r["subject"]+" "+r["scope"])
+            if overlap:
+                score=(len(overlap),len(props & words(r["property"])))
+                candidates.append((score,r))
+        return [r for _,r in sorted(candidates,key=lambda x:x[0],reverse=True)[:6]]
+    def contest(self,t):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO contested(key) VALUES(?)",(json.dumps(t.identity(),ensure_ascii=False),))
+    def is_contested(self,t):
+        return self.db.execute("SELECT 1 FROM contested WHERE key=?",(json.dumps(t.identity(),ensure_ascii=False),)).fetchone() is not None
     def find(self,t):
         row=self.db.execute("""SELECT f.*, e.payload AS journal FROM facts f JOIN events e ON f.event_id=e.id WHERE key=?""",
                             (json.dumps(t.identity(),ensure_ascii=False),)).fetchone()
@@ -235,6 +252,7 @@ class Store:
                  volatility=excluded.volatility,proof=excluded.proof,event_id=excluded.event_id,verified=excluded.verified,
                  category=excluded.category,subcategory=excluded.subcategory""",
                 (t.subject,t.scope,t.property,t.category,t.subcategory,t.volatility,value,evidence,key,eid,now))
+            self.db.execute("DELETE FROM contested WHERE key=?",(key,))
             if self.find(t)["event_id"]!=eid:
                 raise ValueError("write_verification")
     def close(self):
@@ -287,6 +305,7 @@ class Coordinator:
     def __init__(self,store,model,search,online=True):
         self.store,self.model,self.search,self.online=store,model,search,online
         self.history=[]
+        self.last_targets=[]
     def turn(self,message):
         report={"items":[],"events":[],"answer":"","status":"unresolved","model_calls":0,"search_calls":0}
         def call(stage,prompt,payload):
@@ -296,76 +315,93 @@ class Coordinator:
         def finish(answer,status):
             report.update(answer=answer,status=status)
             # Ephemeral only. Keep public conversational context bounded.
-            self.history=(self.history+[{"user":message,"assistant":answer}])[-3:]
+            self.history=(self.history+[{"user":re.sub(r"https://[^\s<>]+","[fonte]",message),"assistant":answer if status in ("chat","clarify") else "[resposta factual]"}])[-2:]
             return report
         if not isinstance(message,str) or len(message)>800 or private(message):
             report.update(answer="Não armazeno nem pesquiso dados pessoais.",status="private_or_limit")
             return report
-        index=self.store.index()
-        context=json.dumps(self.history+[{"user":message}],ensure_ascii=False)
-        payload={"history":self.history,"message":message,"index":list(index.values())}
-        def interpret(attempt):
-            data=dict(payload)
-            if attempt:
-                data["repair"]="Reinterprete a mensagem INTEGRAL. O plano anterior estava incompleto ou malformado."
-            original=call("interpret",PLAN,data)
-            plan=decode(original)
-            if not isinstance(plan,dict):
-                raise ValueError("plan_shape")
-            action=plan.get("action")
-            items=plan.get("items",[])
-            # Record only structural metadata; no raw model text or private inputs.
-            report.setdefault("interpretations",[]).append({
-                "action":action if action in ("facts","chat","clarify") else "unknown",
-                "item_count":len(items) if isinstance(items,list) else None,
-                "has_reply":bool(plan.get("reply")),
-                "attempt":attempt+1})
-            if action in ("chat","clarify"):
-                if set(plan)-{"action","reply","items"} or items!=[] or not safe(plan.get("reply"),250):
-                    raise ValueError("social_shape")
-                return action,plan["reply"],[]
-            if action!="facts" or set(plan)-{"action","items","reply"}:
-                raise ValueError("unknown_action")
-            if not isinstance(items,list) or not 1<=len(items)<=2:
-                raise ValueError("fact_items_count")
-            # The reply, if emitted by an older runtime, is NEVER used for factual turns.
-            targets=[target(r,index,context) for r in items]
-            supplied=set(re.findall(r"https://[^\s<>]+",message))
-            if supplied and not supplied<={t.page for t in targets}:
-                raise ValueError("unbound_supplied_page")
-            if len({t.identity() for t in targets})!=len(targets):
-                raise ValueError("duplicate_target")
-            return action,"",targets
+        try:
+            pages=supplied_pages(message)
+        except ValueError:
+            return finish("Envie um endereço HTTPS público válido.","clarify")
+        # No old citations, generated evidence, or global fact index in interpretation.
+        payload={"history":self.history,"last_targets":self.last_targets,
+                 "message":re.sub(r"https://[^\s<>]+","[fonte indicada]",message)}
         for attempt in range(2):
             try:
-                action,reply,targets=interpret(attempt)
-                if action!="facts":
-                    return finish(reply,action)
-                # A one-target output is especially susceptible to silently dropping
-                # an unknown second target. A separate semantic check (no facts
-                # or index values provided) verifies coverage before any query.
-                if len(targets)==1:
-                    checked=decode(call("coverage",COVERAGE,{
-                        "history":self.history,"message":message,
-                        "targets":[{"subject":t.subject,"scope":t.scope,"property":t.property} for t in targets]}))
-                    if not isinstance(checked,dict) or set(checked)!={"complete"} or type(checked["complete"]) is not bool:
-                        raise ValueError("coverage_shape")
-                    if not checked["complete"]:
-                        raise ValueError("incomplete_coverage")
+                data=dict(payload)
+                if attempt:
+                    data["repair"]="Corrija o plano: apenas os alvos da mensagem atual, sem omissões."
+                plan=decode(call("interpret",PLAN,data))
+                if not isinstance(plan,dict):
+                    raise ValueError("plan_shape")
+                action=plan.get("action")
+                items=plan.get("items",[])
+                report.setdefault("interpretations",[]).append({
+                    "action":action if action in ("facts","chat","clarify") else "unknown",
+                    "item_count":len(items) if isinstance(items,list) else None,"attempt":attempt+1})
+                if action in ("chat","clarify"):
+                    if set(plan)!={"action","reply"} or not safe(plan.get("reply"),250):
+                        raise ValueError("social_shape")
+                    if pages and action=="chat":
+                        raise ValueError("source_ignored")
+                    return finish(plan["reply"],action)
+                if action!="facts" or set(plan)!={"action","items"}:
+                    raise ValueError("unknown_action")
+                if not isinstance(items,list) or not 1<=len(items)<=2:
+                    raise ValueError("fact_items_count")
+                targets=[target(r) for r in items]
+                if len({t.identity() for t in targets})!=len(targets):
+                    raise ValueError("duplicate_target")
+                checked=decode(call("coverage",COVERAGE,dict(payload,targets=[identity_data(t) for t in targets])))
+                if not isinstance(checked,dict) or set(checked)!={"complete"} or checked["complete"] is not True:
+                    raise ValueError("incomplete_coverage")
                 break
             except (ValueError,TypeError,KeyError) as exc:
                 reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)) else "invalid_output"
                 report["events"].append("plan_rejected:"+reason)
                 if attempt:
                     return finish("Não consegui interpretar o pedido com segurança.","interpretation_failed")
+        if pages:
+            if len(targets)!=1 or len(pages)>3:
+                return finish("Indique até três fontes para um assunto por vez.","clarify")
+            targets=[replace(targets[0],page=pages[0],pages=tuple(pages),review=True)]
+        # Exact identity is cheap; only unresolved identities need semantic matching.
+        options={i:self.store.candidates(t) for i,t in enumerate(targets,1) if self.store.find(t) is None}
+        options={i:r for i,r in options.items() if r}
+        if options:
+            try:
+                matches=rows(call("match",MATCH,[dict(slot=i,request=identity_data(targets[i-1]),
+                    candidates=[{k:r[k] for k in ("id","subject","scope","property")} for r in candidates])
+                    for i,candidates in options.items()]),options)
+                for i,candidates in options.items():
+                    match=matches.get(i,{})
+                    if set(match)!={"slot","id"}:
+                        raise ValueError("match_shape")
+                    ref=match["id"]
+                    if ref is None: continue
+                    if type(ref) is not int:
+                        raise ValueError("match_shape")
+                    row=next((r for r in candidates if r["id"]==ref),None)
+                    if row is None: raise ValueError("unknown_ref")
+                    targets[i-1]=replace(targets[i-1],**{k:row[k] for k in
+                        ("subject","scope","property","category","subcategory","volatility")},ref=ref)
+            except (ValueError,TypeError,KeyError):
+                return finish("Não consegui relacionar o pedido à memória com segurança.","interpretation_failed")
+        if len({t.identity() for t in targets})!=len(targets):
+            return finish("Não consegui separar os fatos solicitados.","interpretation_failed")
+        self.last_targets=[identity_data(t) for t in targets]
         pending={}; answers={}
         for slot,t in enumerate(targets,1):
             item={"slot":slot,"subject":t.subject,"scope":t.scope,"property":t.property,"status":"pending"}
             report["items"].append(item)
             old=self.store.find(t)
             force=t.review or bool(t.page) or bool(t.claim and (not old or norm(t.claim)!=norm(old["value"])))
-            if old and fresh(old) and not force:
-                item.update(status="local",value=old["value"])
+            if old and force:
+                self.store.contest(t)
+            if old and fresh(old) and not force and not self.store.is_contested(t):
+                item.update(status="local",value=old["value"],event_id=old["event_id"],
+                            sources=[dict(url=s["url"],official=s["official"]) for s in json.loads(old["proof"])])
                 answers[slot]=t.label()+": "+old["value"]+"."
                 continue
             if not self.online:
@@ -410,7 +446,7 @@ class Coordinator:
                     except (sqlite3.Error,ValueError):
                         item["status"]="storage_error"
                         continue
-                    item.update(status="revalidated" if old and norm(old["value"])==norm(value) else "updated" if old else "learned",value=value)
+                    item.update(status="revalidated" if old and norm(old["value"])==norm(value) else "updated" if old else "learned",value=value,event_id=self.store.find(t)["event_id"])
                     answers[slot]=t.label()+": "+value+". "+ " ".join(s["url"] for s in selected)
                 else:
                     item["status"]="unverified"

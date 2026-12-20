@@ -233,3 +233,67 @@ de 4096 tokens, modelo, dependências, categorias e banco físico.
 Resultado local final: 13/13 novos testes e 991/991 na suíte integral;
 Pyflakes nos quatro arquivos Python e git diff --check aprovados.
 CI não acionada, conforme decisão anterior; sem benchmark do hardware real.
+
+## Identificação de conhecimentos em conversas espontâneas — 20/12/2026
+
+Base: `6a7c87ca5275783a030c55c84a222f1dedbe0c7b`. Prioridade 2 em andamento.
+
+- `backend/memory/knowledge_intake.py`: identifica uma afirmação pública
+  completa em comentários, perguntas confirmatórias e correções
+  espontâneas (por exemplo, “descobri que…”, “você sabia que…”, “na
+  verdade…”). Reutiliza as três famílias generalizadas e o verificador
+  histórico. O candidato é temporário: sujeito, relação e valor proposto,
+  sem escrita de candidato no SQLite nem promoção da afirmação do usuário.
+- Antes da pesquisa, consulta valor tipado e evidências verificadas
+  existentes. Concordância conhecida dispensa pesquisa e Qwen. Divergência
+  no modo híbrido pode acionar revalidação; no modo local, informa a
+  divergência com a evidência anterior, sem mudar o registro. Uma
+  afirmação nova no modo híbrido vira pergunta neutra, **sem o valor
+  proposto pelo usuário**. Isso reduz viés de confirmação, exposição de
+  dados e chamadas repetidas para conhecimentos já consolidados.
+- Reaproveita pesquisa existente, sem novo serviço ou ciclo de tentativas
+  adicional. Trechos admissíveis corroborados são comparados ao valor
+  proposto; o valor efetivamente sustentado, mesmo quando diferente,
+  é o candidato ao registro. Valor incompatível com conhecimento
+  já consolidado segue a política de contestação e correção anterior,
+  atomicamente. Sem evidência suficiente, abstém-se; não afirma ter
+  aprendido. O cache não é nova evidência de aquisição.
+- `knowledge_general.py` e `knowledge_learning.py`: recuperação tipada
+  (valor e resposta com procedência) compartilhada, não interpretação
+  de texto formatado para comparar fatos. O verificador histórico
+  também disponibiliza resposta com identificador de citação corrente.
+  `routes.py`: integração ao fluxo e descrição das capacidades de
+  aprendizado atualizada; distinção de conhecimento factual e avaliações.
+  Uma declaração integralmente verificável recebe resposta curta
+  determinística; em uma definição posterior, a classificação
+  aprendida é entregue ao Qwen para contextualizar a explicação.
+- Segurança: recusam-se turnos mistos, citações, código, hipóteses,
+  comandos, dados pessoais detectados e vocabulário de projeto privado.
+  Consulta ao registro confirmado de nome de projeto na conversa atual
+  impede que seu nome seja usado como assunto de pesquisa automática.
+  Falha nessa consulta bloqueia a transmissão do candidato. Modo Local,
+  pesquisa proibida, SINAPSE desligada e provedor não local são respeitados.
+  Filtro de privacidade continua parcial: nomes privados em outras
+  conversas, contextos fictícios anteriores, linguagem indireta e
+  dados não detectados exigem auditoria adicional; não há garantia de
+  identificação universal de informação privada.
+- `tests/test_knowledge_intake.py`: 12 novos testes com SQLite real
+  temporário; pesquisa e Qwen simulados. Cobrem afirmações e correções,
+  exclusões, busca neutra, fatos divergentes, deduplicação, recuperação
+  após apagar a conversa, privacidade, funcionamento local, controle de
+  SINAPSE e entrega da evidência ao Qwen numa definição subsequente.
+
+Limites: detecção conservadora de uma única relação completa por turno,
+com estruturas linguísticas reconhecidas. Não extrai automaticamente
+todas as afirmações em mensagens longas ou ambíguas, nem interpreta
+relações novas fora dos verificadores. Não há inferência adicional
+universal para extração, nem mudança nos 4096 tokens, pesos, banco
+físico ou dependências. A integração semântica assistida pelo Qwen,
+deduplicação com conhecimento curado, escopo de entidades, privacidade
+global, independência editorial e validação no hardware de referência
+seguem pendentes. O abastecimento inicial permanece no roadmap, após
+validação do aprendizado. Não declarar a prioridade 2 concluída.
+
+Verificação final local: 12/12 testes novos, 1003/1003 na suíte completa,
+Pyflakes nos cinco arquivos Python e git diff --check aprovados.
+CI não iniciada; as pesquisas e a inferência reais ainda não foram testadas.

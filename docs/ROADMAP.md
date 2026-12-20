@@ -9,7 +9,7 @@ requisitos transversais, não etapas adiáveis.
 | Ordem | Prioridade | Situação |
 | --- | --- | --- |
 | 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
-| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Extração semântica ampla e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica ampla, relações adicionais e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
 | 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
 | 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
 | 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |

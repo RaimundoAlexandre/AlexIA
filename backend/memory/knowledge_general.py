@@ -364,8 +364,14 @@ def is_contested(db, question):
         raise
 
 
-def learned_reply(db, text, *, today=None, private=query_contains_personal_data):
-    question = parse_question(text, private=private)
+@dataclass(frozen=True)
+class VerifiedFact:
+    value: str
+    reply: str
+
+
+def lookup_verified(db, question, *, today=None, private=query_contains_personal_data):
+    """Return a typed value and its validated local evidence, not a parsed reply."""
     if not question:
         return None
     try:
@@ -409,6 +415,13 @@ def learned_reply(db, text, *, today=None, private=query_contains_personal_data)
         return None
     if today - checked >= timedelta(days=365):
         answer += f" Informação verificada em {checked:%d/%m/%Y}; pode precisar de revisão."
-    return answer + "\n\nFontes · " + " · ".join(
+    reply = answer + "\n\nFontes · " + " · ".join(
         f"[{_publisher_key(url)}]({url})" for url in urls
     ) + " (registro local, sem pesquisa nesta resposta)."
+    return VerifiedFact(label, reply)
+
+
+def learned_reply(db, text, *, today=None, private=query_contains_personal_data):
+    fact = lookup_verified(db, parse_question(text, private=private),
+                           today=today, private=private)
+    return fact.reply if fact else None

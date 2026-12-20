@@ -299,8 +299,14 @@ def learn_from_research(db, question, metadata, *, today=None):
             or previous[4] == "contested" else "revalidated")
 
 
-def learned_foundation_reply(db, question, *, today=None):
-    """Return a local, stable fact; no automatic research or expiry deletion."""
+@dataclass(frozen=True)
+class VerifiedFoundation:
+    value: int
+    reply: str
+
+
+def lookup_foundation(db, question, *, today=None):
+    """Return a typed, validated local fact; no automatic research or expiry deletion."""
     domain = foundation_subject(question)
     if not domain:
         return None
@@ -332,4 +338,32 @@ def learned_foundation_reply(db, question, *, today=None):
     answer = f"A página oficial registra **{year}** como o ano de fundação."
     if today - checked >= timedelta(days=_VALIDITY_DAYS):
         answer += f" A informação foi verificada em {checked:%d/%m/%Y} e pode precisar de revisão."
-    return answer + f"\n\nFonte · [Página oficial]({source}) (registro local, sem pesquisa nesta resposta)."
+    return VerifiedFoundation(
+        year, answer + f"\n\nFonte · [Página oficial]({source}) (registro local, sem pesquisa nesta resposta)."
+    )
+
+
+def learned_foundation_reply(db, question, *, today=None):
+    fact = lookup_foundation(db, question, today=today)
+    return fact.reply if fact else None
+
+
+def confirmed_foundation(question, metadata, *, today=None):
+    """Current official observation with exact citation; never a model assertion."""
+    facts = verified_foundation(question, metadata, today=today or date.today())
+    if not facts or len({fact.year for fact in facts}) != 1:
+        return None
+    fact = facts[0]
+    if _credible_disagreement(metadata, fact.subject, {fact.year}):
+        return None
+    for item in metadata.get("sources", []):
+        if not isinstance(item, dict) or item.get("url") != fact.source:
+            continue
+        citation = item.get("citation_id")
+        if (isinstance(citation, str) and re.fullmatch(r"S\d{2}", citation)
+                and citation in (metadata.get("model_source_ids") or [])
+                and item.get("shown_to_model") is not False):
+            return VerifiedFoundation(
+                fact.year, f"A página oficial registra **{fact.year}** como o ano de fundação. [[SRC:{citation}]]"
+            )
+    return None

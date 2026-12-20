@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
-from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general
+from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -284,14 +284,18 @@ def _build_research_failure_reply(metadata: dict | None) -> str:
     )
 
 
-def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
+def _build_learning_capability_reply(provider: str, enabled: bool, *, sinapse_enabled: bool = False) -> str:
     """Descreve o aprendizado persistente implementado sem alegar treinamento do modelo."""
     lines = [
         "A AlexIA não faz fine-tuning nem treinamento contínuo do Qwen3-8B. Os pesos "
         "do modelo e o arquivo GGUF não são modificados pelas conversas ou avaliações.",
-        "Com a SINAPSE habilitada, posso reutilizar offline anos de fundação de entidades "
-        "conhecidas, verificados em trechos de páginas oficiais no modo híbrido. "
-        "Esses registros independem de votos e sobrevivem à exclusão da conversa.",
+        "Com a SINAPSE habilitada, posso identificar afirmações públicas completas nas "
+        "conversas: classificações neutras, capitais, personagens de animes e anos de "
+        "fundação de entidades conhecidas. Se forem novas ou divergentes, posso "
+        "pesquisá-las no modo híbrido; somente evidências adequadas permitem consolidação. "
+        "Os registros verificados são reutilizáveis offline, independem de votos e "
+        "sobrevivem à exclusão da conversa. A cobertura ainda é limitada e não compreende "
+        "todo conhecimento expresso em linguagem natural.",
         "O histórico fica no SQLite, com omissão de conteúdo sensível detectado. As avaliações "
         "brutas também registram o voto, a categoria, o comentário opcional e a data; "
         "alterações de voto geram eventos com o valor anterior e o novo.",
@@ -327,6 +331,9 @@ def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
         "Preferências declaradas explicitamente são armazenadas separadamente, quando o sistema "
         "reconhece o assunto ou escopo.",
     ]
+    if not sinapse_enabled:
+        lines.append("A SINAPSE está desativada; a aquisição e a recuperação factual por ela "
+                     "não são aplicadas nesta configuração.")
     if not enabled:
         lines.append(
             "No momento, a opção de aprendizado está desativada: novos votos continuam sendo "
@@ -2139,7 +2146,8 @@ def _send_message(
                         research_metadata = None
             context_free = is_greeting or direct_reply is not None or research_audit_reply is not None
             learning_capability_reply = (
-                _build_learning_capability_reply(provider, feedback_learning_enabled)
+                _build_learning_capability_reply(provider, feedback_learning_enabled,
+                                                 sinapse_enabled=sinapse_enabled)
                 if literal_message_reply is None
                 and question_analysis.topic == "learning_capabilities"
                 else None
@@ -2150,6 +2158,11 @@ def _send_message(
             general_items = ()
             confirmed_general = None
             general_contested = False
+            intake = None
+            intake_fact = None
+            intake_answer = None
+            intake_private = False
+            learning_query = content
             if (sinapse_enabled and provider == "local" and not context_free
                     and literal_message_reply is None and not archived_artifact_context
                     and not referenced_message_context and not private_turn
@@ -2157,8 +2170,26 @@ def _send_message(
                     and not question_analysis.requires_conversation_context):
                 general_question = knowledge_general.parse_question(
                     content, allow_search=True, private=_private_text)
+                # A statement is a candidate, never a source. Respect other
+                # routing intents and ask a neutral question, excluding its value.
+                if (general_question is None and not source_retry_query and not requested_page
+                        and not place_summary_plan and question_analysis.topic == "general"
+                        and question_analysis.intent in {"general_question", "continuity_follow_up"}):
+                    intake = knowledge_intake.detect(content, private=_private_text)
                 try:
-                    if not question_analysis.explicit_search_requested:
+                    if intake:
+                        intake_private = knowledge_intake.concerns_private_project(db, conversation_id, intake)
+                        if intake_private:
+                            intake = None
+                        else:
+                            learning_query = intake.query
+                            general_question = intake.question
+                            intake_fact = knowledge_intake.lookup(db, intake, private=_private_text)
+                            if (intake_fact and not question_analysis.explicit_search_requested
+                                    and (intake.agrees(intake_fact.value) or operation_mode != "hybrid"
+                                         or question_analysis.external_search_prohibited)):
+                                learned_answer = knowledge_intake.local_reply(intake, intake_fact)
+                    elif not question_analysis.explicit_search_requested:
                         learned_answer = knowledge_learning.learned_foundation_reply(db, content)
                         if learned_answer is None and general_question:
                             learned_answer = knowledge_general.learned_reply(db, content, private=_private_text)
@@ -2169,6 +2200,13 @@ def _send_message(
                     if general_question and not learned_answer and not learned_context:
                         general_contested = knowledge_general.is_contested(db, general_question)
                 except sqlite3.Error as exc:
+                    # Failure to check privacy or local deduplication is not
+                    # authorization to send a new candidate outside the app.
+                    if intake:
+                        intake_private = True
+                        intake = None
+                        general_question = None
+                        learning_query = content
                     logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
@@ -2276,8 +2314,14 @@ def _send_message(
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
             or learned_answer is not None or bool(learned_context),
         )
-        if (research_action == ResearchAction.NONE and general_question
-                and (general_question.relation in {"public_anime", "public_capital"} or general_contested)
+        if intake_private:
+            research_action = ResearchAction.NONE
+            if question_analysis.explicit_search_requested:
+                research_metadata = {"status": "privacy_blocked", "provider": None,
+                                     "sources": [], "notice_in_response": True}
+                direct_reply = _build_research_failure_reply(research_metadata)
+        if (research_action == ResearchAction.NONE and (intake or general_question)
+                and (intake or general_question.relation in {"public_anime", "public_capital"} or general_contested)
                 and not learned_answer and not learned_context
                 and not question_analysis.external_search_prohibited
                 and not private_turn and operation_mode == "hybrid"
@@ -2338,8 +2382,9 @@ def _send_message(
                     )
                 else:
                     research_context, research_metadata = execute_research(
+                        learning_query if intake else
                         source_retry_query or question_analysis.public_place_query or content,
-                        topic=question_analysis.topic,
+                        topic="general" if intake else question_analysis.topic,
                     )
             except Exception:
                 # Network/research failures must not prevent a local response.
@@ -2430,6 +2475,9 @@ def _send_message(
                         "\nClassificação pública corroborada (não é uma definição completa): "
                         + confirmed_general
                     )
+            if research_succeeded and intake:
+                intake_answer = knowledge_intake.research_reply(
+                    intake, confirmed_general, general_items, research_metadata)
             if research_succeeded and (place_summary_plan or public_place_subject(
                 normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
             )):
@@ -2513,7 +2561,7 @@ def _send_message(
         )
         consultation = sinapse.Consultation(verified_answer=learned_answer)
         research_complement = research_succeeded and is_research_complement_candidate(question_analysis)
-        if learned_answer is None and should_consult_sinapse(
+        if learned_answer is None and intake is None and should_consult_sinapse(
                 enabled=sinapse_enabled, provider=provider, context_free=context_free,
                 literal_reply=literal_message_reply is not None,
                 learning_reply=learning_capability_reply is not None,
@@ -2555,6 +2603,21 @@ def _send_message(
             answer = music_research_reply
         elif youtube_research_reply is not None:
             answer = youtube_research_reply
+        elif intake and use_verified_answer:
+            answer = consultation.verified_answer
+        elif intake:
+            if intake_answer:
+                answer = intake_answer
+            elif intake_fact:
+                answer = ("Não consegui revalidar essa afirmação agora. "
+                          + knowledge_intake.local_reply(intake, intake_fact))
+            elif research_failure_reply is not None:
+                answer = research_failure_reply + "\n\nA afirmação ainda não foi corroborada."
+            elif general_contested:
+                answer = "Esse conhecimento possui informações divergentes; não consegui confirmá-lo."
+            else:
+                answer = ("Ainda não consegui corroborar essa informação com fontes suficientes. "
+                          "Não vou tratá-la como um fato confirmado.")
         elif research_failure_reply is not None:
             if question_analysis.requires_factual_evidence:
                 status = (research_metadata or {}).get("status")
@@ -2823,12 +2886,12 @@ def _send_message(
                     and not question_analysis.requires_conversation_context
                     and not question_analysis.requires_current_information
                     and not source_retry_query and not requested_page and not place_summary_plan
-                    and (knowledge_learning.foundation_subject(content, allow_search=True)
+                    and (knowledge_learning.foundation_subject(learning_query, allow_search=True)
                          or general_items)):
                 db.execute("SAVEPOINT sinapse_learning")
                 try:
-                    historical = knowledge_learning.foundation_subject(content, allow_search=True)
-                    decision = (knowledge_learning.learn_from_research(db, content, research_metadata)
+                    historical = knowledge_learning.foundation_subject(learning_query, allow_search=True)
+                    decision = (knowledge_learning.learn_from_research(db, learning_query, research_metadata)
                                 if historical else knowledge_general.learn(db, general_question, general_items))
                     if decision == "contested":
                         answer = (("Encontrei informações divergentes sobre o ano de fundação. "

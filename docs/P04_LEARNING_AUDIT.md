@@ -524,3 +524,49 @@ prioridades. Preservar janela de 4096 tokens e requisitos de eficiência.
 Retomar depois da restauração dos créditos, começando pela reprodução
 dos casos em execução real, verificação das configurações/versão e
 testes de regressão. Não declarar a prioridade 2 concluída.
+
+#### Evidência adicional dos logs fornecidos pelo proprietário — 20/12/2026
+
+Origem: `Get-Content .\Logs\server-pipeline.log -Tail 10`, executado
+no PowerShell 5.1. Registro das observações, não reprodução pelo agente.
+
+| Horário local | Modo / SINAPSE | Pesquisa / geração | Tempo total |
+| --- | --- | --- | --- |
+| 05:02:57 | local (provedor), hybrid (modo), sem_resultado | 0 fontes, sem pesquisa externa, 1 tentativa Qwen | 1313,15 ms |
+| 05:07:44 | local (provedor), hybrid (modo), nao_aplicavel | Tavily Search, status ok, cache=api, 1 fonte, 1 tentativa Qwen | 13082,66 ms |
+
+Entre os dois registros: última aba encerrada às 05:04:07 e servidor
+llama.cpp encerrado, porta 8081 liberada (observado no log); nova aba
+às 05:06:56. No segundo turno, preparação do servidor de 7643,70 ms,
+pesquisa externa de 2008,56 ms, geração de 3,38 s, 1924 tokens de
+entrada e 240 de saída; fase geração/resposta de 11028,93 ms, incluindo
+outras atividades. Não atribuir toda a latência à SINAPSE nem inferir
+RAM/VRAM a partir desses tempos. Entre os domínios retornados constam
+juletopi.github.io, skdesu.com, www.omelete.com.br, en.wikipedia.org,
+br.ign.com, www.cyberpunk.net e es.wikipedia.org; o log informa apenas
+uma fonte, sem identificar qual foi selecionada nesse trecho.
+
+**Diagnóstico e limites:** `sem_resultado` indica que a consulta à
+SINAPSE não produziu resposta direta/contexto registrado nesse turno;
+`nao_aplicavel` não demonstra recuperação e pode ocorrer quando o fluxo
+não consulta a coleção, inclusive em outras etapas do pipeline. Nenhum
+dos dois termos comprova ausência de fatos persistidos. O log não
+identifica a pergunta, o assunto, o fato consultado nem a decisão de
+persistência; não associar os dois registros a casos específicos sem
+evidências adicionais. Ambos os turnos foram no modo Híbrido apesar
+do provedor local; reinício observado, mas recuperação offline não
+comprovada. Caracteres corrompidos na exibição (mojibake) podem decorrer
+da leitura UTF-8 pelo PowerShell 5.1; verificar com
+`Get-Content .\Logs\server-pipeline.log -Encoding UTF8 -Tail 10`
+antes de classificar como defeito do backend.
+
+**Retomada:** conferir versão e configuração; comparar fatos e eventos
+SQLite antes/depois de um conhecimento novo suportado; repetir em um
+chat realmente novo, com modo Local após reinício manual; correlacionar
+decisão de aprendizado, recuperação e resposta. No painel SINAPSE
+planejado, distinguir recuperação direta, contexto disponibilizado ao
+Qwen, consulta sem resultado, ausência de consulta e estado da
+persistência, com rastreabilidade mínima e sem dados pessoais. Planejar
+diagnóstico da seleção de fontes e medição separada de tempo de
+inicialização/geração/pesquisa em execução real. Nenhuma mudança de
+código, prioridade, testes ou configuração nesta etapa.

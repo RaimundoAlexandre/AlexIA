@@ -407,3 +407,31 @@ Registrar somente presença dos nomes esperados e comprimento da resposta,
 sem gravar a saída bruta. Essa comparação diagnóstica não conta como prova
 de aprendizado ou correção factual e não substitui os critérios de aprovação.
 Fonte: https://huggingface.co/Qwen/Qwen3-8B (Best Practices).
+
+
+### Revisão memory-first-v4 (relatório real de 20/12/2026)
+
+O relatório v3 registrou a entidade como uma expressão nominal completa,
+e depois como nome simples na correção; a propriedade também mudou de
+"criada por" para "criador". Isso gerou duas chaves e deixou o fato antigo
+disponível. A segunda entidade foi registrada com a relação "é".
+A revisão normaliza a identidade com os trechos gramaticais explícitos e
+o nome literal, antes de consultar/operar na tabela de fatos. Expressões
+ambíguas permanecem sob interpretação semântica; não há catálogo de nomes
+de assuntos nem alteração na classificação aprovada. Uma seleção de
+memória conflitante com a relação explícita volta à interpretação.
+A contestação mantém a pergunta anterior pertinente, sem a resposta
+possivelmente incorreta, e usa a relação já registrada no contexto quando
+unívoca. Escopo de tipo genérico é expandido somente quando o título
+literal está no contexto de maneira inequívoca. Saudações não exigem pesquisa.
+
+Regressão: reproduz as saídas semânticas observadas no último relatório
+(full noun phrases, copula, escopo genérico, verificação sem relação),
+confirma atualização em vez de inserção duplicada, recuperação após
+reabertura e ausência do valor substituído. O critério do diário exige
+também exatamente dois fatos, e o de identidade exige os nomes canônicos.
+São testes locais de Python/SQLite com respostas Qwen simuladas. Ainda
+é necessária a execução com o Qwen3.5-4B real no Windows; não há aprovação
+do aprendizado em produção nem migração de bancos antigos. O ensaio
+cria um banco separado a cada execução. Mantidos 4096 tokens, limite de
+chamadas, fontes, pastas de relatório e projeto original intacto.

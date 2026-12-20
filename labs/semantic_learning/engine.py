@@ -29,6 +29,8 @@ property fabricante, claim Y. Nunca use o valor Y como subject nesse pedido.
 Use nomes literais, mesmo inéditos. scope vazio, salvo contexto que distingue
 homônimos. Se a pessoa ou personagem é perguntado dentro de uma obra já
 mencionada, use o nome literal da obra no scope. Não use a resposta no scope.
+Em uma contestação, property é a relação factual do pedido anterior sobre
+a mesma entidade, nunca "verificação" ou "correção".
 review=true só para contestação ou
 verificação solicitada. Separe os fatos atuais (até dois). Classifique a entidade
 e não a resposta (linguagem: tecnologia/programacao; país: geografia/paises).
@@ -56,7 +58,7 @@ FACT_REQUEST = re.compile(r"\b(?:quem|qual|quais|quando|onde|quanto|conhece|fale
 # Literal grammatical spans, used only when the message contains an
 # unambiguous assertion. They are not facts or proof.
 PASSIVE = re.compile(r"^(?P<entity>.+?)\s+(?:foi|foram|era|eram)\s+"
-                     r"[\w-]+\s+por\s+(?P<value>.+)$",re.I)
+                     r"(?P<verb>[\w-]+)\s+por\s+(?P<value>.+)$",re.I)
 COPULA = re.compile(r"^(?P<entity>.+?)\s+(?:é|são)\s+(?P<value>.+)$",re.I)
 CLAUSE_SEPARATOR = re.compile(
     r"\s+e\s+(?=(?:o|a|os|as)\s+[^.!?]+?\s+(?:foi|foram|é|são|era|eram)\s+)",re.I)
@@ -81,7 +83,8 @@ def assertion_roles(text):
             if re.search(r"\b(?:eu|nos|voce|meu|minha|meus|minhas|seu|sua|seus|suas|nosso|nossa)\b",norm(entity)):
                 continue
             if safe(entity,160) and safe(value,160) and not re.search(r"\be\b",norm(value)):
-                roles.append({"entity_span":entity,"asserted_value":value})
+                roles.append({"entity_span":entity,"asserted_value":value,
+                              "predicate":m.groupdict().get("verb") or "é"})
     return roles if len(roles)<=2 else []
 
 def named_challenge(text,previous):
@@ -110,7 +113,8 @@ def social_only(text):
     # Limit context pollution for standalone courtesies. Qwen still writes the answer.
     return bool(re.fullmatch(r"(?:oi|ola|bom dia|boa tarde|boa noite|"
                              r"(?:otimo |muito )?obrigad[oa]|valeu|"
-                             r"so te agradeci|so agradeci)[!.?\s]*",norm(text)))
+                             r"so te agradeci|so agradeci)[!.?\s]*",norm(text)) or re.fullmatch(
+        r"(?:oi|ola|bom dia|boa tarde|boa noite)[!.?\s]+(?:pode|poderia) me ajudar[!.?\s]*",norm(text)))
 
 def missing_named_target(text,targets):
     # A narrow guard for coordinated explicit names. Do not infer subjects from
@@ -259,6 +263,70 @@ class Target:
 
     def label(self):
         return self.subject + (f" ({self.scope})" if self.scope else "") + " — " + self.property
+
+# Literal noun-phrase identity, not topic-specific rules. Preserve proper names
+# and scopes; only strip an explicit lower-case descriptive prefix.
+NAME_TAIL = re.compile(r"[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*(?:\s+(?:(?:de|da|do|das|dos|e)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*)*$")
+DESCRIPTOR = re.compile(r"(?i:os?|as?)\s+([a-zà-ÿ][\w-]*(?:\s+[a-zà-ÿ][\w-]*)*)\s+(.+)")
+RELATION = re.compile(r"(?i:os?|as?)\s+([a-zà-ÿ][\w-]*(?:\s+[a-zà-ÿ][\w-]*)*?)\s+(?:de|do|da|dos|das)\s+(.+)")
+RELATION_ALIASES = {x:"criador" for x in ("criador","criadora","criado por","criada por",
+                    "criados por","criadas por","criou","creator","autoria da criacao")}
+GENERIC_REVIEW = {"verificacao","verificar","correcao","confirmacao","revisao","conferencia"}
+
+def relation_name(value):
+    value=" ".join(value.replace("_"," ").split())
+    return RELATION_ALIASES.get(norm(value),value)
+
+def entity_name(span):
+    match=DESCRIPTOR.fullmatch(span)
+    if match and NAME_TAIL.fullmatch(match[2]):
+        return match[2]
+    return span
+
+def factual_identity(t,role=None):
+    subject=entity_name(t.subject)
+    prop=relation_name(t.property)
+    if role:
+        span=role["entity_span"]
+        # In "a [relação] de [entidade] é [valor]", the entity is
+        # the possessor, and the relation is literal, not the copula.
+        relation=RELATION.fullmatch(span) if role["predicate"]=="é" else None
+        if relation:
+            name=NAME_TAIL.fullmatch(relation[2]) or NAME_TAIL.search(relation[2])
+            literal=relation_name(relation[1])
+            if name and (phrase(relation[2],subject) or phrase(span,t.subject)):
+                # Do not turn "a cidade de X é bonita" into a fact
+                # whose property is "cidade" rather than the planned attribute.
+                if norm(prop) in {"e","sao","ser",norm(literal)}:
+                    subject=name.group()
+                    prop=literal
+        elif role["predicate"]!="é":
+            name=entity_name(span)
+            if name!=span and phrase(span,t.subject):
+                subject=name
+            predicate=relation_name(role["predicate"]+" por")
+            if predicate=="criador" and norm(prop) in {"criador","criacao","autoria","criada","criado","por","e"}:
+                prop=predicate
+    return replace(t,subject=subject,property=prop)
+
+def contextual_scope(scope,history):
+    # A type alone ("anime", "livro", "empresa", etc.) is not an
+    # identity qualifier. Expand only an explicit name attached to it.
+    if not scope or not scope.islower() or len(scope.split())>2:
+        return scope
+    names=[]
+    for h in history:
+        m=re.search(r"(?<!\w)"+re.escape(scope)+r"\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][^.!?;]{0,95})",h["user"],re.I)
+        if m:
+            title=m[1].strip()
+            if safe(title,100) and all(NAME_TAIL.fullmatch(part.strip()) for part in title.split(":")):
+                names.append(title)
+    return names[0] if len(set(names))==1 else scope
+
+def dispute_history(text,history):
+    # Retain the prior question, not its potentially incorrect answer.
+    return [{"user":h["user"],"assistant":"[resposta anterior omitida]"} for h in history
+            if any(phrase(h["user"],n) for n in re.findall(r"[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*",text))]
 
 def valid_url(url):
     try:
@@ -455,9 +523,10 @@ class Coordinator:
         clear_factual=bool(roles or factual_question(text) or pages or CHALLENGE.search(norm(text)))
         # An explicitly named dispute has its own target. Prior subjects/claims
         # must not contaminate it; a bare dispute still needs the last context.
-        isolated=courtesy or explicit_review
-        payload={"history":[] if isolated else self.history,
-                 "last_targets":[] if isolated else self.last_targets,
+        prior=dispute_history(text,self.history) if explicit_review else self.history
+        prior_targets=[t for t in self.last_targets if phrase(text,t["subject"])] if explicit_review else self.last_targets
+        payload={"history":[] if courtesy else prior,
+                 "last_targets":[] if courtesy else prior_targets,
                  "message":text or "[fonte indicada]","supplied_sources":len(pages)}
         if roles:
             payload["asserted_roles"]=roles
@@ -491,7 +560,16 @@ class Coordinator:
                             if len(matches)!=1:
                                 raise ValueError("asserted_entity_missing")
                             i=matches[0]
-                            proposed[i]=replace(proposed[i],claim=role["asserted_value"])
+                            relation=RELATION.fullmatch(role["entity_span"]) if role["predicate"]=="é" else None
+                            if relation and phrase(relation[2],proposed[i].subject) and norm(
+                                    relation_name(relation[1]))!=norm(proposed[i].property):
+                                raise ValueError("asserted_identity_mismatch")
+                            updated=factual_identity(replace(proposed[i],claim=role["asserted_value"]),role)
+                            # The selector cannot silently turn a different stored
+                            # relation into the relation explicitly asserted.
+                            if updated.identity()!=proposed[i].identity():
+                                raise ValueError("asserted_identity_mismatch")
+                            proposed[i]=updated
                     if plain_question and not contextual:
                         mentioned={norm(t.subject) for t,_,_ in records if phrase(text,t.subject)}
                         if not mentioned<={norm(t.subject) for t in proposed}:
@@ -515,7 +593,7 @@ class Coordinator:
                 try:
                     data=dict(payload)
                     if attempt:
-                        data["repair"]=dict(error=reason,instruction="Corrija apenas o plano. Entidade é o assunto; o valor alegado não é entidade. Não acrescente alvos antigos.")
+                        data["repair"]=dict(error=reason,instruction="Corrija apenas o plano. Entidade é o assunto; o valor alegado não é entidade. Em contestação, recupere a relação factual da pergunta anterior sobre o alvo citado. Não acrescente alvos antigos.")
                     stage="interpret_facts" if retry_facts else "interpret"
                     plan=decode(call(stage,FACT_PLAN if retry_facts else PLAN,data))
                     if not isinstance(plan,dict):
@@ -534,7 +612,7 @@ class Coordinator:
                             raise ValueError("check_ambiguity")
                         if retry_facts:
                             raise ValueError("fact_request_unresolved")
-                        return finish(plan["reply"],action)
+                        return finish(plan["reply"],"chat" if courtesy else action)
                     if action!="facts" or set(plan)!={"action","items"}:
                         raise ValueError("unknown_action")
                     if not isinstance(items,list) or not 1<=len(items)<=2:
@@ -566,7 +644,7 @@ class Coordinator:
                                     raise ValueError("asserted_value_mismatch")
                             if len(matching)==1:
                                 i=targets.index(matching[0])
-                                targets[i]=replace(matching[0],claim=role["asserted_value"])
+                                targets[i]=factual_identity(replace(matching[0],claim=role["asserted_value"]),role)
                         for t in targets:
                             if any(phrase(r["asserted_value"],t.subject) for r in roles) and not any(
                                     phrase(r["entity_span"],t.subject) for r in roles):
@@ -578,6 +656,17 @@ class Coordinator:
                     targets=[replace(t,scope="") if t.scope and (not phrase(grounded,t.scope)
                              or any(x.claim and (phrase(x.claim,t.scope) or phrase(t.scope,x.claim))
                                     for x in targets)) else t for t in targets]
+                    targets=[factual_identity(t) for t in targets]
+                    targets=[replace(t,scope=contextual_scope(t.scope,payload["history"])) for t in targets]
+                    if CHALLENGE.search(norm(text)):
+                        for i,t in enumerate(targets):
+                            if norm(t.property) in GENERIC_REVIEW:
+                                known=[x for x in prior_targets if norm(x["subject"])==norm(t.subject)
+                                       and norm(x["scope"])==norm(t.scope)]
+                                if len(known)==1:
+                                    targets[i]=replace(t,property=known[0]["property"])
+                                else:
+                                    raise ValueError("missing_disputed_relation")
                     if len({t.identity() for t in targets})!=len(targets):
                         raise ValueError("duplicate_target")
                     if len(targets)==1 and CHALLENGE.search(norm(text)):

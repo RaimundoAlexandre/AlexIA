@@ -131,11 +131,13 @@ def validate(installation,directory,report,internet=False,*,spec=None,model=None
                 "context":found(context,{a:spec["new"]},{"local"}) and context["search_calls"]==0,
                 "privacy":privacy["status"]=="private_or_limit" and privacy["model_calls"]==privacy["search_calls"]==0 and privacy["facts"]==thanks["facts"],
                 "limits":q.calls<=MAX_MODEL and corpus.calls==(4 if probes else 3),
-                "journal":store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]==(4 if probes else 3),
+                "journal":(store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]==(4 if probes else 3)
+                           and store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0]==2),
                 "categories":{(r[0],r[1]) for r in store.db.execute("SELECT category,subcategory FROM facts")} in (
                     {("tecnologia","programacao"),("geografia","paises")},
                     {("tecnologia","software"),("geografia","paises")})}
-            checks["identity"]=store.db.execute("SELECT COUNT(*) FROM facts WHERE scope<>''").fetchone()[0]==0
+            identities=[(norm(r[0]),norm(r[1])) for r in store.db.execute("SELECT subject,scope FROM facts")]
+            checks["identity"]=sorted(identities)==sorted([(norm(a),""),(norm(b),"")])
             if probes:
                 checks["reject_false_correction"]=(found(dispute,{a:spec["new"]},{"revalidated"})
                     and dispute["search_calls"]==1 and "ziraldo" not in norm(dispute["answer"]))

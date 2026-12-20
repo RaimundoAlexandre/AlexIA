@@ -129,8 +129,8 @@ class EngineTest(unittest.TestCase):
         self.assertIn("plan_rejected:asserted_entity_missing",r["events"])
         self.assertEqual(q.call_args_list[0].args[0],"interpret_facts")
         self.assertEqual(q.call_args_list[0].args[2]["asserted_roles"],
-                         [{"entity_span":"O dispositivo Nimbo","asserted_value":"Uma Empresa"},
-                          {"entity_span":"a sede do grupo Vento","asserted_value":"Outra Cidade"}])
+                         [{"entity_span":"O dispositivo Nimbo","asserted_value":"Uma Empresa","predicate":"fabricado"},
+                          {"entity_span":"a sede do grupo Vento","asserted_value":"Outra Cidade","predicate":"é"}])
         search.assert_not_called()
 
     def test_fact_question_cannot_escape_as_chat_with_history(self):
@@ -150,8 +150,37 @@ class EngineTest(unittest.TestCase):
         r=c.turn("Você errou sobre Nimbo. O nome correto é Outra Pessoa. Verifique novamente.")
         self.assertEqual([x["subject"] for x in r["items"]],["Nimbo"])
         self.assertTrue(r["items"][0]["review"])
-        self.assertEqual(q.call_args.args[2]["history"],[])
+        self.assertEqual(q.call_args.args[2]["history"],[{"user":"Quem criou Nimbo e Vento?","assistant":"[resposta anterior omitida]"}])
         self.assertNotIn("asserted_roles",q.call_args.args[2])
+
+    def test_generic_review_reuses_prior_relation_without_other_subject(self):
+        q=Mock(return_value=model_plan(dict(item("Nimbo",review=True),property="verificação")))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.last_targets=[{"subject":"Nimbo","scope":"","property":"fabricante"},
+                        {"subject":"Vento","scope":"","property":"capital"}]
+        r=c.turn("Você errou sobre Nimbo. Confira novamente.")
+        self.assertEqual([(x["subject"],x["property"]) for x in r["items"]],[("Nimbo","fabricante")])
+        self.assertEqual(r["model_calls"],1)
+
+    def test_identity_does_not_strip_proper_names_or_change_attribute(self):
+        q=Mock(side_effect=[model_plan(dict(item("Rio de Janeiro"),property="descrição")),
+                            model_plan(dict(item("São Paulo"),property="descrição"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        r=c.turn("O Rio de Janeiro é bonito.")
+        self.assertEqual(r["items"][0]["subject"],"Rio de Janeiro")
+        r=c.turn("A cidade de São Paulo é bonita.")
+        self.assertEqual((r["items"][0]["subject"],r["items"][0]["property"]),("São Paulo","descrição"))
+
+    def test_assertion_does_not_overwrite_wrong_relation_selected_from_memory(self):
+        self.store.save(Target(**dict(item("Vento"),property="população")),"Valor anterior",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',
+            model_plan(dict(item("Vento"),property="capital")),
+            '{"items":[{"slot":1,"id":null}]}'])
+        c=Coordinator(self.store,q,Mock(),False)
+        r=c.turn("A capital do país Vento é Outra Cidade.")
+        self.assertIn("selection_rejected",r["events"])
+        self.assertEqual(r["items"][0]["property"],"capital")
+        self.assertEqual(self.store.db.execute("SELECT property,value FROM facts").fetchone()[:],("população","Valor anterior"))
 
     def test_referenced_question_uses_fact_schema_and_context(self):
         q=Mock(return_value=model_plan(dict(item("Praia Nimbo"),property="município")))

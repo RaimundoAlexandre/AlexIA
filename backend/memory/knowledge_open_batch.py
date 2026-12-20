@@ -234,7 +234,7 @@ def research(batch, execute_research, *, private=query_contains_personal_data, s
         properties = list(dict.fromkeys(i.plan.property for i in group))
         if len(properties) > 1 and "perfil" in properties:
             properties.remove("perfil")
-        query = group[0].plan.subject + " " + " ".join(properties)
+        query = " ".join(filter(None, (group[0].plan.subject, group[0].plan.scope, " ".join(properties))))
         if private(query):
             for item in group:
                 item.status, item.plan = "private", None
@@ -293,6 +293,7 @@ def verification_input(batch):
         if item.status != "pending" or not item.evidence:
             continue
         row = {"slot": item.slot, "subject": item.plan.subject, "property": item.plan.property,
+               **({"scope": item.plan.scope} if item.plan.scope else {}),
                "source_ids": [s.id for s in item.evidence],
                "official_ids": [s.id for s in item.evidence if s.official]}
         proposed_sources = {**sources, **{s.id: universal.sentences(s.text) for s in item.evidence}}

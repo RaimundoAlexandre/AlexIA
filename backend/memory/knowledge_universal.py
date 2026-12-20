@@ -48,6 +48,7 @@ INTERPRET_PROMPT = (
     "Retorne apenas JSON com subject (nome literal na mensagem), property (propriedade "
     "em português, curta, canônica, sem o valor; use perfil para visão geral), "
     "category e subcategory (IDs do catálogo), kind (question ou statement), claimed_value (valor literal ou null). "
+    "Use scope opcional para distinguir homônimos quando a obra ou entidade qualificadora aparece literalmente na mensagem. "
     "Use volatility stable para fatos históricos/imutáveis, variable para informações que mudam; "
     "se houver propriedades já registradas no contexto, use a mesma quando o significado for equivalente, "
     "nunca escolha apenas por palavras parecidas. Para vários conhecimentos independentes, retorne uma lista "
@@ -108,6 +109,11 @@ def _contains(text, value):
     return bool(re.search(r"(?<!\w)" + re.escape(norm(value)) + r"(?!\w)", norm(text)))
 
 
+def _scope_matches(text, scope):
+    normalize = lambda t: re.sub(r"[^\w]+", " ", norm(t)).strip()
+    return bool(re.search(r"(?<!\w)" + re.escape(normalize(scope)) + r"(?!\w)", normalize(text)))
+
+
 def eligible(text, *, private=query_contains_personal_data):
     # No topic vocabulary; exclude private/mixed instructions cheaply before Qwen.
     return (isinstance(text, str) and 12 <= len(text) <= 600
@@ -135,10 +141,11 @@ class Plan:
     kind: str
     claimed_value: str | None = None
     volatility: str = "variable"
+    scope: str | None = None
 
     @property
     def key(self):
-        return norm(self.subject)
+        return norm(self.subject) + (" | " + norm(self.scope) if self.scope else "")
 
     @property
     def relation(self):
@@ -146,22 +153,27 @@ class Plan:
 
     @property
     def query(self):
-        return self.subject + " " + self.property
+        return " ".join(filter(None, (self.subject, self.scope, self.property)))
 
     def audit(self):
-        return {key: getattr(self, key) for key in
-                ("subject", "property", "category", "subcategory", "kind", "volatility")}
+        row = {key: getattr(self, key) for key in
+               ("subject", "property", "category", "subcategory", "kind", "volatility")}
+        if self.scope:
+            row["scope"] = self.scope
+        return row
 
 
 def _plan_item(item, original, private):
     try:
-        if (not isinstance(item, dict) or set(item) - {"claimed_value", "volatility"} != {
+        if (not isinstance(item, dict) or set(item) - {"claimed_value", "volatility", "scope"} != {
                 "subject", "property", "category", "subcategory", "kind"}):
             return None
         plan = Plan(**item)
         require_location(plan.category, plan.subcategory)
         if (not _safe(plan.subject, 100, private)
                 or not _contains(original, plan.subject)
+                or (plan.scope is not None and (not _safe(plan.scope, 100, private)
+                    or not _contains(original, plan.scope) or norm(plan.scope) == norm(plan.subject)))
                 or not _safe(plan.property, 65, private)
                 or plan.kind not in ("question", "statement")
                 or plan.volatility not in ("stable", "variable")
@@ -267,6 +279,8 @@ def compatible_plan(question):
 
 
 def legacy_question(plan):
+    if plan.scope:
+        return None
     for relation, aliases in _LEGACY_PROPERTIES.items():
         if (plan.relation == relation_key(aliases[0])
                 and (plan.category, plan.subcategory) == _RELATIONS[relation]):
@@ -282,11 +296,12 @@ def relation_candidates(plan):
     return tuple(dict.fromkeys(keys))
 
 
-def stored_plan(db, subject, prop, *, private=query_contains_personal_data):
+def stored_plan(db, subject, prop, *, scope=None, private=query_contains_personal_data):
     """Resolve only unambiguous keys. lookup still verifies journal, source and date."""
-    if not _safe(subject, 100, private) or not _safe(prop, 65, private):
+    if (not _safe(subject, 100, private) or not _safe(prop, 65, private)
+            or (scope is not None and not _safe(scope, 100, private))):
         return None
-    plan = Plan(subject, prop, "", "", "question")
+    plan = Plan(subject, prop, "", "", "question", scope=scope)
     keys = relation_candidates(plan)
     rows = db.execute("SELECT category,subcategory FROM sinapse_learned_facts "
                       "WHERE subject=? AND relation IN (" + ",".join("?" for _ in keys) + ") LIMIT 2",
@@ -317,8 +332,14 @@ def exact_questions(db, text, *, private=query_contains_personal_data):
         splits = list(re.finditer(r" d[aeo] ", body, re.I))
         if len(splits) > 5:
             return None
-        choices = [p for sep in splits if (p := stored_plan(
-            db, body[sep.end():], body[:sep.start()], private=private))]
+        choices = []
+        for sep in splits:
+            subject = body[sep.end():]
+            scoped = re.fullmatch(r"(.+?) \(([^()]+)\)", subject)
+            p = stored_plan(db, scoped[1] if scoped else subject, body[:sep.start()],
+                            scope=scoped[2] if scoped else None, private=private)
+            if p:
+                choices.append(p)
         if len(choices) != 1:
             return None
         plans.append(choices[0])
@@ -413,6 +434,11 @@ def correction_target(db, conversation_id, before, *, private=query_contains_per
             if not isinstance(prior, dict) or not prior.get("registered_page_check"):
                 return None
             text = re.sub(r"https://\S+", "", text).strip()
+            if not eligible(text, private=private):
+                item = prior.get("universal_plan") or {}
+                text = "Qual a " + str(item.get("property", "")) + " de " + str(item.get("subject", "")) + "?"
+                if item.get("scope"):
+                    text += " " + str(item["scope"])
         except (TypeError, ValueError):
             return None
     return (text, rows[0]["id"]) if eligible(text, private=private) else None
@@ -429,7 +455,10 @@ def correction_plan(db, conversation_id, target, *, private=query_contains_perso
         item = metadata.get("universal_plan")
         if not isinstance(item, dict):
             return None
-        return parse_plan(json.dumps(item), target[0], private=private)
+        grounding = target[0]
+        if isinstance(metadata.get("learning_context"), str):
+            grounding = metadata["learning_context"]
+        return parse_plan(json.dumps(item), grounding, private=private)
     except (ValueError, TypeError, AttributeError):
         return None
 
@@ -496,7 +525,7 @@ def sources(metadata, *, plan=None, fresh_required=False, private=query_contains
             continue
         official = bool(plan and source.get("source_role") == "official_entity_domain"
                         and source.get("official_page_match") is True
-                        and _official_entity_domain_match(source, plan.subject)
+                        and _official_entity_domain_match(source, plan.scope or plan.subject)
                         and _official_topical_page_match(source, plan.query))
         result.append(Source(id_, url, _publisher_key(url), _excerpt(snippet, plan), official))
         if len(result) == 4:
@@ -534,6 +563,7 @@ def sentences(text):
 
 def verification_input(plan, evidence):
     return json.dumps({"subject": plan.subject, "property": plan.property,
+                       **({"scope": plan.scope} if plan.scope else {}),
                        "official_ids": [s.id for s in evidence if s.official],
                        "sources": {s.id: sentences(s.text) for s in evidence}}, ensure_ascii=False)
 
@@ -550,7 +580,8 @@ class Fact:
         return relation_key(self.property)
 
     def render(self, *, citations=False):
-        text = f"{self.plan.subject} — {self.property}: {self.value}."
+        subject = self.plan.subject + (f" ({self.plan.scope})" if self.plan.scope else "")
+        text = f"{subject} — {self.property}: {self.value}."
         return text + (" " + " ".join(f"[[SRC:{s.id}]]" for s in self.sources) if citations else "")
 
 
@@ -567,7 +598,7 @@ def verified_facts(plan, output, evidence, *, private=query_contains_personal_da
         if not isinstance(row, dict) or set(row) != {"subject", "property", "value", "evidence"}:
             return ()
         subject, prop, value, quotes = (row[k] for k in ("subject", "property", "value", "evidence"))
-        if (not _safe(subject, 100, private) or norm(subject) != plan.key
+        if (not _safe(subject, 100, private) or norm(subject) != norm(plan.subject)
                 or not _safe(prop, 65, private) or not _safe(value, 160, private)
                 or (norm(plan.property) != "perfil" and relation_key(prop) != plan.relation)
                 or not isinstance(quotes, dict) or len(quotes) not in (1, 2)):
@@ -584,6 +615,7 @@ def verified_facts(plan, output, evidence, *, private=query_contains_personal_da
             # Never let an extracted substring remove negation or uncertainty.
             if (not isinstance(quote, str) or quote not in pieces or not 15 <= len(quote) <= 360
                     or not _contains(quote, subject)
+                    or (plan.scope and not _scope_matches(quote, plan.scope))
                     or not _contains(quote, value) or private(quote)
                     or re.search(r"\.\.\.|…", quote) or _UNCERTAIN.search(norm(quote))
                     or (_NEGATION.search(norm(quote)) and not _NEGATION.search(norm(value)))):
@@ -648,14 +680,15 @@ def lookup(db, plan, *, today=None, private=query_contains_personal_data):
                         or _UNCERTAIN.search(norm(quote))
                         or (_NEGATION.search(norm(quote)) and not _NEGATION.search(norm(item["value"])))
                         or not _contains(quote, plan.subject) or not _contains(quote, item["value"])
+                        or (plan.scope and not _scope_matches(quote, plan.scope))
                         or private(quote)):
                     raise ValueError("Evidência inválida")
-                official = entry.get("official") is True and _official_entity_domain_match({"url": url}, plan.subject)
+                official = entry.get("official") is True and _official_entity_domain_match({"url": url}, plan.scope or plan.subject)
                 if not official and not _is_trusted_independent_source({"url": url}):
                     raise ValueError("Fonte inválida")
                 publishers.add(_publisher_key(url))
                 if len(proof) == 1 and (entry.get("official") is not True
-                        or not _official_entity_domain_match({"url": url}, plan.subject)):
+                        or not _official_entity_domain_match({"url": url}, plan.scope or plan.subject)):
                     raise ValueError("Autoridade inválida")
             if len(publishers) != len(proof):
                 continue

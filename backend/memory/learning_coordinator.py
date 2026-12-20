@@ -85,7 +85,23 @@ class LearningCoordinator:
     private: Callable
     conversation_id: int
 
-    def interpret(self, text):
+    def interpret(self, text, context=None):
+        if context:
+            grounding = (context + " " + text).strip()
+            if not knowledge.eligible(grounding, private=self.private):
+                return knowledge.Interpretation(())
+            prompt = (knowledge.INTERPRET_PROMPT +
+                      "\nEntrada contém contexto de mensagens do usuário e pedido atual. "
+                      "Interprete exclusivamente o pedido atual, resolva referências com o contexto. "
+                      "Se o sujeito for ambíguo, inclua scope com o nome literal da obra, local ou "
+                      "entidade que o identifica; para nomes curtos, scope é obrigatório. Nunca invente nomes nem fatos. Retorne um objeto JSON.")
+            output = self.propose(prompt, "Contexto: " + context + "\nPedido atual: " + text)
+            plan = knowledge.parse_plan(output, grounding, private=self.private)
+            if plan and not plan.scope and knowledge._contains(text, plan.subject):
+                # A named follow-up could refer to a different work or place.
+                # Ask for clarification if the planner didn't identify its scope.
+                return knowledge.Interpretation(())
+            return knowledge.Interpretation((plan,)) if plan else knowledge.Interpretation(())
         recovered = batch.recover_clauses(knowledge.Interpretation(()), text, private=self.private)
         if recovered.plans:
             return recovered
@@ -94,23 +110,26 @@ class LearningCoordinator:
         return knowledge.parse_interpretation(self.propose(prompt, text), text, private=self.private)
 
     def run(self, text, *, allow_web, interpretation=None, pinned=None, page=None,
-            recheck=False, explicit=False, correction_of=None, supplied=None):
+            recheck=False, explicit=False, correction_of=None, supplied=None, context=None):
         if not knowledge.eligible(text, private=self.private):
             return None
         if pinned:
             interpretation = knowledge.Interpretation((pinned,))
         elif not interpretation:
-            interpretation = self.interpret(text)
+            interpretation = self.interpret(text, context)
         plans = interpretation.plans
         if not interpretation.multiple and (len(plans) != 1 or not plans[0]):
             return None
         if not plans and not interpretation.has_more:
             return None
-        if page or supplied is not None:
+        pages = tuple(page) if isinstance(page, (tuple, list)) else (page,) if page else ()
+        if pages or supplied is not None:
             # Never fan out the evidence of a single page across other subjects.
             if interpretation.multiple or not allow_web:
                 return None
-            if page and not registered_page(page, plans[0].subject):
+            scope = " ".join(filter(None, (plans[0].subject, plans[0].scope)))
+            pages = tuple(p for p in pages if registered_page(p, scope))[:batch.MAX_SEARCHES]
+            if page and not pages:
                 return None
         recheck = bool(recheck or page or correction_of)
         with self.connect() as db:
@@ -120,17 +139,36 @@ class LearningCoordinator:
         cycle = Cycle(work, interpretation.multiple, {})
         if any(i.status == "pending" for i in work.items):
             def fetch(query, **options):
-                if page:
-                    options["requested_page"] = page
-                if supplied is None:
+                if pages:
+                    results, used = [], []
+                    for requested in pages:
+                        _, meta = self.search(query, **dict(options, requested_page=requested))
+                        if not isinstance(meta, dict):
+                            continue
+                        results.append(meta)
+                        used.extend(s for s in meta.get("sources") or []
+                                    if isinstance(s, dict) and _same_requested_page(s.get("url"), requested))
+                        if meta.get("status") in batch._STOP_STATUSES:
+                            break
+                    if len(pages) == 1:
+                        meta = dict(results[0]) if results else {"status": "error"}
+                        meta["sources"] = used
+                    else:
+                        meta = dict(next((m for m in results if m.get("sources")), results[0] if results else {}))
+                        # Reassign citation IDs only after merging exact, scoped pages.
+                        sources = [dict(s, citation_id=f"S{i:02d}", citation_number=i,
+                                        shown_to_model=True) for i, s in enumerate(used, 1)]
+                        meta.update(sources=sources, model_source_ids=[s["citation_id"] for s in sources],
+                                    status="ok" if sources else meta.get("status", "no_results"),
+                                    cache_status="api" if all(r.get("cache_status") == "api" for r in results) else "cache")
+                        work.searches += max(0, len(results) - 1)
+                    meta["registered_page_check"] = True
+                    meta["checked_pages"] = len(results)
+                elif supplied is None:
                     _, meta = self.search(query, **options)
                 else:
                     meta = supplied
                 meta = dict(meta) if isinstance(meta, dict) else {"status": "error"}
-                if page:
-                    meta["sources"] = [s for s in meta.get("sources") or []
-                                       if isinstance(s, dict) and _same_requested_page(s.get("url"), page)]
-                    meta["registered_page_check"] = True
                 if not cycle.multiple:
                     cycle.metadata = meta
                 return "", meta
@@ -146,6 +184,8 @@ class LearningCoordinator:
             item = work.items[0]
             if item.plan:
                 cycle.metadata["universal_plan"] = item.plan.audit()
+                if item.plan.scope:
+                    cycle.metadata["learning_context"] = item.plan.subject + " " + item.plan.scope
             if item.status == "local":
                 cycle.metadata.update(status="local_review" if recheck else "local_retrieved",
                                       sources=[], learning_decision="local_retrieved")

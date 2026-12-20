@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
 from backend.memory.learning_coordinator import LearningCoordinator
+from backend.analysis.public_followup import context_for as public_followup_context
 from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake, knowledge_batch, knowledge_universal, knowledge_open_batch
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
@@ -2117,8 +2118,21 @@ def _send_message(
             normalized_content = normalize_place_text(content)
             source_correction = bool(re.search(
                 r"\b(?:link|site|fonte) oficial\b|\b(?:atualize|troque|substitua|corrija|verifique) "
-                r"(?:a |essa |esta |o |sua |seu )?(?:fonte|link|site)\b", normalized_content))
+                r"(?:a |essa |esta |o |sua |seu )?(?:fonte|link|site)\b|\b(?:fontes? confiaveis|verifique aqui|verifica|verificar)\b", normalized_content))
             urls = list(dict.fromkeys(url.rstrip(".,;)]") for url in re.findall(r"https://[^\s<>\[\]()]+", content)))
+            large_source_text = len(content) > 2500 and bool(re.search(r"\b(?:site|fonte|pagina) oficial\b", normalized_content))
+            if large_source_text and not urls and not private_turn:
+                # The pasted document is not proof by itself. If an exact
+                # public page was supplied immediately before, re-fetch it
+                # without sending this document to Qwen or to Tavily.
+                for row in db.execute("SELECT content FROM messages WHERE conversation_id=? AND role='user' "
+                                      "AND id<? AND generation_status='completed' ORDER BY id DESC LIMIT 8",
+                                      (conversation_id, user_message_id)):
+                    candidates = re.findall(r"https://[^\s<>\[\]()]+", row[0])
+                    if len(candidates) == 1 and _municipal_page_target(candidates[0].rstrip(".,;)]")):
+                        urls = [candidates[0].rstrip(".,;)]")]
+                        source_correction = True
+                        break
             refers_page = bool(re.search(r"\b(?:essa|esta|nessa|dessa|a) (?:fonte|pagina|link)\b", normalized_content))
             if not urls and refers_page and source_correction and not private_turn:
                 prior = db.execute("SELECT research_metadata FROM messages WHERE conversation_id=? "
@@ -2138,7 +2152,20 @@ def _send_message(
             host_target = _municipal_page_target(page) if page else None
             inline = content.replace(urls[0], "").strip() if len(urls) == 1 else ""
             correcting_url = correction_review._MARKER.match(normalized_content)
-            if len(urls) == 1 and (source_correction or correcting_url or refers_page or url_only or "?" in inline) and not host_target:
+            if (len(urls) > 1 and source_correction and provider == "local" and sinapse_enabled
+                    and not private_turn and not question_analysis.external_search_prohibited):
+                target = knowledge_universal.correction_target(db, conversation_id, user_message_id, private=_private_text)
+                pinned = knowledge_universal.correction_plan(db, conversation_id, target, private=_private_text)
+                if pinned:
+                    scope = " ".join(filter(None, (pinned.subject, pinned.scope)))
+                    matching = tuple(url for url in urls if registered_page(url, scope))[:knowledge_open_batch.MAX_SEARCHES]
+                    if matching:
+                        universal_target, universal_previous_plan = target, pinned
+                        registered_retry = matching
+                        question_analysis = analyze_question(target[0])
+                if not registered_retry:
+                    page_correction_reply = "Qual informação deseja verificar nesses endereços? Preciso de um assunto público específico."
+            elif len(urls) == 1 and (source_correction or correcting_url or refers_page or url_only or "?" in inline) and not host_target:
                 if (provider == "local" and sinapse_enabled and not private_turn
                         and not question_analysis.external_search_prohibited):
                     target = knowledge_universal.correction_target(
@@ -2170,7 +2197,7 @@ def _send_message(
                                     db, candidate.subject, candidate.property, private=_private_text)
                                     or (pinned if pinned and pinned.key == candidate.key
                                         and pinned.relation == candidate.relation else candidate))
-                    elif (pinned and registered_page(urls[0], pinned.subject)
+                    elif (pinned and registered_page(urls[0], " ".join(filter(None, (pinned.subject, pinned.scope))))
                             and not analyze_question(target[0]).external_search_prohibited):
                         universal_target, universal_previous_plan = target, pinned
                         registered_retry = urls[0]
@@ -2181,7 +2208,7 @@ def _send_message(
             elif urls and (source_correction or correcting_url or ((url_only or refers_page) and host_target)):
                 recent_users = db.execute(
                     "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
-                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 4",
+                    "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 12",
                     (conversation_id, user_message_id),
                 ).fetchall()
                 previous_target = next((target for row in recent_users
@@ -2192,8 +2219,22 @@ def _send_message(
                         and not private_turn):
                     requested_page = page
                     name, state = host_target
-                    source_retry_query = "Me fale sobre a cidade de " + name + ", " + state.upper()
+                    prior_users = []
+                    prior_beach = False
+                    for row in reversed(recent_users):
+                        prior_beach = prior_beach or (analyze_question(row["content"], history=prior_users).public_place_query or "").startswith("Praias da cidade de ")
+                        prior_users.append({"role": "user", "content": row["content"]})
+                    source_retry_query = ("Praias da cidade de " if prior_beach else "Me fale sobre a cidade de ") + name + ", " + state.upper()
                     question_analysis = analyze_question(source_retry_query)
+                    if prior_beach:
+                        question_analysis = replace(question_analysis, requires_web_search=True,
+                                                    requires_factual_evidence=True, public_place_query=source_retry_query)
+                        if sinapse_enabled and provider == "local" and registered_page(page, name):
+                            page_statement = source_retry_query
+                            registered_retry = page
+                            requested_page = None
+                            universal_previous_plan = knowledge_universal.Plan(name.title(), "praia",
+                                                                              "geografia", "cidades", "question")
                 else:
                     page_correction_reply = ("Não consegui confirmar o município ou a página indicada. "
                                              "Informe o município e um endereço institucional HTTPS público, sem dados pessoais.")
@@ -2298,6 +2339,21 @@ def _send_message(
                     direct_reply = music_reply(music, unavailable=limit)
             if page_correction_reply:
                 direct_reply = page_correction_reply
+            if not urls and re.search(r"\b(?:vou|posso) (?:te )?(?:mandar|enviar|passar) (?:o |um |a )?(?:site|link|fonte)\b", normalized_content):
+                direct_reply = "Pode enviar o endereço. Vou verificar o conteúdo antes de responder."
+            if large_source_text and not requested_page and not registered_retry and not direct_reply:
+                direct_reply = ("Recebi o texto da fonte. Qual informação você quer confirmar? "
+                                "Vou verificá-la antes de registrar qualquer conhecimento.")
+            if re.fullmatch(r"(?:(?:eai|e ai)[, ]+)?(?:voce |vc )?(?:conseguiu|conseguio|consegui|ja) (?:verificar|confirmar|consultar|pesquisar)[?!.]*", normalized_content):
+                last = db.execute("SELECT research_metadata FROM messages WHERE conversation_id=? "
+                                  "AND role='assistant' AND id<? ORDER BY id DESC LIMIT 1",
+                                  (conversation_id, user_message_id)).fetchone()
+                previous = _stored_research_metadata(last[0]) if last else {}
+                if previous.get("factual_evidence_status") in {"corroborated", "excerpt_only"} or previous.get("learning_decision") in {"learned", "updated", "revalidated", "local_retrieved"}:
+                    direct_reply = "A verificação anterior foi concluída. Posso apresentar novamente as evidências registradas."
+                else:
+                    direct_reply = "Ainda não tenho uma confirmação verificável dessa informação. Posso tentar novamente com uma fonte pública específica."
+
             if universal_batch_clarify:
                 direct_reply = ("Qual conhecimento da resposta anterior está incorreto? "
                                 "Indique o assunto ou a propriedade para que eu possa revalidá-lo separadamente.")
@@ -2469,6 +2525,16 @@ def _send_message(
                         learned_answer, learned_context, intake_fact = None, "", None
                 except sqlite3.Error as exc:
                     logger.warning("Consulta ao protocolo aberto indisponível (%s)", type(exc).__name__)
+            if sinapse_enabled and provider == "local" and not context_free and not requested_page and not registered_retry and not fact_recheck:
+                beach_query = question_analysis.public_place_query or ""
+                beach_target = public_place_subject(normalize_place_text(beach_query)) if beach_query.startswith("Praias da cidade de ") else None
+                if beach_target:
+                    beach_plan = knowledge_universal.Plan(beach_target[0].title(), "praia", "geografia", "cidades", "question")
+                    # Reuse the verified public fact regardless of the old chat.
+                    found = knowledge_universal.lookup(db, beach_plan, private=_private_text)
+                    if found:
+                        learned_answer = "\n".join(f.render() for f in found)
+                        universal_local = True
             if sinapse_enabled and provider == "local" and operation_mode == "local" and not context_free:
                 try:
                     universal_available = bool(db.execute(
@@ -2702,7 +2768,12 @@ def _send_message(
         coordinator = LearningCoordinator(connect, open_proposal, open_search, _private_text, conversation_id)
         # Open-relation path for public questions and spontaneous claims not
         # handled by existing verifiers. All decisions share the request budget.
-        universal_input = page_statement or (universal_target[0] if universal_target else learning_query)
+        universal_input = page_statement or (universal_target[0] if universal_target else
+                                               question_analysis.public_place_query or learning_query)
+        followup_context = None
+        if not universal_target and not registered_retry and not requested_page and not question_analysis.public_place_query:
+            followup_context = public_followup_context(
+                universal_input, history, eligible=lambda t: knowledge_universal.eligible(t, private=_private_text))
         universal_curated = None
         if (sinapse_enabled and provider == "local" and not universal_target and not fact_recheck
                 and not context_free and not learned_answer and not intake and not general_question
@@ -2725,11 +2796,12 @@ def _send_message(
                 and not batch_result
                 and not python_review_context and not requested_page and not place_summary_plan
                 and (universal_target or not knowledge_municipal.target_for(content))
+                and (registered_retry or not (question_analysis.public_place_query or "").startswith("Praias da cidade de "))
                 and not archived_artifact_context and not referenced_message_context
                 and literal_message_reply is None and learning_capability_reply is None
                 and direct_reply is None and not question_analysis.requires_current_information
                 and (registered_retry or typed_interpretation or universal_target or universal_prior or (not context_free
-                     and not question_analysis.requires_conversation_context
+                     and (not question_analysis.requires_conversation_context or followup_context)
                      and question_analysis.topic in {"general", "technical_advice", "programming"}
                      and (question_analysis.intent in {"general_question", "continuity_follow_up"}
                           or (question_analysis.intent in {"programming_help", "technical_advice"}
@@ -2745,7 +2817,8 @@ def _send_message(
                     interpretation=typed_interpretation, page=registered_retry,
                     recheck=bool(fact_recheck or correction_review._MARKER.match(normalize_place_text(content))),
                     explicit=question_analysis.explicit_search_requested,
-                    correction_of=universal_target[1] if universal_target else None)
+                    correction_of=universal_target[1] if universal_target else None,
+                    context=followup_context)
                 if cycle and cycle.private:
                     intake_private, cycle = True, None
                 resolved = cycle.reply() if cycle else None
@@ -2760,6 +2833,16 @@ def _send_message(
                     cycle = None
             except (LocalModelError, sqlite3.Error, ValueError, TypeError, OSError) as exc:
                 logger.info("Aprendizado aberto indisponível (%s)", type(exc).__name__)
+        if (sinapse_enabled and provider == "local" and direct_reply is None
+                and not fact_recheck and not requested_page and not registered_retry
+                and (universal_target or correction_review.bare_contestation(content) or followup_context)):
+            if research_audit_reply is None and not learned_answer:
+                direct_reply = ("Não consegui identificar ou verificar com segurança o conhecimento. "
+                                "Qual assunto ou informação você quer que eu confira?")
+        if direct_reply and universal_target and research_metadata is None:
+            research_metadata = {"status": "unverified", "sources": [], "correction_of": universal_target[1]}
+        if urls and (source_correction or url_only) and not requested_page and not registered_retry and not direct_reply:
+            direct_reply = "Não consegui verificar os endereços indicados. Informe o assunto e uma página pública correspondente."
         if registered_retry and not direct_reply:
             direct_reply = "Não consegui verificar a página indicada. Nenhuma correção foi confirmada."
         research_action = choose_research(
@@ -2956,11 +3039,17 @@ def _send_message(
                     and not universal_attempted and generation_lease is not None
                     and generation_budget.remaining >= (2 if universal_legacy_plan else 3)
                     and (general_question or fact_recheck or public_profile_request(source_retry_query or content)
-                         or public_place_subject(normalize_place_text(source_retry_query or content)))
+                         or public_place_subject(normalize_place_text(source_retry_query or question_analysis.public_place_query or content)))
                     and not knowledge_learning.foundation_subject(learning_query, allow_search=True)):
                 try:
-                    target_text = source_retry_query or learning_query
-                    extra = coordinator.run(target_text, allow_web=True, pinned=universal_legacy_plan,
+                    target_text = source_retry_query or question_analysis.public_place_query or learning_query
+                    beach_target = (public_place_subject(normalize_place_text(target_text))
+                                    if target_text.startswith("Praias da cidade de ") else None)
+                    pinned_plan = universal_legacy_plan
+                    if beach_target:
+                        pinned_plan = knowledge_universal.Plan(beach_target[0].title(), "praia",
+                                                              "geografia", "cidades", "question")
+                    extra = coordinator.run(target_text, allow_web=True, pinned=pinned_plan,
                                             supplied=research_metadata, recheck=bool(fact_recheck))
                     if extra and extra.verified:
                         cycle = extra
@@ -3016,7 +3105,7 @@ def _send_message(
         model_user_content = source_retry_query or content
         if fact_recheck or (research_succeeded and (source_retry_query or public_profile_request(content))):
             selected_history = []
-        if question_analysis.public_place_query and research_succeeded and not source_retry_query:
+        if question_analysis.public_place_query and research_succeeded and (not source_retry_query or source_retry_query.startswith("Praias da cidade de ")):
             # Resolve "lá" once for retrieval and generation. Past assistant
             # guesses must not compete with the current external evidence.
             selected_history = []

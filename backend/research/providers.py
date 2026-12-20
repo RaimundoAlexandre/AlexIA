@@ -1675,8 +1675,27 @@ def safe_requested_place_page(value: str) -> str | None:
     return url
 
 
+def _municipal_scope(source, query):
+    """Bind municipal authority to a catalogued city explicitly named in the request."""
+    host = _source_host(source).removeprefix("www.")
+    match = re.fullmatch(r"([a-z0-9-]+)\.([a-z]{2})\.gov\.br", host)
+    if not match:
+        return False
+    slug, uf = match.groups()
+    city = slug.replace("-", "")
+    query = _normalized_search_text(query)
+    words = re.findall(r"[a-z0-9]+", query)
+    for i in range(len(words)):
+        for n in range(1, min(7, len(words) - i) + 1):
+            name = " ".join(words[i:i+n])
+            if re.sub(r"[^a-z0-9]", "", name) == city and uf in municipality_index().get(name, ()):
+                states = municipality_index()[name]
+                return len(states) == 1 or bool(re.search(r"\b" + uf + r"\b", query))
+    return False
+
+
 def registered_page(url, subject):
-    """Only curated first-party hosts and public page paths, never arbitrary URLs."""
+    """Accept scoped first-party or named encyclopedia pages, never arbitrary URLs."""
     if not isinstance(url, str) or not url.isascii() or len(url) > 240:
         return False
     try:
@@ -1686,6 +1705,11 @@ def registered_page(url, subject):
                 or not re.fullmatch(r"/[a-zA-Z0-9_./~-]+", parsed.path)
                 or ".." in parsed.path or "//" in parsed.path or query_contains_personal_data(url)):
             return False
+        if _municipal_scope({"url": url}, subject):
+            return True
+        if host in {"pt.wikipedia.org", "en.wikipedia.org"} and parsed.path.startswith("/wiki/"):
+            title = _normalized_search_text(parsed.path[len("/wiki/"):].replace("_", " "))
+            return bool(re.search(r"(?<!\w)" + re.escape(title) + r"(?!\w)", _normalized_search_text(subject)))
         return any((host in {domain, "www." + domain} or host in {"docs.python.org", "docs.microsoft.com"}
                     and host == "docs." + domain)
                    and any(re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
@@ -1720,7 +1744,7 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
         return False
     normalized_query = _normalized_search_text(query)
     location = public_place_subject(normalized_query)
-    if location and _municipal_domain_matches(source, *location):
+    if (location and _municipal_domain_matches(source, *location)) or _municipal_scope(source, query):
         return True
     for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
         if publisher != official_domain:
@@ -1929,7 +1953,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         "standard", "specification", "regulation", "policy", "research",
         "study", "report", "statistics", "dataset", "biography", "profile",
         "support", "safety", "security", "press", "news", "event", "faq", "origins",
-        "a cidade", "o municipio", "municipio", "conheca",
+        "a cidade", "o municipio", "municipio", "conheca", "turistic", "turismo", "tourism",
     )
     return any(marker in path or marker in title for marker in topical_markers)
 

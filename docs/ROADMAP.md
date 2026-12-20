@@ -41,6 +41,11 @@ requisitos transversais, não etapas adiáveis.
   A leitura de retorno e o evento aceito são exigidos antes de confirmar.
   Próximo passo da prioridade 2 é aprovar o ciclo com Qwen e Tavily reais
   e conferir a recuperação local em outro processo. Treinamento suspenso.
+- Novos diálogos orgânicos reprovaram continuidade, correções, páginas
+  fornecidas, homônimos e texto longo. Corrigidos encaminhamento para
+  verificação, qualificação de entidades, pesquisa limitada de páginas
+  exatas e reuso de recomendações verificadas. 1.115 regressões passaram;
+  falta validação real de títulos alternativos e diálogos inéditos.
 - Validação de 09h43 reprovada parcialmente. Python aprendido, revalidado
   e recuperado sem histórico, modelo ou rede. Linux sem confirmação semântica
   e página oficial sem trecho elegível. Seleção de frases e referências

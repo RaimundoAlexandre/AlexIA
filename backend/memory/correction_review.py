@@ -16,7 +16,7 @@ from backend.memory import knowledge_general as general, knowledge_intake as int
 _BARE = re.compile(
     r"(?:na verdade[, ]+)?(?:(?:voce|vc) (?:errou|se confundiu|(?:esta|ta) errad[oa])|"
     r"(?:isso |a resposta |essa informacao )?(?:esta errad[oa]|esta incorret[oa]|nao esta corret[oa]))"
-    r"[,.!?]*(?: (?:confira|verifique|corrija|pesquise)(?: novamente| de novo)?[.!?]*)?"
+    r"[,.!?]*(?: (?:confira|verifique|corrija|pesquise)(?: novamente| de novo)?(?: em (?:uma |outra )?fonte(?: oficial| confiavel)?)?[.!?]*)?|(?:continua|ainda esta) errad[oa][.!?]*|(?:vc|voce) (?:esta )?repetindo o mesmo erro(?:[, ].*)?|essa fonte e sobre .{1,100}"
 )
 _MARKER = re.compile(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|(?:voce|vc) (?:errou|se confundiu|(?:esta|ta) errad[oa])\b)")
 
@@ -68,10 +68,20 @@ def resolve(db, conversation_id, before, content, analysis, *, private):
     prior = rows[1]["content"]
     previous_analysis = analyze_question(prior)
     if (previous_analysis.external_search_prohibited or previous_analysis.requires_current_information
-            or previous_analysis.requires_conversation_context):
+            or (previous_analysis.requires_conversation_context and not previous_analysis.public_place_query)):
         return None
     candidate = intake.detect(prior, private=private)
-    query = candidate.query if candidate else prior
+    query = previous_analysis.public_place_query or (candidate.query if candidate else prior)
+    # Contextual recommendations may be a short location clarification. The
+    # previous turn already recorded the public query, never the personal text.
+    try:
+        previous = json.loads(rows[0]["research_metadata"] or "{}")
+        recorded = previous.get("query", "")
+        if (isinstance(recorded, str) and recorded.startswith("Praias da cidade de ")
+                and public_place_subject(norm(recorded)) and not private(recorded)):
+            query = recorded
+    except (AttributeError, TypeError, ValueError):
+        pass
     question = general.parse_question(query, allow_search=True, private=private)
     if not question:
         creators = general.creator_questions(query, private=private)

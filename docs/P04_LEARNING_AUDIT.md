@@ -1154,3 +1154,45 @@ do descarte nem prova que os dois editores sustentavam a mesma afirmação.
 - 1.106 testes aprovados após restabelecer a dependência Pyflakes exigida
   pelo projeto. SQLite real, Qwen/Tavily simulados nos testes automatizados.
   A validação de campo deve confirmar lote, página e recuperação de ambos.
+
+## 20/12/2026 — Testes orgânicos: continuidade, correção e fontes
+
+Material recebido: cinco chats (o quarto sem conteúdo) e transcrição
+complementar. Não foi fornecido novo JSON de campo nesta rodada.
+Reprovações: pedido de passeio após esclarecimento da cidade caiu no
+aprendizado de afirmação; a geração comum trocou a cidade e criou praias,
+personagens e atribuições a fontes sem pesquisa; correções e novos links
+não reabriram o ciclo; nomes curtos perderam o contexto da obra; texto
+colado excedeu o orçamento de prompt. Não há prova de persistência dos fatos
+mencionados na transcrição.
+
+- Encaminhar recomendações factuais e declarações de localidade que
+  respondem a um pedido adjacente ao mesmo alvo público. Revalidação
+  renovada em contestação, com preservação da entidade e sem enviar a
+  preferência/localidade pessoal como afirmação de aprendizado.
+- Contexto público breve de mensagens do usuário para consultas dependentes.
+  Qwen pode propor um qualificador literal (scope). Cada frase comprobatória
+  deve conter a entidade e o qualificador. A chave SQLite composta evita
+  colisões de homônimos, sem tabela nova, e a leitura exige o evento aceito.
+  Recuperação explícita por "Qual a propriedade de Nome (Escopo)?".
+- Páginas municipais cadastradas e Wikipédia vinculada ao assunto podem
+  ser verificadas por endereço exato. Até duas páginas por turno, com IDs
+  de citação reatribuídos; páginas do mesmo editor não corroboram entre si.
+  O endereço raiz sem caminho temático e páginas fora do escopo continuam
+  inelegíveis. Pedido de fonte sem alvo resolvido solicita esclarecimento.
+- Agradecimento e oferta de envio de link não devem gerar uma pesquisa
+  fictícia. Pedidos de estado da verificação respondem a partir dos
+  metadados. Texto longo atribuído a fonte oficial retorna ao endereço
+  municipal anterior quando identificável; caso contrário solicita o fato
+  específico. O texto não é tratado como prova autenticada nem enviado
+  integralmente ao modelo. Contexto de 4096 preservado.
+- Nove regressões novas cobrem rotas, correção repetida, localização,
+  qualificação de homônimos, duas páginas, fontes não verificadas, texto
+  longo, recomendação aprendida e recuperação independente de outro chat.
+  Suíte completa: 1.115 aprovados. Pyflakes e diff check aprovados.
+- Limitações: equivalência de títulos em idiomas diferentes e autoridade
+  oficial fora do catálogo ainda dependem de validação adicional; páginas
+  cujas frases não expressem o vínculo solicitado continuam insuficientes
+  para aprendizado. Testes de Qwen e Tavily nesta suíte usam transportes
+  simulados. Repetir diálogos espontâneos reais e o validador de campo
+  antes de concluir a prioridade 2 ou liberar treinamento.

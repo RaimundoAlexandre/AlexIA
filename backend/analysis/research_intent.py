@@ -245,7 +245,7 @@ def public_profile_request(text: str) -> bool:
 
 
 def public_place_fact_request(text: str) -> bool:
-    return public_place_subject(text) is not None
+    return public_place_subject(text) is not None or _catalogued_followup(text, None) is not None
 
 
 # Bare names are ambiguous without an established topic. Infer a locality
@@ -260,7 +260,7 @@ _BARE_PLACE = re.compile(
 _SHORT_CITY = re.compile(r"e (?:a cidade de )?([\w'-]+(?: [\w'-]+){0,7})[?!.]*")
 _BEACH_REQUEST = re.compile(
     r"(?:(?:vc|voce) )?(?:(?:pode|poderia) )?(?:me )?"
-    r"(?:conhece|sabe|cite|listar?|liste|quais sao|tem|fale|falar|conte|diga) "
+    r"(?:conhece|sabe|cite|listar?|liste|quais sao|tem|fale|falar|conte|diga|recomenda|recomende|recomendar|indica|indique|indicar) "
     r"(?:(?:sobre |de )?(?:alguma|algumas|uma|as|das|duas) |sobre )?"
     r"praias? (?:de |da cidade de |do municipio de |em |nessa |dessa )?"
     r"(?P<where>[a-z'-]+(?: [a-z'-]+){0,7}?)(?: agora)?[?!.]*"
@@ -294,10 +294,21 @@ def _recent_user_texts(history):
 
 
 def _catalogued_followup(question, history):
-    text = normalize_place_text(question)
+    original = normalize_place_text(question)
+    text = request_frame(original)
+    text = re.sub(r"^(?:eu )?(?:queria|quero|gostaria de) saber se ", "", text)
+    # A user answering a location clarification supplies a public search
+    # target, not a new personal biographical fact.
+    declaration = re.match(r"^(?:eu )?(?:sou de|soud e|moro em|resido em) ([a-z '-]+?)(?:[,.;]| e |$)", text)
+    if declaration:
+        prior = next(_recent_user_texts(history), "")
+        if re.search(r"\b(?:praias?|passeio|visitar)\b", prior):
+            place = public_place_subject("conhece a cidade de " + declaration[1])
+            if place and place[1]:
+                return f"Praias da cidade de {place[0].title()}, {place[1].upper()}"
     beach = _BEACH_REQUEST.fullmatch(text)
-    short = _SHORT_CITY.fullmatch(text)
-    correction = _correction_target(text)
+    short = _SHORT_CITY.fullmatch(original)
+    correction = _correction_target(original)
     if not (beach or short or correction):
         return None
     index = municipality_index()

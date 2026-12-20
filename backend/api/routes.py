@@ -2137,12 +2137,16 @@ def _send_message(
             page = safe_requested_place_page(urls[0]) if len(urls) == 1 else None
             host_target = _municipal_page_target(page) if page else None
             inline = content.replace(urls[0], "").strip() if len(urls) == 1 else ""
-            if len(urls) == 1 and (source_correction or refers_page or url_only or "?" in inline) and not host_target:
+            correcting_url = correction_review._MARKER.match(normalized_content)
+            if len(urls) == 1 and (source_correction or correcting_url or refers_page or url_only or "?" in inline) and not host_target:
                 if (provider == "local" and sinapse_enabled and not private_turn
                         and not question_analysis.external_search_prohibited):
                     target = knowledge_universal.correction_target(
                         db, conversation_id, user_message_id, private=_private_text)
                     pinned = knowledge_universal.correction_plan(db, conversation_id, target, private=_private_text)
+                    if target and not pinned:
+                        _, pinned = knowledge_open_batch.correction_plan(
+                            db, conversation_id, target, inline, user_message_id, page=urls[0], private=_private_text)
                     if target and not pinned:
                         pinned = knowledge_universal.compatible_plan(
                             knowledge_general.parse_question(target[0], allow_search=True, private=_private_text))
@@ -2155,10 +2159,10 @@ def _send_message(
                         universal_target, universal_previous_plan = target, pinned
                         registered_retry = urls[0]
                         question_analysis = analyze_question(target[0])
-                if not registered_retry and (source_correction or refers_page or url_only):
+                if not registered_retry and (source_correction or correcting_url or refers_page or url_only):
                     page_correction_reply = ("Não consegui confirmar que a página pertence à entidade da pergunta. "
                                              "Informe o assunto e uma página oficial HTTPS correspondente.")
-            elif urls and (source_correction or ((url_only or refers_page) and host_target)):
+            elif urls and (source_correction or correcting_url or ((url_only or refers_page) and host_target)):
                 recent_users = db.execute(
                     "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
                     "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 4",
@@ -2400,9 +2404,13 @@ def _send_message(
                     elif not question_analysis.explicit_search_requested or fact_recheck:
                         learned_answer = knowledge_learning.learned_foundation_reply(db, learning_query)
                         if learned_answer is None and not general_question:
+                            if not source_retry_query and not requested_page and not universal_target:
+                                typed_interpretation = knowledge_universal.exact_questions(
+                                    db, learning_query, private=_private_text)
                             creators = knowledge_general.creator_questions(learning_query, private=_private_text)
                             if creators:
-                                plans = tuple(knowledge_universal.stored_creator_plan(db, q) for q in creators)
+                                plans = tuple(knowledge_universal.stored_plan(
+                                    db, q.subject, "criador", private=_private_text) for q in creators)
                                 if all(plans):
                                     typed_interpretation = knowledge_universal.Interpretation(plans, multiple=True)
                                 else:
@@ -2754,7 +2762,8 @@ def _send_message(
                             universal_batch_result = knowledge_open_batch.prepare(
                                 db, conversation_id, interpretation, allow_web=allow_web,
                                 explicit_search=question_analysis.explicit_search_requested,
-                                recheck=bool(correction_review._MARKER.match(normalize_place_text(content))),
+                                recheck=bool(universal_target or fact_recheck or
+                                             correction_review._MARKER.match(normalize_place_text(content))),
                                 private=_private_text)
                         if any(i.status == "pending" for i in universal_batch_result.items):
                             conversation_activity.set_state(conversation_id, "web_search")

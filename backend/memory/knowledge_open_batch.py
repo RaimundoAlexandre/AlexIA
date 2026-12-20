@@ -10,7 +10,7 @@ import sqlite3
 
 from backend.analysis.research_intent import normalize_place_text as norm
 from backend.memory import knowledge_universal as universal, knowledge_intake
-from backend.research.providers import query_contains_personal_data
+from backend.research.providers import query_contains_personal_data, registered_page
 
 MAX_SEARCHES = 2
 MAX_INPUT = 2600  # provider's existing bounded structured-completion input
@@ -20,7 +20,7 @@ VERIFY_PROMPT = universal.VERIFY_RULES + (
     " Há até três itens independentes identificados por slot. Considere apenas as fontes "
     "cujos IDs estão em source_ids do item; não transfira evidências entre itens. "
     "Considere apenas official_ids daquele item como oficiais. Retorne uma lista JSON "
-    'de objetos {"slot":1,"facts":[{"subject":"...","property":"...","value":"...","evidence":{"S01":"..."}}]}. '
+    'de objetos {"slot":1,"facts":[{"subject":"...","property":"...","value":"...","evidence":{"S01":1}}]}. '
     "No máximo um fato por item; use facts=[] para os itens não confirmados. "
     "Prefira trechos completos e concisos em vez de parágrafos longos. "
     "Não junte assuntos, não omita um item por causa da falha de outro."
@@ -289,7 +289,7 @@ def verification_input(batch):
         row = {"slot": item.slot, "subject": item.plan.subject, "property": item.plan.property,
                "source_ids": [s.id for s in item.evidence],
                "official_ids": [s.id for s in item.evidence if s.official]}
-        proposed_sources = {**sources, **{s.id: s.text for s in item.evidence}}
+        proposed_sources = {**sources, **{s.id: universal.sentences(s.text) for s in item.evidence}}
         payload = json.dumps({"items": [*rows, row], "sources": proposed_sources},
                              ensure_ascii=False, separators=(",", ":"))
         if len(payload) > MAX_INPUT:
@@ -402,7 +402,7 @@ def persist(db, batch, *, explicit_recheck=False):
             item.status = "covered" if keys & covered else "contested"
 
 
-def correction_plan(db, conversation_id, target, correction, before, *, private=query_contains_personal_data):
+def correction_plan(db, conversation_id, target, correction, before, *, page=None, private=query_contains_personal_data):
     """Return (was_batch, selected item). Vague disputes do not guess a target."""
     if not target:
         return False, None
@@ -431,6 +431,11 @@ def correction_plan(db, conversation_id, target, correction, before, *, private=
     candidates = subject_matches or [p for p in plans if universal._contains(correction, p.property)]
     if len(candidates) > 1:
         candidates = [p for p in candidates if universal._contains(correction, p.property)]
+    if page:
+        # Only the provided page can disambiguate otherwise unnamed subjects.
+        # An explicit subject must never be replaced with a different one.
+        eligible = [p for p in (candidates or subject_matches or plans) if registered_page(page, p.subject)]
+        return True, eligible[0] if len(eligible) == 1 else None
     if len(candidates) == 1:
         return True, candidates[0]
     # A second bare dispute may refer to the specific item just rechecked.

@@ -976,3 +976,29 @@ todas as recusas a um filtro específico.
   reabrindo o banco sem Qwen nem pesquisa. Isso não simula reinício completo
   do aplicativo no Windows. Pendente reteste com Qwen e Tavily reais,
   verificando separadamente as tabelas de fatos, eventos e os novos chats.
+
+## Integridade da correção e da recuperação entre chats — 20/12/2026
+
+- O protocolo aberto pede ao Qwen o número da frase em cada fonte. O backend
+  recompõe a citação a partir do texto recebido e rejeita índices inválidos,
+  frases de outro item e recortes parciais que poderiam omitir uma negação.
+  A compatibilidade com respostas literais exige a frase inteira. Persistem
+  as regras de autoridade, corroboração, privacidade e diário de eventos.
+- Perguntas explícitas com propriedade e sujeito registrados podem recuperar
+  a categoria pelo índice existente em SQLite, inclusive em ordem diferente.
+  Só usar o atalho se todas as cláusulas forem identificadas sem ambiguidade.
+  A consulta normal continua validando estado, data e evento aceito.
+- Uma página cadastrada pode selecionar um único assunto de um lote para
+  nova pesquisa. A contestação considera novas formulações, preserva a
+  exigência de busca fresca e trata uma lista de um objeto sem indício de
+  segundo assunto como item individual.
+- Em tests/test_learning_integrity.py, quatro casos falharam na cópia do
+  commit 90cde9b e passaram após a mudança. O quinto cobre a lista unitária.
+  Suíte final com 1.089 testes aprovados. O ensaio de dois fatos corrigiu
+  um, verificou três eventos, excluiu a conversa de origem e recuperou os
+  dois fatos em outro chat sem modelo nem rede na etapa de leitura.
+- Limites do ensaio: dados sintéticos, SQLite real temporário e serviços
+  simulados. A divisão por pontuação pode separar abreviações. Uma citação
+  integral não garante sozinha a interpretação semântica. Validar seleção
+  por número no Qwen real e cobertura do buscador antes de encerrar a P04.
+  Não houve alteração de pesos, banco do proprietário ou contexto de 4096.

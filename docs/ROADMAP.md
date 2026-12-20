@@ -36,6 +36,10 @@ requisitos transversais, não etapas adiáveis.
   seletiva e recuperação Local; correções ambíguas exigem identificar o
   item. Aliases de entidades e validação real com Qwen/Tavily permanecem
   pendentes. Não considerar prioridade 2 concluída por testes simulados.
+- Integridade do aprendizado aberto revisada em 20/12. Referências por frase,
+  recuperação de perguntas explícitas pela chave gravada, rechecagem por
+  página de um item do lote e correção de resposta unitária em lista. Pendente
+  validação orgânica da seleção de frases com o Qwen instalado.
 - Reteste prioritário do chat 130 após as correções de 20/12. Conferir
   página oficial exata, correção seletiva e leitura em outro chat após
   reinício. Exigir evento aceito, fato verificado e recuperação sem busca.

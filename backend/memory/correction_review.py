@@ -18,7 +18,7 @@ _BARE = re.compile(
     r"(?:isso |a resposta |essa informacao )?(?:esta errad[oa]|esta incorret[oa]|nao esta corret[oa]))"
     r"[,.!?]*(?: (?:confira|verifique|corrija|pesquise)(?: novamente| de novo)?[.!?]*)?"
 )
-_MARKER = re.compile(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|(?:voce|vc) errou\b|(?:voce|vc) se confundiu\b)")
+_MARKER = re.compile(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|(?:voce|vc) (?:errou|se confundiu|(?:esta|ta) errad[oa])\b)")
 
 
 @dataclass(frozen=True)

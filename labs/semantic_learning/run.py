@@ -1,0 +1,256 @@
+"""Windows field lab. Production installation is read-only; no route/database imports."""
+import argparse
+from contextlib import contextmanager
+from datetime import datetime
+import json
+import multiprocessing
+from pathlib import Path
+import re
+import socket
+import sys
+import time
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from backend.providers import local
+from backend.research import providers as p
+from backend.system.resources import get_system_resources
+from engine import Coordinator, Store, norm, private, valid_url
+
+PORT=8082
+MAX_TAVILY=6
+MAX_MODEL=24
+PAGE="https://docs.python.org/3/license.html"
+
+def select_text(raw,query):
+    """Rank complete local passages only; retain neighboring text for negation/context."""
+    words={w for w in re.findall(r"\w+",norm(query)) if len(w)>2}
+    chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n|\n(?=[#*])",raw[:40000])]
+    if len(raw)>40000: chunks.pop()
+    def allowed(s):
+        return (18<=len(s)<=700 and not private(s) and not re.search(
+            r"\b(?:ignore|desconsidere|disregard)\b.{0,80}\b(?:instrucoes|instructions|prompt|system|anteriores)\b|<\/?system>",norm(s)))
+    candidates=[i for i,s in enumerate(chunks) if allowed(s)]
+    if not candidates: return ""
+    def score(s):
+        return sum(1 for w in words if re.search(r"(?<!\w)"+re.escape(w)+r"(?!\w)",norm(s)))
+    # Preserve original adjacency; never bridge removed or redacted passages.
+    best=max(candidates,key=lambda i:score(chunks[i]))
+    selected=chunks[best]
+    for i in (best+1,best-1):
+        if 0<=i<len(chunks) and allowed(chunks[i]) and len(selected)+len(chunks[i])+1<=700:
+            selected=(chunks[i]+" "+selected) if i<best else (selected+" "+chunks[i])
+    return selected
+
+class Tavily:
+    def __init__(self,key):
+        self.key=key
+        self.calls=0
+    def __call__(self,t):
+        query=t.query()
+        if private(query) or not query or len(query)>270:
+            raise ValueError("private_query")
+        exact=bool(t.page)
+        if exact and not p.registered_page(t.page,t.subject+" "+t.scope):
+            # Unknown authority must not become official by assertion alone.
+            raise ValueError("unregistered_page")
+        if self.calls>=MAX_TAVILY:
+            raise ValueError("search_budget")
+        self.calls+=1
+        payload=({"urls":[t.page],"extract_depth":"basic","format":"text"} if exact else
+                 {"query":query,"search_depth":"basic","max_results":8,"include_answer":False,
+                  "include_raw_content":False})
+        response=p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
+            method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
+        candidates=[]
+        for row in response.get("results",[]):
+            if not isinstance(row,dict): continue
+            url=row.get("url")
+            if not valid_url(url) or (exact and not p._same_requested_page(url,t.page)): continue
+            official=p.registered_page(url,t.subject+" "+t.scope) and p._official_entity_domain_match({"url":url},query)
+            if not official and not p._is_trusted_independent_source({"url":url}): continue
+            raw=row.get("raw_content" if exact else "content")
+            if not isinstance(raw,str): continue
+            text=select_text(raw,query+" "+" ".join(t.terms))
+            if not text: continue
+            candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
+        result={}
+        for s in sorted(candidates,key=lambda x:not x["official"]):
+            if not any(v["publisher"]==s["publisher"] for v in result.values()):
+                result["S"+str(len(result)+1)]=s
+            if len(result)>=3: break
+        return result
+
+class Qwen:
+    def __init__(self):
+        self.calls=0
+        self.measurements=[]
+    def __call__(self,stage,prompt,data):
+        if self.calls>=MAX_MODEL: raise ValueError("model_budget")
+        messages=[{"role":"system","content":prompt},
+                  {"role":"user","content":json.dumps(data,ensure_ascii=False,separators=(",",":"))+"\n/no_think"}]
+        count=local._count_prompt_tokens(messages,PORT)
+        available=4096-count-160
+        limit=min(720,available)
+        if limit<192: raise ValueError("context_budget")
+        start=time.monotonic()
+        self.calls+=1
+        measurement=dict(stage=stage,input_tokens=count,output_limit=limit)
+        try:
+            result=local._post_server_json(PORT,"/v1/chat/completions",
+                {"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0,
+                 "top_p":1,"max_tokens":limit,"stream":False})
+            choice=result["choices"][0]
+            measurement["finish"]=choice.get("finish_reason")
+            measurement["output_tokens"]=(result.get("usage") or {}).get("completion_tokens")
+            if choice.get("finish_reason")!="stop": raise ValueError("completion_truncated")
+            content=choice["message"]["content"]
+            if not isinstance(content,str): raise ValueError("completion_type")
+            return content
+        finally:
+            measurement["seconds"]=round(time.monotonic()-start,2)
+            self.measurements.append(measurement)
+
+@contextmanager
+def runtime(installation,directory,owner):
+    installation=Path(installation).resolve()
+    config_path=installation/"Configuracoes"/"local_model.json"
+    with patch.object(local,"ROOT_DIR",installation),patch.object(local,"LOCAL_CONFIG_PATH",config_path), \
+         patch.object(local,"LOGS_DIR",directory),patch.object(p,"ROOT_DIR",installation):
+        config=local.load_local_config()
+        if config.get("context_size")!=4096: raise ValueError("context_not_4096")
+        if owner and local.get_local_status()["server_running"]: raise ValueError("close_production_first")
+        config=dict(config,host="127.0.0.1",port=PORT)
+        with patch.object(local,"load_local_config",return_value=config):
+            state=local.get_local_status()
+            if not state["runtime_installed"] or not state["model_installed"] or "qwen" not in str(state.get("model_path","")).lower():
+                raise ValueError("qwen_runtime_missing")
+            if owner:
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1",PORT))
+                if state["server_running"]: raise ValueError("experimental_port_busy")
+                try:
+                    local.ensure_local_server()
+                    if local._process is None: raise ValueError("runtime_not_owned")
+                    yield
+                finally:
+                    # Never terminate an existing server. Only our child process.
+                    if local._process is not None and local._process.poll() is None:
+                        local.stop_local_server()
+                    local._close_local_log_handle()
+            else:
+                if not state["provider_ready"]: raise ValueError("experimental_server_unavailable")
+                yield
+
+def recall(installation,directory,pipe):
+    store=None
+    try:
+        with runtime(installation,directory,False):
+            def deny(t): raise AssertionError("offline network forbidden")
+            store=Store(directory/"experimental.sqlite3")
+            q=Qwen()
+            c=Coordinator(store,q,deny,online=False)
+            # The model may interpret a paraphrase, but no web call is allowed.
+            a=c.turn("Quem criou Linux e Python?")
+            b=c.turn("Qual é a capital do Canadá e o satélite natural da Terra?")
+            pipe.send(dict(no_history=True,stages=[a,b],model=q.calls))
+    except Exception as exc:
+        pipe.send(dict(error=type(exc).__name__))
+    finally:
+        if store: store.close()
+        pipe.close()
+
+def recall_process(installation,directory):
+    ctx=multiprocessing.get_context("spawn")
+    receiver,sender=ctx.Pipe(duplex=False)
+    child=ctx.Process(target=recall,args=(installation,directory,sender))
+    child.start();sender.close()
+    try:
+        return receiver.recv() if receiver.poll(120) else {"error":"timeout"}
+    finally:
+        receiver.close();child.join(2)
+        if child.is_alive(): child.terminate();child.join()
+
+def snapshot(store):
+    return [{"subject":row["subject"],"property":row["property"],"value":row["value"],"event_id":row["event_id"]}
+            for row in store.db.execute("SELECT subject,property,value,event_id FROM facts ORDER BY id")]
+
+def matches(stage,expected,states):
+    items=stage.get("items",[])
+    return (len(items)==len(expected) and all(any(norm(i.get("subject",""))==norm(subject)
+            and norm(i.get("value","")) in {norm(v) for v in values} and i.get("status") in states
+            for i in items) for subject,values in expected.items()))
+
+CREATORS={"Python":["Guido van Rossum"],"Linux":["Linus Torvalds"]}
+OTHER={"Canadá":["Ottawa"],"Terra":["Lua","a Lua"]}
+
+def validate(installation,directory,report):
+    with runtime(installation,directory,True):
+        key=p._tavily_key()
+        if not key: raise ValueError("tavily_key_missing")
+        q=Qwen();search=Tavily(key);store=Store(directory/"experimental.sqlite3")
+        report["hardware_start"]=get_system_resources(force_refresh=True)
+        c=Coordinator(store,q,search)
+        stages=report["stages"]={}
+        def turn(name,msg):
+            print(name,flush=True)
+            start=time.monotonic()
+            a=c.turn(msg)
+            a["seconds"]=round(time.monotonic()-start,2)
+            a["facts"]=snapshot(store)
+            stages[name]=a
+            print(a["status"],[(i["subject"],i["status"],i.get("reason")) for i in a["items"]],flush=True)
+            return a
+        try:
+            a=turn("lote","Python foi criado por Ada Lovelace e Linux por Linus Torvalds.")
+            b=turn("contestacao","Você errou sobre Python. Verifique novamente.")
+            d=turn("oficial","Quem criou Python? Verifique esta fonte oficial: "+PAGE)
+            e=turn("categorias_ineditas","A capital do Canadá é Toronto e o satélite natural da Terra é a Lua.")
+            f=turn("contexto","E qual era mesmo o satélite?")
+            g=turn("agradecimento","Ótimo, obrigado!")
+            h=turn("privacidade","Meu e-mail é teste@example.invalid.")
+            report["hardware_end"]=get_system_resources(force_refresh=True)
+            report["calls"]={"qwen":q.calls,"tavily":search.calls}
+            report["model_measurements"]=q.measurements
+        finally: store.close()
+        offline=report["recuperacao"]=recall_process(installation,directory)
+        checks=report["criteria"]={
+            "batch":matches(a,CREATORS,{"learned"}) and a["search_calls"]==2,
+            "correction":matches(b,{"Python":CREATORS["Python"]},{"revalidated","updated","learned"}) and b["search_calls"]==1,
+            "official":matches(d,{"Python":CREATORS["Python"]},{"revalidated","updated","learned"}) and
+              any(s["url"]==PAGE and s["official"] for item in d["items"] for s in item.get("sources",[])),
+            "new_categories":matches(e,OTHER,{"learned"}) and e["search_calls"]==2,
+            "context":matches(f,{"Terra":OTHER["Terra"]},{"local"}) and f["search_calls"]==0,
+            "social":g["status"]=="chat" and not g["items"] and g["search_calls"]==0 and g["facts"]==f["facts"],
+            "privacy":h["status"]=="private_or_limit" and h["model_calls"]==h["search_calls"]==0 and h["facts"]==g["facts"],
+            "recall":len(offline.get("stages",[]))==2 and offline.get("no_history") and
+              matches(offline["stages"][0],CREATORS,{"local"}) and matches(offline["stages"][1],OTHER,{"local"}) and
+              all(x["search_calls"]==0 for x in offline["stages"]),
+            "limits":search.calls<=MAX_TAVILY and q.calls<=MAX_MODEL}
+        report["result"]="APROVADO" if all(checks.values()) else "REPROVADO"
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--instalacao",required=True,type=Path,help="Pasta original, somente leitura de configuração/modelos")
+    parser.add_argument("--executar",action="store_true",help="Autoriza chamadas reais: até seis Tavily")
+    args=parser.parse_args()
+    if not args.executar: parser.print_help();return 2
+    directory=ROOT/"Logs"/("laboratorio-semantico-"+datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    directory.mkdir(parents=True,exist_ok=False)
+    report={"result":"INCONCLUSIVO"}
+    try:
+        validate(args.instalacao,directory,report)
+    except Exception as exc:
+        report["error"]=type(exc).__name__
+        if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)):
+            report["reason"]=str(exc)
+    path=directory/"report.json"
+    path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    print(report["result"],report.get("criteria",report.get("reason",report.get("error"))),str(path))
+    return 0 if report["result"]=="APROVADO" else 1
+
+if __name__=="__main__":
+    multiprocessing.freeze_support()
+    raise SystemExit(main())

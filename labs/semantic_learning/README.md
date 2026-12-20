@@ -26,6 +26,11 @@ Não usa conversas reais e não altera o banco original.
 
 ## Gate de aceitação e auditoria
 
+Correção após 962495a: o Python em modo isolado (`-I`) não inclui a pasta do
+script no caminho de importação. O ponto de entrada agora insere somente a pasta
+do laboratório antes de importar os módulos locais. O teste via subprocesso
+com `-I --help` reproduz a falha anterior sem precisar carregar o modelo.
+
 O relatório de 20/12/2026 11:22 demonstrou aprendizado de Python e Linux, mas não
 aprovou o ciclo. A avaliação rejeitava incorretamente o nome completo de Linus
 Benedict Torvalds. Contestação e fonte explícita também acionaram Linux sem pedido.
@@ -56,7 +61,7 @@ Revisão atual:
   diferente, consulta contextual, saudação/agradecimento, privacidade, diário
   de três eventos e recuperação por paráfrase em novo processo Python e llama.cpp
   sem pesquisa ou histórico. Não se concede crédito por respostas pré-treinadas.
-- 21 regressões com transporte simulado aprovadas no ambiente de desenvolvimento.
+- 21 regressões com transporte simulado e uma verificação real de inicialização com `python -I` aprovadas no ambiente de desenvolvimento.
   Inspeção estática pyflakes aprovada. O modelo GGUF não está disponível nesse
   ambiente; só a execução acima mede a qualidade do Qwen, tempo e hardware reais.
   O ensaio limita chamadas Qwen a 36 por instância, sem paralelismo, e monitora

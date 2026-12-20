@@ -1,6 +1,8 @@
 """Small offline safety suite; does not substitute real Qwen/Tavily validation."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -236,6 +238,14 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.store.find(original)["value"],"New Author")
         self.assertFalse(self.store.is_contested(original))
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],2)
+
+    def test_controlled_entrypoint_in_isolated_python(self):
+        script=Path(__file__).with_name("run_controlled.py")
+        result=subprocess.run([sys.executable,"-I",str(script),"--help"],
+                              cwd=tempfile.gettempdir(),capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("--executar",result.stdout)
+        self.assertIn("--internet",result.stdout)
 
     def test_hardware_guard_does_not_continue_under_hard_floor(self):
         with patch("run.get_system_resources",return_value={"memory":{"available_mb":1000},"gpu":None}):

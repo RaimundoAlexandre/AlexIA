@@ -6,7 +6,11 @@ import multiprocessing
 from pathlib import Path
 import secrets
 import string
+import sys
 import time
+
+# Python -I removes the script directory from sys.path; restore only the trusted lab directory.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 from run import ROOT, Qwen, Tavily, runtime, snapshot, guard_resources, p, MAX_MODEL
 from engine import Coordinator, Store, norm

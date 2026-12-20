@@ -161,3 +161,75 @@ de 4096 tokens. Sem alterações na master ou nos workflows.
 - Permanecem pendentes Qwen real, Tavily ao vivo, Windows, NVMe e pendrive,
   concorrência entre processos, medição de RAM/VRAM e os 100 testes manuais.
   A suíte local não certifica a precisão semântica geral nem a portabilidade.
+
+## Expansão inicial entre categorias — 20/12/2026
+
+Base: `e07ce7af2b2bdc800d8d5550acc9a4d73ccfbcf8`. Prioridade 2 em andamento.
+O abastecimento inicial de conhecimentos foi aprovado para depois da
+validação do mecanismo, registrado no roadmap; nenhuma importação efetuada.
+
+- `backend/memory/knowledge_general.py`: três famílias iniciais, sem
+  lista de pessoas ou obras de teste: classificação pública neutra,
+  capital de país e vínculo explícito personagem–anime. Vocabulário
+  controlado português/inglês mapeia tipos para as 13 categorias; ainda
+  não equivale à cobertura de todas as subcategorias, nem de definições
+  completas. Saúde, economia e direito recebem apenas classificações
+  neutras, não prescrições, valores financeiros ou orientações jurídicas.
+- Candidatos vêm exclusivamente de trechos da pesquisa Tavily fresca,
+  sujeitos e relações explícitos, com destino permitido, dois publicadores
+  reconhecidos, caminhos HTTPS temáticos restritos, declarações distintas
+  e filtragem de cópias por coincidência de frase e semelhança lexical.
+  Não confiar em conteúdo gerado pelo Qwen. Traduções, paráfrases ou
+  cadeia editorial comum ainda podem escapar da deduplicação: a
+  heurística é um filtro, não prova de independência. A exceção de fonte
+  oficial única permanece no verificador histórico; a expansão inicial
+  exige duas fontes. Não tratar qualquer site que se declare oficial
+  como autoridade. Títulos ambíguos, fontes não reconhecidas, URL codificada,
+  sinônimos não cadastrados e trechos truncados podem impedir aprendizado.
+- Mantêm-se as duas tabelas existentes; valores generalizados têm texto
+  JSON não numérico na coluna de afinidade SQLite INTEGER (anos continuam
+  inteiros), e proveniência em JSON. Chaves de relação distintas permitem
+  coexistência. Índices aditivos por assunto/relação e eventos evitam
+  varredura global. Nenhuma mensagem ou trecho integral é copiado ao banco
+  de aprendizado. Eventos contestados não são consultados como fatos.
+- Conflitos entre valores ou categorias suspendem a recuperação; uma
+  alternativa da mesma categoria, confirmada por duas fontes, exige
+  nova observação concordante em dia posterior para corrigir a projeção.
+  Mudança de categoria permanece contestada para revisão, pois tipos
+  diferentes podem representar homônimos ou conceitos complementares.
+  Há um alerta de idade de 365 dias, consulta/atualização sob demanda
+  e bypass na pesquisa explícita. Cache não gera observações novas.
+- `backend/api/routes.py`: consulta antes da pesquisa, modo e privacidade
+  respeitados. No modo híbrido, pergunta independente de capital ou vínculo
+  personagem–anime pode iniciar uma pesquisa se faltar conhecimento.
+  Uma classificação simples não inicia pesquisa automaticamente só por
+  ser uma definição. A classificação recuperada é contexto limitado para
+  o Qwen, junto com a consulta curada; uma classe não é uma definição
+  completa. Relações objetivas integralmente corroboradas dispensam Qwen
+  e usam citações correntes ou fontes locais; em falta de comprovação ou
+  contestação não há resposta factual automática dessas relações.
+  A persistência fica no savepoint já existente na finalização.
+- Privacidade: nomes/valores com formato controlado, filtro de dados
+  pessoais existente aplicado a pergunta, trecho e URL antes de promover
+  valores; nenhum texto de instrução externo é reconhecido como relação.
+  A proteção global ainda é parcial; nomes homônimos e expressões não
+  detectadas exigem novos testes. Não há garantia de anonimização universal.
+- `tests/test_knowledge_general.py`: 13 testes novos, inclusive todas
+  as categorias, fontes não independentes, recuperação após apagar chat,
+  conflito/correção, persistência, dados pessoais, SINAPSE desligada e
+  integração de evidência com Qwen simulado.
+
+Limites e sequência: ampliar extração semântica seletiva de novas
+informações em conversas espontâneas, relações além das três famílias,
+desambiguação de entidades, fonte oficial competente além da lista
+histórica, independência editorial e recuperação contextual. Avaliar
+duplicidade com os pacotes curados e a memória geral conforme prioridades
+aprovadas. Não disparar uma segunda inferência a cada turno. Continuam
+pendentes medição em Windows/pendrive, Qwen real, Tavily real e os 100
+testes manuais. Os resultados sintéticos não provam que uma pesquisa real
+sobre Cyberpunk retornará duas fontes admissíveis. Preservados contexto
+de 4096 tokens, modelo, dependências, categorias e banco físico.
+
+Resultado local final: 13/13 novos testes e 991/991 na suíte integral;
+Pyflakes nos quatro arquivos Python e git diff --check aprovados.
+CI não acionada, conforme decisão anterior; sem benchmark do hardware real.

@@ -201,6 +201,16 @@ def ensure_learning_schema(db):
     """)
 
 
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sinapse_learned_subject
+        ON sinapse_learned_facts(subject, relation)
+    """)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sinapse_events_subject
+        ON sinapse_learned_events(subject, relation, decision, observed_on)
+    """)
+
+
 def _identity(domain):
     return (*require_location(*_CATEGORY), domain, _RELATION)
 

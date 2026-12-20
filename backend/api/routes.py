@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
-from backend.memory import sinapse, turn_index, knowledge_learning
+from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -2145,14 +2145,29 @@ def _send_message(
                 else None
             )
             learned_answer = None
+            learned_context = ""
+            general_question = None
+            general_items = ()
+            confirmed_general = None
+            general_contested = False
             if (sinapse_enabled and provider == "local" and not context_free
                     and literal_message_reply is None and not archived_artifact_context
                     and not referenced_message_context and not private_turn
-                    and not question_analysis.explicit_search_requested
                     and not question_analysis.requires_current_information
                     and not question_analysis.requires_conversation_context):
+                general_question = knowledge_general.parse_question(
+                    content, allow_search=True, private=_private_text)
                 try:
-                    learned_answer = knowledge_learning.learned_foundation_reply(db, content)
+                    if not question_analysis.explicit_search_requested:
+                        learned_answer = knowledge_learning.learned_foundation_reply(db, content)
+                        if learned_answer is None and general_question:
+                            learned_answer = knowledge_general.learned_reply(db, content, private=_private_text)
+                            if learned_answer and general_question.relation == "public_type":
+                                # A type alone is not a complete definition. Give Qwen
+                                # the verified classification for a fuller explanation.
+                                learned_context, learned_answer = learned_answer, None
+                    if general_question and not learned_answer and not learned_context:
+                        general_contested = knowledge_general.is_contested(db, general_question)
                 except sqlite3.Error as exc:
                     logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
             user_preferences_context = build_user_preferences_context(
@@ -2259,8 +2274,16 @@ def _send_message(
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
-            or learned_answer is not None,
+            or learned_answer is not None or bool(learned_context),
         )
+        if (research_action == ResearchAction.NONE and general_question
+                and (general_question.relation in {"public_anime", "public_capital"} or general_contested)
+                and not learned_answer and not learned_context
+                and not question_analysis.external_search_prohibited
+                and not private_turn and operation_mode == "hybrid"
+                and literal_message_reply is None and direct_reply is None
+                and not source_retry_query and not requested_page):
+            research_action = ResearchAction.WEB
         if private_turn and research_action in {ResearchAction.WEB, ResearchAction.YOUTUBE}:
             research_metadata = {"status": "privacy_blocked", "provider": None,
                                  "sources": [], "notice_in_response": True}
@@ -2394,6 +2417,19 @@ def _send_message(
                 and bool(sources)
                 and bool(research_context)
             )
+            if (research_succeeded and general_question and not source_retry_query
+                    and not requested_page and not place_summary_plan
+                    and not question_analysis.external_search_prohibited
+                    and not private_turn and operation_mode == "hybrid"):
+                general_items = knowledge_general.observations(
+                    general_question, research_metadata, private=_private_text)
+                confirmed_general = knowledge_general.confirmed_claim(
+                    general_question, general_items, research_metadata)
+                if confirmed_general and general_question.relation == "public_type":
+                    research_context += (
+                        "\nClassificação pública corroborada (não é uma definição completa): "
+                        + confirmed_general
+                    )
             if research_succeeded and (place_summary_plan or public_place_subject(
                 normalize_place_text(source_retry_query or question_analysis.public_place_query or content)
             )):
@@ -2493,6 +2529,15 @@ def _send_message(
             else:
                 consultation = sinapse.consult(content, question_analysis, history=history)
             phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
+        if learned_context:
+            consultation = sinapse.Consultation(
+                context="\n\n".join(part for part in (
+                    consultation.context,
+                    "Classificação pública verificada na SINAPSE (não é uma definição completa): "
+                    + learned_context,
+                ) if part),
+                verified_answer=consultation.verified_answer,
+            )
         # Uma preferência de apresentação não deve trocar um cálculo já
         # confirmado por uma nova geração. Só aceitamos perguntas completas.
         use_verified_answer = (
@@ -2529,7 +2574,16 @@ def _send_message(
             answer = documented_migration
         elif use_verified_answer:
             answer = consultation.verified_answer
-        elif question_analysis.requires_factual_evidence and not research_succeeded:
+        elif confirmed_general and general_question.relation != "public_type":
+            answer = confirmed_general
+        elif general_contested and not confirmed_general:
+            answer = ("Esse conhecimento possui informações divergentes. "
+                      "Ainda não consegui confirmá-lo com segurança.")
+        elif (general_question and general_question.relation in {"public_anime", "public_capital"}
+                and not confirmed_general and not learned_answer):
+            answer = ("Não encontrei evidências independentes suficientes para confirmar essa informação. "
+                      "Prefiro não apresentar uma suposição como fato.")
+        elif question_analysis.requires_factual_evidence and not research_succeeded and not learned_context:
             answer = ("Não consegui confirmar essas informações com fontes verificáveis "
                       "sem pesquisa externa. Prefiro não apresentar uma informação incerta como fato.")
         elif provider == "local":
@@ -2769,13 +2823,18 @@ def _send_message(
                     and not question_analysis.requires_conversation_context
                     and not question_analysis.requires_current_information
                     and not source_retry_query and not requested_page and not place_summary_plan
-                    and knowledge_learning.foundation_subject(content, allow_search=True)):
+                    and (knowledge_learning.foundation_subject(content, allow_search=True)
+                         or general_items)):
                 db.execute("SAVEPOINT sinapse_learning")
                 try:
-                    decision = knowledge_learning.learn_from_research(db, content, research_metadata)
+                    historical = knowledge_learning.foundation_subject(content, allow_search=True)
+                    decision = (knowledge_learning.learn_from_research(db, content, research_metadata)
+                                if historical else knowledge_general.learn(db, general_question, general_items))
                     if decision == "contested":
-                        answer = ("Encontrei informações divergentes sobre o ano de fundação. "
-                                  "Vou deixar a data em aberto até conseguir confirmá-la.")
+                        answer = (("Encontrei informações divergentes sobre o ano de fundação. "
+                                   "Vou deixar a data em aberto até conseguir confirmá-la.") if historical else
+                                  "Encontrei informações divergentes nas fontes. "
+                                  "Vou deixar esse conhecimento em aberto até conseguir confirmá-lo.")
                         research_metadata["factual_evidence_status"] = "contested"
                         research_metadata["generated_citation_integrity"] = research_metadata.get("citation_integrity")
                         research_metadata["citation_integrity"] = {

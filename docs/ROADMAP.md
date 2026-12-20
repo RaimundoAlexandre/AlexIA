@@ -9,7 +9,7 @@ requisitos transversais, não etapas adiáveis.
 | Ordem | Prioridade | Situação |
 | --- | --- | --- |
 | 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
-| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Auditoria de conflitos, recuperação e privacidade do ciclo histórico com 978 testes locais aprovados. Cobertura generalista pendente. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Extração semântica ampla e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
 | 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
 | 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
 | 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
@@ -26,6 +26,17 @@ requisitos transversais, não etapas adiáveis.
   contaminação por conteúdo externo, preservar versões e atomicidade, limitar
   tentativas e usar revalidação sob demanda (sem varreduras periódicas).
   Reutilizar Tavily e YouTube quando permitidos; avaliar alternativas gratuitas.
+- Abastecimento inicial da SINAPSE (aprovado em 20/12/2026): somente após
+  consolidar e validar o mecanismo de aprendizado, utilizar o próprio
+  pipeline para importar progressivamente conhecimentos públicos prévios,
+  reutilizáveis e validados de fontes confiáveis. Priorizar ciências,
+  matemática, tecnologia, história, geografia, língua portuguesa e
+  entretenimento, expandindo para as demais categorias aprovadas.
+  Deduplicar contra os pacotes existentes, preservar origem, validade e
+  histórico; recusar itens sem comprovação e dados pessoais. Limitar
+  tamanho, processamento e cotas, permitir uso offline e não introduzir
+  banco físico, treinamento do modelo, serviços pagos ou coleta em massa.
+  Nenhuma importação iniciada; esta etapa não altera a ordem P04.
 - Memória pessoal: separação provisória do conhecimento geral. Preferências
   explícitas permitidas e projetos particulares ficam privados; personalização
   inferida fica para o futuro. Documentos pessoais, endereços, telefones,

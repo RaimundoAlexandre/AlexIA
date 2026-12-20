@@ -4,14 +4,22 @@ Base P03 aprovada e consolidada na master:
 `8d65c527fa7992a3d5be81d73b961fead1e82900`.
 Validação do proprietário: sete critérios funcionais de memória satisfeitos.
 
-## Escopo aprovado
+## Revisão de prioridades — 20/12/2026
+
+A [ordem oficial atualizada no roadmap](ROADMAP.md#ordem-oficial-da-p04--revisão-aprovada-em-20122026)
+é a referência para novas intervenções. A primeira entrega é o catálogo
+controlado da SINAPSE; a segunda, o ciclo completo de aprendizado.
+As seções históricas abaixo não modificam a ordem aprovada.
+
+## Escopo histórico aprovado antes da revisão de prioridades
 
 Extrair mais qualidade e eficiência do Qwen3-8B Q4_K_M e da SINAPSE
 com os 4096 tokens atuais, sem acrescentar modelo, dependência obrigatória,
 fila de geração, serviço pago ou aumento de hardware. Preservar memória,
 avaliações, privacidade, pesquisa e respostas diretas já aprovadas.
 Não confundir economia de chamadas, entrega de evidência e qualidade
-semântica real. O escopo permanece congelado; não criar novas prioridades.
+semântica real. O escopo permanecia congelado até a revisão aprovada de 20/12/2026,
+registrada abaixo; as intervenções históricas permanecem como evidência.
 
 Referências de pesquisa já selecionadas: [DSPy](https://dspy.ai/) para
 avaliação modular, [CoALA](https://arxiv.org/abs/2309.02427) para arquitetura

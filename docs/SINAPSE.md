@@ -4,6 +4,50 @@ Revisão de 17 de dezembro de 2026 · versão experimental na branch `feature/al
 
 O objetivo é dar a cada área um procedimento de conferência. Esta versão de desenvolvimento cobre **programação, matemática, SQLite, hardware, Windows e física**. São 40 registros nos seis pacotes, com seis índices independentes e as mesmas sete famílias de verificação direta. As expansões Windows e física fornecem evidências, não novas respostas determinísticas; a validação integrada permanece pendente. O Qwen continua sendo o único modelo. Uma pergunta aberta ainda pode produzir uma resposta errada do modelo.
 
+## Catálogo controlado — P04 (20/12/2026)
+
+A hierarquia lógica é categoria → subcategoria → assunto → conhecimento.
+O catálogo imutável em `backend/memory/knowledge_taxonomy.py` fixa 13
+categorias, seus nomes de exibição e identificadores estáveis. A função
+`require_location` rejeita qualquer par não autorizado, inclusive categorias
+pessoais. O futuro mecanismo de aprendizagem deve utilizá-la antes de gravar;
+a validação estrutural não comprova que a classificação ou o fato estejam corretos.
+
+| Categoria | Subcategorias |
+| --- | --- |
+| Tecnologia | Programação, hardware, software, redes, inteligência artificial, segurança, bancos de dados |
+| Ciências | Física, química, biologia, astronomia |
+| Matemática | Aritmética, álgebra, geometria, estatística |
+| História | Civilizações, acontecimentos, personalidades |
+| Geografia | Países, cidades, clima, meio ambiente |
+| Saúde | Anatomia, medicina, nutrição, saúde mental |
+| Entretenimento | Animes e mangás, jogos eletrônicos, filmes e séries, música, quadrinhos, cultura geek |
+| Educação | Idiomas, gramática, literatura, metodologias de ensino |
+| Economia e finanças | Investimentos, contabilidade, economia |
+| Direito e sociedade | Legislação, política, sociologia, cidadania |
+| Artes e cultura | Pintura, fotografia, arquitetura, filosofia, tradições |
+| Engenharia | Mecânica, elétrica, eletrônica, construção |
+| Cotidiano | Culinária, transporte, manutenção, atividades domésticas |
+
+Os seis pacotes físicos (40 registros) permanecem byte a byte inalterados.
+Programação, hardware, Windows e dados mapeiam para Tecnologia
+(programação, hardware, software e bancos de dados, respectivamente);
+física para Ciências; matemática se divide por registro nas subcategorias
+adequadas. Bancos de dados é uma subcategoria de compatibilidade para SQLite.
+A construção de índices recusa nomes de pacotes fora da lista existente,
+sem criar arquivos. Não adicionar pacotes vazios à publicação existente:
+isso invalidaria revisões já publicadas. Novas categorias lógicas ainda
+não têm conhecimentos nem roteamento de pesquisa próprios. Não há criação
+autônoma de categorias, migração dos dados ou aprendizado automático nesta
+intervenção. Assuntos e referências cruzadas serão tratados pelo aprendizado.
+
+Validação local (Python 3.12.16): 6 novos testes de catálogo, 126 testes
+direcionados de conhecimento/SINAPSE (incluindo os 6 novos), suíte integral
+954/954 após disponibilizar o Pyflakes já declarado pelo projeto; análise
+estática dos módulos alterados aprovada. Auditoria dos pacotes: 40 registros
+aprovados, 39 afirmações distintas, sem erros ou conflitos estruturados.
+Não foi executado Qwen real nem CI; não há medição de qualidade semântica.
+
 ## Como testar com segurança
 
 Na cópia de desenvolvimento, escolha o provedor local e marque **Configurações → SINAPSE · Conhecimento local → Usar**. Salve as preferências. O recurso começa desligado e funciona independentemente do aprendizado com avaliações. A suíte automatizada usa dados temporários.

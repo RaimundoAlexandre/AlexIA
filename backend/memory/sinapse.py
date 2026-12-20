@@ -27,6 +27,9 @@ from backend.core.paths import DATA_DIR
 from backend.memory import concepts, specialists
 from backend.memory.knowledge_governance import approved_rows as _approved
 from backend.memory.knowledge_publication import read_active_snapshot
+from backend.memory.knowledge_taxonomy import (
+    LEGACY_AREAS, legacy_record_location, require_legacy_area,
+)
 
 logger = logging.getLogger(__name__)
 PACKS = Path(__file__).with_name("conhecimento")
@@ -42,6 +45,9 @@ ROUTES = {
     "matematica": {"media", "hipotenusa", "pitagoras", "mediana", "isqrt", "raiz"},
     "dados": {"sqlite", "sqlite3", "fts5"},
 }
+if ROUTES.keys() != LEGACY_AREAS:
+    raise RuntimeError("Rotas SINAPSE divergentes do catálogo de pacotes")
+
 MAX_CHARS = 750
 MAX_AREAS = 2
 MAX_RECORDS = 2
@@ -58,6 +64,10 @@ class Reference:
     reviewed: str
     claim: str
     value: str
+
+    @property
+    def category_path(self) -> tuple[str, str] | None:
+        return legacy_record_location(self.area, self.key)
 
 
 def _normalize(text: str) -> str:
@@ -117,6 +127,7 @@ def _prepare(area: str, packs: Path, indexes: Path, *, raw: bytes | None = None)
     # Read the approved pack on every relevant lookup. FAT timestamps and file
     # sizes cannot reliably distinguish revisions. Keep only the latest snapshot
     # per location, so A -> B -> A also rebuilds the correct index.
+    require_legacy_area(area)
     key = (area, packs, indexes)
     with _PREPARED_LOCK:
         try:

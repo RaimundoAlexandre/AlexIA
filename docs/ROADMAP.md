@@ -1,5 +1,44 @@
 # Roteiro de desenvolvimento da AlexIA
 
+## Ordem oficial da P04 — revisão aprovada em 20/12/2026
+
+Esta ordem substitui as prioridades anteriores da P04; as seções históricas
+abaixo preservam o registro das intervenções. Segurança e privacidade são
+requisitos transversais, não etapas adiáveis.
+
+| Ordem | Prioridade | Situação |
+| --- | --- | --- |
+| 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Pendente: ciclo completo. |
+| 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
+| 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
+| 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
+| 6 | Otimizar desempenho e consumo de hardware. | Pendente: medição final. |
+| 7 | Realizar testes automatizados e os 100 testes manuais. | Testes direcionados a cada mudança; validação final pendente. |
+
+- Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
+  validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
+  nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.
+  Python controla decisões determinísticas; Qwen interpreta quando necessário.
+- Validação seletiva: fonte oficial competente pode bastar para sua própria
+  informação; reproduções da mesma origem não são evidências independentes.
+  Deduplicar antes de pesquisar, não reaprender respostas geradas, impedir
+  contaminação por conteúdo externo, preservar versões e atomicidade, limitar
+  tentativas e usar revalidação sob demanda (sem varreduras periódicas).
+  Reutilizar Tavily e YouTube quando permitidos; avaliar alternativas gratuitas.
+- Memória pessoal: separação provisória do conhecimento geral. Preferências
+  explícitas permitidas e projetos particulares ficam privados; personalização
+  inferida fica para o futuro. Documentos pessoais, endereços, telefones,
+  e-mails, credenciais e dados bancários sensíveis somente em contexto
+  temporário; impedir persistência em histórico, logs, caches e aprendizado,
+  e transmissão automática a serviços externos. Implementação e testes pendentes.
+- Manter 4096 tokens, 16 GB RAM, 8 GB VRAM, 40 GB totais, portabilidade,
+  funcionamento offline e ausência de serviços pagos. CI permanece conforme
+  o estado existente; não executar bateria de 10 mil testes. Banco oficial
+  no GitHub, treinamento e personalização adaptativa ficam adiados.
+- Não alterar a ordem sem aprovação do proprietário. Validar com Qwen real
+  antes de declarar qualidade integrada comprovada.
+
 ## 0.2 — concluída e testada
 - Interface web responsiva.
 - API FastAPI.

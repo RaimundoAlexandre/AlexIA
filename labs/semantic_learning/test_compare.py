@@ -20,6 +20,7 @@ class CompareTest(unittest.TestCase):
                              cwd=cwd,capture_output=True,text=True,timeout=30)
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertIn("--executar",r.stdout)
+            self.assertIn("--somente-4b",r.stdout)
 
     def test_hash_failure_no_original_write(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -52,9 +53,13 @@ class CompareTest(unittest.TestCase):
                             model_plan(item("Canadá")),
                             model_plan(item("Linux"),dict(item("Austrália"),property="capital")),
                             model_plan(dict(item("Canoa Quebrada"),property="município"))])
+        replies=q.side_effect
+        q=Mock(side_effect=lambda stage,*_: '{"complete":true,"review_slots":[]}' if stage=="coverage" else next(replies))
         scores=compare.probes(q)
         self.assertEqual([x for x in scores if not scores[x]["ok"]],["homonimo","correcao","mudanca"])
-        self.assertTrue(all(set(c.args[2])=={"message","history","last_targets"} for c in q.call_args_list))
+        self.assertTrue(all(s["events"][0]=="sinapse_lookup" for s in scores.values()))
+        self.assertTrue(all(set(c.args[2])=={"message","history","last_targets","supplied_sources"}
+                            for c in q.call_args_list if c.args[0]=="interpret"))
 
     def test_metrics_no_gpu_is_unknown(self):
         sample=dict(ram_mb=5000,vram_mb=None,cpu=12,gpu=None,ram_reserve=True,vram_reserve=None)

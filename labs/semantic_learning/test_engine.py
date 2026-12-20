@@ -38,7 +38,7 @@ class EngineTest(unittest.TestCase):
         self.path=Path(tmp.name)/"lab.sqlite3";self.store=Store(self.path)
         self.addCleanup(self.store.close)
     def test_real_pipeline_persists_and_recovers_without_search(self):
-        q=Mock(side_effect=[model_plan(item(claim="Wrong")),'{"complete":true}',envelope(proposal()),envelope(review())])
+        q=Mock(side_effect=[model_plan(item(claim="Wrong")),'{"complete":true,"review_slots":[]}',envelope(proposal()),envelope(review())])
         search=Mock(return_value=SOURCES)
         c=Coordinator(self.store,q,search)
         a=c.turn("Example foi criado por Wrong.")
@@ -47,7 +47,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(q.call_count,4)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],1)
         new=Store(self.path);self.addCleanup(new.close)
-        offline=Coordinator(new,Mock(side_effect=[model_plan(item(ref=1)),'{"complete":true}']),Mock(side_effect=AssertionError()),False)
+        offline=Coordinator(new,Mock(side_effect=['{"mode":"read","ids":[1]}','{"complete":true,"review_slots":[]}']),Mock(side_effect=AssertionError()),False)
         b=offline.turn("Quem desenvolveu Example?")
         self.assertEqual(b["items"][0]["status"],"local")
         self.assertEqual(b["search_calls"],0)
@@ -55,7 +55,7 @@ class EngineTest(unittest.TestCase):
     def test_correction_fresh_failed_proof_preserves_record(self):
         t=Target(**item())
         self.store.save(t,"Public Author",list(SOURCES.values()))
-        q=Mock(side_effect=[model_plan(item(review=True,ref=1)),'{"complete":true}',envelope(proposal()),envelope(review(conflict=True))])
+        q=Mock(side_effect=[model_plan(item(review=True,ref=1)),'{"complete":true,"review_slots":[]}',envelope(proposal()),envelope(review(conflict=True))])
         search=Mock(return_value=SOURCES)
         a=Coordinator(self.store,q,search).turn("Você errou, verifique.")
         search.assert_called_once()
@@ -89,7 +89,7 @@ class EngineTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode('{"action":"facts","action":"chat"}')
     def test_two_items_independent_one_unverified(self):
-        q=Mock(side_effect=[model_plan(item(),item("Other")),'{"complete":true}',envelope(proposal(),proposal(2)),envelope(review(),review(2,conflict=True))])
+        q=Mock(side_effect=[model_plan(item(),item("Other")),'{"complete":true,"review_slots":[]}',envelope(proposal(),proposal(2)),envelope(review(),review(2,conflict=True))])
         a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Example e Other, quem criou?")
         self.assertEqual([i["status"] for i in a["items"]],["learned","unverified"])
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0],1)
@@ -101,7 +101,7 @@ class EngineTest(unittest.TestCase):
     def test_empty_factual_plan_recovers_with_bounded_retry(self):
         search=Mock(return_value=SOURCES)
         q=Mock(side_effect=['{"action":"facts","items":[]}',
-            model_plan(item(),item("Other")),'{"complete":true}',envelope(proposal(),proposal(2)),
+            model_plan(item(),item("Other")),'{"complete":true,"review_slots":[]}',envelope(proposal(),proposal(2)),
             envelope(review(),review(2))])
         a=Coordinator(self.store,q,search).turn("Quem criou Example e Other?")
         self.assertIn("plan_rejected:fact_items_count",a["events"])
@@ -110,8 +110,8 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([i["status"] for i in a["items"]],["learned","learned"])
 
     def test_omission_detected_before_any_search(self):
-        q=Mock(side_effect=[model_plan(item()),'{"complete":false}',
-            model_plan(item(),item("Other")),'{"complete":true}',envelope(proposal(),proposal(2)),envelope(review(),review(2))])
+        q=Mock(side_effect=[model_plan(item()),'{"complete":false,"review_slots":[]}',
+            model_plan(item(),item("Other")),'{"complete":true,"review_slots":[]}',envelope(proposal(),proposal(2)),envelope(review(),review(2))])
         a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Example e Other?")
         self.assertIn("plan_rejected:incomplete_coverage",a["events"])
         self.assertEqual(len(a["items"]),2)
@@ -120,8 +120,8 @@ class EngineTest(unittest.TestCase):
     def test_persistent_partial_coverage_never_claims_success(self):
         t=Target(**item())
         self.store.save(t,"Public Author",list(SOURCES.values()))
-        q=Mock(side_effect=[model_plan(item(ref=1)),'{"complete":false}',
-                            model_plan(item(ref=1)),'{"complete":false}'])
+        q=Mock(side_effect=['{"mode":"read","ids":[1]}','{"complete":false,"review_slots":[]}',
+                            model_plan(item(ref=1)),'{"complete":false,"review_slots":[]}'])
         search=Mock()
         a=Coordinator(self.store,q,search,False).turn("Quem criou Example e Other?")
         self.assertEqual(a["status"],"interpretation_failed")
@@ -180,8 +180,8 @@ class EngineTest(unittest.TestCase):
 
     def test_source_binding_and_no_previous_urls(self):
         official={"S1":dict(SOURCES["S1"],official=True)}
-        q=Mock(side_effect=[model_plan(item()),'{"complete":true}',envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",))),
-                            model_plan(item("Other")),'{"complete":true}',envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",)))])
+        q=Mock(side_effect=[model_plan(item()),'{"complete":true,"review_slots":[]}',envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",))),
+                            model_plan(item("Other")),'{"complete":true,"review_slots":[]}',envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",)))])
         search=Mock(return_value=official)
         c=Coordinator(self.store,q,search)
         a=c.turn("Quem criou Example? [fonte](https://example.org/a)")
@@ -194,7 +194,7 @@ class EngineTest(unittest.TestCase):
     def test_paraphrase_uses_canonical_record_and_no_search(self):
         original=Target(**item())
         self.store.save(original,"Public Author",list(SOURCES.values()))
-        q=Mock(side_effect=[model_plan(dict(item(),property="desenvolvedor")),'{"complete":true}',
+        q=Mock(side_effect=['{"mode":"other","ids":[]}',model_plan(dict(item(),property="desenvolvedor")),'{"complete":true,"review_slots":[]}',
                             envelope({"slot":1,"id":1})])
         s=Mock()
         a=Coordinator(self.store,q,s,False).turn("Quem desenvolveu Example?")
@@ -206,24 +206,24 @@ class EngineTest(unittest.TestCase):
     def test_failed_correction_is_not_reused_as_verified(self):
         original=Target(**item())
         self.store.save(original,"Public Author",list(SOURCES.values()))
-        q=Mock(side_effect=[model_plan(item(review=True)),'{"complete":true}'])
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}','{"complete":true,"review_slots":[]}'])
         c=Coordinator(self.store,q,Mock(return_value={}))
         a=c.turn("Verifique novamente Example")
         self.assertEqual(a["status"],"partial")
         self.assertTrue(self.store.is_contested(original))
-        c=Coordinator(self.store,Mock(side_effect=[model_plan(item()),'{"complete":true}']),Mock(),False)
+        c=Coordinator(self.store,Mock(side_effect=[model_plan(item()),'{"complete":true,"review_slots":[]}']),Mock(),False)
         self.assertEqual(c.turn("Quem criou Example?")["items"][0]["status"],"offline")
         self.assertEqual(self.store.find(original)["value"],"Public Author")
     def test_extra_target_rejected_before_search(self):
-        q=Mock(side_effect=[model_plan(item(),item("Other")),'{"complete":false}',
-                            model_plan(item()),'{"complete":true}',envelope(proposal()),envelope(review())])
+        q=Mock(side_effect=[model_plan(item(),item("Other")),'{"complete":false,"review_slots":[]}',
+                            model_plan(item()),'{"complete":true,"review_slots":[]}',envelope(proposal()),envelope(review())])
         s=Mock(return_value=SOURCES)
         a=Coordinator(self.store,q,s).turn("Quem criou Example?")
         self.assertEqual(a["status"],"verified")
         self.assertEqual(len(a["items"]),1)
         s.assert_called_once()
     def test_multiple_explicit_sources_bound_to_single_target(self):
-        q=Mock(side_effect=[model_plan(item()),'{"complete":true}',envelope(proposal()),envelope(review())])
+        q=Mock(side_effect=[model_plan(item()),'{"complete":true,"review_slots":[]}',envelope(proposal()),envelope(review())])
         s=Mock(return_value=SOURCES)
         a=Coordinator(self.store,q,s).turn("Confirme Example em https://example.org/a e https://example.net/b")
         self.assertEqual(a["status"],"verified")
@@ -232,7 +232,7 @@ class EngineTest(unittest.TestCase):
         original=Target(**item())
         self.store.save(original,"Public Author",list(SOURCES.values()))
         sources={k:dict(v,text=v["text"].replace("Public Author","New Author")) for k,v in SOURCES.items()}
-        q=Mock(side_effect=[model_plan(item(review=True)),'{"complete":true}',envelope(proposal(value="New Author")),envelope(review())])
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}','{"complete":true,"review_slots":[]}',envelope(proposal(value="New Author")),envelope(review())])
         a=Coordinator(self.store,q,Mock(return_value=sources)).turn("Você errou, reveja Example.")
         self.assertEqual(a["items"][0]["status"],"updated")
         self.assertEqual(self.store.find(original)["value"],"New Author")

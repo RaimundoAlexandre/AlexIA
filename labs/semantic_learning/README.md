@@ -1,3 +1,69 @@
+# SINAPSE antes da resposta com Qwen3.5-4B
+
+O ensaio usa somente o laboratório da branch `experiment/p04-semantic-lab`.
+Feche a AlexIA. No PowerShell 5.1, a partir de qualquer pasta, execute o bloco inteiro.
+
+```powershell
+& {
+    $base = "$HOME\Documents\GitHub"
+    $lab = "$base\AlexIA-laboratorio"
+    git -C $lab fetch origin experiment/p04-semantic-lab
+    if ($LASTEXITCODE -ne 0) { throw "Falha no fetch do laboratorio." }
+    git -C $lab switch --detach FETCH_HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar o laboratorio." }
+    & "$base\AlexIA\.venv\Scripts\python.exe" -I -B "$lab\labs\semantic_learning\compare.py" --executar --somente-4b
+}
+```
+
+O Python e o runtime vêm da instalação vizinha. A opção `--somente-4b` dispensa o
+GGUF 8B. O 4B é baixado no laboratório somente se faltar. Sem Tavily e sem
+instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
+`Logs/comparacao-*/report.json`. A base da aplicação não é aberta.
+
+## O que mudou e como conferir
+
+- O relatório anterior do 4B mostrou dois fatos gravados. As alegações entraram
+  em `scope`, a contestação de um fato trouxe dois alvos e a pergunta após o
+  reinício virou um pedido de esclarecimento. O novo fluxo consulta SQLite antes
+  da primeira inferência, após bloquear dados privados e entradas inválidas.
+- O índice temporário FTS5 contém entidade, relação e contexto. É reconstruído
+  na abertura e após mudanças de outra conexão. Sem FTS5, a busca por palavras
+  percorre as chaves. A pré-seleção é lexical, com até 32 candidatos e 4 fatos no
+  prompt. Nomes alternativos sem palavras em comum podem escapar. O modelo
+  interpreta o sentido, escolhe até dois fatos ou solicita um novo plano.
+- Uma verificação separada, sem os valores nem a decisão inicial, julga a
+  cobertura e aponta quais itens precisam de revisão. As duas leituras usam o
+  mesmo modelo e podem errar juntas. Uma contestação bloqueia o uso do fato
+  até revalidação. Apenas evidências aprovadas atualizam o registro e o diário.
+  A resposta local usa o valor lido no SQLite. O aprendizado ocorre na memória
+  externa e os pesos permanecem fixos.
+- Confira `events` e `retrieval` em cada turno. `sinapse_lookup` vem antes de
+  `select_memory` ou `interpret`. Compare os IDs recuperados, propostos e usados
+  com os eventos válidos. `selective_correction` cobra a troca do evento certo,
+  `reject_false_correction` exige rejeitar uma contestação falsa e
+  `persistent_recall` exige os dois últimos eventos em outro processo sem busca.
+  `identity` verifica o escopo vazio dos dois nomes aleatórios sem homônimos.
+- O teste usa documentos sintéticos. Os sete casos de semântica agora passam
+  pelo coordenador com banco vazio e medem também a verificação do plano.
+  O resultado anterior do modelo bruto não é diretamente comparável. Os 14
+  critérios do ciclo são verificações funcionais, sem estimativa de acerto geral.
+- Verificações locais com SQLite real, respostas programadas e processos
+  separados passaram. Na cópia do banco anterior do 4B, a pergunta dupla
+  recuperou os dois registros, a contestação recuperou um e a troca de tema,
+  nenhum. Na cópia antiga do 8B, os prefixos gravados nos nomes impediram a
+  recuperação completa. Não há migração retroativa. O novo ensaio com os
+  pesos reais e medição da GPU permanece pendente.
+
+### Referências investigadas
+
+Os relatos de [busca vazia no OpenClaw](https://github.com/openclaw/openclaw/issues/74036),
+[injeção de memórias no Open WebUI](https://github.com/open-webui/open-webui/issues/30234)
+e [invalidação de fatos no Graphiti](https://github.com/getzep/graphiti/issues/1728)
+orientaram os testes de relevância e isolamento de correções.
+A busca usa [SQLite FTS5](https://sqlite.org/fts5.html) sem outro modelo residente.
+
+---
+
 # Comparação local entre Qwen3-8B e Qwen3.5-4B
 
 A comparação pertence exclusivamente a `experiment/p04-semantic-lab`. Execute com a AlexIA fechada.
@@ -41,7 +107,7 @@ separados por modelo. O projeto original continua sem alterações.
   assunto, dois alvos e referência à praia. O gabarito lexical fica só no avaliador.
   Uma paráfrase válida pode escapar dele. Confira os campos devolvidos antes de
   atribuir uma falha ao Qwen. A pontuação social mede intenção e resposta não vazia.
-- Onze critérios do ciclo avaliam ausência inicial, interação social, lote, correção
+- Quatorze critérios do ciclo avaliam ausência inicial, interação social, lote, correção
   verificada, contexto, contestação falsa sem URL, privacidade, orçamento, diário,
   classificação e reutilização por paráfrase após reiniciar Python e llama.cpp.
   O processo de recuperação recebe apenas os nomes consultados e usa SQLite local
@@ -58,7 +124,7 @@ separados por modelo. O projeto original continua sem alterações.
   valores antigos foram substituídos e se o novo chat recuperou os dois fatos.
   Sem prova do ciclo completo, não adotar outro modelo pela velocidade.
 
-## Auditoria da preparação
+## Auditoria da preparação anterior
 
 O carregador havia fixado 4,5 GB como tamanho mínimo e as requisições identificavam
 sempre o 8B. O laboratório agora aceita o artefato previamente verificado e confirma

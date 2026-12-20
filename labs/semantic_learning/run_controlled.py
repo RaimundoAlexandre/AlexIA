@@ -135,6 +135,7 @@ def validate(installation,directory,report,internet=False,*,spec=None,model=None
                 "categories":{(r[0],r[1]) for r in store.db.execute("SELECT category,subcategory FROM facts")} in (
                     {("tecnologia","programacao"),("geografia","paises")},
                     {("tecnologia","software"),("geografia","paises")})}
+            checks["identity"]=store.db.execute("SELECT COUNT(*) FROM facts WHERE scope<>''").fetchone()[0]==0
             if probes:
                 checks["reject_false_correction"]=(found(dispute,{a:spec["new"]},{"revalidated"})
                     and dispute["search_calls"]==1 and "ziraldo" not in norm(dispute["answer"]))
@@ -146,6 +147,22 @@ def validate(installation,directory,report,internet=False,*,spec=None,model=None
     stage=r.get("stage",{})
     report["calls"]["qwen_restart"]=len(r.get("measurements",[]))
     checks["persistent_recall"]=found(stage,{a:spec["new"],b:spec["capital"]},{"local"}) and stage.get("search_calls")==0 and stage.get("facts")==thanks["facts"]
+    checks["lookup_before_inference"]=all(
+        s.get("events",[])[:1]==["sinapse_lookup"] and "retrieval" in s
+        for s in [*stages.values(),stage] if s.get("model_calls"))
+    def traced(s,expected):
+        data=s.get("retrieval",{})
+        return (s.get("events",[])[:4]==["sinapse_lookup","select_memory","memory_plan","coverage"]
+                and expected and sorted(data.get("event_ids",[]))==sorted(expected)
+                and sorted(data.get("proposed_event_ids",[]))==sorted(expected))
+    latest=[f["event_id"] for f in thanks["facts"]]
+    initial=[f["event_id"] for f in batch["facts"] if norm(a) in norm(f["subject"]).split()]
+    updated=[f["event_id"] for f in correction["facts"] if norm(a) in norm(f["subject"]).split()]
+    checks["selective_correction"]=bool(len(initial)==len(updated)==1 and initial!=updated
+        and traced(correction,initial) and traced(context,updated)
+        and context["retrieval"].get("used_event_ids")==updated)
+    checks["persistent_recall"]=bool(checks["persistent_recall"] and len(latest)==2 and traced(stage,latest)
+        and sorted(stage["retrieval"].get("used_event_ids",[]))==sorted(latest))
     report["controlled_result"]="APROVADO" if all(checks.values()) else "REPROVADO"
     if internet and report["controlled_result"]=="APROVADO":
         with runtime(installation,directory,True,model):

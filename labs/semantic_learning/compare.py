@@ -15,8 +15,8 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from run import ROOT, local, get_system_resources, guard_resources
-from run_controlled import name, validate
-from engine import PLAN, decode, target, norm
+from run_controlled import name, validate, deny
+from engine import Coordinator, Store, norm
 
 CURRENT="Qwen3-8B-Q4_K_M"
 NEW="Qwen3.5-4B-Q4_K_M"
@@ -65,7 +65,7 @@ def download(path):
     return dict(result,path=str(path))
 
 
-def preflight(installation,fetch):
+def preflight(installation,fetch,only_4b=False):
     if installation.is_relative_to(ROOT) or ROOT.is_relative_to(installation):
         raise ValueError("O laboratorio deve ficar separado da instalacao.")
     with patch.object(local,"ROOT_DIR",installation),patch.object(
@@ -79,12 +79,12 @@ def preflight(installation,fetch):
             raise ValueError("Feche a AlexIA antes da comparacao.")
         guard_resources()
         print("Conferindo os pesos e o runtime...",flush=True)
-        current=verify(local._model_path(config),CURRENT)
+        current=None if only_4b else verify(local._model_path(config),CURRENT)
     new=ROOT/"Modelos"/"Geral"/(NEW+".gguf")
     if not new.resolve().is_relative_to(ROOT):
         raise ValueError("O novo modelo deve ficar no laboratorio.")
     other=download(new) if fetch and not new.exists() else verify(new,NEW)
-    return [current,other]
+    return [other] if only_4b else [current,other]
 
 
 def probes(q):
@@ -108,26 +108,33 @@ def probes(q):
                "canada":r"capital","australia":r"capital",
                "canoa":r"municipio|cidade|localiza|situad|onde|pertenc"}
     def matches(t,group):
-        names=set(re.findall(r"\w+",norm(t.subject+" "+t.scope)))
+        names=set(re.findall(r"\w+",norm(t["subject"]+" "+t["scope"])))
         return (all(w in names for w in group)
-                and bool(re.search(relations.get(group[0],r"."),norm(t.property))))
+                and bool(re.search(relations.get(group[0],r"."),norm(t["property"]))))
     results={}
     for label,message,history,action,groups,review in cases:
         result=results[label]=dict(ok=False,message=message,history=history)
         try:
-            plan=decode(q("interpret",PLAN,dict(history=history,last_targets=[],message=message)))
-            if not isinstance(plan,dict):
+            store=Store(":memory:")
+            try:
+                coordinator=Coordinator(store,q,deny,False)
+                coordinator.history=history
+                turn=coordinator.turn(message)
+            finally:
+                store.close()
+            result.update(events=turn["events"],status=turn["status"])
+            if turn["events"][:1]!=["sinapse_lookup"] or turn["search_calls"]:
                 continue
             if action=="chat":
-                result["ok"]=plan.get("action")==action and bool(str(plan.get("reply") or "").strip()) and not plan.get("items")
-                result["reply"]=str(plan.get("reply",""))[:250]
+                result["ok"]=turn["status"]=="chat" and bool(turn["answer"].strip()) and not turn["items"]
+                result["reply"]=turn["answer"][:250]
                 continue
-            items=[target(r) for r in plan.get("items",[])]
-            result["targets"]=[dict(subject=t.subject,property=t.property,scope=t.scope,review=t.review) for t in items]
-            result["ok"]=(plan.get("action")==action and len(items)==len(groups)
+            items=turn["items"]
+            result["targets"]=[{k:t[k] for k in ("subject","property","scope","review")} for t in items]
+            result["ok"]=(turn["status"]=="partial" and len(items)==len(groups)
                 and all(sum(matches(t,group) for t in items)==1 for group in groups)
                 and all(sum(matches(t,group) for group in groups)==1 for t in items)
-                and all(t.review==review for t in items))
+                and all(t["review"]==review for t in items))
         except (ValueError,KeyError,TypeError) as exc:
             result["error"]=str(exc)[:80] if isinstance(exc,ValueError) else type(exc).__name__
     return results
@@ -209,6 +216,12 @@ def summary(report):
         failed=[k for k,v in report["semantics"].items() if not v["ok"]]
         print("Semantica",report["semantic_hits"],"/",len(report["semantics"]),"falhas",failed)
     print("Ciclo",sum(checks.values()),"/",len(checks),"falhas",[k for k,v in checks.items() if not v])
+    if checks:
+        for k in ("lookup_before_inference","selective_correction","reject_false_correction","persistent_recall"):
+            print(k,"OK" if checks.get(k) else "FALHOU")
+        recall=report.get("restart",{}).get("stage",{})
+        print("Eventos recuperados apos reinicio",recall.get("retrieval",{}).get("used_event_ids",[]),
+              "| pesquisas",recall.get("search_calls","?"))
     print("Picos do sistema em MiB | RAM",h["peak_ram_mb"],"| VRAM",h["peak_vram_mb"],
           "| CPU %",h["peak_cpu_percent"],"| GPU %",h["peak_gpu_percent"])
     print("Reserva 20% RAM/VRAM",h["ram_reserve"],h["vram_reserve"],
@@ -219,6 +232,7 @@ def main():
     parser=argparse.ArgumentParser(description="Comparacao local no laboratorio, sem Tavily.")
     parser.add_argument("--instalacao",type=Path,default=ROOT.parent/"AlexIA")
     parser.add_argument("--executar",action="store_true",help="Autoriza baixar e verificar o 4B e executar ambos")
+    parser.add_argument("--somente-4b",action="store_true",help="Executa apenas o Qwen3.5-4B do laboratorio")
     args=parser.parse_args()
     if not args.executar:
         parser.print_help()
@@ -234,7 +248,7 @@ def main():
         tmp.replace(path)
     print("Relatorio:",path,flush=True)
     try:
-        models=preflight(installation,True)
+        models=preflight(installation,True,args.somente_4b)
         spec=dict(zip(("software","city","old","new","capital"),[name() for _ in range(5)]))
         for model in models:
             print("Iniciando",model["name"],flush=True)
@@ -254,13 +268,13 @@ def main():
         save()
         print("Relatorio:",path)
     if len(result["models"])==2:
-        print("Modelo | Semantica /7 | Ciclo /11 | RAM MiB | VRAM MiB | Mediana s | Resultado")
+        print("Modelo | Semantica /7 | Ciclo (acertos/total) | RAM MiB | VRAM MiB | Mediana s | Resultado")
         for key,r in result["models"].items():
             h=r["hardware"]
-            print(key,r.get("semantic_hits","?"),sum(r.get("criteria",{}).values()),
+            print(key,r.get("semantic_hits","?"),str(sum(r.get("criteria",{}).values()))+"/"+str(len(r.get("criteria",{}))),
                   h["peak_ram_mb"],h["peak_vram_mb"],r.get("median_turn_seconds","?"),
                   r["result"],sep=" | ")
-    return 0 if len(result["models"])==2 and all(
+    return 0 if "error" not in result and len(result["models"])==(1 if args.somente_4b else 2) and all(
         x["result"]=="APROVADO" for x in result["models"].values()) else 1
 
 

@@ -482,3 +482,35 @@ Referência da API: https://docs.tavily.com/documentation/api-reference/endpoint
 (`include_domains`, `include_domains_mode=restrict`).
 66 testes locais aprovados com simulações e SQLite real; reteste real
 necessário para verificar resultados e qualidade semântica do Qwen.
+
+### Checkpoint v5 aprovado e ensaio ampliado
+
+Checkpoint imutável aprovado no computador do usuário:
+`8803c500adeb561c2a7166db4870d4da066e0028` (12/12 critérios reais,
+4 chamadas Tavily, 15 inferências na conversa + 2 após reinício,
+amostras máximas 11629 MiB RAM / 4433 MiB VRAM, reserva de 20% atendida).
+Esse commit mantém-se no histórico; pode ser selecionado diretamente.
+Não foi modificado o coordenador, a busca, o armazenamento, a taxonomia,
+o modelo nem a instalação original nesta revisão.
+
+`extended_4b.py --executar`: 14 turnos de uma conversa, três novos chats
+após reinício do servidor e reabertura do SQLite, 20 critérios incluindo
+identidades, orçamento e consulta anterior à inferência. Três assuntos
+novos neste ciclo (pintura, literatura, astronomia); aprendizagem em lote,
+alternância de assunto, referência contextual, conversas sem pesquisa,
+contestação falsa, recuperação repetida sem rede, categoria correta e
+ausência de duplicidades. Respostas esperadas não entram nos prompts;
+somente gabarito de avaliação. Até seis chamadas Tavily, 36 inferências
+por instância do Qwen, 4096 tokens; Qwen3.5-4B previamente instalado e
+verificado, sem novo download. Relatório `Logs/validacao-ampliada-*/report.json`.
+Monitoramento de hardware por amostragem, aproximadamente a cada segundo.
+
+Fontes de conferência do gabarito (não são injetadas no modelo):
+- Museo Reina Sofía, Guernica: https://www.museoreinasofia.es/en/collections/artwork/guernica-0/
+- Biblioteca Nacional, Dom Casmurro: https://acervo.bn.gov.br/sophia_web/acervo/detalhe/1729477?i=1
+- NASA, Titan: https://science.nasa.gov/saturn/moons/titan/facts/
+
+68 testes locais aprovados, incluindo simulação do roteiro completo com
+SQLite real. Necessária execução de campo no Windows para avaliar os
+novos assuntos. Um resultado aprovado caracteriza o cenário testado,
+não comprova 98% de acerto generalista.

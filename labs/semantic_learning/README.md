@@ -1,3 +1,75 @@
+# Comparação local entre Qwen3-8B e Qwen3.5-4B
+
+A comparação pertence exclusivamente a `experiment/p04-semantic-lab`. Execute com a AlexIA fechada.
+No PowerShell 5.1, de qualquer pasta, com os dois diretórios irmãos existentes em Documents/GitHub:
+
+```powershell
+& {
+    $base = "$HOME\Documents\GitHub"
+    $lab = "$base\AlexIA-laboratorio"
+    git -C $lab fetch origin experiment/p04-semantic-lab
+    if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar o laboratorio." }
+    git -C $lab switch --detach FETCH_HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Falha ao selecionar a revisao do laboratorio." }
+    & "$base\AlexIA\.venv\Scripts\python.exe" -I -B "$lab\labs\semantic_learning\compare.py" --executar
+}
+```
+
+Após atualizar, a última linha de execução com as variáveis definidas basta para repetir.
+O script determina a instalação vizinha pelo próprio caminho. Para outra estrutura,
+informe `--instalacao` com o diretório absoluto da AlexIA. Não execute instaladores.
+O script usa o Python, o llama.cpp e o modelo atual existentes. Verifica o SHA-256
+dos dois GGUF antes de iniciar. O [4B Q4_K_M do LM Studio](https://huggingface.co/lmstudio-community/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf)
+ocupa 2,71 GB em disco e fica em `Modelos/Geral` no laboratório. O único acesso
+externo previsto pelo ensaio é o download do 4B se ausente. O arquivo parcial
+fica disponível para retomar uma interrupção. A referência do [8B](https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/main/Qwen3-8B-Q4_K_M.gguf)
+é a mesma do instalador original. Os modelos rodam um por vez, cada um com uma
+porta local livre e identidade confirmada via /props.
+
+## Interpretação do relatório
+
+Arquivo `Logs/comparacao-*/report.json` no laboratório. Um único arquivo reúne as
+duas execuções, perguntas de interpretação, erros por etapa, configurações,
+contagens, estado de memória, tempos e medições. Logs locais e SQLite ficam
+separados por modelo. O projeto original continua sem alterações.
+
+- Mesmas perguntas e fontes controladas, mesmas entidades inéditas e valores sorteados
+  para ambos. Contexto 4096, uma solicitação por vez, seed 42, modo rápido solicitado
+  pelo template, temperatura 0,7, top-p 0,8, top-k 20, limite de 720 tokens por saída.
+- Semântica em sete casos independentes com histórico controlado. A avaliação inclui
+  duas mensagens sociais, desambiguação pelo anime, contestação seletiva, mudança de
+  assunto, dois alvos e referência à praia. O gabarito lexical fica só no avaliador.
+  Uma paráfrase válida pode escapar dele. Confira os campos devolvidos antes de
+  atribuir uma falha ao Qwen. A pontuação social mede intenção e resposta não vazia.
+- Onze critérios do ciclo avaliam ausência inicial, interação social, lote, correção
+  verificada, contexto, contestação falsa sem URL, privacidade, orçamento, diário,
+  classificação e reutilização por paráfrase após reiniciar Python e llama.cpp.
+  O processo de recuperação recebe apenas os nomes consultados e usa SQLite local
+  sem histórico nem busca. O corpus substitui a Internet para eliminar custo e
+  variação das fontes. Este teste não avalia qualidade do Tavily ou autoridade real.
+- Picos amostrados do sistema inteiro, aproximadamente uma vez por segundo, incluindo
+  inicialização e reinício. Aumentos desde o início de cada modelo e uso após fechar
+  aparecem no JSON. Cargas externas e picos entre amostras afetam a precisão.
+  A reserva desejada é 20% de RAM e VRAM, registrada à parte do resultado funcional.
+  Os pisos de interrupção entre etapas são 1536 MiB e 512 MiB respectivamente.
+  A mediana considera turnos com inferência na primeira sessão, sem o carregamento.
+  Falha de transporte ou falta de telemetria da GPU impede aprovação completa.
+- Um resultado positivo é limitado a esta bateria. Verificar em especial se os
+  valores antigos foram substituídos e se o novo chat recuperou os dois fatos.
+  Sem prova do ciclo completo, não adotar outro modelo pela velocidade.
+
+## Auditoria da preparação
+
+O carregador havia fixado 4,5 GB como tamanho mínimo e as requisições identificavam
+sempre o 8B. O laboratório agora aceita o artefato previamente verificado e confirma
+a identidade do modelo em execução. Na simulação do ciclo com processos separados,
+a reutilização imediata da porta falhou. Cada nova instância da comparação solicita
+uma porta disponível. Foram executados 28 testes locais, além de uma simulação HTTP
+com SQLite e reinícios reais de processos em Linux. As respostas do servidor nessa
+simulação eram roteirizadas. Falta o ensaio com os dois GGUF e a GPU do usuário.
+
+---
+
 # Laboratório isolado P04 — ciclo básico
 
 Status: **regressões locais aprovadas, validação com Qwen real pendente.**

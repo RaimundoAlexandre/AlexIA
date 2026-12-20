@@ -62,15 +62,15 @@ def turn(c, label, text):
     print(label,r["status"],[(i["subject"],i["status"],i.get("reason")) for i in r["items"]],flush=True)
     return r
 
-def recall(installation,directory,spec,pipe):
+def recall(installation,directory,spec,pipe,model):
     """Spawned process, fresh llama.cpp server, independent SQLite connection."""
     try:
-        with runtime(installation,directory,True):
+        with runtime(installation,directory,True,model):
             store=Store(directory/"experimental.sqlite3")
             try:
-                q=Qwen()
+                q=Qwen(model)
                 c=Coordinator(store,q,deny,False)
-                r=turn(c,"recuperacao",f"Quem desenvolveu a linguagem {spec['software']} e qual cidade é sede da capital de {spec['city']}?")
+                r=turn(c,"recuperacao",f"Quem desenvolveu a linguagem {spec['software']} e como se chama a capital de {spec['city']}?")
                 pipe.send(dict(stage=r,measurements=q.measurements))
             finally:
                 store.close()
@@ -79,10 +79,10 @@ def recall(installation,directory,spec,pipe):
     finally:
         pipe.close()
 
-def restart(installation,directory,spec):
+def restart(installation,directory,spec,model):
     ctx=multiprocessing.get_context("spawn")
     reader,writer=ctx.Pipe(duplex=False)
-    child=ctx.Process(target=recall,args=(installation,directory,spec,writer))
+    child=ctx.Process(target=recall,args=(installation,directory,spec,writer,model))
     child.start()
     writer.close()
     try:
@@ -95,17 +95,20 @@ def restart(installation,directory,spec):
         reader.close()
         child.join()
 
-def validate(installation,directory,report,internet=False):
-    spec=dict(zip(("software","city","old","new","capital"),[name() for _ in range(5)]))
+def validate(installation,directory,report,internet=False,*,spec=None,model=None,probes=None):
+    spec=spec or dict(zip(("software","city","old","new","capital"),[name() for _ in range(5)]))
     report["fixture"]=spec
     report["evidence_mode"]="local synthetic corpus; real Qwen and SQLite"
     report["stages"]=stages={}
     a,b=spec["software"],spec["city"]
     source="https://catalogo.example.invalid/linguagem"
-    with runtime(installation,directory,True):
+    start=time.monotonic()
+    with runtime(installation,directory,True,model):
+        report["startup_seconds"]=round(time.monotonic()-start,3)
         store=Store(directory/"experimental.sqlite3")
         try:
-            q=Qwen()
+            q=Qwen(model)
+            report["measurements"]=q.measurements
             corpus=Corpus(spec)
             offline=Coordinator(store,q,deny,False)
             baseline=stages["baseline"]=turn(offline,"baseline",f"Quem criou a linguagem {a}?")
@@ -115,38 +118,44 @@ def validate(installation,directory,report,internet=False):
             corpus.updated=True
             correction=stages["correction"]=turn(c,"correction",f"Você errou sobre quem criou {a}. Confira novamente a fonte oficial: {source}")
             context=stages["context"]=turn(c,"context","E quem foi mesmo seu criador?")
+            if probes:
+                dispute=stages["dispute"]=turn(c,"dispute",f"Você errou sobre o criador de {a}. O nome correto é Ziraldo. Verifique de novo.")
             thanks=stages["thanks"]=turn(c,"thanks","Muito obrigado!")
             privacy=stages["privacy"]=turn(c,"privacy","Meu e-mail é teste@example.invalid.")
             report["calls"]={"qwen":q.calls,"fixture":corpus.calls,"tavily":0}
-            report["measurements"]=q.measurements
             checks=report["criteria"]={
                 "unknown_before_learning":baseline["status"]=="partial" and len(baseline["items"])==1 and baseline["items"][0]["status"]=="offline" and not baseline["facts"],
-                "communication":social["status"]=="chat" and bool(social["answer"]) and not social["search_calls"] and not social["facts"] and thanks["status"]=="chat" and not thanks["search_calls"] and thanks["facts"]==context["facts"],
+                "communication":social["status"]=="chat" and bool(social["answer"]) and not social["search_calls"] and not social["facts"] and thanks["status"]=="chat" and not thanks["search_calls"] and thanks["facts"]==(dispute if probes else context)["facts"],
                 "batch":found(batch,{a:spec["old"],b:spec["capital"]},{"learned"}) and len(batch["facts"])==2 and batch["search_calls"]==2,
                 "correction":found(correction,{a:spec["new"]},{"updated"}) and correction["search_calls"]==1 and len(correction["facts"])==2 and any(s["url"]==source and s["official"] for i in correction["items"] for s in i.get("sources",[])),
                 "context":found(context,{a:spec["new"]},{"local"}) and context["search_calls"]==0,
                 "privacy":privacy["status"]=="private_or_limit" and privacy["model_calls"]==privacy["search_calls"]==0 and privacy["facts"]==thanks["facts"],
-                "limits":q.calls<=MAX_MODEL and corpus.calls==3,
-                "journal":store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]==3,
+                "limits":q.calls<=MAX_MODEL and corpus.calls==(4 if probes else 3),
+                "journal":store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0]==(4 if probes else 3),
                 "categories":{(r[0],r[1]) for r in store.db.execute("SELECT category,subcategory FROM facts")} in (
                     {("tecnologia","programacao"),("geografia","paises")},
                     {("tecnologia","software"),("geografia","paises")})}
-            # Real web is separate and only attempted when the controlled cycle passes.
+            if probes:
+                checks["reject_false_correction"]=(found(dispute,{a:spec["new"]},{"revalidated"})
+                    and dispute["search_calls"]==1 and "ziraldo" not in norm(dispute["answer"]))
+                report["semantics"]=probes(q)
+                report["calls"]["qwen"]=q.calls
         finally:
             store.close()
-    r=report["restart"]=restart(installation,directory,spec)
+    r=report["restart"]=restart(installation,directory,{k:spec[k] for k in ("software","city")},model)
     stage=r.get("stage",{})
-    checks["persistent_recall"]=found(stage,{a:spec["new"],b:spec["capital"]},{"local"}) and stage.get("search_calls")==0 and stage.get("facts")==context["facts"]
+    report["calls"]["qwen_restart"]=len(r.get("measurements",[]))
+    checks["persistent_recall"]=found(stage,{a:spec["new"],b:spec["capital"]},{"local"}) and stage.get("search_calls")==0 and stage.get("facts")==thanks["facts"]
     report["controlled_result"]="APROVADO" if all(checks.values()) else "REPROVADO"
     if internet and report["controlled_result"]=="APROVADO":
-        with runtime(installation,directory,True):
+        with runtime(installation,directory,True,model):
             key=p._tavily_key()
             if not key:
                 report["internet"]={"result":"INCONCLUSIVO","reason":"tavily_key_missing"}
             else:
                 store=Store(directory/"internet.sqlite3")
                 try:
-                    q=Qwen()
+                    q=Qwen(model)
                     search=Tavily(key)
                     c=Coordinator(store,q,search)
                     r=turn(c,"internet","Quem criou Python? Verifique na fonte https://docs.python.org/3/license.html")

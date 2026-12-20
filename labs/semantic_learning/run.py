@@ -1,7 +1,7 @@
 """Windows field lab. Production installation is read-only; no route/database imports."""
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime
 import json
 import multiprocessing
@@ -129,7 +129,8 @@ class Tavily:
         return result
 
 class Qwen:
-    def __init__(self):
+    def __init__(self, model=None):
+        self.model=model
         self.calls=0
         self.measurements=[]
         self.constrained=True
@@ -137,13 +138,13 @@ class Qwen:
         if self.calls>=MAX_MODEL: raise ValueError("model_budget")
         guard_resources()
         messages=[{"role":"system","content":prompt},
-                  {"role":"user","content":(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,separators=(",",":")))+"\n/no_think"}]
+                  {"role":"user","content":(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,separators=(",",":")))+("" if self.model else "\n/no_think")}]
         count=local._count_prompt_tokens(messages,PORT)
         available=4096-count-160
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
         greedy=stage=="baseline_greedy"
-        payload={"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.7,
+        payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.7,
                  "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
                  "max_tokens":limit,"stream":False}
         for attempt in range(2):
@@ -160,6 +161,10 @@ class Qwen:
                 result=local._post_server_json(PORT,"/v1/chat/completions",payload)
                 choice=result["choices"][0]
                 measurement["finish"]=choice.get("finish_reason")
+                measurement["reasoning_chars"]=len(choice["message"].get("reasoning_content") or "")
+                measurement["prompt_tokens"]=(result.get("usage") or {}).get("prompt_tokens")
+                if self.model and measurement["reasoning_chars"]:
+                    raise RuntimeError("unexpected_thinking")
                 measurement["output_tokens"]=(result.get("usage") or {}).get("completion_tokens")
                 if choice.get("finish_reason")!="stop": raise ValueError("completion_truncated")
                 content=choice["message"]["content"]
@@ -180,7 +185,7 @@ class Qwen:
         raise ValueError("model_transport_error")
 
 @contextmanager
-def runtime(installation,directory,owner):
+def runtime(installation,directory,owner,model=None):
     installation=Path(installation).resolve()
     config_path=installation/"Configuracoes"/"local_model.json"
     with patch.object(local,"ROOT_DIR",installation),patch.object(local,"LOCAL_CONFIG_PATH",config_path), \
@@ -189,7 +194,34 @@ def runtime(installation,directory,owner):
         if config.get("context_size")!=4096: raise ValueError("context_not_4096")
         if owner and local.get_local_status()["server_running"]: raise ValueError("close_production_first")
         config=dict(config,host="127.0.0.1",port=PORT)
-        with patch.object(local,"load_local_config",return_value=config):
+        with ExitStack() as stack:
+            if model:
+                # Only the pre-hashed artifact may bypass the 8B-specific 4.5 GB floor.
+                # Each fresh comparison process gets a free loopback port.
+                # A fixed port can still be in TIME_WAIT after the preceding server.
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1",0))
+                    config["port"]=probe.getsockname()[1]
+                stack.enter_context(patch.object(sys.modules[__name__],"PORT",config["port"]))
+                path=Path(model["path"])
+                config.update(model_path=str(path))
+                original_inspect=local._inspect_model_file
+                def inspect(candidate):
+                    result=original_inspect(candidate)
+                    stat=candidate.stat()
+                    if (candidate!=path or stat.st_size!=model["size"] or stat.st_mtime_ns!=model["mtime"]):
+                        raise ValueError("changed_model")
+                    return dict(result,looks_complete=True)
+                stack.enter_context(patch.object(local,"_inspect_model_file",inspect))
+                post=local._post_server_json
+                def request(port,endpoint,payload):
+                    if "messages" in payload:
+                        payload=dict(payload,chat_template_kwargs={"enable_thinking":False})
+                        if "model" in payload:
+                            payload["model"]=model["name"]
+                    return post(port,endpoint,payload)
+                stack.enter_context(patch.object(local,"_post_server_json",request))
+            stack.enter_context(patch.object(local,"load_local_config",return_value=config))
             state=local.get_local_status()
             if not state["runtime_installed"] or not state["model_installed"] or "qwen" not in str(state.get("model_path","")).lower():
                 raise ValueError("qwen_runtime_missing")
@@ -201,6 +233,13 @@ def runtime(installation,directory,owner):
                     guard_resources()
                     local.ensure_local_server()
                     if local._process is None: raise ValueError("runtime_not_owned")
+                    if model:
+                        state=local.get_local_status()
+                        if not state["provider_ready"]:
+                            raise RuntimeError("model_identity_unverified")
+                        model["build"]=state["server_build_info"]
+                        model["threads"]=local._effective_threads(config)
+                        model["gpu_layers"]=config["gpu_layers"]
                     yield
                 finally:
                     # Never terminate an existing server. Only our child process.

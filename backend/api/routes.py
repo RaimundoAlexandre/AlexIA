@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
-from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake
+from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake, knowledge_batch
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -2164,6 +2164,8 @@ def _send_message(
             intake_answer = None
             intake_private = False
             semantic_window = None
+            batch_window = None
+            batch_result = None
             learning_query = content
             if (sinapse_enabled and provider == "local" and not context_free
                     and literal_message_reply is None and not archived_artifact_context
@@ -2172,9 +2174,17 @@ def _send_message(
                     and not question_analysis.requires_conversation_context):
                 general_question = knowledge_general.parse_question(
                     content, allow_search=True, private=_private_text)
+                # A bounded batch is considered before the single-claim path,
+                # only for stand-alone affirmative statements, never a mixed task.
+                if (general_question is None and not source_retry_query and not requested_page
+                        and not place_summary_plan and not question_analysis.requires_web_search
+                        and question_analysis.reasoning_mode == "fast"
+                        and question_analysis.topic in {"general", "programming", "technical_advice"}
+                        and question_analysis.intent in {"general_question", "programming_help", "technical_advice"}):
+                    batch_window = knowledge_batch.detect(content, private=_private_text)
                 # A statement is a candidate, never a source. Respect other
                 # routing intents and ask a neutral question, excluding its value.
-                if (general_question is None and not source_retry_query and not requested_page
+                if (batch_window is None and general_question is None and not source_retry_query and not requested_page
                         and not place_summary_plan and question_analysis.topic == "general"
                         and question_analysis.intent in {"general_question", "continuity_follow_up"}):
                     intake = knowledge_intake.detect(content, private=_private_text)
@@ -2313,6 +2323,35 @@ def _send_message(
                 )
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
+
+        if (batch_window is not None and not python_review_context
+                and learning_capability_reply is None):
+            proposal = None
+            if (batch_window.semantic_slots and generation_lease is not None
+                    and generation_budget.remaining >= 2):
+                try:
+                    conversation_activity.set_state(conversation_id, "analysis")
+                    with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
+                        system_prompt, statement = knowledge_batch.proposal_prompt(batch_window)
+                        proposal = propose_public_claim(system_prompt, statement, batch=True)
+                except (LocalModelError, ValueError, TypeError, OSError) as exc:
+                    logger.info("Interpretação em lote indisponível (%s)", type(exc).__name__)
+            candidates = knowledge_batch.candidates_from_proposal(
+                batch_window, proposal, private=_private_text)
+            if any(candidates):
+                with connect() as db:
+                    batch_result = knowledge_batch.prepare(
+                        db, conversation_id, candidates,
+                        allow_web=operation_mode == "hybrid" and not question_analysis.external_search_prohibited,
+                        private=_private_text)
+                if any(item.status == "pending" for item in batch_result.items):
+                    conversation_activity.set_state(conversation_id, "web_search")
+                    knowledge_batch.research(batch_result, execute_research, private=_private_text)
+                direct_reply = batch_result.render()
+                if batch_result.all_local:
+                    learned_answer = direct_reply
+            phase_durations["batch_intake_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+            phase_started = time.perf_counter()
 
         # Only the selective semantic fallback calls Qwen here. All database
         # work happens after releasing the inference context; the same request
@@ -2606,7 +2645,7 @@ def _send_message(
         )
         consultation = sinapse.Consultation(verified_answer=learned_answer)
         research_complement = research_succeeded and is_research_complement_candidate(question_analysis)
-        if learned_answer is None and intake is None and should_consult_sinapse(
+        if learned_answer is None and intake is None and batch_result is None and should_consult_sinapse(
                 enabled=sinapse_enabled, provider=provider, context_free=context_free,
                 literal_reply=literal_message_reply is not None,
                 learning_reply=learning_capability_reply is not None,
@@ -2924,6 +2963,11 @@ def _send_message(
                     detail="A conversa foi excluída antes de a resposta ser salva.",
                 )
 
+            if batch_result is not None:
+                knowledge_batch.persist(db, batch_result, private=_private_text)
+                answer = batch_result.render()
+                research_metadata = batch_result.audit_metadata()
+                feedback_delivery = None
             # Optional learning is isolated by a savepoint. The verified data
             # comes from the research provider, never from the generated reply.
             if (sinapse_enabled and provider == "local" and operation_mode == "hybrid"

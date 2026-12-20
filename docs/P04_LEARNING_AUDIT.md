@@ -357,3 +357,78 @@ Resultado final local: 10/10 testes novos e 1013/1013 na suíte completa;
 Pyflakes nos quatro arquivos Python e git diff --check aprovados.
 CI não iniciada; Qwen/Tavily reais e desempenho no equipamento do
 proprietário ainda não validados.
+
+## Interpretação de múltiplos conhecimentos — 20/12/2026
+
+Base: `1f71c020b5d10082247fd3c40d9bd54e908c4d83`. Prioridade 2 em andamento.
+
+- `backend/memory/knowledge_batch.py`: lote seletivo de duas a três
+  afirmações completas, em até 600 caracteres, separadas por frase,
+  ponto e vírgula, vírgula, conjunção ou linha. O lote só é aceito se
+  cada cláusula tiver relação já verificável (tipo público neutro,
+  capital, personagem–anime, fundação). Se houver tarefa diferente,
+  informação pessoal detectada, hipótese, citação, ambiguidade
+  reconhecida ou mais de três cláusulas, a triagem abstém-se e mantém
+  o fluxo normal, sem aprender partes fora de contexto.
+- Primeiro reutiliza a extração determinística. Cláusulas sem sintaxe
+  direta seguem uma única interpretação conjunta e curta pelo Qwen,
+  numeradas e com relação pré-selecionada. JSON deve ter slot, assunto
+  e valor literais vinculados ao trecho correspondente; campos extras,
+  slots duplicados, transferências de nomes entre cláusulas e
+  propostas inválidas são recusados. As cláusulas determinísticas
+  válidas podem prosseguir mesmo se a interpretação de outra falhar.
+- `backend/providers/local.py`: a chamada existente de interpretação
+  admite lote de até 700 caracteres, saída limitada a 256 tokens;
+  permanece 128 para afirmação única. Orçamento compartilhado,
+  mesmo Qwen, reserva exclusiva, contexto de 4096 e sem retentativa.
+  Nenhuma chamada adicional quando todas as cláusulas são determinísticas.
+- Consulta os valores locais antes de iniciar qualquer pesquisa.
+  Identidades equivalentes (incluindo alias histórico conhecido) são
+  reunidas. Valores incompatíveis da mesma identidade na entrada
+  não são promovidos nem pesquisados automaticamente naquele lote.
+  Só duas chamadas ao roteador de pesquisa por mensagem, sequenciais,
+  para fatos novos/divergentes e com modo híbrido permitido. Isso
+  não garante duas requisições HTTP, pois o provedor tem sua própria
+  política de busca. Em falta de configuração, cota ou rate limit,
+  interrompe novas chamadas. Excedente permanece sem verificação e
+  pode ser retomado pelo usuário, sem fila ou tarefa em segundo plano.
+- Cada pesquisa usa pergunta neutra, sem a resposta sugerida pelo
+  usuário e sem reunir resultados de fatos distintos como evidências da
+  mesma informação. Mantém os verificadores e política de correção
+  existentes. Uma fonte oficial competente basta apenas no verificador
+  histórico; demais relações exigem o par independente já definido.
+  Falha, divergência ou evidência insuficiente não contamina outros
+  fatos. Um savepoint por item dentro da finalização atômica da mensagem
+  isola falhas de persistência. Nenhum JSON produzido pelo Qwen é
+  registrado como conhecimento.
+- `backend/api/routes.py`: execução do lote antes da pesquisa ordinária;
+  depois da leitura SQLite e fora de transações durante a inferência
+  e as chamadas externas. Resposta por conhecimento, links HTTPS
+  verificados associados a cada fato e metadados compactos com
+  quantidade de chamadas e estados. Trechos integrais do provedor e
+  títulos externos não são copiados para os metadados desse lote.
+  Se todos os conhecimentos são recuperados localmente, resposta
+  direta SINAPSE, zero pesquisa e, para estrutura determinística,
+  zero Qwen. Quando permitido, interpretações complexas podem usar
+  Qwen novamente para recuperar o fato sem pesquisar.
+- `tests/test_knowledge_batch.py`: 15 regressões dirigidas, incluindo
+  modos de operação, separação de fatos, erro isolado, rollback,
+  contestação, duplicatas, limites, privacidade, propostas
+  intercaladas/erradas e chamada única com orçamento compartilhado.
+  SQLite temporário real, Qwen e pesquisa simulados.
+
+Limites: primeira cobertura de mensagens com afirmações independentes,
+não compreensão irrestrita de textos longos ou relações novas. A ligação
+semântica dos nomes ainda depende do Qwen e da verificação posterior;
+os filtros não garantem privacidade global nem independência editorial
+universal. O limite escolhido de três afirmações e duas pesquisas prioriza
+eficiência. Nenhum aumento de janela, banco físico, modelo, dependência
+ou alteração nas avaliações. A interface mantém o painel de fontes
+existente; os links por conhecimento asseguram acesso às fontes adicionais.
+Validação semântica com Qwen real, Tavily real e hardware de referência
+continua pendente. Prioridade 2 não concluída.
+
+Resultado final local: 15/15 novos testes e 1028/1028 na suíte completa;
+Pyflakes dos quatro arquivos Python e git diff --check aprovados.
+CI não iniciada, conforme estado anterior. Não foi feita medição do
+Qwen, rede ou consumo de hardware real.

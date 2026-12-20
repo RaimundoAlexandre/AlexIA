@@ -2069,7 +2069,7 @@ def stop_local_server() -> dict[str, Any]:
         }
 
 
-def propose_public_claim(system_prompt: str, statement: str) -> str | None:
+def propose_public_claim(system_prompt: str, statement: str, *, batch: bool = False) -> str | None:
     """One bounded fast completion, sharing the normal request budget.
 
     No history, private memory, feedback, web tools, retries or new model.
@@ -2077,7 +2077,8 @@ def propose_public_claim(system_prompt: str, statement: str) -> str | None:
     """
     budget = current_generation_budget()
     # Always preserve at least one attempt for the normal response if needed.
-    if budget.remaining < 2 or not statement or len(statement) > 350 or len(system_prompt) > 1200:
+    input_limit, reply_limit = (700, 900) if batch else (350, 350)
+    if budget.remaining < 2 or not statement or len(statement) > input_limit or len(system_prompt) > 1200:
         return None
     config = load_local_config()
     ensure_local_server()
@@ -2086,7 +2087,7 @@ def propose_public_claim(system_prompt: str, statement: str) -> str | None:
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": statement + "\n/no_think"},
     ]
-    output_limit = min(128, int(config["max_tokens"]))
+    output_limit = min(256 if batch else 128, int(config["max_tokens"]))
     if output_limit < 32:
         return None
     try:
@@ -2109,4 +2110,4 @@ def propose_public_claim(system_prompt: str, statement: str) -> str | None:
     if choice.get("finish_reason") != "stop" or not isinstance(message, dict):
         return None
     value = message.get("content")
-    return value.strip() if isinstance(value, str) and len(value) <= 350 else None
+    return value.strip() if isinstance(value, str) and len(value) <= reply_limit else None

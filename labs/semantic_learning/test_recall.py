@@ -10,7 +10,6 @@ from engine import Coordinator, Store, Target, identity_data
 from test_engine import item, model_plan, SOURCES
 
 READ='{"mode":"read","ids":[1]}'
-OK='{"complete":true,"review_slots":[]}'
 
 
 class RecallTest(unittest.TestCase):
@@ -41,10 +40,10 @@ class RecallTest(unittest.TestCase):
                 self.assertEqual([x["value"] for x in data["memory"]],["Versão A"])
                 self.assertNotIn("Versão B",str(data))
                 return READ
-            return OK
+            raise AssertionError("unexpected extra inference")
         with patch.object(self.store,"retrieve",side_effect=lookup):
             r=Coordinator(self.store,model,self.deny,False).turn("Quem criou Neblina?")
-        self.assertEqual(order,["lookup","select_memory","coverage"])
+        self.assertEqual(order,["lookup","select_memory"])
         self.assertEqual(r["retrieval"]["used_event_ids"],[1])
         self.assertEqual(r["events"][-1],"local_read")
         self.assertIn("Versão A",r["answer"])
@@ -54,7 +53,7 @@ class RecallTest(unittest.TestCase):
         self.addCleanup(reader.close)
         self.store.save(replace(self.t,subject="Vento"),"Versão B",self.proof)
         self.store.save(self.t,"Versão C",self.proof)
-        r=Coordinator(reader,Mock(side_effect=['{"mode":"read","ids":[2,1]}',OK]),self.deny,False).turn(
+        r=Coordinator(reader,Mock(side_effect=['{"mode":"read","ids":[2,1]}']),self.deny,False).turn(
             "Quem criou Neblina e Vento?")
         self.assertEqual(sorted(r["retrieval"]["used_event_ids"]),[2,3])
         self.assertNotIn("Versão A",r["answer"])
@@ -97,7 +96,7 @@ class RecallTest(unittest.TestCase):
 
     def test_unknown_id_and_new_property(self):
         different=dict(item("Neblina"),property="data")
-        q=Mock(side_effect=['{"mode":"read","ids":[8]}',model_plan(different),OK,
+        q=Mock(side_effect=['{"mode":"read","ids":[8]}',model_plan(different),
                             '{"items":[{"slot":1,"id":null}]}'])
         r=Coordinator(self.store,q,self.deny,False).turn("Quando surgiu Neblina?")
         self.assertIn("selection_rejected",r["events"])
@@ -106,7 +105,7 @@ class RecallTest(unittest.TestCase):
 
     def test_scope_cannot_be_claim_or_unmentioned_invention(self):
         q=Mock(side_effect=[model_plan(dict(item("Vento",claim="Bruma"),scope="Bruma"),
-                                       dict(item("Gelo"),scope="Inventado")),OK])
+                                       dict(item("Gelo"),scope="Inventado"))])
         r=Coordinator(self.store,q,self.deny,False).turn("Vento foi criado por Bruma. Quem criou Gelo?")
         self.assertEqual([x["scope"] for x in r["items"]],["",""])
 
@@ -120,19 +119,17 @@ class RecallTest(unittest.TestCase):
 
     def test_retry_when_unknown_entity_is_treated_as_ambiguous(self):
         q=Mock(side_effect=[json.dumps(dict(action="clarify",reply="É uma obra fictícia?")),
-                            model_plan(item("Vento")),OK])
+                            model_plan(item("Vento"))])
         r=Coordinator(self.store,q,self.deny,False).turn("Quem criou Vento?")
         self.assertEqual(r["items"][0]["status"],"offline")
         self.assertIn("plan_rejected:check_ambiguity",r["events"])
 
-    def test_correction_misread_by_selector_is_rechecked_without_value_hint(self):
-        q=Mock(side_effect=[READ,'{"complete":true,"review_slots":[1]}'])
+    def test_explicit_correction_misread_as_read_still_requires_proof(self):
+        q=Mock(return_value=READ)
         search=Mock(return_value={})
         r=Coordinator(self.store,q,search).turn("Você errou sobre o criador de Neblina.")
-        second=q.call_args_list[1].args[2]
-        self.assertNotIn("Versão A",str(second))
-        self.assertNotIn("review",str(second))
-        self.assertIn("review_recovered",r["events"])
+        self.assertEqual(q.call_count,1)
+        self.assertTrue(r["items"][0]["review"])
         search.assert_called_once()
         self.assertTrue(self.store.is_contested(self.t))
         self.assertNotIn("Versão A",r["answer"])
@@ -140,10 +137,56 @@ class RecallTest(unittest.TestCase):
     def test_dispute_in_batch_does_not_contest_other_fact(self):
         other=replace(self.t,subject="Vento")
         self.store.save(other,"Versão B",self.proof)
-        q=Mock(side_effect=['{"mode":"review","ids":[1,2]}','{"complete":true,"review_slots":[1]}'])
+        q=Mock(side_effect=['{"mode":"review","ids":[1,2]}',
+                            model_plan(item("Neblina",review=True),item("Vento"))])
         search=Mock(return_value={})
         r=Coordinator(self.store,q,search).turn("Confirme o autor de Neblina e diga o de Vento.")
         self.assertEqual(search.call_count,1)
         self.assertTrue(self.store.is_contested(self.t))
         self.assertFalse(self.store.is_contested(other))
         self.assertIn("Versão B",r["answer"])
+
+    def test_two_known_subjects_cannot_silently_drop_second(self):
+        self.store.save(replace(self.t,subject="Vento"),"Versão B",self.proof)
+        q=Mock(side_effect=[READ,model_plan(item("Neblina"),item("Vento"))])
+        r=Coordinator(self.store,q,self.deny,False).turn("Quem criou Neblina e qual é o autor de Vento?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(sorted(r["retrieval"]["used_event_ids"]),[1,2])
+        self.assertEqual(r["model_calls"],2)
+
+    def test_new_subject_cannot_use_unrelated_history(self):
+        q=Mock(return_value=model_plan(item("Neblina")))
+        c=Coordinator(self.store,q,self.deny,False)
+        c.history=[{"user":"Quem criou Neblina?","assistant":"Versão A"}]
+        r=c.turn("Quem criou Horizonte?")
+        self.assertEqual(r["status"],"interpretation_failed")
+        self.assertNotIn("Versão A",r["answer"])
+        self.assertNotIn("local_read",r["events"])
+
+    def test_verified_correction_and_read_after_new_python_process(self):
+        import os
+        import subprocess
+        import sys
+        from test_engine import envelope, proposal, review
+        sources={k:dict(v,text=v["text"].replace("Public Author","New Author"))
+                 for k,v in SOURCES.items()}
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',
+                            envelope(proposal(value="New Author")),envelope(review())])
+        r=Coordinator(self.store,q,Mock(return_value=sources)).turn("Você errou sobre Neblina. Verifique novamente.")
+        self.assertEqual(r["items"][0]["status"],"updated")
+        self.assertEqual(r["model_calls"],3)
+        script=(
+            'import sys,json; from engine import Store,Coordinator; from unittest.mock import Mock; '
+            's=Store(sys.argv[1]); q=Mock(return_value=\'{"mode":"read","ids":[1]}\'); '
+            'r=Coordinator(s,q,Mock(side_effect=AssertionError("network")),False).turn("Quem criou Neblina?"); '
+            'print(json.dumps(r)); s.close()'
+        )
+        lab=Path(__file__).resolve().parent
+        proc=subprocess.run([sys.executable,"-B","-c",script,str(self.path)],
+                            cwd=lab,env=dict(os.environ,PYTHONPATH=str(lab.parent.parent)),
+                            capture_output=True,text=True,check=True,timeout=30)
+        recovered=json.loads(proc.stdout)
+        self.assertEqual(recovered["items"][0]["value"],"New Author")
+        self.assertEqual(recovered["retrieval"]["used_event_ids"],[2])
+        self.assertEqual(recovered["events"],["sinapse_lookup","select_memory","memory_plan","local_read"])
+        self.assertEqual(recovered["model_calls"],1)

@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 import time
-from recall import Lookup, phrase
+from recall import Lookup, phrase, REFERENCE, tokens
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -20,32 +20,50 @@ from backend.research import providers as p
 CATALOG = "; ".join(f"{k}:{','.join(v[1])}" for k, v in CATEGORIES.items())
 # No empty factual example: structural variants constrain the decoder, while
 # the instructions leave identification of intent and relations to Qwen.
-PLAN = """Você é AlexIA, assistente em português. Interprete APENAS a mensagem atual.
-Use o contexto anterior só quando a mensagem fizer referência a ele. Se a mensagem
-muda de assunto, ignore o contexto. Responda saudações, agradecimentos, pedidos
-de redação e conversas pessoais naturalmente (chat), sem pesquisar nem inventar
-fatos. Se a mensagem pede ou afirma conhecimento público verificável, use facts.
-Uma correção ou contestação é facts com review=true, inclusive sem novo valor.
-Nomes desconhecidos, novos ou fictícios também são entidades pesquisáveis.
-Se a pergunta identifica um nome e relação, use facts mesmo sem saber a resposta.
-clarify só quando faltar identificar o alvo, nunca por não conhecê-lo.
-Para cada assunto use o nome literal em subject, sem o tipo da entidade.
-scope vazio por padrão. Use só para desambiguar por uma obra ou contexto
-explicitamente informado. Nunca coloque a resposta ou a alegação em scope.
-Liste todos e SOMENTE os fatos solicitados (até dois). subject é a entidade,
-property é a relação em português, scope é um nome que desambigua, ou vazio.
-claim é o valor afirmado pelo usuário, ou vazio. Não responda o valor pesquisado.
-review é true somente para correção ou pedido explícito de verificar.
-Escolha category/subcategory do catálogo e volatility stable ou variable.
-Não inclua URLs, IDs de memória nem termos de busca. JSON conforme esquema.
-Para chat/clarify, inclua reply breve. Catálogo: """ + CATALOG
+PLAN = """Você é AlexIA. Decida o que a mensagem atual pede, usando histórico apenas
+para resolver referências. Saudações, agradecimentos e conversa livre: chat.
+Perguntas, afirmações e correções sobre fatos públicos: facts.
+Extraia o pedido; NÃO tente saber a resposta. Aceite qualquer nome, inclusive
+fictício, raro ou desconhecido. Ex.: "Quem inventou Nivar?" -> subject Nivar,
+property inventor. "Nivar foi inventado por Ana" -> claim Ana. Um nome novo
+não requer esclarecimento. Clarify apenas se não for possível identificar o alvo.
+Cada item: nome literal em subject, relação solicitada em property, scope vazio
+exceto desambiguação explícita (ex.: personagem de uma obra). claim contém apenas
+o valor alegado ou vazio. review=true se pede verificação ou corrige. Inclua todos
+os pedidos atuais (até dois) e nenhum do histórico. Classifique a ENTIDADE,
+não o valor da resposta: linguagem de programação -> tecnologia/programacao;
+país -> geografia/paises, mesmo ao perguntar sua capital. Use somente o catálogo.
+Volatility stable para fatos históricos, variable para dados que mudam.
+Não invente valores, nomes, links nem escopos. JSON conforme esquema.
+Catálogo: """ + CATALOG
 
-COVERAGE = """Verifique se os alvos correspondem EXATAMENTE aos fatos da mensagem
-atual: todos os solicitados e nenhum extra. Use o contexto só para referências.
-Julgue a intenção separadamente. Em review_slots liste apenas os números dos
-alvos contestados, corrigidos ou cuja verificação foi pedida. Para perguntas comuns
-use uma lista vazia. Não julgue a veracidade nem tente responder.
-JSON {"complete":true,"review_slots":[]} ou {"complete":false,"review_slots":[]}."""
+# Only used after a rejected plan on an explicit factual request.
+FACT_PLAN = """Extraia os fatos pedidos na mensagem atual. O nome pode ser inventado
+ou desconhecido. Não responda ao fato. Resolva referências com o histórico.
+Não inclua assuntos antigos. Copie o nome e a relação solicitada, todos os alvos
+(até dois). scope vazio salvo contexto de desambiguação explícito. claim vazio
+salvo valor alegado. review=true para contestação ou conferência.
+Classifique a entidade (linguagem: tecnologia/programacao; país: geografia/paises).
+Volatility stable ou variable. Use o catálogo: """ + CATALOG
+
+# Conservative language signals, independent of subject/category. The model still
+# resolves entities and relationships. Explicit challenges must not reuse stale data.
+CHALLENGE = re.compile(r"\b(?:errou|errado|errada|incorret[oa]|corrij[ae]|corrig[ei]r|"
+                       r"verifiqu[ea]|verificar|confir[am][ea]?|conferir|confira|reveja|"
+                       r"revalide|atualize|retifique)\b|\b(?:nao e|nao foi|tem certeza)\b")
+FACT_REQUEST = re.compile(r"\b(?:quem|qual|quais|quando|onde|quanto|conhece|fale|"
+                          r"explique|diga|conte|me informe)\b")
+
+def missing_named_target(text,targets):
+    # A narrow guard for coordinated explicit names. Do not infer subjects from
+    # category-specific vocabulary or try to parse all Portuguese grammar.
+    if not re.search(r"\b(?:e|tambem|alem)\b",norm(text)) or not FACT_REQUEST.search(norm(text)):
+        return False
+    if CHALLENGE.search(norm(text)):
+        return False
+    represented=" ".join(t.subject+" "+t.scope+" "+t.claim for t in targets)
+    return any(not phrase(represented,name) for name in re.findall(
+        r"\b(?:e|também|além de)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*)",text))
 
 MATCH = """Associe cada pedido exclusivamente a um fato candidato sobre a MESMA
 entidade (incluindo escopo) e a MESMA propriedade, mesmo quando parafraseados.
@@ -59,7 +77,7 @@ ids dos fatos pedidos (até dois), inclusive paráfrases. Para contestação, af
 a conferir ou fonte indicada, mode=review e somente os ids em questão, mesmo se o
 valor alegado divergir. Não inclua outros fatos do histórico. Para assunto diferente,
 propriedade diferente, pedido parcialmente coberto, ambiguidade ou conversa social,
-mode=other e ids vazios. Não invente IDs e não responda a pergunta."""
+mode=other e ids vazios. Para pedido misto de revisão e leitura, use other. Não invente IDs e não responda a pergunta."""
 
 def obj(properties,required=None):
     return {"type":"object","properties":properties,
@@ -83,7 +101,7 @@ SCHEMAS={
                          "ids":array({"type":"integer","minimum":1,"maximum":4},0,2)}),
     "interpret":{"anyOf":[obj({"action":{"type":"string","const":"facts"},"items":array(TARGET_SCHEMA,1,2)}),
                           obj({"action":{"type":"string","enum":["chat","clarify"]},"reply":string(250,1)})]},
-    "coverage":obj({"complete":BOOL,"review_slots":array(SLOT,0,2)}),
+    "interpret_facts":obj({"action":{"type":"string","const":"facts"},"items":array(TARGET_SCHEMA,1,2)}),
     "match":obj({"items":array(obj({"slot":SLOT,"id":{"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}}),0,2)}),
     "extract":obj({"items":array(obj(dict(slot=SLOT,value=string(160,1),sources=array(string(8,1),1,3),
         anchors=array(obj(dict(id=string(8,1),text=string(160,1))),0,3)),
@@ -201,6 +219,8 @@ def target(row):
                              ("category",50,False),("subcategory",50,False)):
         if not safe(row[field],limit,empty):
             raise ValueError("plan_field_"+field)
+    if not tokens(row["subject"]):
+        raise ValueError("unresolved_subject")
     if row["volatility"] not in ("stable","variable") or type(row["review"]) is not bool:
         raise ValueError("plan_type")
     cat,child=canonical(row)
@@ -387,25 +407,35 @@ class Coordinator:
                     if pages and len(ids)>1:
                         raise ValueError("ambiguous_source")
                     selected=[records[i-1][0] for i in ids]
-                    targets=[replace(t,review=selection["mode"]=="review" or bool(pages)) for t in selected]
+                    challenge=bool(CHALLENGE.search(norm(text)))
+                    if len(selected)>1 and (selection["mode"]=="review" or challenge):
+                        raise ValueError("mixed_review_needs_plan")
+                    proposed=[replace(t,review=selection["mode"]=="review" or challenge or bool(pages)) for t in selected]
+                    if selection["mode"]=="read" and not challenge and not contextual:
+                        mentioned={norm(t.subject) for t,_,_ in records if phrase(text,t.subject)}
+                        if not mentioned<={norm(t.subject) for t in proposed}:
+                            raise ValueError("missing_known_subject")
+                    if missing_named_target(text,proposed):
+                        raise ValueError("missing_named_target")
+                    targets=proposed
                     report["retrieval"]["proposed_event_ids"]=[records[i-1][2] for i in ids]
                 elif selection["mode"]!="other" or ids:
                     raise ValueError("bad_selection")
             except (ValueError,KeyError,TypeError):
                 report["events"].append("selection_rejected")
-        # A memory match still has to cover this exact request. If coverage fails,
-        # reinterpret the entire turn, including any other, previously unseen subject.
-        from_memory=bool(targets)
-        for attempt in range(2):
-            try:
-                data=dict(payload)
-                if attempt:
-                    data["repair"]=("Reavalie apenas o pedido atual. Um nome que você não conhece não é ambíguo "
-                                    "por si só. Resolva referências com o histórico. Inclua só alvos solicitados.")
-                if from_memory and not attempt:
-                    report["events"].append("memory_plan")
-                else:
-                    plan=decode(call("interpret",PLAN,data))
+        # The selector already made the semantic decision. Do not ask the same
+        # small model to veto a successful lookup with a second judgment.
+        if targets:
+            report["events"].append("memory_plan")
+        else:
+            retry_facts=False
+            for attempt in range(2):
+                try:
+                    data=dict(payload)
+                    if attempt:
+                        data["repair"]="Copie apenas os alvos mencionados no pedido atual ou referenciados no histórico."
+                    stage="interpret_facts" if retry_facts else "interpret"
+                    plan=decode(call(stage,FACT_PLAN if retry_facts else PLAN,data))
                     if not isinstance(plan,dict):
                         raise ValueError("plan_shape")
                     action=plan.get("action")
@@ -416,55 +446,46 @@ class Coordinator:
                     if action in ("chat","clarify"):
                         if set(plan)!={"action","reply"} or not safe(plan.get("reply"),250):
                             raise ValueError("social_shape")
-                        if action=="clarify" and not attempt:
+                        if not attempt and (pages or CHALLENGE.search(norm(text)) or
+                            (action=="clarify" and FACT_REQUEST.search(norm(text)))):
+                            retry_facts=True
                             raise ValueError("check_ambiguity")
-                        if pages and action=="chat":
-                            raise ValueError("source_ignored")
+                        if retry_facts:
+                            raise ValueError("fact_request_unresolved")
                         return finish(plan["reply"],action)
                     if action!="facts" or set(plan)!={"action","items"}:
                         raise ValueError("unknown_action")
                     if not isinstance(items,list) or not 1<=len(items)<=2:
                         raise ValueError("fact_items_count")
                     targets=[target(r) for r in items]
-                    if pages and len(targets)>1 and not attempt:
-                        raise ValueError("check_source_target")
                     grounded=text+" "+" ".join(x["user"] for x in self.history)
+                    # Reject fabricated entities and scopes. History may resolve references,
+                    # but cannot add an extra target when a named subject is present.
+                    explicit=[t for t in targets if phrase(text,t.subject)]
+                    if any(not phrase(grounded,t.subject) for t in targets):
+                        raise ValueError("ungrounded_subject")
+                    if explicit and len(explicit)!=len(targets):
+                        raise ValueError("extra_subject")
+                    if not explicit and text and not (REFERENCE.search(norm(text)) or
+                            CHALLENGE.search(norm(text))):
+                        raise ValueError("unreferenced_history")
+                    if missing_named_target(text,targets):
+                        raise ValueError("missing_named_target")
+                    if pages and len(targets)>1:
+                        raise ValueError("check_source_target")
                     targets=[replace(t,scope="") if t.scope and (not phrase(grounded,t.scope)
                              or any(x.claim and (phrase(x.claim,t.scope) or phrase(t.scope,x.claim))
-                                    for x in targets))
-                             else t for t in targets]
-                if len({t.identity() for t in targets})!=len(targets):
-                    raise ValueError("duplicate_target")
-                coverage=dict(message=payload["message"],targets=[dict(identity_data(t),slot=i)
-                              for i,t in enumerate(targets,1)],
-                              supplied_sources=len(pages))
-                if contextual or not memory or any(t.scope for t in targets):
-                    coverage.update(history=self.history,last_targets=self.last_targets)
-                checked=decode(call("coverage",COVERAGE,coverage))
-                if (not isinstance(checked,dict) or set(checked)!={"complete","review_slots"}
-                        or checked["complete"] is not True):
-                    raise ValueError("incomplete_coverage")
-                # Second judgment sees neither the proposed mode nor the stored values.
-                slots=checked["review_slots"]
-                if (not isinstance(slots,list) or len(slots)>len(targets)
-                        or any(type(i) is not int or not 1<=i<=len(targets) for i in slots)
-                        or len(set(slots))!=len(slots)):
-                    raise ValueError("invalid_review_slots")
-                if slots:
-                    if any(not targets[i-1].review for i in slots):
-                        report["events"].append("review_recovered")
-                    # The selector has one global mode. A mixed batch needs the
-                    # finer per-slot decision to avoid contesting its other fact.
-                    if from_memory and not attempt:
-                        targets=[replace(t,review=i in slots) for i,t in enumerate(targets,1)]
-                    else:
-                        targets=[replace(t,review=t.review or i in slots) for i,t in enumerate(targets,1)]
-                break
-            except (ValueError,TypeError,KeyError) as exc:
-                reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)) else "invalid_output"
-                report["events"].append("plan_rejected:"+reason)
-                if attempt:
-                    return finish("Não consegui interpretar o pedido com segurança.","interpretation_failed")
+                                    for x in targets)) else t for t in targets]
+                    if len({t.identity() for t in targets})!=len(targets):
+                        raise ValueError("duplicate_target")
+                    if len(targets)==1 and CHALLENGE.search(norm(text)):
+                        targets=[replace(targets[0],review=True)]
+                    break
+                except (ValueError,TypeError,KeyError) as exc:
+                    reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)) else "invalid_output"
+                    report["events"].append("plan_rejected:"+reason)
+                    if attempt:
+                        return finish("Não consegui interpretar o pedido com segurança.","interpretation_failed")
         if pages:
             if len(targets)!=1 or len(pages)>3:
                 return finish("Indique até três fontes para um assunto por vez.","clarify")
@@ -496,7 +517,7 @@ class Coordinator:
         self.last_targets=[identity_data(t) for t in targets]
         pending={}; answers={}
         for slot,t in enumerate(targets,1):
-            item={"slot":slot,"subject":t.subject,"scope":t.scope,"property":t.property,"review":t.review,"status":"pending"}
+            item={"slot":slot,"subject":t.subject,"scope":t.scope,"property":t.property,"review":t.review,"category":t.category,"subcategory":t.subcategory,"status":"pending"}
             report["items"].append(item)
             old=self.store.find(t)
             force=t.review or bool(t.page) or bool(t.claim and (not old or norm(t.claim)!=norm(old["value"])))

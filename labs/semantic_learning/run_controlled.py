@@ -152,7 +152,7 @@ def validate(installation,directory,report,internet=False,*,spec=None,model=None
         for s in [*stages.values(),stage] if s.get("model_calls"))
     def traced(s,expected):
         data=s.get("retrieval",{})
-        return (s.get("events",[])[:4]==["sinapse_lookup","select_memory","memory_plan","coverage"]
+        return (s.get("events",[])[:3]==["sinapse_lookup","select_memory","memory_plan"]
                 and expected and sorted(data.get("event_ids",[]))==sorted(expected)
                 and sorted(data.get("proposed_event_ids",[]))==sorted(expected))
     latest=[f["event_id"] for f in thanks["facts"]]

@@ -31,9 +31,17 @@ instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
   percorre as chaves. A pré-seleção é lexical, com até 32 candidatos e 4 fatos no
   prompt. Nomes alternativos sem palavras em comum podem escapar. O modelo
   interpreta o sentido, escolhe até dois fatos ou solicita um novo plano.
-- Uma verificação separada, sem os valores nem a decisão inicial, julga a
-  cobertura e aponta quais itens precisam de revisão. As duas leituras usam o
-  mesmo modelo e podem errar juntas. Uma contestação bloqueia o uso do fato
+- O relatório real de 20/12 (execução 164729) passou 5/14 critérios. A busca
+  encontrou os IDs corretos na correção e no reinício, mas a segunda inferência
+  `coverage` rejeitou a seleção. Retiramos esse veto. A seleção já identifica
+  os fatos pertinentes. Uma leitura local bem-sucedida usa uma inferência.
+  O Python verifica IDs e nomes explícitos, detecta contestações inequívocas
+  e impede omissões de entidades conhecidas na leitura. Pedidos mistos de
+  revisão e leitura seguem para um plano por item. Em uma pergunta factual
+  identificável que recebeu esclarecimento indevido, há uma tentativa com
+  esquema apenas de fatos. Esses mecanismos não garantem interpretação
+  universal e nomes alternativos ainda podem falhar.
+  Uma contestação bloqueia o uso do fato
   até revalidação. Apenas evidências aprovadas atualizam o registro e o diário.
   A resposta local usa o valor lido no SQLite. O aprendizado ocorre na memória
   externa e os pesos permanecem fixos.
@@ -44,7 +52,8 @@ instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
   `persistent_recall` exige os dois últimos eventos em outro processo sem busca.
   `identity` verifica o escopo vazio dos dois nomes aleatórios sem homônimos.
 - O teste usa documentos sintéticos. Os sete casos de semântica agora passam
-  pelo coordenador com banco vazio e medem também a verificação do plano.
+  pelo coordenador com banco vazio. O relatório inclui `flow_version=memory-first-v2`
+  e a revisão Git para distinguir resultados anteriores.
   O resultado anterior do modelo bruto não é diretamente comparável. Os 14
   critérios do ciclo são verificações funcionais, sem estimativa de acerto geral.
 - Verificações locais com SQLite real, respostas programadas e processos

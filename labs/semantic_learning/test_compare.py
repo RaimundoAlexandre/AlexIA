@@ -50,15 +50,14 @@ class CompareTest(unittest.TestCase):
         chat=json.dumps(dict(action="chat",reply="Por nada!"))
         q=Mock(side_effect=[chat,chat,model_plan(item("Rebecca")),
                             model_plan(item("Python",review=True),item("Linux")),
+                            model_plan(item("Python",review=True),item("Linux")),
                             model_plan(item("Canadá")),
                             model_plan(item("Linux"),dict(item("Austrália"),property="capital")),
                             model_plan(dict(item("Canoa Quebrada"),property="município"))])
-        replies=q.side_effect
-        q=Mock(side_effect=lambda stage,*_: '{"complete":true,"review_slots":[]}' if stage=="coverage" else next(replies))
         scores=compare.probes(q)
         self.assertEqual([x for x in scores if not scores[x]["ok"]],["homonimo","correcao","mudanca"])
         self.assertTrue(all(s["events"][0]=="sinapse_lookup" for s in scores.values()))
-        self.assertTrue(all(set(c.args[2])=={"message","history","last_targets","supplied_sources"}
+        self.assertTrue(all({"message","history","last_targets","supplied_sources"}<=set(c.args[2])
                             for c in q.call_args_list if c.args[0]=="interpret"))
 
     def test_metrics_no_gpu_is_unknown(self):

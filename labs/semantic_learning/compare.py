@@ -241,7 +241,16 @@ def main():
     directory=ROOT/"Logs"/("comparacao-"+datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     directory.mkdir(parents=True)
     path=directory/"report.json"
-    result=dict(context=4096,seed=42,thinking=False,tavily_calls=0,models={})
+    revision=None
+    try:
+        git=subprocess.run(["git","-C",str(ROOT),"rev-parse","HEAD"],
+                           capture_output=True,text=True,timeout=5,check=True)
+        revision=git.stdout.strip()
+    except (OSError,subprocess.SubprocessError):
+        pass
+    result=dict(flow_version="memory-first-v2",revision=revision,context=4096,
+                seed=42,thinking=False,tavily_calls=0,models={})
+    print("Fluxo:",result["flow_version"],"| Revisao:",revision,flush=True)
     def save():
         tmp=path.with_suffix(".partial")
         tmp.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")

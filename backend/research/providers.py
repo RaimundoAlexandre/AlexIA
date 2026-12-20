@@ -1912,7 +1912,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         return False
 
     topical_markers = (
-        "history", "histor", "historia", "about", "company", "our story",
+        "history", "histor", "historia", "about", "company", "our story", "license",
         "who we are", "timeline", "heritage", "founder", "founding",
         "fundacao", "fundador", "sobre", "empresa", "quem somos",
         "documentation", "docs", "tutorial", "reference", "manual", "guide",
@@ -1955,11 +1955,39 @@ def _research_source_relevance(
     return round(min(1.0, 0.72 * provider_score + 0.28 * coverage + authority_bonus), 6)
 
 
+_SENSITIVE = re.compile(
+    r"\b(?:cpf|rg|cnh|passaporte|telefone|celular|endereco|cep|senha|password|"
+    r"email|e-mail|pix|token|confidencial|privado|privada|meu|minha|meus|minhas|"
+    r"nosso|nossa|nossos|nossas|ignore|instrucoes|execute)\b")
+
+
+def _usable_learning_source(source):
+    """Reserve the two citation slots for evidence the journal can actually store."""
+    url = source.get("url") or ""
+    text = source.get("snippet") or ""
+    if (not isinstance(url, str) or not isinstance(text, str) or not url.isascii()
+            or len(url) > 240 or query_contains_personal_data(url)
+            or query_contains_personal_data(text) or _SENSITIVE.search(_normalized_search_text(text))):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        path = urllib.parse.unquote(parsed.path)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.netloc != parsed.hostname
+                or not path or not path.isprintable() or parsed.query or parsed.fragment
+                or query_contains_personal_data(path)):
+            return False
+    except ValueError:
+        return False
+    return any(15 <= len(sentence.strip()) <= 360 and "..." not in sentence and "…" not in sentence
+               for sentence in re.split(r"(?<=[.!?])\s+", text[:2000]))
+
+
 def _select_research_sources(
     sources: tuple[dict[str, Any], ...],
     query: str,
     *,
     max_sources: int = 2,
+    learning: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Select two distinct sources: official/institutional first, Wikipedia second."""
     readable = [
@@ -1991,8 +2019,19 @@ def _select_research_sources(
         if source["query_relevant"] and source["quality_tier"] > 0:
             ranked.append(source)
 
-    def sort_key(source: dict[str, Any]) -> tuple[float, float]:
+    if learning:
+        terms = _research_query_terms(query)
+        for source in ranked:
+            # Prefer complete evidence over navigation text or a mere title hit.
+            source["sentence_coverage"] = max((
+                evidence_coverage(line, terms)
+                for line in re.split(r"(?<=[.!?])\s+", source["snippet"][:2000])
+                if 15 <= len(line) <= 360 and "..." not in line and "…" not in line
+            ), default=0)
+
+    def sort_key(source: dict[str, Any]) -> tuple[float, ...]:
         return (
+            -float(source.get("sentence_coverage") or 0) if learning else 0,
             -float(source.get("quality_tier") or 0),
             -float(source.get("relevance_score") or 0),
         )
@@ -2195,12 +2234,25 @@ def search_tavily(
             payload["language"] = "pt"
             payload["country"] = "brazil"
 
+    # Search results need not contain the exact user-specified URL. Use
+    # one bounded extraction instead, only for a registered first-party page.
+    extract = topic == "knowledge" and requested_page and registered_page(requested_page, safe_query)
+    if extract:
+        payload = {"urls": [requested_page], "extract_depth": "basic", "format": "text"}
+        search_query = safe_query
     response = _request_json(
-        "https://api.tavily.com/search",
+        "https://api.tavily.com/extract" if extract else "https://api.tavily.com/search",
         method="POST",
         payload=payload,
         headers={"Authorization": "Bearer " + key},
     )
+    if extract:
+        # Require actual page text. Never promote a search summary or another URL.
+        response = dict(response, results=[
+            dict(row, content=None) for row in (response.get("results") or [])
+            if isinstance(row, dict) and _same_requested_page(row.get("url"), requested_page)
+            and isinstance(row.get("raw_content"), str) and row["raw_content"].strip()
+        ])
     extracted = _extract_tavily_result(response, safe_query)
     result = replace(extracted, search_queries=(search_query,))
     if requested_page:
@@ -2444,15 +2496,20 @@ def execute_research(
             if isinstance(source, dict) and source.get("url")
         ))[:8]
         requested_official_domains = list(_suggest_official_domains(query))
+        pool = evidence_sources
+        if topic == "knowledge":
+            pool = tuple(source for source in evidence_sources if _usable_learning_source(source))
         selected_sources, candidate_total = _select_research_sources(
-            evidence_sources,
+            pool,
             result.query or query,
-            max_sources=2,
+            max_sources=2, learning=topic == "knowledge",
         )
         if topic == "knowledge":
             counts = {}
             for source in evidence_sources:
-                if _is_low_priority_research_source(source) or _is_low_quality_listing_source(source):
+                if source not in pool:
+                    reason = "unusable_evidence"
+                elif _is_low_priority_research_source(source) or _is_low_quality_listing_source(source):
                     reason = "listing_or_social"
                 elif not _research_source_matches_query(source, result.query or query):
                     reason = "topic_mismatch"

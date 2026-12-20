@@ -41,8 +41,11 @@ requisitos transversais, não etapas adiáveis.
   A leitura de retorno e o evento aceito são exigidos antes de confirmar.
   Próximo passo da prioridade 2 é aprovar o ciclo com Qwen e Tavily reais
   e conferir a recuperação local em outro processo. Treinamento suspenso.
-- Validação de 09h21 reprovada. Repetir com a seleção de fontes revisada
-  e registrar os motivos de descarte e eventuais recuperações parciais.
+- Validações de 09h21 e 09h37 reprovadas. Python aprendido e revalidado
+  às 09h37, depois suspenso por página sem resultados. Linux sem segunda
+  evidência elegível. Corrigidos tratamento de ausência, seleção e leitura
+  da página cadastrada. Pendente repetir com Qwen e Tavily reais e confirmar
+  recuperação dos dois fatos em outro processo. Treinamento bloqueado.
 - Validador de campo disponível em scripts/validate_learning_live.py.
   Conferir o JSON da execução real no Windows antes de aprovar a P04.
   Procedimento e limites em docs/P04_LEARNING_AUDIT.md.

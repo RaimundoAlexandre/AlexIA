@@ -134,7 +134,7 @@ def live(folder, report):
     calls = report["chamadas"] = dict(tavily=0, qwen=0)
     stages = report["etapas"] = []
     def counted_request(url, **kw):
-        if url != "https://api.tavily.com/search" or calls["tavily"] >= LIMIT:
+        if url not in {"https://api.tavily.com/search", "https://api.tavily.com/extract"} or calls["tavily"] >= LIMIT:
             raise providers.ResearchError("Limite do teste")
         calls["tavily"] += 1
         return request(url, **kw)
@@ -150,6 +150,8 @@ def live(folder, report):
         stages[-1]["pesquisas"].append(dict(status=meta.get("status"), cache=meta.get("cache_status"),
             tavily=meta.get("provider") == "Tavily Search", fresca=bool(kw.get("fresh")),
             fontes=len(meta.get("sources") or []), pagina=kw.get("requested_page") == PAGE,
+            selecionadas=[dict(dominio=s.get("domain"), cobertura=s.get("sentence_coverage"),
+                               papel=s.get("source_role")) for s in meta.get("sources") or []],
             candidatos=meta.get("raw_candidate_total"), motivos=meta.get("candidate_diagnostics", {}),
             dominios=meta.get("retrieved_domains", []), oficial=meta.get("official_source_found")))
         return context, meta
@@ -201,7 +203,7 @@ def live(folder, report):
                     and all(s["ciclo"]["recheck"] for s in (review, page)),
         lote=correct(first["fatos"]) and len(first["itens"]) == 2
              and all(first["resposta"].values()) and first["chamadas"]["tavily"] > 0,
-        contestacao=fresh(review) and correct(review["fatos"]) and review["resposta"]["python"]
+        contestacao=fresh(review) and review["fatos"].get("python", {}).get("correto", False) and review["resposta"]["python"]
                     and review["decisao"] in {"updated", "revalidated", "learned"},
         oficial=fresh(page) and page["resposta"]["python"] and any(p["pagina"] for p in page["pesquisas"])
                 and page["fatos"].get("python", {}).get("pagina_exata", False)

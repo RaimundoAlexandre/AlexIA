@@ -38,6 +38,9 @@ class Cycle:
                         "A pesquisa externa não está permitida neste turno.")
             return None
         if item.status == "not_supported":
+            if self.metadata.get("registered_page_check") and item.diagnostic == "no_sources":
+                message = "Não consegui obter conteúdo verificável da página indicada."
+                return message + (" Mantive o registro anterior." if item.cached else "")
             return ("Não consegui confirmar esse conhecimento com evidências suficientes. "
                     "Não vou registrar uma informação incerta como fato.")
         if item.status == "unavailable":

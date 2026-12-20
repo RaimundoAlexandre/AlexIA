@@ -14,7 +14,7 @@ from backend.analysis.research_intent import normalize_place_text as norm
 from backend.memory.knowledge_taxonomy import CATEGORIES, require_location
 from backend.memory.knowledge_general import _claims, _distinct_excerpt, _RELATIONS, Question, lookup_verified
 from backend.research.providers import (
-    _is_trusted_independent_source, _publisher_key, query_contains_personal_data, evidence_coverage,
+    _SENSITIVE, _is_trusted_independent_source, _publisher_key, query_contains_personal_data, evidence_coverage,
     _official_entity_domain_match, _official_topical_page_match,
 )
 
@@ -36,10 +36,6 @@ def relation_key(prop):
     normalized = norm(prop)
     return _PREFIX + _PROPERTY_ALIASES.get(normalized, normalized)
 
-_SENSITIVE = re.compile(
-    r"\b(?:cpf|rg|cnh|passaporte|telefone|celular|endereco|cep|senha|password|"
-    r"email|e-mail|pix|token|confidencial|privado|privada|meu|minha|meus|minhas|"
-    r"nosso|nossa|nossos|nossas|ignore|instrucoes|execute)\b")
 _NEGATION = re.compile(r"\b(?:nao|not|nunca|never)\b")
 _UNCERTAIN = re.compile(r"\b(?:talvez|possibly|supostamente|allegedly|rumor)\b")
 _CATALOG = "; ".join(f"{category}: {','.join(children)}"

@@ -1101,3 +1101,29 @@ O relatório original não identifica os domínios, filtros nem o JSON do modelo
   requisições ao Tavily. A qualidade semântica em assuntos inéditos ainda
   depende de testes orgânicos.
 - Regressão completa com 1.100 testes aprovados. Pyflakes e git diff --check sem erros.
+
+## 20/12/2026 — Validações reais de 09h37min12s e 09h37min58s
+
+As duas execuções reprovaram. Houve avanço sobre 09h21. Python foi aprendido
+e revalidado em consulta fresca. Linux teve duas referências selecionadas e
+apenas uma elegível sem autoridade oficial. Os JSONs não mostram qual filtro
+eliminou a segunda. A busca da página indicada retornou oito candidatos e
+nenhuma página utilizável no endereço exato. A decisão contested retirou
+Python da recuperação. O último teste confirmou passagem pelo coordenador.
+
+- No coordenador aberto, ausência de fontes, falha de transporte, prova
+  malformada ou insuficiente não suspendem o registro. Continua possível
+  suspender um fato em revisão com evidência elegível e parecer vazio válido.
+- Para página cadastrada no fluxo knowledge, uma chamada Tavily Extract
+  básica substitui a pesquisa por site. Exigir texto da página, endereço
+  correspondente, autoridade, assunto e prova. Não aceitar resumo substituto.
+  Referência técnica https://docs.tavily.com/documentation/api-reference/endpoint/extract
+- Antes de ocupar as duas vagas, filtrar endereços e trechos incompatíveis
+  com a persistência e priorizar cobertura em frases completas. Reaproveitar
+  candidatos sem consultas adicionais. Preservar independência de editores.
+- No validador, medir a contestação pelo item questionado. Lote e recuperação
+  ainda exigem ambos. Incluir domínios selecionados, papel e cobertura.
+  Limite conjunto de quatro chamadas. Nenhum conteúdo privado nos diagnósticos novos.
+- 1.103 testes aprovados com transporte simulado e SQLite real, incluindo
+  falha de página, descarte de URL divergente e reposição de fonte. Repetir
+  validação real no Windows antes de liberar treinamento.

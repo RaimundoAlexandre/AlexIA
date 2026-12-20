@@ -378,9 +378,11 @@ def persist(db, batch, *, explicit_recheck=False):
         finally:
             db.execute("RELEASE universal_batch_item")
     if batch.recheck or explicit_recheck:
+        # No search results, unusable sources and failed parsing do not
+        # constitute a factual dispute against the previously accepted value.
         for item in batch.items:
             if (not item.searched or item.status != "not_supported"
-                    or item.diagnostic in {"model_unavailable", "invalid_model_output"}):
+                    or item.diagnostic not in {"", "no_claim"}):
                 continue
             db.execute("SAVEPOINT universal_batch_item")
             try:

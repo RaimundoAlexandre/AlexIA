@@ -31,7 +31,7 @@ class CoordinatorTests(unittest.TestCase):
             self.assertEqual(u.persist(db, facts, today=date.today()-timedelta(days=days)), ("learned",))
 
     def cycle(self, web=True, **kwargs):
-        cycle = self.engine.run(FIRST, pinned=self.plan, allow_web=web, **kwargs)
+        cycle = self.engine.run(getattr(self, "question", FIRST), pinned=self.plan, allow_web=web, **kwargs)
         with connect(self.path) as db:
             answer = cycle.reply()
             return cycle.commit(db) or answer, cycle.metadata
@@ -104,4 +104,19 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn("azul", answer)
         self.assertEqual(meta["learning_decision"], "learned,storage_error")
         self.assertEqual(self.count(), 1)
+        self.assertEqual(self.count("sinapse_learned_events"), 1)
+
+    def test_empty_exact_page_does_not_suspend_verified_fact(self):
+        from test_learning_field import PLAN, PROOF, PAGE, official
+        self.question = "Quem criou Python?"
+        self.plan = u.Plan(**PLAN)
+        self.propose.return_value = json.dumps([PROOF])
+        self.search.return_value = "", official()
+        self.assertEqual(self.cycle()[1]["learning_decision"], "learned")
+        self.search.return_value = "", {"status": "no_results", "sources": []}
+        answer, meta = self.cycle(page=PAGE)
+        self.assertEqual(meta["learning_reason"], "no_sources")
+        self.assertIn("Mantive", answer)
+        self.engine.conversation_id = 2
+        self.assertIn("Guido", self.cycle(False)[0])
         self.assertEqual(self.count("sinapse_learned_events"), 1)

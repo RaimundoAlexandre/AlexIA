@@ -62,12 +62,12 @@ class ValidationTests(unittest.TestCase):
         state = dict(runtime_installed=True, model_installed=True, model_path="Qwen.gguf",
                      server_running=False)
         def transport(url, **kw):
-            self.assertEqual(url, "https://api.tavily.com/search")
             body = kw["payload"]
+            if url == "https://api.tavily.com/extract":
+                self.assertEqual(body["urls"], [live.PAGE])
+                return {"results": [dict(url=live.PAGE, raw_content="Python was created by Guido van Rossum.")]}
+            self.assertEqual(url, "https://api.tavily.com/search")
             self.assertEqual(body["include_domains_mode"], "restrict")
-            if body["include_domains"] == ["docs.python.org"]:
-                return {"results": [dict(url=live.PAGE, title="History and License",
-                                         content="Python was created by Guido van Rossum.")]}
             self.assertIn("wikipedia.org", body["include_domains"])
             self.assertIn("britannica.com", body["include_domains"])
             subject = body["query"].split()[0]
@@ -128,3 +128,34 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(result["aprovado"])
         self.assertEqual(result["motivo"], "faltam_fatos_verificados")
         self.assertEqual(result["tentativas_bloqueadas"], 0)
+
+    def test_unusable_second_publisher_replaced_without_extra_request(self):
+        from backend.research import providers
+        payload = {"results": [
+            dict(title="Vesper", url="https://pt.wikipedia.org/wiki/Vesper",
+                 content="Vesper foi criado por Ana Silva."),
+            dict(title="Vesper", url="https://g1.globo.com/vesper?ref=123",
+                 content="Ana Silva criou Vesper em 2010."),
+            dict(title="Vesper", url="https://www.britannica.com/topic/Vesper",
+                 content="Ana Silva is the original creator of Vesper.")]}
+        with patch.object(providers, "_tavily_key", return_value="fake"), \
+             patch.object(providers, "_request_json", return_value=payload) as request:
+            self.addCleanup(providers._CACHE.clear)
+            _, meta = providers.execute_research("Vesper criador", topic="knowledge", fresh=True)
+        request.assert_called_once()
+        self.assertEqual(meta["candidate_diagnostics"]["unusable_evidence"], 1)
+        self.assertEqual(len(u.sources(meta)), 2)
+
+    def test_extract_does_not_accept_other_path_or_summary(self):
+        from backend.research import providers
+        payload = {"results": [
+            dict(url=live.PAGE, content="Python was created by Guido van Rossum."),
+            dict(url="https://docs.python.org/3/other", raw_content="Python was created by Guido van Rossum.")]}
+        with patch.object(providers, "_tavily_key", return_value="fake"), \
+             patch.object(providers, "_request_json", return_value=payload) as request:
+            self.addCleanup(providers._CACHE.clear)
+            _, meta = providers.execute_research("Python criador", topic="knowledge", fresh=True,
+                                                 requested_page=live.PAGE)
+        request.assert_called_once()
+        self.assertEqual(meta["status"], "no_results")
+        self.assertFalse(meta["sources"])

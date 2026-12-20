@@ -9,7 +9,7 @@ requisitos transversais, não etapas adiáveis.
 | Ordem | Prioridade | Situação |
 | --- | --- | --- |
 | 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
-| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica ampla, relações adicionais e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica seletiva com Qwen para quatro relações verificáveis, orçamento compartilhado e proteção de candidatos implementada. Cobertura de várias relações por turno, verificação ampliada e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
 | 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
 | 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
 | 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
@@ -47,6 +47,13 @@ requisitos transversais, não etapas adiáveis.
   funcionamento offline e ausência de serviços pagos. CI permanece conforme
   o estado existente; não executar bateria de 10 mil testes. Banco oficial
   no GitHub, treinamento e personalização adaptativa ficam adiados.
+- Revisão futura das avaliações (solicitação de 20/12/2026, não prioritária):
+  simplificar a interface para somente **Útil / Não útil**, sem comentários
+  ou categorização exigidos do usuário. O sistema deverá diagnosticar e
+  verificar a resposta avaliada, sem tratar voto como prova factual nem
+  iniciar inferência/pesquisa indiscriminada. Revisar o fluxo de avaliações
+  após consolidar o aprendizado; preservar os dados existentes até a
+  auditoria/migração explícita. Nenhuma alteração de avaliação nesta etapa.
 - Não alterar a ordem sem aprovação do proprietário. Validar com Qwen real
   antes de declarar qualidade integrada comprovada.
 

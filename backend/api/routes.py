@@ -97,6 +97,7 @@ from backend.providers.local import (
     FeedbackDelivery,
     LocalModelError,
     generate_reply as generate_local_reply,
+    propose_public_claim,
     get_local_status,
     load_local_config,
     stop_local_server,
@@ -2162,6 +2163,7 @@ def _send_message(
             intake_fact = None
             intake_answer = None
             intake_private = False
+            semantic_window = None
             learning_query = content
             if (sinapse_enabled and provider == "local" and not context_free
                     and literal_message_reply is None and not archived_artifact_context
@@ -2176,6 +2178,9 @@ def _send_message(
                         and not place_summary_plan and question_analysis.topic == "general"
                         and question_analysis.intent in {"general_question", "continuity_follow_up"}):
                     intake = knowledge_intake.detect(content, private=_private_text)
+                    if (intake is None and not question_analysis.requires_web_search
+                            and question_analysis.reasoning_mode == "fast"):
+                        semantic_window = knowledge_intake.semantic_input(content, private=_private_text)
                 try:
                     if intake:
                         intake_private = knowledge_intake.concerns_private_project(db, conversation_id, intake)
@@ -2308,6 +2313,46 @@ def _send_message(
                 )
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
+
+        # Only the selective semantic fallback calls Qwen here. All database
+        # work happens after releasing the inference context; the same request
+        # lease and completion budget remain in force for any normal reply.
+        if (semantic_window is not None and not python_review_context
+                and generation_lease is not None and generation_budget.remaining >= 2
+                and learning_capability_reply is None):
+            try:
+                conversation_activity.set_state(conversation_id, "analysis")
+                with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
+                    proposal = propose_public_claim(
+                        knowledge_intake.semantic_prompt(semantic_window), semantic_window.text)
+                intake = knowledge_intake.candidate_from_proposal(
+                    semantic_window, proposal, private=_private_text)
+                if intake:
+                    with connect() as db:
+                        intake_private = knowledge_intake.concerns_private_project(db, conversation_id, intake)
+                        if not intake_private:
+                            learning_query = intake.query
+                            general_question = intake.question
+                            intake_fact = knowledge_intake.lookup(db, intake, private=_private_text)
+                            if (intake_fact and (intake.agrees(intake_fact.value) or operation_mode != "hybrid"
+                                                 or question_analysis.external_search_prohibited)):
+                                learned_answer = knowledge_intake.local_reply(intake, intake_fact)
+                            if general_question and not learned_answer:
+                                general_contested = knowledge_general.is_contested(db, general_question)
+                        else:
+                            intake = None
+            except (LocalModelError, sqlite3.Error, ValueError, TypeError, OSError) as exc:
+                # On failure, the candidate is unusable. Do not send it to a
+                # search provider and leave the normal response path available.
+                intake_private = bool(intake)
+                intake = None
+                general_question = None
+                intake_fact = None
+                learned_answer = None
+                learning_query = content
+                logger.info("Interpretação semântica SINAPSE indisponível (%s)", type(exc).__name__)
+            phase_durations["semantic_intake_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
+            phase_started = time.perf_counter()
 
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,

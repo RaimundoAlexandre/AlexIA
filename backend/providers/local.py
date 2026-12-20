@@ -2067,3 +2067,46 @@ def stop_local_server() -> dict[str, Any]:
             "pid": process_id,
             "port": port,
         }
+
+
+def propose_public_claim(system_prompt: str, statement: str) -> str | None:
+    """One bounded fast completion, sharing the normal request budget.
+
+    No history, private memory, feedback, web tools, retries or new model.
+    The caller must validate the proposal independently.
+    """
+    budget = current_generation_budget()
+    # Always preserve at least one attempt for the normal response if needed.
+    if budget.remaining < 2 or not statement or len(statement) > 350 or len(system_prompt) > 1200:
+        return None
+    config = load_local_config()
+    ensure_local_server()
+    port = int(config["port"])
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": statement + "\n/no_think"},
+    ]
+    output_limit = min(128, int(config["max_tokens"]))
+    if output_limit < 32:
+        return None
+    try:
+        count = _count_prompt_tokens(messages, port)
+    except _TokenizationUnavailable:
+        count = _estimate_prompt_tokens(messages)
+    if count + output_limit + int(config.get("context_safety_margin_tokens", 256)) > int(config["context_size"]):
+        return None
+    if not budget.consume():
+        return None
+    result = _post_server_json(port, "/v1/chat/completions", {
+        "model": "Qwen3-8B-GGUF", "messages": messages, "temperature": 0.0,
+        "top_p": 1.0, "max_tokens": output_limit, "stream": False,
+    })
+    choices = result.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        return None
+    choice = choices[0]
+    message = choice.get("message")
+    if choice.get("finish_reason") != "stop" or not isinstance(message, dict):
+        return None
+    value = message.get("content")
+    return value.strip() if isinstance(value, str) and len(value) <= 350 else None

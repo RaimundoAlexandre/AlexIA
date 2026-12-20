@@ -297,3 +297,63 @@ validação do aprendizado. Não declarar a prioridade 2 concluída.
 Verificação final local: 12/12 testes novos, 1003/1003 na suíte completa,
 Pyflakes nos cinco arquivos Python e git diff --check aprovados.
 CI não iniciada; as pesquisas e a inferência reais ainda não foram testadas.
+
+## Interpretação semântica seletiva — 20/12/2026
+
+Base: `ff17c9571e7d763ed5b44e0938181bed22950fa0`. Prioridade 2 em andamento.
+
+- `backend/memory/knowledge_intake.py`: mantém o caminho determinístico
+  anterior como primeira escolha. Somente se ele não reconhecer a frase,
+  uma triagem barata seleciona uma afirmação pública com indícios de uma
+  das quatro relações verificáveis (classificação neutra, capital,
+  personagem–anime, fundação). Admite estruturas sintáticas menos diretas
+  e pequenos comentários sociais; rejeita pedidos de outra tarefa,
+  hipóteses, contradições explícitas, frases múltiplas de conteúdo,
+  dados pessoais detectados, código e referências ambíguas.
+- `backend/providers/local.py`: uma única interpretação Qwen em JSON,
+  modo rápido, temperatura zero, saída de até 128 tokens, usando endpoint
+  local existente, reserva exclusiva e orçamento compartilhado de três
+  tentativas por solicitação. Preserva pelo menos uma tentativa para a
+  resposta normal. Confere orçamento de contexto pelo tokenizador
+  existente ou estimativa conservadora; não altera a janela de 4096
+  tokens, a configuração normal, nem os pesos. Sem histórico, memória
+  pessoal, ferramentas, nova dependência, retentativa de extração ou
+  modelo adicional. Resposta truncada ou inválida é descartada.
+- O Qwen só propõe dois campos: assunto e valor copiados da frase.
+  O Python exige JSON estrito, campos exclusivos, correspondência
+  literal delimitada, relação pré-selecionada e reaproveita o construtor
+  controlado anterior. Marcadores sintáticos explícitos podem vetar
+  papéis invertidos; não se aceita uma categoria criada pelo modelo.
+  A coincidência lexical não certifica a interpretação semântica:
+  o modelo pode vincular indevidamente nomes que aparecem na mesma
+  frase. Continua necessária desambiguação e avaliação real.
+- `backend/api/routes.py`: extração fora de transação SQLite e antes da
+  pesquisa, usando a reserva e orçamento da solicitação. Candidatos
+  admissíveis passam pela proteção do projeto privado na conversa,
+  consulta local, busca neutra quando permitida, verificadores existentes,
+  contestação e persistência atômica. Uma proposta por si só nunca
+  altera a SINAPSE; falha do modelo ou proposta recusada voltam ao fluxo
+  normal. Nenhum dado do JSON de extração é persistido como evidência.
+  Uma afirmação complexa repetida pode exigir nova interpretação local,
+  mas não nova pesquisa quando o fato já estiver disponível.
+- `tests/test_knowledge_semantic.py`: 10 testes novos; quatro famílias,
+  triagem, JSON inválido/duplicado, nomes inventados, inversão de papéis,
+  limite compartilhado, recusa de truncamento, consulta prévia,
+  fallback, exclusão de projetos privados e manutenção do caminho
+  determinístico. Os testes simulam Qwen e pesquisa com SQLite temporário.
+- O mecanismo de avaliações permanece inalterado. O proprietário pediu
+  revisão futura para somente Útil/Não útil, deixando a verificação e o
+  diagnóstico ao sistema; registrado em ROADMAP.md sem alterar a ordem
+  P04 nem iniciar migração dos votos.
+
+Limites: não extrai arbitrariamente fatos de textos longos, várias
+afirmações ou relações sem verificador; ainda não demonstra acurácia
+semântica do Qwen real, nem latência/custo no Windows e pendrive.
+A proteção global de privacidade e a auditoria de redundâncias entre
+SINAPSE e memória geral continuam pendentes. Não declarar a prioridade
+2 concluída nem iniciar o abastecimento inicial antes da validação.
+
+Resultado final local: 10/10 testes novos e 1013/1013 na suíte completa;
+Pyflakes nos quatro arquivos Python e git diff --check aprovados.
+CI não iniciada; Qwen/Tavily reais e desempenho no equipamento do
+proprietário ainda não validados.

@@ -30,8 +30,12 @@ requisitos transversais, não etapas adiáveis.
   reaproveitada, projeção anterior compatível substituída mediante prova,
   contestação contextual vinculada ao plano auditado e validade sob demanda.
   Adaptadores determinísticos de alta precisão mantidos para eficiência até
-  validação equivalente; múltiplos assuntos abertos e aliases de entidades
-  ainda pendentes. A validação real com Qwen/Tavily permanece obrigatória.
+  validação equivalente. Múltiplos assuntos abertos: integração inicial
+  de até três planos, duas buscas sob demanda, interpretação e verificação
+  em lote pelo mesmo Qwen, provas independentes por item, persistência
+  seletiva e recuperação Local; correções ambíguas exigem identificar o
+  item. Aliases de entidades e validação real com Qwen/Tavily permanecem
+  pendentes. Não considerar prioridade 2 concluída por testes simulados.
 - Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.

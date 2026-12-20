@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
-from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake, knowledge_batch, knowledge_universal
+from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake, knowledge_batch, knowledge_universal, knowledge_open_batch
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
 from backend.analysis.python_code_validation import (
@@ -1920,6 +1920,9 @@ def _send_message(
     fact_recheck = None
     universal_target = None
     universal_previous_plan = None
+    universal_batch_result = None
+    universal_batch_clarify = False
+    universal_clarification_of = None
     universal_plan = None
     universal_facts = ()
     universal_local = False
@@ -2155,18 +2158,34 @@ def _send_message(
                 if fact_recheck:
                     source_retry_query = fact_recheck.query
                     question_analysis = analyze_question(source_retry_query)
+            pending_batch_clarification = (sinapse_enabled and provider == "local" and not private_turn
+                and not urls and len(content) <= 100 and "?" not in content
+                and knowledge_open_batch.pending_clarification(db, conversation_id, user_message_id))
             if (sinapse_enabled and provider == "local" and not private_turn and not urls
                     and not question_analysis.external_search_prohibited
-                    and (correction_review.bare_contestation(content) or question_analysis.intent == "answer_review"
+                    and (pending_batch_clarification or correction_review.bare_contestation(content) or question_analysis.intent == "answer_review"
                          or correction_review._MARKER.match(normalize_place_text(content))
                          or re.match(r"^nao[,!:]", normalize_place_text(content)))):
                 universal_target = knowledge_universal.correction_target(
                     db, conversation_id, user_message_id, private=_private_text)
                 universal_previous_plan = knowledge_universal.correction_plan(
                     db, conversation_id, universal_target, private=_private_text)
+                was_batch, selected_plan = knowledge_open_batch.correction_plan(
+                    db, conversation_id, universal_target, content, user_message_id, private=_private_text)
+                if was_batch and pending_batch_clarification and selected_plan is None:
+                    # User may have changed topic rather than answered our clarification.
+                    was_batch, universal_target = False, None
+                if was_batch:
+                    universal_previous_plan = selected_plan
+                    universal_batch_clarify = selected_plan is None
+                    universal_clarification_of = universal_target[1] if universal_batch_clarify and universal_target else None
+                    # Never let a typed regex choose a different item from the
+                    # original multi-subject turn.
+                    fact_recheck, source_retry_query = None, None
+                    question_analysis = analyze_question(content)
                 bare = correction_review.bare_contestation(content) or question_analysis.intent == "answer_review"
                 if (universal_target and (analyze_question(universal_target[0]).external_search_prohibited
-                        or not (bare or knowledge_universal.contextual_correction(content, universal_previous_plan)))):
+                        or not (was_batch or bare or knowledge_universal.contextual_correction(content, universal_previous_plan)))):
                     universal_target, universal_previous_plan = None, None
                 if universal_previous_plan:
                     # An audited open property is more specific than the old
@@ -2223,6 +2242,12 @@ def _send_message(
                     direct_reply = music_reply(music, unavailable=limit)
             if page_correction_reply:
                 direct_reply = page_correction_reply
+            if universal_batch_clarify:
+                direct_reply = ("Qual conhecimento da resposta anterior está incorreto? "
+                                "Indique o assunto ou a propriedade para que eu possa revalidá-lo separadamente.")
+                research_metadata = {"status": "clarification", "sources": [],
+                                     "universal_batch_clarification": True,
+                                     "correction_of": universal_clarification_of}
             declared_line_limit = response_line_preference(content)
             if declared_line_limit and preference_persisted:
                 direct_reply = (f"Preferência salva: responderei por padrão em até {declared_line_limit} linhas, "
@@ -2257,7 +2282,7 @@ def _send_message(
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
-            if (not fact_recheck and literal_message_reply is None
+            if (not fact_recheck and not universal_batch_clarify and literal_message_reply is None
                     and (question_analysis.intent == "answer_review"
                          or (sinapse_enabled and correction_review.bare_contestation(content)))):
                 research_audit_reply, research_metadata = review_previous(
@@ -2602,10 +2627,15 @@ def _send_message(
             with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
                 return propose_universal(prompt, statement)
 
-        def open_interpret(statement):
+        def open_interpretation(statement):
             with connect() as db:
                 prompt = knowledge_universal.interpretation_prompt(db, statement, private=_private_text)
-            return knowledge_universal.parse_plan(open_proposal(prompt, statement), statement, private=_private_text)
+            return knowledge_universal.parse_interpretation(
+                open_proposal(prompt, statement), statement, private=_private_text)
+
+        def open_interpret(statement):
+            result = open_interpretation(statement)
+            return result.plans[0] if result.plans and not result.multiple else None
 
         def open_verify(plan, metadata, fresh):
             evidence = knowledge_universal.sources(metadata, plan=plan, fresh_required=fresh, private=_private_text)
@@ -2631,7 +2661,8 @@ def _send_message(
                 and generation_budget.remaining >= (2 if universal_prior or universal_previous_plan else 3)
                 and not private_turn and not intake_private
                 and (operation_mode == "hybrid" or universal_available or universal_target or universal_prior)
-                and not (universal_curated and (universal_curated.verified_answer or universal_curated.context))
+                and not (universal_curated and (universal_curated.verified_answer or universal_curated.context)
+                         and not knowledge_universal.explicit_multi_hint(universal_input))
                 and not learned_answer and not learned_context
                 and (universal_previous_plan or universal_prior or (not intake and
                      (not general_question or general_question.relation == "public_type")))
@@ -2643,7 +2674,9 @@ def _send_message(
                 and (universal_target or universal_prior or (not context_free
                      and not question_analysis.requires_conversation_context
                      and question_analysis.topic in {"general", "technical_advice", "programming"}
-                     and question_analysis.intent in {"general_question", "continuity_follow_up"}))
+                     and (question_analysis.intent in {"general_question", "continuity_follow_up"}
+                          or (question_analysis.intent in {"programming_help", "technical_advice"}
+                              and knowledge_universal.multiple_hint(universal_input)))))
                 and not knowledge_learning.foundation_subject(universal_input, allow_search=True)
                 and knowledge_universal.eligible(universal_input, private=_private_text)):
             try:
@@ -2653,7 +2686,34 @@ def _send_message(
                 elif universal_prior:
                     universal_plan = universal_legacy_plan
                 else:
-                    universal_plan = open_interpret(universal_input)
+                    interpretation = open_interpretation(universal_input)
+                    if interpretation.multiple:
+                        allow_web = operation_mode == "hybrid" and not question_analysis.external_search_prohibited
+                        with connect() as db:
+                            universal_batch_result = knowledge_open_batch.prepare(
+                                db, conversation_id, interpretation, allow_web=allow_web,
+                                explicit_search=question_analysis.explicit_search_requested,
+                                recheck=bool(correction_review._MARKER.match(normalize_place_text(content))),
+                                private=_private_text)
+                        if any(i.status == "pending" for i in universal_batch_result.items):
+                            conversation_activity.set_state(conversation_id, "web_search")
+                            knowledge_open_batch.research(universal_batch_result, execute_research, private=_private_text)
+                            packet = knowledge_open_batch.verification_input(universal_batch_result)
+                            output = None
+                            if packet:
+                                try:
+                                    output = open_proposal(knowledge_open_batch.VERIFY_PROMPT, packet)
+                                except (LocalModelError, ValueError, TypeError, OSError) as exc:
+                                    logger.info("Verificação aberta em lote indisponível (%s)", type(exc).__name__)
+                            knowledge_open_batch.verify(universal_batch_result, output, private=_private_text)
+                        direct_reply = universal_batch_result.render()
+                        research_metadata = universal_batch_result.audit_metadata()
+                        research_audit_reply = None
+                        if universal_batch_result.all_local:
+                            universal_local = True
+                            learned_answer = direct_reply
+                    else:
+                        universal_plan = interpretation.plans[0] if interpretation.plans else None
                 if universal_plan:
                     with connect() as db:
                         # Existing private-project policy also applies to open relations.
@@ -3406,6 +3466,11 @@ def _send_message(
                     logger.warning("Aprendizado SINAPSE indisponível (%s)", type(exc).__name__)
                 finally:
                     db.execute("RELEASE sinapse_learning")
+            if universal_batch_result is not None:
+                knowledge_open_batch.persist(db, universal_batch_result)
+                research_metadata = universal_batch_result.audit_metadata()
+                answer = _normalize_research_citations(universal_batch_result.render(), research_metadata)
+                feedback_delivery = None
             if universal_facts:
                 db.execute("SAVEPOINT universal_learning")
                 try:
@@ -3525,7 +3590,7 @@ def _send_message(
             else "não_utilizada"
         )
         sinapse_status = (
-            "direta" if use_verified_answer else
+            "direta" if use_verified_answer or universal_local else
             "referencias" if consultation.context else
             "sem_resultado" if "sinapse_ms" in phase_durations else
             "nao_aplicavel" if sinapse_enabled else "desativado"

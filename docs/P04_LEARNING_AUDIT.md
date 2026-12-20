@@ -880,3 +880,62 @@ simulam Qwen/Tavily; GGUF e GPU do proprietário não estão disponíveis neste
 ambiente. Não se declara a prioridade 2 concluída sem testes reais
 interdisciplinares e medição de latência, qualidade e recuperação após
 reinício, em ambos os modos.
+
+## Generalização de múltiplos assuntos — 20/12/2026
+
+- O interpretador aberto aceita objeto único ou até três planos independentes
+  na mesma mensagem, inclusive frases e perguntas em linhas distintas e
+  assuntos de categorias diferentes. Cada plano de lote exige um trecho
+  literal da mensagem que contém seu sujeito e valor alegado, quando houver.
+  O trecho serve somente para conferir a interpretação local; não é enviado
+  ao pesquisador, não vira evidência e não é salvo como conhecimento.
+- `backend/memory/knowledge_open_batch.py` coordena os mesmos planos, provas,
+  regras de privacidade, projeção e diário de `knowledge_universal`.
+  Não há novo banco, categorias, lista de temas verificáveis ou modelo.
+  Os adaptadores determinísticos anteriores continuam como caminho econômico
+  para lotes já cobertos, sem restringir a interpretação aberta.
+- Consultar todos os itens na SINAPSE antes da rede. Deduplicar relações
+  equivalentes, bloquear alegações mutuamente incompatíveis e agrupar
+  propriedades do mesmo assunto em uma consulta neutra. Limite de três
+  planos e duas chamadas ao mecanismo de pesquisa por turno (não uma
+  garantia sobre chamadas HTTP internas do provedor). Recuperação Local
+  sem rede; item conhecido não consome o limite de pesquisa. Quota,
+  indisponibilidade e excesso de planos são apontados, sem retentativas
+  automáticas nem abandono silencioso de itens.
+- Uma proposta estruturada do Qwen interpreta o lote; uma única segunda
+  proposta verifica em conjunto as evidências dos itens pendentes. Cada
+  item recebe seus próprios IDs autorizados de fontes, e o Python rejeita
+  citações cruzadas, duplicadas ou fabricadas. Cada item admite até um fato
+  atômico confirmado nesta rodada, com as mesmas exigências de evidência
+  independente ou autoridade oficial competente do protocolo aberto.
+  Falha em um item não invalida outro item comprovado. Recortes de fontes
+  e entrada conjunta são limitados ao orçamento já existente, mantendo
+  contexto de 4096 tokens e sem instâncias adicionais do Qwen.
+- Persistência por item com savepoint na transação da resposta e no diário
+  já existente; deduplicação também de fatos extraídos por perfil e
+  propriedade específica. Conflitos e falhas de armazenamento são
+  registrados e não apresentados como novos conhecimentos aceitos.
+  Metadados `universal_batch` permitem conferir status, pesquisas,
+  decisões por item e referências efetivamente utilizadas.
+- Correção de lote: se o usuário disser apenas "você errou", pedir o
+  assunto/propriedade sem acessar a rede. Uma resposta curta identificando
+  um item ou correção explícita ligada a ele reutiliza o plano auditado,
+  revalida somente aquele alvo e preserva os demais. Não adotar o valor
+  sugerido como fato. Se o usuário mudar de assunto, retomar o fluxo normal.
+- Treze regressões dirigidas incluem vários assuntos inéditos e categorias,
+  mistura de programação com astronomia, perguntas multilinha,
+  proveniência por item, falha parcial, deduplicação, agrupamento, limite
+  de busca, aproveitamento entre chats em Local, privacidade, quota e
+  correção seletiva. A revalidação inconclusiva que suspende um fato também
+  remove esse fato de um perfil recuperado no mesmo turno. A suíte completa
+  passou com 1.076 testes automatizados. Fatos e respostas do Qwen/Tavily são simulados.
+
+**Limites:** não há garantia de que o Qwen real extraia todos os planos ou
+entenda todas as paráfrases. O sistema informa excesso quando detectável
+(incluindo quando o modelo devolve um plano para duas perguntas explícitas),
+sem afirmar cobertura integral de uma mensagem complexa. O limite
+intencional de duas buscas pode deixar o terceiro assunto novo pendente.
+Continuam pendentes aliases semânticos de entidades, fontes oficiais
+arbitrárias e validação aberta com Qwen/Tavily reais, Windows e hardware
+do proprietário. Nenhuma aferição de qualidade neural ou latência real
+foi realizada nesta etapa.

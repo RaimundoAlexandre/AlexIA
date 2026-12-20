@@ -54,6 +54,12 @@ CHALLENGE = re.compile(r"\b(?:errou|errado|errada|incorret[oa]|corrij[ae]|corrig
 FACT_REQUEST = re.compile(r"\b(?:quem|qual|quais|quando|onde|quanto|conhece|fale|"
                           r"explique|diga|conte|me informe)\b")
 
+def social_only(text):
+    # Limit context pollution for standalone courtesies. Qwen still writes the answer.
+    return bool(re.fullmatch(r"(?:oi|ola|bom dia|boa tarde|boa noite|"
+                             r"(?:otimo |muito )?obrigad[oa]|valeu|"
+                             r"so te agradeci|so agradeci)[!.?\s]*",norm(text)))
+
 def missing_named_target(text,targets):
     # A narrow guard for coordinated explicit names. Do not infer subjects from
     # category-specific vocabulary or try to parse all Portuguese grammar.
@@ -386,7 +392,9 @@ class Coordinator:
                 for i,(t,value,_) in enumerate(records,1)]
         report["retrieval"]=dict(method=mode,contextual=contextual,
             event_ids=[e for _,_,e in records],ms=round((time.perf_counter()-started)*1000,3))
-        payload={"history":self.history,"last_targets":self.last_targets,
+        courtesy=social_only(text) and not pages
+        payload={"history":[] if courtesy else self.history,
+                 "last_targets":[] if courtesy else self.last_targets,
                  "message":text or "[fonte indicada]","supplied_sources":len(pages)}
         targets=[]
         if memory:
@@ -551,15 +559,27 @@ class Coordinator:
             packet=[{"slot":i,"subject":t.subject,"scope":t.scope,"property":t.property,
                      "sources":{k:{"text":v["text"],"official":v["official"]} for k,v in s.items()}}
                     for i,(t,old,s) in pending.items()]
+            proposals,checks={},{}
             try:
                 proposals=rows(call("extract",EXTRACT,packet),pending)
-                # Separate semantic review anchored to original passages; no implicit trust in extractor.
+            except (ValueError,TypeError,KeyError):
+                report["events"].append("extraction_output_rejected")
+            # A missing item in a multi-item extraction gets one isolated attempt
+            # over the identical passages. Never retry explicitly rejected proof.
+            if len(packet)>1:
+                for entry in packet:
+                    slot=entry["slot"]
+                    if slot not in proposals:
+                        report["events"].append("extract_missing_slot")
+                        try:
+                            proposals.update(rows(call("extract",EXTRACT,[entry]),{slot}))
+                        except (ValueError,TypeError,KeyError):
+                            report["events"].append("extraction_output_rejected")
+            try:
                 review_packet=[dict(x,proposal=proposals[x["slot"]]) for x in packet if x["slot"] in proposals]
                 checks=rows(call("review",REVIEW,review_packet),proposals) if review_packet else {}
-            except (ValueError,TypeError,KeyError) as exc:
-                proposals,checks={},{}
-                reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)) else "invalid_output"
-                report["events"].append("verification_output_rejected:"+reason)
+            except (ValueError,TypeError,KeyError):
+                report["events"].append("verification_output_rejected")
             for slot,(t,old,sources) in pending.items():
                 item=report["items"][slot-1]
                 selected,reason=(proof(t,proposals[slot],checks[slot],sources) if slot in proposals and slot in checks else

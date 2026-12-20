@@ -40,7 +40,12 @@ instalação de pacotes. Cada execução cria seu próprio SQLite experimental e
   revisão e leitura seguem para um plano por item. Em uma pergunta factual
   identificável que recebeu esclarecimento indevido, há uma tentativa com
   esquema apenas de fatos. Esses mecanismos não garantem interpretação
-  universal e nomes alternativos ainda podem falhar.
+  universal e nomes alternativos ainda podem falhar. Uma segunda execução
+  real mostrou que a extração em lote omitiu um item com fontes presentes.
+  Somente itens omitidos recebem uma tentativa isolada sobre as mesmas
+  evidências. Nenhuma nova pesquisa é feita e a revisão de prova permanece
+  obrigatória. Uma cortesia isolada recebe contexto vazio, evitando que o
+  histórico factual contamine a resposta social.
   Uma contestação bloqueia o uso do fato
   até revalidação. Apenas evidências aprovadas atualizam o registro e o diário.
   A resposta local usa o valor lido no SQLite. O aprendizado ocorre na memória

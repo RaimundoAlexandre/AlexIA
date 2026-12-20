@@ -96,6 +96,26 @@ class EngineTest(unittest.TestCase):
         a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Example e Other, quem criou?")
         self.assertEqual([i["status"] for i in a["items"]],["learned","unverified"])
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0],1)
+    def test_missing_batch_fact_gets_one_isolated_extraction_without_new_research(self):
+        q=Mock(side_effect=[model_plan(item(),item("Other")),envelope(proposal()),
+                            envelope(proposal(2)),envelope(review(),review(2))])
+        search=Mock(return_value=SOURCES)
+        c=Coordinator(self.store,q,search)
+        r=c.turn("Example e Other, quem criou?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(search.call_count,2)
+        self.assertEqual([x["slot"] for x in q.call_args_list[2].args[2]],[2])
+        self.assertIn("extract_missing_slot",r["events"])
+
+    def test_courtesy_does_not_receive_old_topics(self):
+        q=Mock(return_value='{"action":"chat","reply":"De nada!"}')
+        c=Coordinator(self.store,q,Mock())
+        c.history=[{"user":"Quem criou Example?","assistant":"Public Author"}]
+        r=c.turn("Muito obrigado!")
+        self.assertEqual(r["status"],"chat")
+        self.assertEqual(q.call_args.args[2]["history"],[])
+        self.assertEqual(r["search_calls"],0)
+
     def test_excerpts_do_not_bridge_private_passage(self):
         text=select_text("Example was created by Public Author. Meu e-mail é x@example.invalid. It is software.","Example criador")
         self.assertNotIn("example.invalid",text)

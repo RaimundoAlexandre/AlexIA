@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.database import connect
 from backend.core.message_persistence import insert_completed_reply, mark_pending_failed
+from backend.memory.learning_coordinator import LearningCoordinator
 from backend.memory import sinapse, turn_index, knowledge_learning, knowledge_general, knowledge_intake, knowledge_batch, knowledge_universal, knowledge_open_batch
 from backend.analysis.python_code_review import build_python_review_context
 from backend.analysis.python_code_migration import build_documented_migration
@@ -112,7 +113,7 @@ from backend.providers.generation_guard import (
     local_generation_gate,
 )
 from backend.research.providers import (execute_research, get_research_status,
-                                        safe_requested_place_page, place_overview_source, registered_page, _same_requested_page,
+                                        safe_requested_place_page, place_overview_source, registered_page,
                                         query_contains_personal_data, _publisher_key)
 from backend.research.favicons import fetch_favicon, public_hostname
 
@@ -1403,6 +1404,8 @@ def _conversation_reply(analysis, content, db, conversation_id, before, provider
         return change_drawing(history, content)
     if intent == "text_art_revision":
         return revise_drawing(history, content)
+    if intent == "thanks_only":
+        return "Por nada!"
     if intent == "acknowledgement":
         return "Que bom que achou interessante!"
     if intent == "topic_transition":
@@ -1921,13 +1924,10 @@ def _send_message(
     universal_target = None
     universal_previous_plan = None
     typed_interpretation = None
-    universal_batch_result = None
+    cycle = None
     universal_batch_clarify = False
     universal_clarification_of = None
-    universal_plan = None
-    universal_facts = ()
     universal_local = False
-    universal_recheck = False
     universal_available = False
     universal_legacy_plan = None
     universal_prior = False
@@ -2467,13 +2467,6 @@ def _send_message(
                             universal_legacy_plan = replace(universal_legacy_plan, kind="statement",
                                                             claimed_value=str(intake.value))
                         learned_answer, learned_context, intake_fact = None, "", None
-                        facts = knowledge_universal.lookup(db, universal_legacy_plan, private=_private_text)
-                        agrees = (not intake or any(intake.agrees(fact.value) for fact in facts))
-                        if (facts and not fact_recheck and not question_analysis.explicit_search_requested
-                                and (agrees or operation_mode != "hybrid"
-                                     or question_analysis.external_search_prohibited)):
-                            learned_answer = "\n".join(fact.render() for fact in facts)
-                            universal_local = True
                 except sqlite3.Error as exc:
                     logger.warning("Consulta ao protocolo aberto indisponível (%s)", type(exc).__name__)
             if sinapse_enabled and provider == "local" and operation_mode == "local" and not context_free:
@@ -2670,6 +2663,7 @@ def _send_message(
             phase_durations["semantic_intake_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
             phase_started = time.perf_counter()
 
+        local_check = None
         # An implicit search is not a reason to bypass a verified local
         # specialist. A reference packet alone cannot certify a factual reply.
         if (sinapse_enabled and provider == "local" and not fact_recheck
@@ -2694,35 +2688,18 @@ def _send_message(
         # bounded Qwen operations, with no model call while SQLite is open.
         def open_proposal(prompt, statement):
             conversation_activity.set_state(conversation_id, "analysis")
-            with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
-                return propose_universal(prompt, statement)
+            try:
+                with local_generation_gate.acquire(generation_lease), use_generation_budget(generation_budget):
+                    return propose_universal(prompt, statement)
+            except (LocalModelError, ValueError, TypeError, OSError) as exc:
+                logger.info("Proposta de aprendizado indisponível (%s)", type(exc).__name__)
+                return None
 
-        def open_interpretation(statement):
-            with connect() as db:
-                prompt = knowledge_universal.interpretation_prompt(db, statement, private=_private_text)
-            recovered = knowledge_open_batch.recover_clauses(
-                knowledge_universal.Interpretation(()), statement, private=_private_text)
-            if recovered.plans:
-                return recovered
-            parsed = knowledge_universal.parse_interpretation(
-                open_proposal(prompt, statement), statement, private=_private_text)
-            return parsed
+        def open_search(query, **options):
+            conversation_activity.set_state(conversation_id, "web_search")
+            return execute_research(query, **options)
 
-        def open_interpret(statement):
-            result = open_interpretation(statement)
-            return result.plans[0] if result.plans and not result.multiple else None
-
-        def open_verify(plan, metadata, fresh):
-            evidence = knowledge_universal.sources(metadata, plan=plan, fresh_required=fresh, private=_private_text)
-            if len(evidence) < 2 and not any(source.official for source in evidence):
-                return ()
-            literal = knowledge_universal.literal_facts(plan, evidence, private=_private_text)
-            if literal:
-                return literal
-            output = open_proposal(knowledge_universal.VERIFY_PROMPT,
-                                   knowledge_universal.verification_input(plan, evidence))
-            return knowledge_universal.verified_facts(plan, output, evidence, private=_private_text)
-
+        coordinator = LearningCoordinator(connect, open_proposal, open_search, _private_text, conversation_id)
         # Open-relation path for public questions and spontaneous claims not
         # handled by existing verifiers. All decisions share the request budget.
         universal_input = page_statement or (universal_target[0] if universal_target else learning_query)
@@ -2733,14 +2710,14 @@ def _send_message(
                 and question_analysis.topic == "general" and not question_analysis.requires_conversation_context
                 and not batch_result and not python_review_context and not question_analysis.explicit_search_requested
                 and (operation_mode == "hybrid" or universal_available)):
-            universal_curated = sinapse.consult(
+            universal_curated = local_check if local_check is not None else sinapse.consult(
                 content, replace(question_analysis, requires_web_search=False), history=history)
         if (sinapse_enabled and provider == "local" and generation_lease is not None
                 and generation_budget.remaining >= (2 if typed_interpretation or universal_prior or universal_previous_plan else 3)
                 and not private_turn and not intake_private
                 and (typed_interpretation or operation_mode == "hybrid" or universal_available or universal_target or universal_prior)
                 and not (not registered_retry and not typed_interpretation and not universal_target
-                         and universal_curated and (universal_curated.verified_answer or universal_curated.context)
+                         and not universal_prior and universal_curated and (universal_curated.verified_answer or universal_curated.context)
                          and not knowledge_universal.explicit_multi_hint(universal_input))
                 and not learned_answer and not learned_context
                 and (universal_previous_plan or universal_prior or (not intake and
@@ -2762,109 +2739,25 @@ def _send_message(
                 and knowledge_universal.eligible(universal_input, private=_private_text)):
             try:
                 universal_attempted = True
-                if page_statement:
-                    universal_plan = universal_previous_plan or open_interpret(page_statement)
-                    if universal_plan and not registered_page(registered_retry, universal_plan.subject):
-                        universal_plan = None
-                elif universal_previous_plan:
-                    universal_plan = universal_previous_plan
-                elif universal_prior:
-                    universal_plan = universal_legacy_plan
+                cycle = coordinator.run(
+                    universal_input, allow_web=operation_mode == "hybrid" and not question_analysis.external_search_prohibited,
+                    pinned=universal_previous_plan or (universal_legacy_plan if universal_prior else None),
+                    interpretation=typed_interpretation, page=registered_retry,
+                    recheck=bool(fact_recheck or correction_review._MARKER.match(normalize_place_text(content))),
+                    explicit=question_analysis.explicit_search_requested,
+                    correction_of=universal_target[1] if universal_target else None)
+                if cycle and cycle.private:
+                    intake_private, cycle = True, None
+                resolved = cycle.reply() if cycle else None
+                if resolved is not None:
+                    direct_reply = resolved
+                    research_metadata = cycle.metadata
+                    research_audit_reply = None
+                    if cycle.work.all_local:
+                        universal_local = True
+                        learned_answer = direct_reply
                 else:
-                    interpretation = typed_interpretation or open_interpretation(universal_input)
-                    if interpretation.multiple:
-                        allow_web = operation_mode == "hybrid" and not question_analysis.external_search_prohibited
-                        with connect() as db:
-                            universal_batch_result = knowledge_open_batch.prepare(
-                                db, conversation_id, interpretation, allow_web=allow_web,
-                                explicit_search=question_analysis.explicit_search_requested,
-                                recheck=bool(universal_target or fact_recheck or
-                                             correction_review._MARKER.match(normalize_place_text(content))),
-                                private=_private_text)
-                        if any(i.status == "pending" for i in universal_batch_result.items):
-                            conversation_activity.set_state(conversation_id, "web_search")
-                            knowledge_open_batch.research(universal_batch_result, execute_research, private=_private_text)
-                            packet = knowledge_open_batch.verification_input(universal_batch_result)
-                            output = None
-                            if packet:
-                                try:
-                                    output = open_proposal(knowledge_open_batch.VERIFY_PROMPT, packet)
-                                except (LocalModelError, ValueError, TypeError, OSError) as exc:
-                                    logger.info("Verificação aberta em lote indisponível (%s)", type(exc).__name__)
-                            knowledge_open_batch.verify(universal_batch_result, output, private=_private_text)
-                        direct_reply = universal_batch_result.render()
-                        research_metadata = universal_batch_result.audit_metadata()
-                        research_audit_reply = None
-                        if universal_batch_result.all_local:
-                            universal_local = True
-                            learned_answer = direct_reply
-                    else:
-                        universal_plan = interpretation.plans[0] if interpretation.plans else None
-                if universal_plan:
-                    with connect() as db:
-                        # Existing private-project policy also applies to open relations.
-                        probe = knowledge_intake.Candidate(universal_plan.subject, "universal", "", universal_plan.query)
-                        if knowledge_intake.concerns_private_project(db, conversation_id, probe):
-                            universal_plan = None
-                            intake_private = True
-                        else:
-                            cached = knowledge_universal.lookup(db, universal_plan, private=_private_text)
-                    if universal_plan:
-                        universal_recheck = bool(registered_retry or universal_target or fact_recheck or
-                                                 correction_review._MARKER.match(normalize_place_text(content)))
-                        agrees = bool(universal_plan.claimed_value and any(
-                            normalize_place_text(fact.value) == normalize_place_text(universal_plan.claimed_value)
-                            for fact in cached))
-                        force = (universal_recheck or question_analysis.explicit_search_requested
-                                 or (universal_plan.kind == "statement" and not agrees))
-                        allow_web = operation_mode == "hybrid" and not question_analysis.external_search_prohibited
-                        if cached and not (force and allow_web):
-                            universal_local = True
-                            learned_answer = "\n".join(fact.render() for fact in cached)
-                            if universal_recheck:
-                                learned_answer = "Não consigo revalidar externamente neste modo. O registro disponível informa:\n" + learned_answer
-                            direct_reply = learned_answer
-                            research_audit_reply = None
-                            research_metadata = {"status": "local_review" if universal_recheck else "local_retrieved",
-                                                 "sources": [], "learning_decision": "local_retrieved",
-                                                 "universal_plan": universal_plan.audit()}
-                            if universal_target:
-                                research_metadata["correction_of"] = universal_target[1]
-                        elif allow_web:
-                            conversation_activity.set_state(conversation_id, "web_search")
-                            try:
-                                _, research_metadata = execute_research(
-                                    universal_plan.query, topic="knowledge",
-                                    **({"requested_page": registered_retry} if registered_retry else {}),
-                                    **({"fresh": True} if universal_recheck or (cached and force) else {}))
-                            except Exception:
-                                research_metadata = {"status": "error", "sources": [],
-                                                     "notice_in_response": True}
-                            if registered_retry and isinstance(research_metadata, dict):
-                                research_metadata["sources"] = [
-                                    s for s in research_metadata.get("sources", []) if isinstance(s, dict)
-                                    and _same_requested_page(s.get("url"), registered_retry)]
-                            universal_facts = open_verify(universal_plan, research_metadata,
-                                                          universal_recheck or bool(cached and force))
-                            direct_reply = ("\n".join(fact.render(citations=True) for fact in universal_facts)
-                                            if universal_facts else
-                                            "Não consegui confirmar esse conhecimento com evidências suficientes. "
-                                            "Não vou registrar uma informação incerta como fato.")
-                            research_audit_reply = None
-                            research_metadata = research_metadata if isinstance(research_metadata, dict) else {"sources": []}
-                            if universal_facts and research_metadata.get("status") == "insufficient_sources":
-                                research_metadata["status"] = "ok"
-                            research_metadata["universal_plan"] = universal_plan.audit()
-                            if registered_retry:
-                                research_metadata["registered_page_check"] = True
-                            research_metadata["factual_evidence_status"] = "corroborated" if universal_facts else "withheld"
-                            research_metadata["learning_decision"] = "pending" if universal_facts else "not_supported"
-                            if universal_target:
-                                research_metadata["correction_of"] = universal_target[1]
-                        elif universal_recheck or universal_plan.kind == "statement":
-                            direct_reply = ("Não encontrei evidências locais verificadas para confirmar essa informação. "
-                                            "A pesquisa externa não está permitida neste turno.")
-                            research_audit_reply = None
+                    cycle = None
             except (LocalModelError, sqlite3.Error, ValueError, TypeError, OSError) as exc:
                 logger.info("Aprendizado aberto indisponível (%s)", type(exc).__name__)
         if registered_retry and not direct_reply:
@@ -3067,21 +2960,12 @@ def _send_message(
                     and not knowledge_learning.foundation_subject(learning_query, allow_search=True)):
                 try:
                     target_text = source_retry_query or learning_query
-                    if knowledge_universal.eligible(target_text, private=_private_text):
-                        universal_plan = universal_legacy_plan
-                        if universal_plan is None:
-                            universal_plan = open_interpret(target_text)
-                        if universal_plan:
-                            with connect() as db:
-                                probe = knowledge_intake.Candidate(universal_plan.subject, "universal", "", universal_plan.query)
-                                blocked = knowledge_intake.concerns_private_project(db, conversation_id, probe)
-                            if not blocked:
-                                universal_facts = open_verify(universal_plan, research_metadata, bool(fact_recheck))
-                                if universal_facts:
-                                    universal_recheck = bool(fact_recheck)
-                                    direct_reply = "\n".join(fact.render(citations=True) for fact in universal_facts)
-                                    research_metadata["universal_plan"] = universal_plan.audit()
-                                    research_metadata["factual_evidence_status"] = "corroborated"
+                    extra = coordinator.run(target_text, allow_web=True, pinned=universal_legacy_plan,
+                                            supplied=research_metadata, recheck=bool(fact_recheck))
+                    if extra and extra.verified:
+                        cycle = extra
+                        direct_reply = cycle.reply()
+                        research_metadata = cycle.metadata
                 except (LocalModelError, sqlite3.Error, ValueError, TypeError, OSError) as exc:
                     logger.info("Verificação aberta complementar indisponível (%s)", type(exc).__name__)
             if research_succeeded and intake:
@@ -3533,7 +3417,7 @@ def _send_message(
                     and not question_analysis.requires_conversation_context
                     and not question_analysis.requires_current_information
                     and (not source_retry_query or fact_recheck) and not requested_page and not place_summary_plan
-                    and not universal_facts and not universal_prior
+                    and cycle is None and not universal_prior
                     and (knowledge_learning.foundation_subject(learning_query, allow_search=True)
                          or general_items)):
                 db.execute("SAVEPOINT sinapse_learning")
@@ -3561,36 +3445,12 @@ def _send_message(
                     logger.warning("Aprendizado SINAPSE indisponível (%s)", type(exc).__name__)
                 finally:
                     db.execute("RELEASE sinapse_learning")
-            if universal_batch_result is not None:
-                knowledge_open_batch.persist(db, universal_batch_result)
-                research_metadata = universal_batch_result.audit_metadata()
-                answer = _normalize_research_citations(universal_batch_result.render(), research_metadata)
-                feedback_delivery = None
-            if universal_facts:
-                db.execute("SAVEPOINT universal_learning")
-                try:
-                    decisions = knowledge_universal.persist(db, universal_facts, explicit_recheck=universal_recheck)
-                    research_metadata["learning_decision"] = ",".join(decisions)
-                    if "contested" in decisions:
-                        answer = "As evidências entram em conflito com o registro anterior. Vou manter esse conhecimento em revisão."
-                except (sqlite3.Error, ValueError, TypeError) as exc:
-                    db.execute("ROLLBACK TO universal_learning")
-                    research_metadata["learning_decision"] = "storage_error"
-                    logger.warning("Aprendizado aberto não persistido (%s)", type(exc).__name__)
-                finally:
-                    db.execute("RELEASE universal_learning")
-            elif (universal_recheck and universal_plan and isinstance(research_metadata, dict)
-                  and research_metadata.get("universal_plan")
-                  and operation_mode == "hybrid" and not question_analysis.external_search_prohibited):
-                db.execute("SAVEPOINT universal_contestation")
-                try:
-                    if knowledge_universal.contest(db, universal_plan):
-                        research_metadata["learning_decision"] = "contested"
-                except (sqlite3.Error, ValueError, TypeError) as exc:
-                    db.execute("ROLLBACK TO universal_contestation")
-                    logger.warning("Contestação aberta não persistida (%s)", type(exc).__name__)
-                finally:
-                    db.execute("RELEASE universal_contestation")
+            if cycle is not None:
+                replacement = cycle.commit(db)
+                research_metadata = cycle.metadata
+                if replacement is not None:
+                    answer = _normalize_research_citations(replacement, research_metadata)
+                    feedback_delivery = None
             stored_answer = _PRIVATE_TURN if private_turn or _private_text(answer) else answer
             if municipal_fact:
                 db.execute("SAVEPOINT municipal_learning")
@@ -3709,11 +3569,11 @@ def _send_message(
             generation_budget.used,
         )
         if isinstance(research_metadata, dict) and "learning_decision" in research_metadata:
-            if universal_batch_result:
+            if cycle:
                 logger.info("Aprendizado SINAPSE: mensagem_id=%s buscas=%d itens=%s",
-                            assistant_message_id, universal_batch_result.searches,
+                            assistant_message_id, cycle.work.searches,
                             [(item.slot, item.status, item.diagnostic or item.decision, item.eligible_sources)
-                             for item in universal_batch_result.items])
+                             for item in cycle.work.items])
             logger.info("Aprendizado SINAPSE: decisao=%s revisao_id=%s mensagem_id=%s",
                         research_metadata["learning_decision"],
                         fact_recheck.original_message_id if fact_recheck else "-",

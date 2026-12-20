@@ -144,6 +144,9 @@ def local_intent(text, raw):
         return basic[0]
     if len(text) > 180:
         return None
+    if re.fullmatch(r"(?:(?:otimo|perfeito|legal|ok|certo|beleza)[, !]+)?(?:muito )?obrigad[oa]"
+                    r"|(?:eu )?(?:so |apenas )?(?:te )?agradeci(?: pela (?:resposta|informacao))?", text):
+        return "thanks_only"
     if re.fullmatch(r"(?:interessante|in teressante|im ?teressante|que interessante)", text):
         return "acknowledgement"
     if re.fullmatch(r"(?:(?:vamos|vou|podemos) (?:encerrar|parar|ficar) por (?:aqui|hoje)"

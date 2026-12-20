@@ -36,6 +36,11 @@ requisitos transversais, não etapas adiáveis.
   seletiva e recuperação Local; correções ambíguas exigem identificar o
   item. Aliases de entidades e validação real com Qwen/Tavily permanecem
   pendentes. Não considerar prioridade 2 concluída por testes simulados.
+- Coordenador central implementado para fatos públicos abertos, incluindo
+  perguntas, afirmações, lotes, correções e reaproveitamento de pesquisa.
+  A leitura de retorno e o evento aceito são exigidos antes de confirmar.
+  Próximo passo da prioridade 2 é aprovar o ciclo com Qwen e Tavily reais
+  e conferir a recuperação local em outro processo. Treinamento suspenso.
 - Validação de 09h21 reprovada. Repetir com a seleção de fontes revisada
   e registrar os motivos de descarte e eventuais recuperações parciais.
 - Validador de campo disponível em scripts/validate_learning_live.py.

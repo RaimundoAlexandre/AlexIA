@@ -172,6 +172,7 @@ def live(folder, report):
         stage.update(segundos=round(time.monotonic()-start, 2), fatos=facts,
                      chamadas={k: calls[k] - before[k] for k in calls},
                      resposta={k: v.casefold() in answer for k, v in EXPECTED.items()},
+                     ciclo=meta.get("learning_cycle"),
                      decisao=meta.get("learning_decision"), itens=items, status=meta.get("status"))
         print("  Fatos com evento aceito:", list(facts), flush=True)
         return stage
@@ -196,6 +197,8 @@ def live(folder, report):
         return any(p["tavily"] and p["fresca"] and p["cache"] == "api" for p in stage["pesquisas"])
     report["criterios"] = dict(
         qwen=calls["qwen"] > 0, tavily=calls["tavily"] > 0,
+        coordenador=all((s["ciclo"] or {}).get("items") for s in (first, review, page))
+                    and all(s["ciclo"]["recheck"] for s in (review, page)),
         lote=correct(first["fatos"]) and len(first["itens"]) == 2
              and all(first["resposta"].values()) and first["chamadas"]["tavily"] > 0,
         contestacao=fresh(review) and correct(review["fatos"]) and review["resposta"]["python"]

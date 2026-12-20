@@ -334,6 +334,10 @@ def known(db, plan):
         return False
     keys = relation_candidates(plan)
     try:
+        if plan.relation == _PREFIX + "perfil":
+            return bool(db.execute("SELECT 1 FROM sinapse_learned_facts WHERE subject=? AND "
+                                   "category=? AND subcategory=? AND relation LIKE 'universal:%' LIMIT 1",
+                                   (plan.key, plan.category, plan.subcategory)).fetchone())
         return bool(db.execute(
             "SELECT 1 FROM sinapse_learned_facts WHERE subject=? AND relation IN ("
             + ",".join("?" for _ in keys) + ") LIMIT 1", (plan.key, *keys)).fetchone())

@@ -204,7 +204,12 @@ def prepare(db, conversation_id, interpretation, *, allow_web, explicit_search=F
         agrees = bool(plan.claimed_value and any(norm(f.value) == norm(plan.claimed_value)
                                                 for f in item.cached))
         force = recheck or explicit_search or (plan.kind == "statement" and not agrees)
-        item.fresh = recheck or bool(item.cached and force)
+        # If a projection exists but failed journal, freshness or conflict checks,
+        # the provider cache cannot revalidate that same observation.
+        stale = not item.cached and universal.known(db, plan)
+        item.fresh = recheck or explicit_search or stale or bool(item.cached and force)
+        if stale and not allow_web:
+            item.diagnostic = "unverified_local_record"
         if item.cached and not (allow_web and force):
             item.status = "local"
         elif not allow_web:
@@ -212,7 +217,7 @@ def prepare(db, conversation_id, interpretation, *, allow_web, explicit_search=F
     return batch
 
 
-def research(batch, execute_research, *, private=query_contains_personal_data):
+def research(batch, execute_research, *, private=query_contains_personal_data, single=False):
     """Group missing properties by subject; cap network requests independently of Qwen."""
     groups = {}
     for item in batch.items:
@@ -263,7 +268,7 @@ def research(batch, execute_research, *, private=query_contains_personal_data):
                 if len(excerpt) < 15:
                     continue
                 key = (source.url, excerpt)
-                ident = evidence_ids.setdefault(key, f"S{len(evidence_ids)+1:02d}")
+                ident = source.id if single else evidence_ids.setdefault(key, f"S{len(evidence_ids)+1:02d}")
                 selected.append(replace(source, id=ident, text=excerpt))
                 if len(selected) == 2:
                     break
@@ -275,7 +280,8 @@ def research(batch, execute_research, *, private=query_contains_personal_data):
                     item.status = "verified"
             else:
                 item.status = "unavailable" if stopped or metadata.get("status") == "error" else "not_supported"
-                item.diagnostic = ("single_non_authoritative" if selected else
+                item.diagnostic = ("provider_unavailable" if item.status == "unavailable" else
+                                   "single_non_authoritative" if selected else
                                    "excerpt_unusable" if candidates else
                                    "source_filter" if metadata.get("sources") else "no_sources")
 
@@ -358,6 +364,11 @@ def persist(db, batch, *, explicit_recheck=False):
         db.execute("SAVEPOINT universal_batch_item")
         try:
             decision, = universal.persist(db, item.facts, explicit_recheck=explicit_recheck or batch.recheck)
+            if decision in {"learned", "updated", "revalidated"}:
+                fact = item.facts[0]
+                saved = universal.lookup(db, replace(fact.plan, property=fact.property))
+                if not any(f.relation == fact.relation and f.value == fact.value for f in saved):
+                    raise ValueError("Fato não recuperável após gravação")
             item.decision = decision
             if decision in {"contested", "older_observation"}:
                 item.status = decision
@@ -368,7 +379,8 @@ def persist(db, batch, *, explicit_recheck=False):
             db.execute("RELEASE universal_batch_item")
     if batch.recheck or explicit_recheck:
         for item in batch.items:
-            if not item.searched or item.status not in {"not_supported", "unavailable"}:
+            if (not item.searched or item.status != "not_supported"
+                    or item.diagnostic in {"model_unavailable", "invalid_model_output"}):
                 continue
             db.execute("SAVEPOINT universal_batch_item")
             try:

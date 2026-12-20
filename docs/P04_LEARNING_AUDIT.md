@@ -1068,3 +1068,36 @@ O relatório original não identifica os domínios, filtros nem o JSON do modelo
   extração e seleção reais, checagem de eventos SQLite e leitura isolada.
   Repetir o comando de campo no Windows. Não houve acesso ao modelo nem à
   credencial do proprietário durante esta revisão.
+
+## 20/12/2026 — Coordenação do aprendizado público aberto
+
+- A rota delega os caminhos individual, em lote e com evidências já obtidas
+  a LearningCoordinator. O modelo propõe o plano e as evidências. As regras
+  de privacidade, autoridade, independência e correspondência das frases
+  continuam em Python. O endereço indicado passa pela verificação de escopo.
+  Os especialistas e verificadores específicos existentes continuam ativos.
+- A consulta local precede a pesquisa. O lote conserva o limite de três itens
+  e duas buscas, com verificação conjunta. Evidências já fornecidas ao ciclo
+  dispensam nova consulta externa. A mesma consulta ao especialista local é
+  reutilizada no turno. Agradecimentos isolados encerram o fluxo factual.
+- Registro vencido ou sem integridade exige pesquisa nova sob demanda.
+  No modo local o registro inválido fica retido. Falha do provedor, ausência
+  do modelo ou JSON ilegível durante revisão não suspendem o fato anterior.
+- A gravação de cada propriedade usa um savepoint na transação da mensagem.
+  Antes de liberar o savepoint, a leitura normal deve recuperar o valor com
+  evento aceito e evidência válida. A falha reverte só aquele item.
+  Não houve mudança de esquema, categorias, contexto de 4096 ou pesos.
+- research_metadata.learning_cycle registra contagem de buscas do ciclo,
+  revisão e estado, decisão, motivo e solicitação de busca fresca por item.
+  O validador exige esse registro nas três etapas online e verifica recuperação
+  em processo novo, sem conversa original nem acesso a pesquisa ou geração.
+- Seis regressões novas cobrem expiração, indisponibilidade durante revisão,
+  reaproveitamento, perda de evento, agradecimentos e falha parcial de perfil.
+  SQLite e processo de recuperação reais, modelo e rede simulados na suíte.
+  A execução de campo aqui foi INCONCLUSIVA por ausência de TAVILY_API_KEY,
+  llama.cpp e Qwen GGUF. A reprovação anterior permanece aberta. Executar
+  no Windows com a AlexIA fechada e conferir Logs/validacao-sinapse-*.json
+  antes de qualquer treinamento. O teste usa banco temporário e até quatro
+  requisições ao Tavily. A qualidade semântica em assuntos inéditos ainda
+  depende de testes orgânicos.
+- Regressão completa com 1.100 testes aprovados. Pyflakes e git diff --check sem erros.

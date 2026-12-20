@@ -76,3 +76,54 @@ não prometemos ganho de latência nem uso de pico até medir.
   comprovado neste estágio.
 - O laboratório oferece sete regressões locais de segurança/coerência com
   transportes simulados. Só o ensaio real acima pode aprovar a hipótese inicial.
+
+## Auditoria do primeiro relatório real e revisão 2
+
+O primeiro ensaio real foi reprovado (3 de 9 critérios). Uma página oficial
+confirmou e persistiu o criador de Python; recuperação parcial em outro
+processo comprovada. A privacidade e os limites foram aprovados. Lote,
+contestação e agradecimento falharam com `plan_action` (respostas concluídas
+de 25, 25 e 15 tokens); isso não identifica o conteúdo exato do plano, que
+não foi registrado. Canadá/Terra foram interpretados, mas receberam zero
+fontes elegíveis. O relatório não distingue zero resultados de resultados
+rejeitados. O contexto resolveu Terra; a recuperação apresentou somente
+Python e chamou esse subconjunto de verified. A revisão não afirma que
+essas são as causas exatas da saída do Qwen ou do Tavily.
+
+Defeitos demonstráveis e correções:
+- Contrato factual exemplificava uma lista vazia e exigia simultaneamente
+  ação, lista e resposta vazia. Novo contrato discriminado com lista não
+  vazia para fatos e resposta para social/ambíguo; esquema JSON no transporte
+  llama.cpp e validação independente no Python. Uma única nova interpretação
+  se houver falha de estrutura/cobertura; diagnóstico de ação, cardinalidade
+  e motivo, sem despejar texto do modelo. Se o runtime rejeitar explicitamente
+  o esquema, há uma tentativa sem a restrição e o fato fica no relatório.
+- Busca aberta e filtro fechado estavam desalinhados. Buscar nos publicadores
+  já elegíveis (incluindo domínio oficial conhecido), solicitar conteúdo
+  completo e preservar o texto de resumo ou de página que seja utilizável.
+  Normalizar separadores da propriedade; escopo é um nome qualificador, não
+  um tipo genérico. Contabilizar candidatos, domínios e rejeições.
+  Valor traduzido precisa de âncoras literais em todas as fontes selecionadas
+  e revisão semântica, não apenas uma tradução produzida pelo modelo.
+- Uma saída de um único alvo passou como conclusão de um pedido múltiplo.
+  Verificação semântica de cobertura dos planos de um alvo antes de operar,
+  sem regras de assuntos. Se o modelo continuar omitindo alvo, não confirmar
+  sucesso. Duas inferências na recuperação de alvo único em vez de uma; o
+  custo adicional é deliberado e será medido.
+- Controle experimental: interromper antes de iniciar a próxima etapa se
+  houver menos de 1536 MB de RAM livre ou 512 MB de VRAM livre (quando
+  monitorada). Não se trata de garantia contra travamento; não altera
+  configurações GPU, modelo, nem a instalação original.
+
+O primeiro ensaio registrou RAM de 78,9% a 79,2% e VRAM livre de 1433 a
+1411 MB (fotos de início/fim, não pico). A segunda revisão inclui snapshots
+por etapa, registro de uso de esquema, tokens e tentativas. O teto continua
+seis requisições Tavily e 24 chamadas Qwen no ensaio principal.
+Validar uma nova execução no Windows; se o modelo ainda não atender aos
+critérios, investigar alternativas locais compatíveis em vez de atribuir
+toda falha à arquitetura ou ampliar regras específicas. Nenhuma integração
+com a branch P04 autorizada.
+
+Referência do transporte: https://github.com/ggml-org/llama.cpp/blob/master/grammars/README.md
+(documentação do suporte a esquemas JSON; compatibilidade com a build
+instalada precisa ser confirmada pelo relatório).

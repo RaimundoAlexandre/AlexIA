@@ -3,10 +3,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from engine import Coordinator, Store, proof, Target, decode
-from run import select_text
+from engine import Coordinator, Store, proof, Target, decode, SCHEMAS
+from run import select_text, Tavily, Qwen, guard_resources
 
 def item(subject="Example",claim="",review=False,ref=None):
     return dict(subject=subject,property="criador",scope="",category="tecnologia",
@@ -36,24 +36,24 @@ class EngineTest(unittest.TestCase):
         self.path=Path(tmp.name)/"lab.sqlite3";self.store=Store(self.path)
         self.addCleanup(self.store.close)
     def test_real_pipeline_persists_and_recovers_without_search(self):
-        q=Mock(side_effect=[model_plan(item(claim="Wrong")),envelope(proposal()),envelope(review())])
+        q=Mock(side_effect=[model_plan(item(claim="Wrong")),'{"complete":true}',envelope(proposal()),envelope(review())])
         search=Mock(return_value=SOURCES)
         c=Coordinator(self.store,q,search)
         a=c.turn("Example foi criado por Wrong.")
         self.assertEqual(a["items"][0]["status"],"learned")
         self.assertEqual(a["items"][0]["value"],"Public Author")
-        self.assertEqual(q.call_count,3)
+        self.assertEqual(q.call_count,4)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],1)
         new=Store(self.path);self.addCleanup(new.close)
-        offline=Coordinator(new,Mock(return_value=model_plan(item(ref=1))),Mock(side_effect=AssertionError()),False)
+        offline=Coordinator(new,Mock(side_effect=[model_plan(item(ref=1)),'{"complete":true}']),Mock(side_effect=AssertionError()),False)
         b=offline.turn("Quem desenvolveu Example?")
         self.assertEqual(b["items"][0]["status"],"local")
         self.assertEqual(b["search_calls"],0)
-        self.assertEqual(b["model_calls"],1)
+        self.assertEqual(b["model_calls"],2)
     def test_correction_fresh_failed_proof_preserves_record(self):
         t=Target(**item())
         self.store.save(t,"Public Author",list(SOURCES.values()))
-        q=Mock(side_effect=[model_plan(item(review=True,ref=1)),envelope(proposal()),envelope(review(conflict=True))])
+        q=Mock(side_effect=[model_plan(item(review=True,ref=1)),'{"complete":true}',envelope(proposal()),envelope(review(conflict=True))])
         search=Mock(return_value=SOURCES)
         a=Coordinator(self.store,q,search).turn("Você errou, verifique.")
         search.assert_called_once()
@@ -95,6 +95,94 @@ class EngineTest(unittest.TestCase):
         text=select_text("Example was created by Public Author. Meu e-mail é x@example.invalid. It is software.","Example criador")
         self.assertNotIn("example.invalid",text)
         self.assertNotIn("It is software",text)
+
+    def test_empty_factual_plan_recovers_with_bounded_retry(self):
+        search=Mock(return_value=SOURCES)
+        q=Mock(side_effect=['{"action":"facts","reply":"","items":[]}',
+            model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),
+            envelope(review(),review(2))])
+        a=Coordinator(self.store,q,search).turn("Quem criou Example e Other?")
+        self.assertIn("plan_rejected:fact_items_count",a["events"])
+        self.assertEqual(a["interpretations"][0]["item_count"],0)
+        self.assertEqual(search.call_count,2)
+        self.assertEqual([i["status"] for i in a["items"]],["learned","learned"])
+
+    def test_omission_detected_before_any_search(self):
+        q=Mock(side_effect=[model_plan(item()),'{"complete":false}',
+            model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),envelope(review(),review(2))])
+        a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Example e Other?")
+        self.assertIn("plan_rejected:incomplete_coverage",a["events"])
+        self.assertEqual(len(a["items"]),2)
+        self.assertEqual(a["model_calls"],5)
+
+    def test_persistent_partial_coverage_never_claims_success(self):
+        t=Target(**item())
+        self.store.save(t,"Public Author",list(SOURCES.values()))
+        q=Mock(side_effect=[model_plan(item(ref=1)),'{"complete":false}',
+                            model_plan(item(ref=1)),'{"complete":false}'])
+        search=Mock()
+        a=Coordinator(self.store,q,search,False).turn("Quem criou Example e Other?")
+        self.assertEqual(a["status"],"interpretation_failed")
+        search.assert_not_called()
+        self.assertEqual(a["model_calls"],4)
+
+    def test_social_variant_no_research_no_write(self):
+        s=Mock()
+        c=Coordinator(self.store,Mock(return_value='{"action":"chat","reply":"De nada!"}'),s)
+        a=c.turn("Obrigado!")
+        self.assertEqual(a["status"],"chat")
+        self.assertEqual(a["answer"],"De nada!")
+        self.assertEqual(self.store.index(),{})
+        s.assert_not_called()
+
+    def test_normalized_property_and_search_diagnostics(self):
+        t=Target(**dict(item(),property="public_creator"))
+        self.assertEqual(t.query(),"Example public creator")
+        payload={"results":[
+            {"url":"https://untrusted.invalid/article","content":"Example was created by Public Author."},
+            {"url":"https://www.britannica.com/topic/example","content":"",
+             "raw_content":"Example was created by Public Author. Its history is recorded in public sources."},
+            {"url":"https://pt.wikipedia.org/wiki/Example","content":"Public Author founded Example in a public project."},
+            {"url":"https://pt.wikipedia.org/wiki/Other?bad=1","content":"invalid link"}]}
+        search=Tavily("fake-test")
+        with patch("run.p._request_json",return_value=payload) as request:
+            sources=search(t)
+        self.assertEqual(len(sources),2)
+        self.assertEqual(search.last_diagnostics["returned"],4)
+        self.assertEqual(search.last_diagnostics["rejected"]["publisher_not_approved"],1)
+        self.assertEqual(search.last_diagnostics["rejected"]["invalid_or_private_url"],1)
+        self.assertIn("britannica.com",request.call_args.kwargs["payload"]["include_domains"])
+        self.assertEqual(request.call_args.kwargs["payload"]["include_raw_content"],"markdown")
+
+    def test_constrained_transport_and_token_budget(self):
+        q=Qwen()
+        with patch("run.local._count_prompt_tokens",return_value=800), patch(
+              "run.local._post_server_json",return_value={"choices":[{"finish_reason":"stop",
+              "message":{"content":'{"action":"chat","reply":"Olá!"}'}}]}) as post:
+            q("interpret","prompt",{"message":"Olá"})
+        payload=post.call_args.args[2]
+        self.assertEqual(payload["response_format"]["json_schema"]["schema"],SCHEMAS["interpret"])
+        self.assertEqual(SCHEMAS["interpret"]["anyOf"][0]["properties"]["items"]["minItems"],1)
+        self.assertLessEqual(payload["max_tokens"]+800+160,4096)
+
+    def test_translated_value_requires_literal_anchors_and_review(self):
+        t=Target(**item())
+        translated=dict(SOURCES,S1=dict(SOURCES["S1"],text="Example was created by The Public Writer."),
+            S2=dict(SOURCES["S2"],text="The Public Writer designed Example in a community project."))
+        candidate=dict(proposal(value="O Escritor Público"),anchors=[
+            {"id":"S1","text":"The Public Writer"},{"id":"S2","text":"The Public Writer"}])
+        self.assertEqual(proof(t,candidate,review(),translated)[1],"verified")
+        self.assertEqual(proof(t,dict(candidate,anchors=candidate["anchors"][:1]),review(),translated)[1],"value_absent_from_evidence")
+        self.assertEqual(proof(t,dict(candidate,anchors=[{"id":"S1","text":"Invented"}]),review(),translated)[1],"invalid_anchor")
+        self.assertEqual(proof(t,candidate,review(conflict=True),translated)[1],"conflict_or_copy")
+
+    def test_hardware_guard_does_not_continue_under_hard_floor(self):
+        with patch("run.get_system_resources",return_value={"memory":{"available_mb":1000},"gpu":None}):
+            with self.assertRaisesRegex(ValueError,"low_ram_stop"):
+                guard_resources()
+        with patch("run.get_system_resources",return_value={"memory":{"available_mb":4000},"gpu":{"memory_free_mb":200}}):
+            with self.assertRaisesRegex(ValueError,"low_vram_stop"):
+                guard_resources()
 
 if __name__=="__main__":
     unittest.main()

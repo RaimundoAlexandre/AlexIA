@@ -1,5 +1,6 @@
 """Windows field lab. Production installation is read-only; no route/database imports."""
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -17,12 +18,23 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from engine import Coordinator, Store, norm, private, valid_url
+from engine import Coordinator, Store, SCHEMAS, norm, private, valid_url
 
 PORT=8082
 MAX_TAVILY=6
 MAX_MODEL=24
+MIN_RAM_MB=1536
+MIN_VRAM_MB=512
 PAGE="https://docs.python.org/3/license.html"
+
+def guard_resources():
+    state=get_system_resources()
+    if state["memory"]["available_mb"]<MIN_RAM_MB:
+        raise ValueError("low_ram_stop")
+    gpu=state.get("gpu")
+    if gpu and gpu.get("memory_free_mb",MIN_VRAM_MB)<MIN_VRAM_MB:
+        raise ValueError("low_vram_stop")
+    return state
 
 def select_text(raw,query):
     """Rank complete local passages only; retain neighboring text for negation/context."""
@@ -48,7 +60,9 @@ class Tavily:
     def __init__(self,key):
         self.key=key
         self.calls=0
+        self.last_diagnostics={}
     def __call__(self,t):
+        self.last_diagnostics={}
         query=t.query()
         if private(query) or not query or len(query)>270:
             raise ValueError("private_query")
@@ -61,32 +75,66 @@ class Tavily:
         self.calls+=1
         payload=({"urls":[t.page],"extract_depth":"basic","format":"text"} if exact else
                  {"query":query,"search_depth":"basic","max_results":8,"include_answer":False,
-                  "include_raw_content":False})
+                  "include_raw_content":"markdown","topic":"general","auto_parameters":False,
+                  "include_domains":list(dict.fromkeys([*p._suggest_official_domains(query),
+                      "pt.wikipedia.org","en.wikipedia.org",
+                      *(d for d in p._TRUSTED_INDEPENDENT_PUBLISHERS if d!="wikipedia.org"),"edu.br","gov.br"]))})
         response=p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
             method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
         candidates=[]
-        for row in response.get("results",[]):
-            if not isinstance(row,dict): continue
+        rejected=Counter()
+        domains=[]
+        results=response.get("results",[])
+        for row in results:
+            if not isinstance(row,dict):
+                rejected["invalid_row"]+=1
+                continue
             url=row.get("url")
-            if not valid_url(url) or (exact and not p._same_requested_page(url,t.page)): continue
+            domain=p._source_host({"url":url})
+            if domain: domains.append(domain)
+            if not valid_url(url):
+                rejected["invalid_or_private_url"]+=1
+                continue
+            if exact and not p._same_requested_page(url,t.page):
+                rejected["not_requested_page"]+=1
+                continue
             official=p.registered_page(url,t.subject+" "+t.scope) and p._official_entity_domain_match({"url":url},query)
-            if not official and not p._is_trusted_independent_source({"url":url}): continue
-            raw=row.get("raw_content" if exact else "content")
-            if not isinstance(raw,str): continue
-            text=select_text(raw,query+" "+" ".join(t.terms))
-            if not text: continue
+            if not official and not p._is_trusted_independent_source({"url":url}):
+                rejected["publisher_not_approved"]+=1
+                continue
+            # A result can have an unusable summary and usable full-page text.
+            texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
+            text=""
+            rank_query=query+" "+" ".join(t.terms)
+            for raw in texts:
+                if not isinstance(raw,str): continue
+                passage=select_text(raw,rank_query)
+                if passage:
+                    text=passage
+                    # Prefer the search summary only if it yielded a complete
+                    # public passage; otherwise use the raw text.
+                    break
+            if not text:
+                rejected["no_public_passage"]+=1
+                continue
             candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
         result={}
         for s in sorted(candidates,key=lambda x:not x["official"]):
             if not any(v["publisher"]==s["publisher"] for v in result.values()):
                 result["S"+str(len(result)+1)]=s
+            else:
+                rejected["duplicate_publisher"]+=1
             if len(result)>=3: break
+        self.last_diagnostics={"returned":len(results),"eligible":len(candidates),
+                               "selected":len(result),"rejected":dict(rejected),
+                               "domains":sorted(set(domains))[:12]}
         return result
 
 class Qwen:
     def __init__(self):
         self.calls=0
         self.measurements=[]
+        self.constrained=True
     def __call__(self,stage,prompt,data):
         if self.calls>=MAX_MODEL: raise ValueError("model_budget")
         messages=[{"role":"system","content":prompt},
@@ -95,23 +143,39 @@ class Qwen:
         available=4096-count-160
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
-        start=time.monotonic()
-        self.calls+=1
-        measurement=dict(stage=stage,input_tokens=count,output_limit=limit)
-        try:
-            result=local._post_server_json(PORT,"/v1/chat/completions",
-                {"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0,
-                 "top_p":1,"max_tokens":limit,"stream":False})
-            choice=result["choices"][0]
-            measurement["finish"]=choice.get("finish_reason")
-            measurement["output_tokens"]=(result.get("usage") or {}).get("completion_tokens")
-            if choice.get("finish_reason")!="stop": raise ValueError("completion_truncated")
-            content=choice["message"]["content"]
-            if not isinstance(content,str): raise ValueError("completion_type")
-            return content
-        finally:
-            measurement["seconds"]=round(time.monotonic()-start,2)
-            self.measurements.append(measurement)
+        payload={"model":"Qwen3-8B-GGUF","messages":messages,"temperature":0.0,
+                 "top_p":1,"max_tokens":limit,"stream":False}
+        for attempt in range(2):
+            if self.calls>=MAX_MODEL: raise ValueError("model_budget")
+            if self.constrained:
+                payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":SCHEMAS[stage]}}
+            else:
+                payload.pop("response_format",None)
+            start=time.monotonic()
+            self.calls+=1
+            measurement=dict(stage=stage,input_tokens=count,output_limit=limit,constrained=self.constrained)
+            try:
+                result=local._post_server_json(PORT,"/v1/chat/completions",payload)
+                choice=result["choices"][0]
+                measurement["finish"]=choice.get("finish_reason")
+                measurement["output_tokens"]=(result.get("usage") or {}).get("completion_tokens")
+                if choice.get("finish_reason")!="stop": raise ValueError("completion_truncated")
+                content=choice["message"]["content"]
+                if not isinstance(content,str): raise ValueError("completion_type")
+                return content
+            except local.LocalModelError as exc:
+                cause=exc.__cause__
+                if (self.constrained and getattr(cause,"code",None) in (400,422)
+                    and re.search(r"schema|grammar|response_format",str(exc),re.I)):
+                    self.constrained=False
+                    measurement["failure"]="schema_not_supported"
+                    continue
+                measurement["failure"]="local_model_error"
+                raise ValueError("model_transport_error") from None
+            finally:
+                measurement["seconds"]=round(time.monotonic()-start,2)
+                self.measurements.append(measurement)
+        raise ValueError("model_transport_error")
 
 @contextmanager
 def runtime(installation,directory,owner):
@@ -132,6 +196,7 @@ def runtime(installation,directory,owner):
                     sock.bind(("127.0.0.1",PORT))
                 if state["server_running"]: raise ValueError("experimental_port_busy")
                 try:
+                    guard_resources()
                     local.ensure_local_server()
                     if local._process is None: raise ValueError("runtime_not_owned")
                     yield
@@ -197,9 +262,11 @@ def validate(installation,directory,report):
         def turn(name,msg):
             print(name,flush=True)
             start=time.monotonic()
+            guard_resources()
             a=c.turn(msg)
             a["seconds"]=round(time.monotonic()-start,2)
             a["facts"]=snapshot(store)
+            a["hardware"]=get_system_resources(force_refresh=True)
             stages[name]=a
             print(a["status"],[(i["subject"],i["status"],i.get("reason")) for i in a["items"]],flush=True)
             return a

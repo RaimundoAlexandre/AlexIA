@@ -41,6 +41,9 @@ _CAPITAL = (
 _ANIME = re.compile(
     r"(.+?) (?:é|e) (?:um personagem|uma personagem|personagem) (?:do|de um) anime (.+)", re.I
 )
+_STUDIO = re.compile(r"(?:o anime )(.+?) foi animado (?:por|pelo) (.+)", re.I)
+_CREATOR = re.compile(r"(?:a linguagem(?: de programa[cç][aã]o)?|o software|o kernel|o sistema operacional) "
+                      r"(.+?) foi criad[oa] por (.+)", re.I)
 _TYPE = re.compile(r"(.+?) (?:é|e) (?:um|uma) (.+)", re.I)
 _FOUNDATION = re.compile(r"(.+?) foi fundad[oa] em ([0-9]{4})", re.I)
 
@@ -85,6 +88,12 @@ def detect(text, *, private=query_contains_personal_data, today=None):
     match = _ANIME.fullmatch(statement)
     if match:
         return candidate(match[1], "public_anime", match[2], "De qual anime é o personagem ")
+    match = _STUDIO.fullmatch(statement)
+    if match:
+        return candidate(match[1], "public_studio", match[2], "Qual estúdio animou o anime ")
+    match = _CREATOR.fullmatch(statement)
+    if match:
+        return candidate(match[1], "public_creator", match[2], "Quem criou o software ")
     match = _TYPE.fullmatch(statement)
     if match:
         kind = general._TYPE_BY_ALIAS.get(norm(match[2]))

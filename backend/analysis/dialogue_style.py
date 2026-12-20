@@ -29,6 +29,13 @@ def response_line_preference(value):
     """Explicit recurring line limit, not a one-off formatting request."""
     text = _plain(value).replace("daproxima ", "da proxima ").replace("amenos ", "a menos ").replace("amenas ", "a menos ")
     text = re.sub(r"^(?:bacana|otimo|legal|perfeito|beleza)[,!. ]+", "", text)
+    number_words = {"um": "1", "uma": "1", "dois": "2", "duas": "2", "tres": "3",
+                    "quatro": "4", "cinco": "5", "seis": "6", "sete": "7",
+                    "oito": "8", "nove": "9", "dez": "10"}
+    text = re.sub(r"\b(" + "|".join(number_words) + r")(?= linhas?\b)",
+                  lambda m: number_words[m[1]], text)
+    text = re.sub(r"^responda sempre ", "sempre responda ", text)
+    text = text.replace("em ate ", "em no maximo ").replace(", salvo quando eu pedir ", ", a menos que eu peca ")
     match = re.fullmatch(
         r"(?:da proxima vez|nas proximas respostas|sempre|mantenha uma regra(?: clara)? de me) "
         r"(?:responda|resuma|responder) (?:em |com )?"

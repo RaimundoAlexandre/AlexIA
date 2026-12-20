@@ -1625,10 +1625,10 @@ def place_overview_source(source: dict[str, Any], query: str) -> bool:
     if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor|lei|decreto|legislacao)\b", query_text):
         return True
     parsed = urllib.parse.urlparse(str(source.get("url") or ""))
-    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + parsed.path.replace("-", " ").replace("_", " "))
+    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + urllib.parse.unquote(parsed.path).replace("-", " ").replace("_", " "))
     if (parsed.hostname or "").startswith(("legislacao.", "diariooficial.")):
         return False
-    if re.search(r"(?i)(?:^|/)(?:lei|decreto|portaria)[-_ ]?\d", parsed.path):
+    if re.search(r"(?i)(?:^|/)(?:lei|decreto|portaria)(?:[-_ .]|n[º°])*\d", urllib.parse.unquote(parsed.path)):
         return False
     return not bool(re.search(
         r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
@@ -1931,6 +1931,8 @@ def _select_research_sources(
         if isinstance(source, dict)
         and str(source.get("url") or "").strip()
         and str(source.get("snippet") or "").strip()
+        and not re.search(r"(?:/api(?:/|$)|/w/api\.php(?:\?|$)|\.json(?:\?|$))",
+                          str(source.get("url") or ""), re.I)
     ]
     eligible = [
         source for source in readable
@@ -1970,9 +1972,13 @@ def _select_research_sources(
         ),
         key=sort_key,
     )
+    portuguese_query = bool(re.search(r"\b(?:quem|qual|quando|onde|fale|conhece|sobre|capital|criou|foi|cidade)\b",
+                                      _normalized_search_text(query)))
     wikipedia = sorted(
         (source for source in ranked if source.get("wikipedia_reference")),
-        key=sort_key,
+        key=lambda source: (
+            0 if not portuguese_query or _source_host(source).startswith("pt.") else 1,
+            *sort_key(source)),
     )
     independent = sorted(
         (
@@ -2056,6 +2062,7 @@ def search_tavily(
     topic: str = "general",
     requested_page: str | None = None,
     foundation_domain: str | None = None,
+    fresh: bool = False,
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
@@ -2082,7 +2089,7 @@ def search_tavily(
     research_key = cache_key("tavily", safe_query, topic, requested_page or "",
                              foundation_domain or "")
     cache_enabled = cache_allowed(topic, authorized)
-    cached = _CACHE.get(research_key) if cache_enabled else None
+    cached = _CACHE.get(research_key) if cache_enabled and not fresh else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -2118,12 +2125,9 @@ def search_tavily(
             focus = "praias do município turismo litoral"
         search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
     elif reference_research:
-        search_terms = " site oficial fonte oficial fonte primária official source primary source"
-        if explicit_official_request:
-            search_terms += " official company history institutional page"
-        # Domain preferences already live in include_domains_mode=prefer.
-        # A site: expression in a general query may restrict independent sources.
-        search_query = " ".join((safe_query, search_terms.strip()))
+        # Domain preferences already carry authority signals. Keep the user's
+        # neutral factual question focused on the actual entity and relation.
+        search_query = safe_query
     else:
         # News and financial queries keep their focused query and dedicated topic.
         search_query = safe_query
@@ -2229,6 +2233,7 @@ def execute_research(
     *,
     topic: str,
     requested_page: str | None = None,
+    fresh: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     """Research only the current public query; do not forward conversation history."""
     query, authorized = _authorized_query(question)
@@ -2300,8 +2305,12 @@ def execute_research(
                 # Tavily is the default general web provider. A quota or service
                 # error is returned to the user; never fall back to a potentially
                 # billable provider automatically.
-                result = (search_tavily(search_input, topic=topic, requested_page=requested_page)
-                          if requested_page else search_tavily(search_input, topic=topic))
+                options = {}
+                if requested_page:
+                    options["requested_page"] = requested_page
+                if fresh:
+                    options["fresh"] = True
+                result = search_tavily(search_input, topic=topic, **options)
             elif requested_page:
                 raise ResearchError("A consulta da página indicada requer a pesquisa Tavily configurada.")
             elif _gemini_search_enabled():
@@ -2424,7 +2433,8 @@ def execute_research(
             elif selected_sources:
                 try:
                     followup = search_tavily(search_input, topic="general",
-                                             foundation_domain=requested_official_domains[0])
+                                             foundation_domain=requested_official_domains[0],
+                                             **({"fresh": True} if fresh else {}))
                 except ResearchError:
                     metadata["foundation_followup"] = {"status": "unavailable"}
                 else:

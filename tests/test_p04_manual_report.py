@@ -59,15 +59,15 @@ class ManualRoute(unittest.TestCase):
         self.search.reset_mock()
         self.search.return_value = city_evidence()
         self.model.return_value = "Fortaleza é a capital do Ceará. [[SRC:S01]]"
-        result = self.send("atualize a fonte por essa, " + URL)
+        result = self.send("Atualize sua fonte: " + URL)
         self.search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE",
-                                            topic="general", requested_page=URL)
+                                            topic="general", requested_page=URL, fresh=True)
         self.assertIn("Fortaleza é a capital do Ceará.", result["assistant_message"])
         self.search.reset_mock()
         self.search.return_value = city_evidence()
         self.send("[" + URL + "](" + URL + ")", 2)
         self.search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE",
-                                            topic="general", requested_page=URL)
+                                            topic="general", requested_page=URL, fresh=True)
 
     def test_hallucinated_city_answer_falls_back_to_actual_excerpt(self):
         self.search.return_value = city_evidence()
@@ -86,7 +86,7 @@ class ManualRoute(unittest.TestCase):
         self.assertIn("Local", result["assistant_message"])
 
     def test_preference_persisted_and_applied_across_chats(self):
-        for text in (PREFERENCE, PREFERENCE2):
+        for text in (PREFERENCE, PREFERENCE2, "Responda sempre em até cinco linhas, salvo quando eu pedir detalhes."):
             result = self.send(text)
             self.assertIn("Preferência salva", result["assistant_message"])
         self.model.assert_not_called()
@@ -105,6 +105,6 @@ class ManualRoute(unittest.TestCase):
         self.send(original)
         self.search.reset_mock()
         result = self.send("Na verdade, Cyberpunk é uma obra baseada no jogo, não no gênero literário.")
-        self.search.assert_called_once_with(original, topic="general")
+        self.search.assert_called_once_with(original, topic="general", fresh=True)
         self.model.assert_not_called()
         self.assertIn("Não encontrei", result["assistant_message"])

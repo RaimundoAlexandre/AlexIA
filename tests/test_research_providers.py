@@ -839,6 +839,27 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources[0]["title"], "Documento PDF — mctic.gov.br")
         self.assertNotEqual(result.sources[0]["title"], pdf_url)
 
+    def test_explicit_fresh_tavily_search_bypasses_cache(self):
+        data = {"results": [{"title": "Brasil", "url": "https://pt.wikipedia.org/wiki/Brasil",
+                              "content": "Brasília é a capital do Brasil."}], "usage": {"credits": 1}}
+        with patch.object(providers, "_tavily_key", return_value="tavily-secret"), patch.object(
+                providers.urllib.request, "urlopen", return_value=FakeResponse(data)) as request:
+            query = "Qual é a capital do Brasil?"
+            providers.search_tavily(query)
+            self.assertEqual(providers.search_tavily(query).cache_status, "cache")
+            self.assertEqual(providers.search_tavily(query, fresh=True).cache_status, "api")
+            self.assertEqual(request.call_count, 2)
+
+    def test_portuguese_wikipedia_preferred_and_api_excluded(self):
+        sources = (
+            {"url": "https://ja.wikipedia.org/wiki/Pele", "title": "Pelé", "snippet": "Pelé", "score": .99},
+            {"url": "https://en.wikipedia.org/api/rest_v1/page/summary/Pele", "title": "Pelé",
+             "snippet": "Pelé foi jogador.", "score": 1.0},
+            {"url": "https://pt.wikipedia.org/wiki/Pele", "title": "Pelé", "snippet": "Pelé foi jogador.", "score": .7},
+        )
+        selected, _ = providers._select_research_sources(sources, "Quem foi Pelé?")
+        self.assertEqual([source["url"] for source in selected], ["https://pt.wikipedia.org/wiki/Pele"])
+
     def test_tavily_search_uses_basic_one_credit_and_normalizes_sources(self):
         payload = {
             "query": "who was Santos Dumont",
@@ -905,7 +926,7 @@ class ResearchProviderTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer tavily-secret")
         body = json.loads(request.data.decode("utf-8"))
         self.assertIn("quem foi Santos Dumont", body["query"])
-        self.assertIn("official source primary source", body["query"])
+        self.assertEqual(body["query"], "quem foi Santos Dumont")
         self.assertEqual(body["search_depth"], "basic")
         self.assertEqual(body["max_results"], 8)
         self.assertNotIn("chunks_per_source", body)
@@ -1425,8 +1446,8 @@ class ResearchProviderTests(unittest.TestCase):
         body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(body["search_depth"], "basic")
         self.assertEqual(body["max_results"], 8)
-        self.assertIn("site oficial", body["query"])
-        self.assertIn("official company history institutional page", body["query"])
+        self.assertIn("fonte oficial", body["query"])
+        self.assertNotIn("official company history institutional page", body["query"])
         self.assertEqual(body["include_domains"], ["mcdonalds.com", "wikipedia.org"])
         self.assertNotIn("site:mcdonalds.com", body["query"])
         self.assertEqual(mocked.call_count, 1)

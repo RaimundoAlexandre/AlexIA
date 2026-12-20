@@ -685,3 +685,92 @@ Preservar histórico, categorias aprovadas, proteção de dados e os
 4096 tokens. Usar o painel SINAPSE planejado para demonstrar
 persistência, recuperação e contestação, mantendo o trabalho no
 aprendizado como prioridade máxima após a padronização das categorias.
+
+### Implementação do ciclo integrado de contestação e correção
+
+Base: `f85590e`. Atendimento à solicitação de corrigir imediatamente
+as falhas anteriores, sem alterar a arquitetura, a ordem P04, a janela
+de 4096 tokens, o modelo, dependências ou o banco físico.
+
+- `backend/memory/correction_review.py` resolve contestações explícitas,
+  inclusive “Você errou.”, “Isso está errado.” e pedidos de revisão,
+  para a pergunta pública ou afirmação suportada do turno adjacente.
+  Uma segunda contestação pode resolver a referência auditada à
+  primeira resposta, sempre na mesma conversa. A extração não envia
+  a resposta incorreta ou o valor pretendido pelo usuário à busca.
+  São excluídos turnos privados, projetos privados conhecidos, histórico
+  incompleto e pedidos proibidos de pesquisa. Se não houver alvo seguro,
+  a revisão existente pede esclarecimento ou revisa evidências locais.
+- `backend/api/routes.py` conecta esse alvo à consulta de conhecimento,
+  revalidação fresca no Híbrido e revisão apenas local no Local.
+  Não reaproveita uma resposta anterior do Qwen como evidência.
+  O fato verificado é persistido atomicamente na finalização, inclusive
+  em nova pesquisa de correção. Registra `correction_of` e
+  `learning_decision` nos metadados, com linha de log separada contendo
+  decisão, identificador da revisão e mensagem, sem texto privado.
+  Preserva o formato de log anterior consumido pelos diagnósticos.
+  Uma resposta verificada por especialista local pode evitar uma
+  pesquisa implícita; pedido explícito de busca continua respeitado.
+- `knowledge_general.py` e `knowledge_learning.py`: atualização no
+  mesmo dia após revalidação explícita, somente quando as novas
+  observações satisfazem os critérios existentes de evidência.
+  Para relações gerais exige par de fontes independentes sem conflito
+  e mesma categoria; fundação exige a mesma página oficial competente
+  sem divergência. Mantém diário de decisões e regras anteriores
+  para observações ordinárias. Não promove valor sugerido pelo usuário.
+- `knowledge_intake.py`, `knowledge_general.py` e
+  `knowledge_batch.py`: duas relações adicionais, estúdio de animação
+  de anime e autoria de software com contexto tecnológico explícito
+  nas evidências. Inclui dupla afirmação de autoria com elipse
+  delimitada e consulta de até três autores já armazenados em pergunta
+  conjunta. Não deduz que produção, desenvolvimento e criação sejam
+  sempre equivalentes. Permite títulos públicos codificados em URL
+  quando a identidade decodificada coincide com o assunto e continua
+  bloqueando query strings, fragmentos e segmentos indevidos.
+- `knowledge_municipal.py`: página oficial do município, reconhecida
+  pelo catálogo e vinculada à evidência, pode certificar a localização
+  ou condição de capital estadual com afirmação textual explícita.
+  Reutiliza projeção e diário existentes na categoria geografia/cidades.
+  A fonte indicada pelo usuário é revalidada sem cache e o fato
+  específico pode ser recuperado em novo chat sem rede; uma
+  contestação explícita pela fonte oficial retira o estado verificado
+  correspondente. Não guarda o resumo do Qwen ou todo o conteúdo
+  da página. Não implementa aprendizagem de perfil municipal irrestrito.
+- `providers.py`: parâmetro `fresh` evita cache somente na revalidação
+  explícita, inclusive eventual consulta complementar de fundação;
+  consulta geral focada sem expansão bilíngue genérica, preferência
+  de Wikipédia em português entre candidatos pertinentes e exclusão
+  de endpoints API/JSON da seleção exibida. Reforçado filtro de
+  legislação municipal com caminho codificado. Não inventa URL
+  canônica nem aumenta o orçamento de buscas.
+- `dialogue_style.py`: reconhece “Responda sempre em até cinco linhas,
+  salvo quando eu pedir detalhes.” como preferência explícita privada,
+  mantendo a orientação de comprimento do Qwen.
+- `tests/test_p04_correction_cycle.py`: 13 regressões de integração,
+  incluindo correção sem assunto, contestação sucessiva, tentativa
+  incorreta do usuário, fontes conflitantes, correção no mesmo dia,
+  fonte municipal correta/incorreta/negativa, duas autorias, estúdio,
+  persistência SQLite, recuperação em chats novos nos dois modos e
+  proteção de turno privado. Dois testes adicionais do provedor
+  cobrem revalidação sem cache e preferência de idioma/legibilidade.
+  Testes anteriores ajustados apenas para a nova consulta neutra,
+  revalidação fresca e frase de preferência reportada pelo proprietário.
+
+**Limites ainda abertos:** escopo de relações verificáveis permanece
+delimitado; biografias, perfis completos, relações arbitrárias e
+correção sem alvo público reconhecível ainda não têm aprendizado
+semântico geral. A verificação de páginas e inferência reais depende
+dos resultados efetivos das ferramentas e do modelo. A seleção de
+fontes verificadas não equivale à validação semântica universal;
+autoria, estúdio e fatos municipais só são gravados com a evidência
+textual e proveniência exigidas. O caso de alias de obras em idiomas
+diferentes não foi resolvido genericamente. Painel SINAPSE, auditoria
+completa da memória geral e validação manual real continuam pendentes.
+Não declarar a prioridade 2 concluída sem esses testes.
+
+Resultado local final: 13/13 regressões novas do ciclo, suíte completa
+1051/1051, Pyflakes nos arquivos Python alterados e `git diff --check`
+aprovados. A suíte usou a dependência Pyflakes 4.1.0 já instalada em
+ambiente de verificação, sem alteração das dependências do projeto.
+Não foram feitas chamadas reais ao Qwen, Tavily ou medição de hardware;
+a CI permanece não acionada. Validação manual real ainda necessária.

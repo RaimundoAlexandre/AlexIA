@@ -279,7 +279,7 @@ class MessagePersistenceTests(unittest.TestCase):
               patch.object(routes, "generate_local_reply", return_value=(
                   "Fortaleza é a capital do Ceará. [[SRC:S01]]\n\nFonte: [Site oficial](" + official + ")"))):
             result = routes.send_message(1, MessageInput(content="o primeiro link não faz sentido algum o link oficial: " + official))
-            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official)
+            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official, fresh=True)
             self.assertIn("Fortaleza é a capital do Ceará. [1]", result["assistant_message"])
             self.assertNotIn("Fonte: ", result["assistant_message"])
             self.assertEqual(result["research_metadata"]["place_target"], ["fortaleza", "ce"])

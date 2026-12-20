@@ -35,6 +35,14 @@ def detect(text, *, private=query_contains_personal_data):
     if (not isinstance(text, str) or len(text) > _MAX_TEXT or private(text)
             or any(char in text for char in ('?', '"', '“', '”', '`', '<', '>', '/', '#', '@', '\r'))):
         return None
+    compound = re.fullmatch(
+        r"(.+?)\s+e\s+(?:o |a )?(.+?)\s+por\s+(.+?)[.!]*", text.strip(), re.I)
+    if compound:
+        first = intake.detect(compound[1], private=private)
+        if first and first.relation == "public_creator":
+            second = intake.detect(f"O software {compound[2]} foi criado por {compound[3]}", private=private)
+            if second and first.question.key != second.question.key:
+                return BatchInput((first, second))
     parts = [part.strip().rstrip(".!") for part in re.split(r"(?<=[.!])\s+|[;\n]+", text)]
     parts = [part for part in parts if part and not intake._SOCIAL_SENTENCE.fullmatch(norm(part))]
     # Only split a conjunction if every resulting clause is independently

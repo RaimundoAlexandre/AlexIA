@@ -230,12 +230,13 @@ def _event(db, fact, day, decision):
     """, (*_identity(fact.subject), fact.year, fact.source, day, decision))
 
 
-def learn_from_research(db, question, metadata, *, today=None):
+def learn_from_research(db, question, metadata, *, today=None, explicit_recheck=False):
     """Persist an evidence-backed observation with atomic caller transaction.
 
     Conflicts never silently replace the previous fact. A later fresh,
     unambiguous observation from the same original official page can correct
-    or resolve it; a different page conflicting with it only contests it.
+    or resolve it. An explicit recheck of that page may do so immediately;
+    a different page conflicting with it only contests it.
     """
     today = today or date.today()
     facts = verified_foundation(question, metadata, today=today)
@@ -265,12 +266,12 @@ def learn_from_research(db, question, metadata, *, today=None):
         # provenance unless it was actually rechecked.
         if selected.source != previous[1]:
             return "unchanged"
-    elif previous and (selected.source != previous[1] or day <= previous[3]
-                       or (year != previous[0] and not db.execute("""
+    elif previous and (selected.source != previous[1] or (not explicit_recheck and (
+                       day <= previous[3] or (year != previous[0] and not db.execute("""
                            SELECT 1 FROM sinapse_learned_events
                             WHERE category=? AND subcategory=? AND subject=? AND relation=?
                               AND value=? AND source=? AND observed_on=? AND decision='contested'
-                       """, (*_identity(domain), year, selected.source, previous[3])).fetchone())):
+                       """, (*_identity(domain), year, selected.source, previous[3])).fetchone())))):
         for fact in facts:
             _event(db, fact, day, "contested")
         db.execute("""

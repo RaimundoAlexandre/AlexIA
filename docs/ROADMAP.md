@@ -34,7 +34,14 @@ requisitos transversais, não etapas adiáveis.
   casos manuais nos modos Local e Híbrido, incluindo reinício e comparação
   de registros SQLite. Usar as melhorias de pesquisa e o painel SINAPSE
   como apoio à verificação desse ciclo. Diagnóstico detalhado na auditoria.
-  Nenhuma alteração de código iniciada nesta sessão.
+  Implementação inicial do ciclo de contestação concluída: revalidação
+  fresca de fato público reconhecido, correção no mesmo dia mediante
+  evidências, histórico e recuperação entre chats nos modos Local e
+  Híbrido; autoria de software, estúdio de animação e fatos municipais
+  delimitados foram acrescentados. Preferência explícita de cinco linhas,
+  URL municipal indicada e seleção de fontes ajustadas. Validação real
+  com Qwen/Tavily, cobertura semântica ampla, demais relações e painel
+  permanecem pendentes. Ver auditoria.
 - Paridade de aprendizado e recuperação nos modos Local e Híbrido
   (requisito reafirmado pelo proprietário em 20/12/2026): ambos, com
   SINAPSE ativada e modelo local, devem identificar, classificar, consultar,

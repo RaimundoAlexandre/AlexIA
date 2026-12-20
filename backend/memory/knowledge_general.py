@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import json
 import re
 import sqlite3
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 from backend.analysis.research_intent import normalize_place_text as norm
 from backend.memory.knowledge_learning import _UNRELIABLE
@@ -61,7 +61,9 @@ _TYPE_BY_ALIAS = {alias: (require_location(category, subcategory), label)
 _TYPE_BY_LABEL = {label: require_location(category, subcategory)
                   for category, subcategory, label, _ in _TYPES}
 _RELATIONS = {"public_capital": ("geografia", "paises"),
-              "public_anime": ("entretenimento", "animes_mangas")}
+              "public_anime": ("entretenimento", "animes_mangas"),
+              "public_studio": ("entretenimento", "animes_mangas"),
+              "public_creator": ("tecnologia", "software")}
 _PUBLIC_PREFIXES = frozenset({"wiki", "topic", "science", "technology", "article",
                               "articles", "culture", "encyclopedia", "en", "pt", "br",
                               "anime", "games", "history", "education", "geography"})
@@ -77,6 +79,8 @@ _QUESTIONS = (
     ("public_capital", re.compile(r"qual (?:é|e) a capital (?:de|do|da) (.+)", re.I)),
     ("public_anime", re.compile(r"de qual anime (?:é|e) o personagem (.+)", re.I)),
     ("public_anime", re.compile(r"(?:em qual anime aparece|qual anime tem o personagem) (.+)", re.I)),
+    ("public_studio", re.compile(r"qual est[uú]dio animou (?:o anime )?(.+)", re.I)),
+    ("public_creator", re.compile(r"quem criou (?:a linguagem(?: de programação)?|o software|o kernel|o sistema operacional) (.+)", re.I)),
     ("public_type", re.compile(r"o que (?:é|e) (.+)", re.I)),
     ("public_type", re.compile(r"defina (.+)", re.I)),
 )
@@ -97,6 +101,10 @@ def _safe_name(value, private):
             and _NAME.fullmatch(value) is not None and not re.search(r"\d{3,}", value)
             and not private(value)
             and not _BAD_WORDS.search(norm(value)))
+
+
+def is_precise_relation(question):
+    return bool(question and question.relation in _RELATIONS)
 
 
 def parse_question(text, *, allow_search=False, private=query_contains_personal_data):
@@ -121,14 +129,17 @@ def _url(url, key, private):
         if (parsed.scheme != "https" or parsed.geturl() != url
                 or parsed.netloc != parsed.hostname or parsed.query or parsed.fragment
                 or not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", parsed.netloc)
-                or not re.fullmatch(r"/[A-Za-z0-9_/-]+", parsed.path)):
+                or not re.fullmatch(r"/[A-Za-z0-9_/%:-]+", parsed.path)):
             return None
         segments = parsed.path.strip("/").split("/")
         compact = lambda s: re.sub(r"[^a-z0-9]", "", norm(s))
+        last = unquote(segments[-1], errors="strict")
         if (not all(part.lower() in _PUBLIC_PREFIXES for part in segments[:-1])
-                or compact(segments[-1]) != compact(key)):
+                or not re.fullmatch(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_ :'-]+", last)
+                or last != last.strip() or private(last)
+                or compact(last) != compact(key)):
             return None
-    except ValueError:
+    except (ValueError, UnicodeError):
         return None
     return url
 
@@ -157,13 +168,27 @@ def _claims(question, snippet, private):
             if match and match[1] in _TYPE_BY_ALIAS:
                 yield (*_TYPE_BY_ALIAS[match[1]], plain)
         else:
-            patterns = (
-                (rf"(?:a capital (?:de|do|da)|the capital of) {subject} (?:e|is) (.+)\.",
-                 rf"(.+) (?:e a capital (?:de|do|da)|is the capital of) {subject}\.")
-                if question.relation == "public_capital" else
-                (rf"{subject} (?:e um personagem do anime|e uma personagem do anime|e personagem do anime|"
-                 rf"is a character in the anime|is a character from the anime) (.+)\.",)
-            )
+            if question.relation == "public_capital":
+                patterns = (
+                    rf"(?:a capital (?:de|do|da)|the capital of) {subject} (?:e|is) (.+)\.",
+                    rf"(.+) (?:e a capital (?:de|do|da)|is the capital of) {subject}\.",
+                )
+            elif question.relation == "public_anime":
+                patterns = (rf"{subject} (?:e um personagem do anime|e uma personagem do anime|e personagem do anime|"
+                            rf"is a character in the anime|is a character from the anime) (.+)\.",)
+            elif question.relation == "public_studio":
+                patterns = (rf"(?:o anime |the anime )?{subject} (?:foi animado por|foi animado pelo|"
+                            rf"was animated by) (.+)\.",)
+            elif question.relation == "public_creator":
+                # Require explicit public software context in the source,
+                # not just the category asserted by a user or Qwen.
+                patterns = (rf"(?:a linguagem(?: de programacao)? |o software |o kernel |o sistema operacional |"
+                            rf"the programming language |the software |the kernel |the operating system )"
+                            rf"{subject} (?:foi criad[oa] por|was created by) (.+)\.",
+                            rf"{subject} (?:e uma linguagem de programacao criada por|is a programming language created by|"
+                            rf"e um software criado por|is an operating system created by|is a kernel created by) (.+)\.")
+            else:
+                return
             # Preserve names/accents from the original sentence while matching
             # the normalized sentence. Word-count alignment is checked.
             for pattern in patterns:
@@ -227,6 +252,20 @@ def _independent_pair(items):
     return ()
 
 
+def _render_fact(question, value):
+    if question.relation == "public_type":
+        return f"**{question.subject}**: {value}."
+    if question.relation == "public_capital":
+        return f"A capital de **{question.subject}** é **{value}**."
+    if question.relation == "public_anime":
+        return f"**{question.subject}** é personagem do anime **{value}**."
+    if question.relation == "public_studio":
+        return f"O anime **{question.subject}** foi animado por **{value}**."
+    if question.relation == "public_creator":
+        return f"**{question.subject}** foi criado por **{value}**."
+    raise ValueError("Relação não autorizada")
+
+
 def confirmed_claim(question, items, metadata):
     """Produce a bounded evidence statement with current citation IDs.
 
@@ -250,12 +289,7 @@ def confirmed_claim(question, items, metadata):
     if len(set(source_ids)) != 2:
         return None
     item = min(items, key=lambda evidence: (evidence.url, evidence.value))
-    if question.relation == "public_type":
-        answer = f"**{question.subject}**: {item.value}."
-    elif question.relation == "public_capital":
-        answer = f"A capital de **{question.subject}** é **{item.value}**."
-    else:
-        answer = f"**{question.subject}** é personagem do anime **{item.value}**."
+    answer = _render_fact(question, item.value)
     return answer + " " + " ".join(f"[[SRC:{citation}]]" for citation in source_ids)
 
 
@@ -275,7 +309,7 @@ def _event(db, identity, value, source, day, decision):
                (*identity, value, source, day, decision))
 
 
-def learn(db, question, items, *, today=None):
+def learn(db, question, items, *, today=None, explicit_recheck=False):
     """Caller owns transaction; no external requests or Qwen calls here."""
     if not question or not items:
         return "not_supported"
@@ -303,8 +337,9 @@ def learn(db, question, items, *, today=None):
     conflict = len(groups) > 1 or (previous is not None and (
         tuple(previous[:2]) != location or norm(previous_value) != norm(value)))
     if conflict or (previous and previous[6] == "contested"):
-        # Corrections require the same independently corroborated alternative
-        # observed on an earlier day. Do not change category automatically.
+        # Ordinary observations retain the conservative delayed promotion.
+        # An explicit recheck can update immediately with fresh, independent
+        # corroboration and no competing observation or category change.
         prior = (db.execute("""
             SELECT 1 FROM sinapse_learned_events
             WHERE category=? AND subcategory=? AND subject=? AND relation=?
@@ -312,7 +347,8 @@ def learn(db, question, items, *, today=None):
         """, (*identity, encoded, source, previous[5])).fetchone()
                  if previous and urls else None)
         if not (previous and len(groups) == 1 and urls and tuple(previous[:2]) == location
-                and day > previous[5] and previous[6] == "contested" and prior):
+                and (explicit_recheck or
+                     (day > previous[5] and previous[6] == "contested" and prior))):
             for alternatives in groups.values():
                 item = alternatives[0]
                 evidence = _independent_pair(alternatives) or tuple(sorted({a.url for a in alternatives}))
@@ -343,7 +379,8 @@ def learn(db, question, items, *, today=None):
             value=excluded.value, source=excluded.source, verified_on=excluded.verified_on,
             observed_on=excluded.observed_on, state='verified'
     """, (*identity, encoded, source, day, day))
-    return "learned" if not previous else "updated" if previous[6] == "contested" else "revalidated"
+    return ("learned" if not previous else
+            "updated" if conflict or previous[6] == "contested" else "revalidated")
 
 
 def is_contested(db, question):
@@ -402,9 +439,7 @@ def lookup_verified(db, question, *, today=None, private=query_contains_personal
         else:
             if _RELATIONS[question.relation] != loc or not _safe_name(label, private):
                 return None
-            answer = (f"A capital de **{question.subject}** é **{label}**."
-                      if question.relation == "public_capital" else
-                      f"**{question.subject}** é personagem do anime **{label}**.")
+            answer = _render_fact(question, label)
     except (ValueError, TypeError, KeyError):
         return None
     if not db.execute("""
@@ -425,3 +460,28 @@ def learned_reply(db, text, *, today=None, private=query_contains_personal_data)
     fact = lookup_verified(db, parse_question(text, private=private),
                            today=today, private=private)
     return fact.reply if fact else None
+
+
+def creator_questions(text, *, private=query_contains_personal_data):
+    """Bounded identities for lookup only, not authority to send queries."""
+
+    if not isinstance(text, str) or len(text) > 200 or private(text):
+        return None
+    match = re.fullmatch(r"quem criou (.+?)[?!.]*", text.strip(), re.I)
+    if not match:
+        return None
+    subjects = re.split(r"\s+e\s+", match[1], flags=re.I)
+    if not 1 <= len(subjects) <= 3:
+        return None
+    if not all(_safe_name(subject, private) for subject in subjects):
+        return None
+    return tuple(Question("public_creator", subject) for subject in subjects)
+
+
+def creator_lookup(db, text, *, private=query_contains_personal_data):
+    """Read already-verified software creators for bare or paired questions."""
+    questions = creator_questions(text, private=private)
+    if not questions:
+        return None
+    facts = [lookup_verified(db, question, private=private) for question in questions]
+    return "\n\n".join(fact.reply for fact in facts) if all(facts) else None

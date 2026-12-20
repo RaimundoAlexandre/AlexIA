@@ -81,6 +81,7 @@ from backend.memory.conversation_memory import (
     persist_memory_from_history,
 )
 from backend.memory.answer_review import review_previous
+from backend.memory import correction_review, knowledge_municipal
 from backend.memory.user_preferences import (
     build_user_preferences_context,
     persist_explicit_user_preference,
@@ -1679,19 +1680,7 @@ def _build_source_followup_reply(db, conversation_id: int, before: int):
 
 
 def _municipal_page_target(url: str) -> tuple[str, str] | None:
-    """Resolve only a catalogued municipality whose HTTPS hostname is exact."""
-    safe = safe_requested_place_page(url)
-    if not safe:
-        return None
-    host = (urlsplit(safe).hostname or "").removeprefix("www.")
-    match = re.fullmatch(r"([a-z0-9-]+)\.([a-z]{2})\.gov\.br", host)
-    if not match:
-        return None
-    slug, state = match.groups()
-    slug = slug.replace("-", "")
-    targets = [(name, state) for name, states in municipality_index().items()
-               if state in states and re.sub(r"[^a-z0-9]", "", name) == slug]
-    return targets[0] if len(targets) == 1 else None
+    return knowledge_municipal.page_target(url)
 
 
 def _public_place_source_retry(db, conversation_id: int, recorded: dict | None) -> str | None:
@@ -1928,6 +1917,8 @@ def _send_message(
     research_metadata: dict | None = None
     research_succeeded = False
     source_retry_query: str | None = None
+    fact_recheck = None
+    municipal_fact = None
     requested_page: str | None = None
     page_correction_reply: str | None = None
     place_summary_plan = []
@@ -2110,7 +2101,7 @@ def _send_message(
             normalized_content = normalize_place_text(content)
             source_correction = bool(re.search(
                 r"\b(?:link|site|fonte) oficial\b|\b(?:atualize|troque|substitua|corrija|verifique) "
-                r"(?:a |essa |esta |o )?(?:fonte|link|site)\b", normalized_content))
+                r"(?:a |essa |esta |o |sua |seu )?(?:fonte|link|site)\b", normalized_content))
             urls = list(dict.fromkeys(url.rstrip(".,;)]") for url in re.findall(r"https://[^\s<>\[\]()]+", content)))
             # A bare pasted URL (also Markdown autolink) identifies the exact
             # municipal page. Never ask Qwen to pretend it opened the page.
@@ -2142,10 +2133,21 @@ def _send_message(
                 if re.search(r"\b(?:essa|esta|especifica) fonte\b", normalized_content):
                     page_correction_reply = "Envie o endereço HTTPS da fonte oficial que deseja que eu verifique."
 
-            # A correction to an immediately preceding public profile is a
-            # reason to revalidate the neutral original query, not to trust the
-            # user's whole correction or repeat the assistant's earlier answer.
-            if (not urls and not page_correction_reply and not private_turn
+            # A contestation first resolves its original public subject. It
+            # may revalidate a persisted fact, even when the latest message
+            # contains no subject or includes an incorrect proposed value.
+            if (provider == "local" and sinapse_enabled and not urls and not page_correction_reply
+                    and not private_turn and literal_message_reply is None
+                    and not referenced_message_context):
+                fact_recheck = correction_review.resolve(
+                    db, conversation_id, user_message_id, content, question_analysis,
+                    private=_private_text)
+                if fact_recheck:
+                    source_retry_query = fact_recheck.query
+                    question_analysis = analyze_question(source_retry_query)
+            # Retain the existing profile correction behavior when SINAPSE
+            # is disabled; no learning can occur in that configuration.
+            if (not sinapse_enabled and not urls and not page_correction_reply and not private_turn
                     and not question_analysis.external_search_prohibited
                     and re.match(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|voce se confundiu|voce errou)", normalized_content)):
                 previous = db.execute(
@@ -2225,7 +2227,9 @@ def _send_message(
                 if question_analysis.intent == "research_audit" and literal_message_reply is None
                 else None
             )
-            if question_analysis.intent == "answer_review" and literal_message_reply is None:
+            if (not fact_recheck and literal_message_reply is None
+                    and (question_analysis.intent == "answer_review"
+                         or (sinapse_enabled and correction_review.bare_contestation(content)))):
                 research_audit_reply, research_metadata = review_previous(
                     db, conversation_id, user_message_id,
                     local_enabled=sinapse_enabled and provider == "local",
@@ -2264,14 +2268,14 @@ def _send_message(
             semantic_window = None
             batch_window = None
             batch_result = None
-            learning_query = content
+            learning_query = fact_recheck.query if fact_recheck else content
             if (sinapse_enabled and provider == "local" and not context_free
                     and literal_message_reply is None and not archived_artifact_context
                     and not referenced_message_context and not private_turn
                     and not question_analysis.requires_current_information
                     and not question_analysis.requires_conversation_context):
                 general_question = knowledge_general.parse_question(
-                    content, allow_search=True, private=_private_text)
+                    learning_query, allow_search=True, private=_private_text)
                 # A bounded batch is considered before the single-claim path,
                 # only for stand-alone affirmative statements, never a mixed task.
                 if (general_question is None and not source_retry_query and not requested_page
@@ -2283,8 +2287,8 @@ def _send_message(
                 # A statement is a candidate, never a source. Respect other
                 # routing intents and ask a neutral question, excluding its value.
                 if (batch_window is None and general_question is None and not source_retry_query and not requested_page
-                        and not place_summary_plan and question_analysis.topic == "general"
-                        and question_analysis.intent in {"general_question", "continuity_follow_up"}):
+                        and not place_summary_plan and question_analysis.topic in {"general", "programming"}
+                        and question_analysis.intent in {"general_question", "continuity_follow_up", "programming_help"}):
                     intake = knowledge_intake.detect(content, private=_private_text)
                     if (intake is None and not question_analysis.requires_web_search
                             and question_analysis.reasoning_mode == "fast"):
@@ -2302,11 +2306,16 @@ def _send_message(
                                     and (intake.agrees(intake_fact.value) or operation_mode != "hybrid"
                                          or question_analysis.external_search_prohibited)):
                                 learned_answer = knowledge_intake.local_reply(intake, intake_fact)
-                    elif not question_analysis.explicit_search_requested:
-                        learned_answer = knowledge_learning.learned_foundation_reply(db, content)
+                    elif not question_analysis.explicit_search_requested or fact_recheck:
+                        learned_answer = knowledge_learning.learned_foundation_reply(db, learning_query)
+                        if learned_answer is None and not general_question:
+                            learned_answer = knowledge_general.creator_lookup(db, learning_query, private=_private_text)
+                        if (learned_answer is None and not general_question and not requested_page
+                                and not place_summary_plan and (not source_retry_query or fact_recheck)):
+                            learned_answer = knowledge_municipal.lookup(db, learning_query, private=_private_text)
                         if learned_answer is None and general_question:
-                            learned_answer = knowledge_general.learned_reply(db, content, private=_private_text)
-                            if learned_answer and general_question.relation == "public_type":
+                            learned_answer = knowledge_general.learned_reply(db, learning_query, private=_private_text)
+                            if learned_answer and general_question.relation == "public_type" and not fact_recheck:
                                 # A type alone is not a complete definition. Give Qwen
                                 # the verified classification for a fuller explanation.
                                 learned_context, learned_answer = learned_answer, None
@@ -2321,6 +2330,16 @@ def _send_message(
                         general_question = None
                         learning_query = content
                     logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
+            if fact_recheck:
+                if operation_mode == "hybrid":
+                    learned_answer, learned_context = None, ""
+                elif learned_answer:
+                    learned_answer = ("Não consigo revalidar externamente no modo Local. "
+                                      "O registro disponível na SINAPSE informa:\n\n" + learned_answer)
+                else:
+                    direct_reply = ("Não encontrei um registro verificado para reavaliar esse fato no modo Local. "
+                                    "Não vou confirmar a resposta anterior sem evidências.")
+                    context_free = True
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
             )
@@ -2492,6 +2511,26 @@ def _send_message(
             phase_durations["semantic_intake_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
             phase_started = time.perf_counter()
 
+        # An implicit search is not a reason to bypass a verified local
+        # specialist. A reference packet alone cannot certify a factual reply.
+        if (sinapse_enabled and provider == "local" and not fact_recheck
+                and not source_retry_query and not requested_page and not place_summary_plan
+                and not context_free and not private_turn and not referenced_message_context
+                and not python_review_context and not learned_answer and not learned_context
+                and intake is None and batch_result is None and general_question is None
+                and not archived_artifact_context and literal_message_reply is None
+                and question_analysis.requires_web_search
+                and not question_analysis.explicit_search_requested
+                and not question_analysis.requires_current_information
+                and not question_analysis.requires_conversation_context
+                and question_analysis.intent in {"general_question", "programming_help",
+                                                  "technical_advice", "reasoning_problem"}):
+            started = time.perf_counter()
+            local_check = sinapse.consult(
+                content, replace(question_analysis, requires_web_search=False), history=history)
+            phase_durations["sinapse_ms"] = round((time.perf_counter() - started) * 1000, 3)
+            if local_check.verified_answer:
+                learned_answer = local_check.verified_answer
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
@@ -2506,12 +2545,16 @@ def _send_message(
                                      "sources": [], "notice_in_response": True}
                 direct_reply = _build_research_failure_reply(research_metadata)
         if (research_action == ResearchAction.NONE and (intake or general_question)
-                and (intake or general_question.relation in {"public_anime", "public_capital"} or general_contested)
+                and (intake or knowledge_general.is_precise_relation(general_question) or general_contested)
                 and not learned_answer and not learned_context
                 and not question_analysis.external_search_prohibited
                 and not private_turn and operation_mode == "hybrid"
                 and literal_message_reply is None and direct_reply is None
                 and not source_retry_query and not requested_page):
+            research_action = ResearchAction.WEB
+        if (fact_recheck and operation_mode == "hybrid" and not private_turn
+                and not question_analysis.external_search_prohibited
+                and direct_reply is None and literal_message_reply is None):
             research_action = ResearchAction.WEB
         if private_turn and research_action in {ResearchAction.WEB, ResearchAction.YOUTUBE}:
             research_metadata = {"status": "privacy_blocked", "provider": None,
@@ -2564,12 +2607,14 @@ def _send_message(
                 elif requested_page:
                     research_context, research_metadata = execute_research(
                         source_retry_query, topic="general", requested_page=requested_page,
+                        fresh=True,
                     )
                 else:
                     research_context, research_metadata = execute_research(
                         learning_query if intake else
                         source_retry_query or question_analysis.public_place_query or content,
-                        topic="general" if intake else question_analysis.topic,
+                        topic="general" if intake or fact_recheck else question_analysis.topic,
+                        **({"fresh": True} if fact_recheck else {}),
                     )
             except Exception:
                 # Network/research failures must not prevent a local response.
@@ -2647,7 +2692,7 @@ def _send_message(
                 and bool(sources)
                 and bool(research_context)
             )
-            if (research_succeeded and general_question and not source_retry_query
+            if (research_succeeded and general_question and (not source_retry_query or fact_recheck)
                     and not requested_page and not place_summary_plan
                     and not question_analysis.external_search_prohibited
                     and not private_turn and operation_mode == "hybrid"):
@@ -2660,6 +2705,14 @@ def _send_message(
                         "\nClassificação pública corroborada (não é uma definição completa): "
                         + confirmed_general
                     )
+            if (research_succeeded and sinapse_enabled and provider == "local"
+                    and operation_mode == "hybrid" and not private_turn
+                    and not question_analysis.external_search_prohibited and not place_summary_plan):
+                municipal_fact = knowledge_municipal.observation(
+                    source_retry_query or content, research_metadata,
+                    requested_page=requested_page, private=_private_text)
+                if municipal_fact:
+                    research_metadata["municipal_official_fact"] = True
             if research_succeeded and intake:
                 intake_answer = knowledge_intake.research_reply(
                     intake, confirmed_general, general_items, research_metadata)
@@ -2706,7 +2759,7 @@ def _send_message(
             history, question_analysis, current_question=content
         )
         model_user_content = source_retry_query or content
-        if research_succeeded and (source_retry_query or public_profile_request(content)):
+        if fact_recheck or (research_succeeded and (source_retry_query or public_profile_request(content))):
             selected_history = []
         if question_analysis.public_place_query and research_succeeded and not source_retry_query:
             # Resolve "lá" once for retrieval and generation. Past assistant
@@ -2833,12 +2886,20 @@ def _send_message(
             answer = documented_migration
         elif use_verified_answer:
             answer = consultation.verified_answer
-        elif confirmed_general and general_question.relation != "public_type":
+        elif municipal_fact:
+            answer = (knowledge_municipal.render(municipal_fact) + f" [[SRC:{municipal_fact.citation}]]")
+        elif confirmed_general and (general_question.relation != "public_type" or fact_recheck):
             answer = confirmed_general
+        elif fact_recheck and fact_recheck.foundation:
+            fact = knowledge_learning.confirmed_foundation(learning_query, research_metadata)
+            answer = (fact.reply if fact else
+                      "Não consegui confirmar novamente o ano de fundação com evidências suficientes.")
+        elif fact_recheck and general_question and not confirmed_general:
+            answer = "Não consegui confirmar novamente esse conhecimento com evidências independentes suficientes."
         elif general_contested and not confirmed_general:
             answer = ("Esse conhecimento possui informações divergentes. "
                       "Ainda não consegui confirmá-lo com segurança.")
-        elif (general_question and general_question.relation in {"public_anime", "public_capital"}
+        elif (knowledge_general.is_precise_relation(general_question)
                 and not confirmed_general and not learned_answer):
             answer = ("Não encontrei evidências independentes suficientes para confirmar essa informação. "
                       "Prefiro não apresentar uma suposição como fato.")
@@ -2973,8 +3034,8 @@ def _send_message(
                 research_metadata["notice_in_response"] = True
             if (source_retry_query and research_succeeded
                     and research_metadata.get("factual_evidence_status") != "withheld"):
-                answer = ("Em uma nova pesquisa sobre o município:\n\n" if not public_profile_request(source_retry_query)
-                          else "Após verificar novamente:\n\n") + answer
+                answer = ("Após verificar novamente:\n\n" if fact_recheck or public_profile_request(source_retry_query)
+                          else "Em uma nova pesquisa sobre o município:\n\n") + answer
             if research_succeeded and research_metadata.get("place_groups"):
                 for group in research_metadata["place_groups"]:
                     count = len(group["source_ids"])
@@ -3100,14 +3161,17 @@ def _send_message(
                     and research_succeeded and not private_turn and not question_analysis.external_search_prohibited
                     and not question_analysis.requires_conversation_context
                     and not question_analysis.requires_current_information
-                    and not source_retry_query and not requested_page and not place_summary_plan
+                    and (not source_retry_query or fact_recheck) and not requested_page and not place_summary_plan
                     and (knowledge_learning.foundation_subject(learning_query, allow_search=True)
                          or general_items)):
                 db.execute("SAVEPOINT sinapse_learning")
                 try:
                     historical = knowledge_learning.foundation_subject(learning_query, allow_search=True)
-                    decision = (knowledge_learning.learn_from_research(db, learning_query, research_metadata)
-                                if historical else knowledge_general.learn(db, general_question, general_items))
+                    decision = (knowledge_learning.learn_from_research(
+                                    db, learning_query, research_metadata, explicit_recheck=bool(fact_recheck))
+                                if historical else knowledge_general.learn(
+                                    db, general_question, general_items, explicit_recheck=bool(fact_recheck)))
+                    research_metadata["learning_decision"] = decision
                     if decision == "contested":
                         answer = (("Encontrei informações divergentes sobre o ano de fundação. "
                                    "Vou deixar a data em aberto até conseguir confirmá-la.") if historical else
@@ -3121,10 +3185,27 @@ def _send_message(
                         feedback_delivery = None
                 except (sqlite3.Error, ValueError, TypeError) as exc:
                     db.execute("ROLLBACK TO sinapse_learning")
+                    research_metadata["learning_decision"] = "storage_error"
                     logger.warning("Aprendizado SINAPSE indisponível (%s)", type(exc).__name__)
                 finally:
                     db.execute("RELEASE sinapse_learning")
             stored_answer = _PRIVATE_TURN if private_turn or _private_text(answer) else answer
+            if municipal_fact:
+                db.execute("SAVEPOINT municipal_learning")
+                try:
+                    research_metadata["learning_decision"] = knowledge_municipal.persist(db, municipal_fact)
+                except (sqlite3.Error, ValueError, TypeError) as exc:
+                    db.execute("ROLLBACK TO municipal_learning")
+                    research_metadata["learning_decision"] = "storage_error"
+                    logger.warning("Aprendizado municipal indisponível (%s)", type(exc).__name__)
+                finally:
+                    db.execute("RELEASE municipal_learning")
+            if fact_recheck:
+                if research_metadata is None:
+                    research_metadata = {"status": "local_review", "sources": []}
+                research_metadata["correction_of"] = fact_recheck.original_message_id
+                research_metadata.setdefault("learning_decision",
+                                             "local_retrieved" if use_verified_answer else "not_supported")
             stored_metadata = json.dumps(research_metadata, ensure_ascii=False) if research_metadata else None
             if private_turn or _private_text(stored_metadata):
                 stored_metadata = None
@@ -3225,6 +3306,11 @@ def _send_message(
             official_source_status,
             generation_budget.used,
         )
+        if isinstance(research_metadata, dict) and "learning_decision" in research_metadata:
+            logger.info("Aprendizado SINAPSE: decisao=%s revisao_id=%s mensagem_id=%s",
+                        research_metadata["learning_decision"],
+                        fact_recheck.original_message_id if fact_recheck else "-",
+                        assistant_message_id)
 
     except LocalModelError as exc:
         logger.info("Pipeline não concluído: qwen_attempts=%d", generation_budget.used)

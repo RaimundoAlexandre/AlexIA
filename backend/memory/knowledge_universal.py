@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from backend.analysis.research_intent import normalize_place_text as norm
 from backend.memory.knowledge_taxonomy import CATEGORIES, require_location
-from backend.memory.knowledge_general import _distinct_excerpt, _RELATIONS, Question, lookup_verified
+from backend.memory.knowledge_general import _claims, _distinct_excerpt, _RELATIONS, Question, lookup_verified
 from backend.research.providers import (
     _is_trusted_independent_source, _publisher_key, query_contains_personal_data,
     _official_entity_domain_match, _official_topical_page_match,
@@ -57,6 +57,9 @@ INTERPRET_PROMPT = (
     "nunca escolha apenas por palavras parecidas. Para vários conhecimentos independentes, retorne uma lista "
     "de até 3 objetos com os mesmos campos e span (trecho literal da mensagem que contém sujeito e valor daquele item). "
     "Não misture assuntos nem valores. Não divida uma comparação única ou pedido de procedimento. Se houver mais, use {\"items\":[...],\"has_more\":true}. "
+    "Se duas perguntas compartilham o verbo, ainda assim separe os assuntos. "
+    "Em correções, use o assunto e a propriedade, sem pressupor o valor. "
+    "Para capital de um país use subject=nome do país, property=capital, geografia/paises. "
     "Não inclua dados pessoais. Catálogo: " + _CATALOG
 )
 VERIFY_RULES = (
@@ -193,6 +196,29 @@ class Interpretation:
     has_more: bool = False
 
 
+def _grounded_row(row, original, private):
+    fields = dict(row)
+    span = fields.pop("span", None)
+    if isinstance(span, str) and span.strip() and span in original:
+        if private(span) or _SENSITIVE.search(norm(span)):
+            return None
+        return _plan_item(fields, span, private)
+    # Recover omitted spans or harmless punctuation changes only when exactly
+    # one independent clause grounds both fields. Never bind across clauses.
+    parts = re.split(r"(?<=[.!?])\s+|[;\n]+|,\s+|\s+e\s+", original, flags=re.I)
+    if len(parts) < 2 or len(parts) > 10:
+        return None
+    matches = []
+    for part in parts:
+        if span is not None and (not isinstance(span, str) or
+                norm(span).strip(" .!?") != norm(part).strip(" .!?")):
+            continue
+        plan = _plan_item(fields, part, private)
+        if plan and (plan.kind == "question" or plan.claimed_value):
+            matches.append(plan)
+    return matches[0] if len(matches) == 1 else None
+
+
 def parse_interpretation(output, original, *, private=query_contains_personal_data):
     """A plan list never falls back to just its first element."""
     if not eligible(original, private=private):
@@ -220,15 +246,7 @@ def parse_interpretation(output, original, *, private=query_contains_personal_da
         if not isinstance(row, dict):
             plans.append(None)
             continue
-        fields = dict(row)
-        span = fields.pop("span", None)
-        # Literal local grounding prevents interpreting the value of another
-        # claim as the value of this one. No span is sent to the web.
-        if (not isinstance(span, str) or not span.strip() or span not in original
-                or private(span) or _SENSITIVE.search(norm(span))):
-            plans.append(None)
-            continue
-        plans.append(_plan_item(fields, span, private))
+        plans.append(_grounded_row(row, original, private))
     return Interpretation(tuple(plans), multiple=True,
                           has_more=excess or len(rows) > _MAX_FACTS or original.count("?") > len(rows))
 
@@ -257,6 +275,21 @@ def relation_candidates(plan):
         if plan.relation == relation_key(aliases[0]):
             keys.extend(_PREFIX + alias for alias in aliases)
     return tuple(dict.fromkeys(keys))
+
+
+def stored_creator_plan(db, question):
+    """Resolve bare creator questions only if one recorded category is unambiguous."""
+    plan = compatible_plan(question)
+    rows = db.execute("SELECT category,subcategory FROM sinapse_learned_facts "
+                      "WHERE subject=? AND relation=? LIMIT 2", (plan.key, plan.relation)).fetchall()
+    if len(rows) != 1:
+        return None
+    category, subcategory = rows[0]
+    try:
+        require_location(category, subcategory)
+    except (TypeError, ValueError):
+        return None
+    return replace(plan, category=category, subcategory=subcategory)
 
 
 def known(db, plan):
@@ -334,7 +367,18 @@ def correction_target(db, conversation_id, before, *, private=query_contains_per
         if not valid(prior) or prior[0]["id"] != original:
             return None
         rows = prior
-    return (rows[1]["content"], rows[0]["id"]) if eligible(rows[1]["content"], private=private) else None
+    text = rows[1]["content"]
+    if "https://" in text:
+        # An exact-page check can be disputed again without ever reusing the URL
+        # as the subject, evidence or a search instruction.
+        try:
+            prior = json.loads(rows[0]["research_metadata"] or "{}")
+            if not isinstance(prior, dict) or not prior.get("registered_page_check"):
+                return None
+            text = re.sub(r"https://\S+", "", text).strip()
+        except (TypeError, ValueError):
+            return None
+    return (text, rows[0]["id"]) if eligible(text, private=private) else None
 
 
 def correction_plan(db, conversation_id, target, *, private=query_contains_personal_data):
@@ -371,6 +415,18 @@ class Source:
     official: bool = False
 
 
+def _excerpt(snippet, plan, limit=380):
+    """Prefer a complete subject-bearing sentence over a navigation prefix."""
+    if not plan or len(snippet) <= limit:
+        return snippet
+    sentences = list(re.finditer(r"(?:^|(?<=[.!?])\s+)([^\n]+?[.!?])(?=\s|$)", snippet[:2000]))
+    candidates = [m.group(1).strip() for m in sentences if len(m.group(1)) <= limit
+                  and _contains(m.group(1), plan.subject)]
+    if not candidates:
+        return snippet[:500]
+    return max(candidates, key=lambda s: sum(_contains(s, word) for word in plan.property.split()))
+
+
 def sources(metadata, *, plan=None, fresh_required=False, private=query_contains_personal_data):
     if (not isinstance(metadata, dict) or metadata.get("provider") != "Tavily Search"
             or metadata.get("status") not in {"ok", "insufficient_sources"}
@@ -403,11 +459,35 @@ def sources(metadata, *, plan=None, fresh_required=False, private=query_contains
             continue
         official = bool(plan and source.get("source_role") == "official_entity_domain"
                         and source.get("official_page_match") is True
+                        and _official_entity_domain_match(source, plan.subject)
                         and _official_topical_page_match(source, plan.query))
-        result.append(Source(id_, url, _publisher_key(url), snippet[:500], official))
+        result.append(Source(id_, url, _publisher_key(url), _excerpt(snippet, plan), official))
         if len(result) == 4:
             break
     return tuple(result) if len({s.id for s in result}) == len(result) else ()
+
+
+def literal_facts(plan, evidence, *, private=query_contains_personal_data):
+    """Use exact sentence adapters without an extra inference, with the same proof rules."""
+    question = legacy_question(plan)
+    if not question or not 1 <= len(evidence) <= 2:
+        return ()
+    quotes, values = {}, {}
+    for source in evidence:
+        claims = list(_claims(question, source.text, private))
+        if len(claims) != 1:
+            return ()
+        _, value, sentence = claims[0]
+        values[norm(value)] = value
+        for text in re.split(r"(?<=[.!?])\s+", source.text.strip()):
+            if norm(text) == sentence:
+                quotes[source.id] = text
+                break
+    if len(values) != 1 or len(quotes) != len(evidence):
+        return ()
+    row = dict(subject=plan.subject, property=plan.property,
+               value=next(iter(values.values())), evidence=quotes)
+    return verified_facts(plan, json.dumps([row]), evidence, private=private)
 
 
 def verification_input(plan, evidence):

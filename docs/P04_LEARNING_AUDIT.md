@@ -939,3 +939,40 @@ Continuam pendentes aliases semânticos de entidades, fontes oficiais
 arbitrárias e validação aberta com Qwen/Tavily reais, Windows e hardware
 do proprietário. Nenhuma aferição de qualidade neural ou latência real
 foi realizada nesta etapa.
+
+## Reteste do chat 130 e correções de 20/12/2026
+
+O SQLite consultado pelo proprietário não continha fatos nem eventos. Na
+mensagem 2072 a busca descartou todos os candidatos. A 2074 usou o lote
+anterior e não validou os itens. Na 2076 houve duas pesquisas, nenhuma
+prova aceita e um terceiro item adiado. A 2078 não produziu planos válidos
+e a 2080 pediu esclarecimento. Os logs não preservaram as respostas brutas
+de pesquisa ou interpretação. Não é possível atribuir retrospectivamente
+todas as recusas a um filtro específico.
+
+- O processamento recupera trechos omitidos apenas quando uma cláusula
+  única sustenta o plano e trata elipses reconhecíveis com os adaptadores
+  existentes. Perguntas de autoria classificadas como programação também
+  podem entrar no fluxo factual. Lotes determinísticos compatíveis passam
+  pela validação comum. Citações literais inequívocas podem dispensar Qwen.
+- A seleção considera variações de autoria, FAQ e frases completas além
+  do início da página. Uma fonte primária precisa corresponder à entidade
+  e sustentar o fato. Páginas fornecidas passam por nova pesquisa restrita
+  à página, em modo híbrido. A autoria depende do catálogo e da identidade
+  municipal. Domínios arbitrários não recebem autoridade automaticamente.
+  A pesquisa usa trechos indexados e pode não retornar a página indicada.
+- As contestações aceitam novas formulações e podem recuperar o alvo de
+  um lote antes não interpretado. A consulta de criadores em novo chat
+  reutiliza categorias registradas quando todos os alvos são inequívocos.
+  Mantidos 4096 tokens, três planos, duas pesquisas e a mesma base SQLite.
+- O log do lote aberto inclui posição, estado, motivo ou decisão e contagem
+  de fontes elegíveis. Nos metadados, consultar universal_batch.items,
+  reason e eligible_sources. Motivos incluem no_sources, source_filter,
+  single_non_authoritative, excerpt_unusable, packet_limit, model_unavailable,
+  invalid_model_output, no_claim e invalid_proof. Não registrar texto privado.
+- Oito regressões em tests/test_learning_field.py. Suíte local de 1.084
+  testes aprovada. SQLite real temporário, sem requisições externas reais.
+  A recuperação literal foi testada após excluir a conversa de origem,
+  reabrindo o banco sem Qwen nem pesquisa. Isso não simula reinício completo
+  do aplicativo no Windows. Pendente reteste com Qwen e Tavily reais,
+  verificando separadamente as tabelas de fatos, eventos e os novos chats.

@@ -14,9 +14,9 @@ from backend.analysis.research_intent import (
 from backend.memory import knowledge_general as general, knowledge_intake as intake, knowledge_learning as historical
 
 _BARE = re.compile(
-    r"(?:na verdade[, ]+)?(?:(?:voce|vc) (?:errou|se confundiu)|"
+    r"(?:na verdade[, ]+)?(?:(?:voce|vc) (?:errou|se confundiu|(?:esta|ta) errad[oa])|"
     r"(?:isso |a resposta |essa informacao )?(?:esta errad[oa]|esta incorret[oa]|nao esta corret[oa]))"
-    r"[.!?]*(?: (?:confira|verifique|corrija)[.!?]*)?"
+    r"[,.!?]*(?: (?:confira|verifique|corrija|pesquise)(?: novamente| de novo)?[.!?]*)?"
 )
 _MARKER = re.compile(r"^(?:na verdade[,!: ]|corrigindo[,!: ]|(?:voce|vc) errou\b|(?:voce|vc) se confundiu\b)")
 

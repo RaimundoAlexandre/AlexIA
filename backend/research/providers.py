@@ -1655,6 +1655,26 @@ def safe_requested_place_page(value: str) -> str | None:
     return url
 
 
+def registered_page(url, subject):
+    """Only curated first-party hosts and public page paths, never arbitrary URLs."""
+    if not isinstance(url, str) or not url.isascii() or len(url) > 240:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        if (parsed.scheme != "https" or parsed.netloc != host or parsed.query or parsed.fragment
+                or not re.fullmatch(r"/[a-zA-Z0-9_./~-]+", parsed.path)
+                or ".." in parsed.path or "//" in parsed.path or query_contains_personal_data(url)):
+            return False
+        return any((host in {domain, "www." + domain} or host in {"docs.python.org", "docs.microsoft.com"}
+                    and host == "docs." + domain)
+                   and any(re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                                     _normalized_search_text(subject)) for alias in aliases)
+                   for aliases, domain in _OFFICIAL_DOMAIN_ALIASES)
+    except ValueError:
+        return False
+
+
 def _same_requested_page(url: str, requested: str) -> bool:
     try:
         a, b = urllib.parse.urlparse(url), urllib.parse.urlparse(requested)
@@ -1684,6 +1704,10 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
         return True
     for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
         if publisher != official_domain:
+            continue
+        # Hosted editors, forums and user pages do not speak for the project.
+        if _source_host(source) in {"docs.google.com", "sites.google.com", "groups.google.com",
+                                    "answers.microsoft.com", "discuss.python.org", "community.openai.com"}:
             continue
         if any(
             re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", normalized_query)
@@ -1789,6 +1813,10 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
     ]
     def term_matches(term: str) -> bool:
+        # A property label need not be repeated verbatim in a factual sentence.
+        if term in {"criador", "criadora", "creator"} and re.search(
+                r"\b(?:criad[oa]|criou|created|creator|designed|desenvolvid[oa]|developed)\b", page_text):
+            return True
         variants = {term, term.rstrip("s")}
         compact_page_text = re.sub(r"[^a-z0-9]", "", page_text)
         return any(
@@ -1881,7 +1909,7 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         "documentation", "docs", "tutorial", "reference", "manual", "guide",
         "standard", "specification", "regulation", "policy", "research",
         "study", "report", "statistics", "dataset", "biography", "profile",
-        "support", "safety", "security", "press", "news", "event",
+        "support", "safety", "security", "press", "news", "event", "faq", "origins",
         "a cidade", "o municipio", "municipio", "conheca",
     )
     return any(marker in path or marker in title for marker in topical_markers)
@@ -2081,7 +2109,7 @@ def search_tavily(
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    if requested_page and not safe_requested_place_page(requested_page):
+    if requested_page and not (safe_requested_place_page(requested_page) or registered_page(requested_page, safe_query)):
         raise ResearchError("O endereço indicado não é uma página institucional HTTPS válida.")
     if foundation_domain and (authorized or requested_page or topic != "general"
                               or _suggest_official_domains(safe_query) != (foundation_domain,)):

@@ -112,7 +112,7 @@ from backend.providers.generation_guard import (
     local_generation_gate,
 )
 from backend.research.providers import (execute_research, get_research_status,
-                                        safe_requested_place_page, place_overview_source,
+                                        safe_requested_place_page, place_overview_source, registered_page, _same_requested_page,
                                         query_contains_personal_data, _publisher_key)
 from backend.research.favicons import fetch_favicon, public_hostname
 
@@ -1920,6 +1920,7 @@ def _send_message(
     fact_recheck = None
     universal_target = None
     universal_previous_plan = None
+    typed_interpretation = None
     universal_batch_result = None
     universal_batch_clarify = False
     universal_clarification_of = None
@@ -1932,6 +1933,8 @@ def _send_message(
     universal_prior = False
     universal_attempted = False
     municipal_fact = None
+    page_statement = None
+    registered_retry = None
     requested_page: str | None = None
     page_correction_reply: str | None = None
     place_summary_plan = []
@@ -2116,13 +2119,46 @@ def _send_message(
                 r"\b(?:link|site|fonte) oficial\b|\b(?:atualize|troque|substitua|corrija|verifique) "
                 r"(?:a |essa |esta |o |sua |seu )?(?:fonte|link|site)\b", normalized_content))
             urls = list(dict.fromkeys(url.rstrip(".,;)]") for url in re.findall(r"https://[^\s<>\[\]()]+", content)))
+            refers_page = bool(re.search(r"\b(?:essa|esta|nessa|dessa|a) (?:fonte|pagina|link)\b", normalized_content))
+            if not urls and refers_page and source_correction and not private_turn:
+                prior = db.execute("SELECT research_metadata FROM messages WHERE conversation_id=? "
+                                   "AND role='assistant' AND id<? ORDER BY id DESC LIMIT 1",
+                                   (conversation_id, user_message_id)).fetchone()
+                previous = _stored_research_metadata(prior[0]) if prior else {}
+                links = [s.get("url") for s in (previous.get("sources") or [])
+                         if isinstance(s, dict) and isinstance(s.get("url"), str)
+                         and s.get("shown_to_model") is not False]
+                if len(links) == 1 and (knowledge_municipal.page_target(links[0]) or previous.get("universal_plan")):
+                    urls = links
             # A bare pasted URL (also Markdown autolink) identifies the exact
             # municipal page. Never ask Qwen to pretend it opened the page.
             url_only = bool(urls and len(urls) == 1 and
                             re.fullmatch(r"(?:https://[^\s<>]+|\[[^\]]+\]\(https://[^\s<>]+\))", content.strip()))
             page = safe_requested_place_page(urls[0]) if len(urls) == 1 else None
             host_target = _municipal_page_target(page) if page else None
-            if urls and (source_correction or (url_only and host_target)):
+            inline = content.replace(urls[0], "").strip() if len(urls) == 1 else ""
+            if len(urls) == 1 and (source_correction or refers_page or url_only or "?" in inline) and not host_target:
+                if (provider == "local" and sinapse_enabled and not private_turn
+                        and not question_analysis.external_search_prohibited):
+                    target = knowledge_universal.correction_target(
+                        db, conversation_id, user_message_id, private=_private_text)
+                    pinned = knowledge_universal.correction_plan(db, conversation_id, target, private=_private_text)
+                    if target and not pinned:
+                        pinned = knowledge_universal.compatible_plan(
+                            knowledge_general.parse_question(target[0], allow_search=True, private=_private_text))
+                    if (registered_page(urls[0], inline) and "?" in inline
+                            and knowledge_universal.eligible(inline, private=_private_text)):
+                        page_statement, registered_retry = inline, urls[0]
+                        question_analysis = analyze_question(inline)
+                    elif (pinned and registered_page(urls[0], pinned.subject)
+                            and not analyze_question(target[0]).external_search_prohibited):
+                        universal_target, universal_previous_plan = target, pinned
+                        registered_retry = urls[0]
+                        question_analysis = analyze_question(target[0])
+                if not registered_retry and (source_correction or refers_page or url_only):
+                    page_correction_reply = ("Não consegui confirmar que a página pertence à entidade da pergunta. "
+                                             "Informe o assunto e uma página oficial HTTPS correspondente.")
+            elif urls and (source_correction or ((url_only or refers_page) and host_target)):
                 recent_users = db.execute(
                     "SELECT content FROM messages WHERE conversation_id=? AND role='user' "
                     "AND generation_status='completed' AND id<? ORDER BY id DESC LIMIT 4",
@@ -2130,7 +2166,7 @@ def _send_message(
                 ).fetchall()
                 previous_target = next((target for row in recent_users
                     if (target := public_place_subject(normalize_place_text(row["content"])))), None)
-                compatible = (not source_correction or previous_target is None
+                compatible = (url_only or previous_target is None
                               or previous_target == host_target)
                 if (page and host_target and compatible and not question_analysis.external_search_prohibited
                         and not private_turn):
@@ -2324,7 +2360,7 @@ def _send_message(
             batch_window = None
             batch_result = None
             learning_query = fact_recheck.query if fact_recheck else content
-            if (sinapse_enabled and provider == "local" and not context_free and not universal_previous_plan
+            if (sinapse_enabled and provider == "local" and not context_free and not universal_previous_plan and not registered_retry
                     and literal_message_reply is None and not archived_artifact_context
                     and not referenced_message_context and not private_turn
                     and not question_analysis.requires_current_information
@@ -2364,7 +2400,13 @@ def _send_message(
                     elif not question_analysis.explicit_search_requested or fact_recheck:
                         learned_answer = knowledge_learning.learned_foundation_reply(db, learning_query)
                         if learned_answer is None and not general_question:
-                            learned_answer = knowledge_general.creator_lookup(db, learning_query, private=_private_text)
+                            creators = knowledge_general.creator_questions(learning_query, private=_private_text)
+                            if creators:
+                                plans = tuple(knowledge_universal.stored_creator_plan(db, q) for q in creators)
+                                if all(plans):
+                                    typed_interpretation = knowledge_universal.Interpretation(plans, multiple=True)
+                                else:
+                                    learned_answer = knowledge_general.creator_lookup(db, learning_query, private=_private_text)
                         if (learned_answer is None and not general_question and not requested_page
                                 and not place_summary_plan and (not source_retry_query or fact_recheck)):
                             learned_answer = knowledge_municipal.lookup(db, learning_query, private=_private_text)
@@ -2545,7 +2587,11 @@ def _send_message(
                     logger.info("Interpretação em lote indisponível (%s)", type(exc).__name__)
             candidates = knowledge_batch.candidates_from_proposal(
                 batch_window, proposal, private=_private_text)
-            if any(candidates):
+            if (not batch_window.semantic_slots and generation_lease is not None
+                    and generation_budget.remaining >= 2
+                    and knowledge_universal.eligible(content, private=_private_text)):
+                typed_interpretation = knowledge_open_batch.from_candidates(candidates)
+            if any(candidates) and not typed_interpretation:
                 with connect() as db:
                     batch_result = knowledge_batch.prepare(
                         db, conversation_id, candidates,
@@ -2630,8 +2676,13 @@ def _send_message(
         def open_interpretation(statement):
             with connect() as db:
                 prompt = knowledge_universal.interpretation_prompt(db, statement, private=_private_text)
-            return knowledge_universal.parse_interpretation(
+            recovered = knowledge_open_batch.recover_clauses(
+                knowledge_universal.Interpretation(()), statement, private=_private_text)
+            if recovered.plans:
+                return recovered
+            parsed = knowledge_universal.parse_interpretation(
                 open_proposal(prompt, statement), statement, private=_private_text)
+            return parsed
 
         def open_interpret(statement):
             result = open_interpretation(statement)
@@ -2641,13 +2692,16 @@ def _send_message(
             evidence = knowledge_universal.sources(metadata, plan=plan, fresh_required=fresh, private=_private_text)
             if len(evidence) < 2 and not any(source.official for source in evidence):
                 return ()
+            literal = knowledge_universal.literal_facts(plan, evidence, private=_private_text)
+            if literal:
+                return literal
             output = open_proposal(knowledge_universal.VERIFY_PROMPT,
                                    knowledge_universal.verification_input(plan, evidence))
             return knowledge_universal.verified_facts(plan, output, evidence, private=_private_text)
 
         # Open-relation path for public questions and spontaneous claims not
         # handled by existing verifiers. All decisions share the request budget.
-        universal_input = universal_target[0] if universal_target else learning_query
+        universal_input = page_statement or (universal_target[0] if universal_target else learning_query)
         universal_curated = None
         if (sinapse_enabled and provider == "local" and not universal_target and not fact_recheck
                 and not context_free and not learned_answer and not intake and not general_question
@@ -2658,35 +2712,42 @@ def _send_message(
             universal_curated = sinapse.consult(
                 content, replace(question_analysis, requires_web_search=False), history=history)
         if (sinapse_enabled and provider == "local" and generation_lease is not None
-                and generation_budget.remaining >= (2 if universal_prior or universal_previous_plan else 3)
+                and generation_budget.remaining >= (2 if typed_interpretation or universal_prior or universal_previous_plan else 3)
                 and not private_turn and not intake_private
-                and (operation_mode == "hybrid" or universal_available or universal_target or universal_prior)
-                and not (universal_curated and (universal_curated.verified_answer or universal_curated.context)
+                and (typed_interpretation or operation_mode == "hybrid" or universal_available or universal_target or universal_prior)
+                and not (not registered_retry and not typed_interpretation and not universal_target
+                         and universal_curated and (universal_curated.verified_answer or universal_curated.context)
                          and not knowledge_universal.explicit_multi_hint(universal_input))
                 and not learned_answer and not learned_context
                 and (universal_previous_plan or universal_prior or (not intake and
                      (not general_question or general_question.relation == "public_type")))
                 and not batch_result
                 and not python_review_context and not requested_page and not place_summary_plan
+                and (universal_target or not knowledge_municipal.target_for(content))
                 and not archived_artifact_context and not referenced_message_context
                 and literal_message_reply is None and learning_capability_reply is None
                 and direct_reply is None and not question_analysis.requires_current_information
-                and (universal_target or universal_prior or (not context_free
+                and (registered_retry or typed_interpretation or universal_target or universal_prior or (not context_free
                      and not question_analysis.requires_conversation_context
                      and question_analysis.topic in {"general", "technical_advice", "programming"}
                      and (question_analysis.intent in {"general_question", "continuity_follow_up"}
                           or (question_analysis.intent in {"programming_help", "technical_advice"}
-                              and knowledge_universal.multiple_hint(universal_input)))))
+                              and (knowledge_universal.multiple_hint(universal_input)
+                                   or re.match(r"^(?:quem|quando|em que ano)\b", normalize_place_text(universal_input)))))))
                 and not knowledge_learning.foundation_subject(universal_input, allow_search=True)
                 and knowledge_universal.eligible(universal_input, private=_private_text)):
             try:
                 universal_attempted = True
-                if universal_previous_plan:
+                if page_statement:
+                    universal_plan = open_interpret(page_statement)
+                    if universal_plan and not registered_page(registered_retry, universal_plan.subject):
+                        universal_plan = None
+                elif universal_previous_plan:
                     universal_plan = universal_previous_plan
                 elif universal_prior:
                     universal_plan = universal_legacy_plan
                 else:
-                    interpretation = open_interpretation(universal_input)
+                    interpretation = typed_interpretation or open_interpretation(universal_input)
                     if interpretation.multiple:
                         allow_web = operation_mode == "hybrid" and not question_analysis.external_search_prohibited
                         with connect() as db:
@@ -2724,7 +2785,7 @@ def _send_message(
                         else:
                             cached = knowledge_universal.lookup(db, universal_plan, private=_private_text)
                     if universal_plan:
-                        universal_recheck = bool(universal_target or fact_recheck or
+                        universal_recheck = bool(registered_retry or universal_target or fact_recheck or
                                                  correction_review._MARKER.match(normalize_place_text(content)))
                         agrees = bool(universal_plan.claimed_value and any(
                             normalize_place_text(fact.value) == normalize_place_text(universal_plan.claimed_value)
@@ -2749,10 +2810,15 @@ def _send_message(
                             try:
                                 _, research_metadata = execute_research(
                                     universal_plan.query, topic="general",
+                                    **({"requested_page": registered_retry} if registered_retry else {}),
                                     **({"fresh": True} if universal_recheck or (cached and force) else {}))
                             except Exception:
                                 research_metadata = {"status": "error", "sources": [],
                                                      "notice_in_response": True}
+                            if registered_retry and isinstance(research_metadata, dict):
+                                research_metadata["sources"] = [
+                                    s for s in research_metadata.get("sources", []) if isinstance(s, dict)
+                                    and _same_requested_page(s.get("url"), registered_retry)]
                             universal_facts = open_verify(universal_plan, research_metadata,
                                                           universal_recheck or bool(cached and force))
                             direct_reply = ("\n".join(fact.render(citations=True) for fact in universal_facts)
@@ -2764,6 +2830,8 @@ def _send_message(
                             if universal_facts and research_metadata.get("status") == "insufficient_sources":
                                 research_metadata["status"] = "ok"
                             research_metadata["universal_plan"] = universal_plan.audit()
+                            if registered_retry:
+                                research_metadata["registered_page_check"] = True
                             research_metadata["factual_evidence_status"] = "corroborated" if universal_facts else "withheld"
                             research_metadata["learning_decision"] = "pending" if universal_facts else "not_supported"
                             if universal_target:
@@ -2774,6 +2842,8 @@ def _send_message(
                             research_audit_reply = None
             except (LocalModelError, sqlite3.Error, ValueError, TypeError, OSError) as exc:
                 logger.info("Aprendizado aberto indisponível (%s)", type(exc).__name__)
+        if registered_retry and not direct_reply:
+            direct_reply = "Não consegui verificar a página indicada. Nenhuma correção foi confirmada."
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
@@ -3614,6 +3684,11 @@ def _send_message(
             generation_budget.used,
         )
         if isinstance(research_metadata, dict) and "learning_decision" in research_metadata:
+            if universal_batch_result:
+                logger.info("Aprendizado SINAPSE: mensagem_id=%s buscas=%d itens=%s",
+                            assistant_message_id, universal_batch_result.searches,
+                            [(item.slot, item.status, item.diagnostic or item.decision, item.eligible_sources)
+                             for item in universal_batch_result.items])
             logger.info("Aprendizado SINAPSE: decisao=%s revisao_id=%s mensagem_id=%s",
                         research_metadata["learning_decision"],
                         fact_recheck.original_message_id if fact_recheck else "-",

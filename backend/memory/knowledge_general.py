@@ -470,7 +470,7 @@ def creator_questions(text, *, private=query_contains_personal_data):
     match = re.fullmatch(r"quem criou (.+?)[?!.]*", text.strip(), re.I)
     if not match:
         return None
-    subjects = re.split(r"\s+e\s+", match[1], flags=re.I)
+    subjects = re.split(r",\s+|\s+e\s+", match[1], flags=re.I)
     if not 1 <= len(subjects) <= 3:
         return None
     if not all(_safe_name(subject, private) for subject in subjects):

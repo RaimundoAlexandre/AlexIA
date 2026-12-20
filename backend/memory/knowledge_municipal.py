@@ -68,7 +68,7 @@ def observation(query, metadata, *, requested_page=None, private=query_contains_
     city = re.escape(name)
     facts = []
     for source in (metadata.get("sources") or [])[:8]:
-        if not isinstance(source, dict) or source.get("source_role") != "official_entity_domain":
+        if not isinstance(source, dict) or source.get("source_role") not in {"official_entity_domain", "institutional_primary"}:
             continue
         url, snippet, citation = source.get("url"), source.get("snippet"), source.get("citation_id")
         if (not isinstance(url, str) or private(url) or page_target(url) != target

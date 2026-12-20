@@ -36,6 +36,10 @@ requisitos transversais, não etapas adiáveis.
   seletiva e recuperação Local; correções ambíguas exigem identificar o
   item. Aliases de entidades e validação real com Qwen/Tavily permanecem
   pendentes. Não considerar prioridade 2 concluída por testes simulados.
+- Reteste prioritário do chat 130 após as correções de 20/12. Conferir
+  página oficial exata, correção seletiva e leitura em outro chat após
+  reinício. Exigir evento aceito, fato verificado e recuperação sem busca.
+  Conferir por item os motivos de recusa no log. Ver P04_LEARNING_AUDIT.md.
 - Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.

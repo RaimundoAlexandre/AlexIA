@@ -38,6 +38,8 @@ class Item:
     fresh: bool = False
     searched: bool = False
     decision: str = ""
+    diagnostic: str = ""
+    eligible_sources: int = 0
 
 
 @dataclass
@@ -97,7 +99,9 @@ class Batch:
         statuses = []
         for item in self.items:
             statuses.append({"slot": item.slot, "status": item.status,
-                             "learning_decision": item.decision or item.status})
+                             "learning_decision": item.decision or item.status,
+                             "reason": item.diagnostic or item.status,
+                             "eligible_sources": item.eligible_sources})
             if item.plan and item.status not in {"private", "unresolved", "ambiguous"}:
                 plans.append(item.plan.audit())
             if item.status == "verified" and item.decision != "deduplicated":
@@ -120,6 +124,41 @@ class Batch:
             "universal_batch": {"plans": plans, "items": statuses, "searches": self.searches,
                                 "has_more": self.has_more},
         }
+
+
+def recover_clauses(interpretation, text, *, private=query_contains_personal_data):
+    """Reuse deterministic public parsers when the model lost a coordinated claim."""
+    if (not universal.eligible(text, private=private) or "?" in text
+            or not universal.multiple_hint(text) or interpretation.has_more):
+        return interpretation
+    parts = re.split(r"\s+e\s+|;\s*|(?<=[.!])\s+", text.strip(), flags=re.I)
+    if not 2 <= len(parts) <= 3:
+        return interpretation
+    # Portuguese ellipsis: the next clause can omit the repeated property.
+    prefix = re.match(r"^((?:a|o) [\w-]+) (?:do|da|de) ", parts[0], re.I)
+    plans = []
+    for part in parts:
+        if prefix and re.match(r"^(?:o|a) (?:do|da|de) ", part, re.I):
+            part = prefix[1] + part[1:]
+        candidate = knowledge_intake.detect(part, private=private)
+        plan = universal.compatible_plan(candidate.question) if candidate else None
+        if not plan or not universal._contains(text, plan.subject):
+            return interpretation
+        plans.append(replace(plan, kind="statement", claimed_value=candidate.value))
+    return universal.Interpretation(tuple(plans), multiple=True)
+
+
+def from_candidates(candidates):
+    """Keep the inexpensive typed interpretation and use the common proof gate."""
+    if len(candidates) < 2 or not all(candidates):
+        return None
+    plans = []
+    for candidate in candidates:
+        plan = universal.compatible_plan(candidate.question)
+        if not plan:
+            return None
+        plans.append(replace(plan, kind="statement", claimed_value=candidate.value))
+    return universal.Interpretation(tuple(plans), multiple=True)
 
 
 def prepare(db, conversation_id, interpretation, *, allow_web, explicit_search=False,
@@ -228,10 +267,17 @@ def research(batch, execute_research, *, private=query_contains_personal_data):
                 selected.append(replace(source, id=ident, text=excerpt))
                 if len(selected) == 2:
                     break
+            item.eligible_sources = len(selected)
             if len(selected) >= 2 or any(s.official for s in selected):
                 item.evidence = tuple(selected)
+                item.facts = universal.literal_facts(item.plan, item.evidence, private=private)
+                if item.facts:
+                    item.status = "verified"
             else:
                 item.status = "unavailable" if stopped or metadata.get("status") == "error" else "not_supported"
+                item.diagnostic = ("single_non_authoritative" if selected else
+                                   "excerpt_unusable" if candidates else
+                                   "source_filter" if metadata.get("sources") else "no_sources")
 
 
 def verification_input(batch):
@@ -248,6 +294,7 @@ def verification_input(batch):
                              ensure_ascii=False, separators=(",", ":"))
         if len(payload) > MAX_INPUT:
             item.status = "limit"
+            item.diagnostic = "packet_limit"
             continue
         rows.append(row)
         sources = proposed_sources
@@ -277,6 +324,10 @@ def verify(batch, output, *, private=query_contains_personal_data):
             continue
         facts = () if item.slot in duplicate else universal.verified_facts(
             item.plan, json.dumps(indexed.get(item.slot, []), ensure_ascii=False), item.evidence, private=private)
+        if not facts:
+            item.diagnostic = ("model_unavailable" if not output else
+                               "invalid_model_output" if item.slot not in indexed or item.slot in duplicate else
+                               "no_claim" if not indexed[item.slot] else "invalid_proof")
         item.facts = facts
         item.status = "verified" if facts else "not_supported"
 
@@ -373,6 +424,9 @@ def correction_plan(db, conversation_id, target, correction, before, *, private=
     plans = [universal.parse_plan(json.dumps(item), target[0], private=private)
              for item in batch.get("plans", []) if isinstance(item, dict)]
     plans = [p for p in plans if p]
+    if not plans:
+        recovered = recover_clauses(universal.Interpretation(()), target[0], private=private)
+        plans = list(recovered.plans)
     subject_matches = [p for p in plans if universal._contains(correction, p.subject)]
     candidates = subject_matches or [p for p in plans if universal._contains(correction, p.property)]
     if len(candidates) > 1:

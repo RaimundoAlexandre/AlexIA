@@ -774,3 +774,51 @@ aprovados. A suíte usou a dependência Pyflakes 4.1.0 já instalada em
 ambiente de verificação, sem alteração das dependências do projeto.
 Não foram feitas chamadas reais ao Qwen, Tavily ou medição de hardware;
 a CI permanece não acionada. Validação manual real ainda necessária.
+
+## Revisão estrutural: protocolo aberto de aprendizagem (20/12/2026)
+
+**Causa raiz:** o fluxo anterior escolhia relações reconhecidas em código antes
+de interpretar o conhecimento; novas frases/assuntos exigiam novos padrões.
+A cobertura automatizada desses casos não demonstrava capacidade generalista.
+
+Primeira integração de um protocolo independente de assunto
+(`backend/memory/knowledge_universal.py`):
+
+- O Qwen interpreta o assunto literal e a propriedade aberta, classifica no
+  catálogo aprovado e distingue perguntas, afirmações e os casos inelegíveis;
+  não recebe autorização para gravar fatos ou aceitar o valor do usuário.
+- O orquestrador consulta os registros da SINAPSE, reutiliza conhecimento
+  verificado e, no Híbrido, faz uma pesquisa neutra quando necessário.
+  Não consulta rede em modo Local. Contestações adjacentes recuperam a pergunta
+  original, permitem pesquisa fresca e atualização mediante nova corroboração.
+- O mesmo Qwen propõe fatos atômicos com citações e trechos literais; Python
+  exige que assunto e valor estejam nos trechos, confere origem, visibilidade,
+  privacidade, independência mínima e rejeita cópias e citações inventadas.
+  Não há autorização para gravar a resposta livre do modelo.
+- Usam-se as tabelas e o diário existentes (prefixo de relação
+  `universal:`), sem novo banco, modelo ou categoria. Cada fato mantém valor,
+  fontes, trechos, data e estado; persistência ocorre na transação da resposta.
+  Validade inicial conservadora de 30 dias, revalidação somente sob demanda.
+- O orçamento compartilhado de três tentativas e o contexto de 4096 tokens
+  permanecem; a nova rota admite até duas inferências estruturadas e uma
+  pesquisa por turno. O modo Local sem registros abertos não faz inferência
+  adicional apenas para consultar uma projeção vazia. Respostas verificadas
+  usam os valores aprovados, não uma síntese factual livre.
+- Os seis testes dirigidos usam fontes e propostas simuladas; incluem
+  relações não cadastradas em entretenimento, ciência, literatura e cultura,
+  privacidade, rejeição de evidências falsas/copiadas, uma correção
+  persistida, exclusão do chat e recuperação Local em nova conversa.
+
+**Limitações e próximos passos:** esta é uma integração inicial, não a
+conclusão da aprendizagem universal. Os verificadores legados ainda têm
+precedência; migrar progressivamente as rotas de pesquisa, URLs indicadas,
+afirmações múltiplas de assuntos diferentes e respostas não cobertas para o
+mesmo protocolo. Resolver identidades/aliases e propriedades semanticamente
+equivalentes, aceitar autoridade oficial competente sem segunda fonte quando
+comprovável, calibrar validade por volatilidade e distinguir divergência
+explícita de ausência de evidência. A verificação semântica pelo próprio
+Qwen pode falhar apesar das verificações literais; é necessário medir
+precisão e cobertura com o modelo real, fontes independentes e testes
+cegos em temas nunca cadastrados. Medir desempenho no dispositivo do
+proprietário e evitar declarar aprendizado a partir de resposta correta
+isolada. Nenhum teste real com o GGUF/Tavily foi realizado neste ambiente.

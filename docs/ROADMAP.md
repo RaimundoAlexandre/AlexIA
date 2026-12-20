@@ -16,6 +16,16 @@ requisitos transversais, não etapas adiáveis.
 | 6 | Otimizar desempenho e consumo de hardware. | Pendente: medição final. |
 | 7 | Realizar testes automatizados e os 100 testes manuais. | Testes direcionados a cada mudança; validação final pendente. |
 
+- **Revisão estrutural da prioridade 2:** abandonar a expansão por relações
+  específicas como estratégia principal. Implementar um protocolo generalista
+  de interpretação, identificação, verificação, correção e recuperação
+  fundamentado em fatos atômicos abertos, usando Qwen, Python e a SINAPSE
+  existente. A primeira integração está em andamento; os caminhos legados
+  continuam ativos até migração validada. Priorizar desambiguação, evidência
+  competente, correções reais, múltiplas afirmações e reutilização semântica.
+  Comprovar persistência e recuperação com assuntos inéditos em ambos os
+  modos, após exclusão do chat e reinício, antes de aprovar aprendizagem.
+  Ver auditoria P04; painel SINAPSE permanece como apoio prioritário.
 - Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.

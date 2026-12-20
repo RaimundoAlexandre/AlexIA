@@ -435,3 +435,18 @@ São testes locais de Python/SQLite com respostas Qwen simuladas. Ainda
 do aprendizado em produção nem migração de bancos antigos. O ensaio
 cria um banco separado a cada execução. Mantidos 4096 tokens, limite de
 chamadas, fontes, pastas de relatório e projeto original intacto.
+
+### Validação real após aprovação v4
+
+`live_4b.py --executar` usa somente o Qwen3.5-4B já instalado no
+laboratório (verificação SHA-256, sem download). Não repete o corpus
+sintético. Exige Tavily configurado na instalação original, lida em modo
+somente leitura. Conversa natural, busca aberta, fonte oficial, retomada
+contextual, mudança de assunto, contestação falsa e duas novas conversas
+sem rede após reiniciar o servidor e reabrir o SQLite experimental.
+Valores esperados são usados apenas na avaliação. Até seis chamadas
+Tavily permitidas; nenhuma chamada de busca no segundo servidor.
+Relatório em `Logs/validacao-real-*/report.json`. As métricas de hardware
+neste roteiro são amostras por turno, não monitoramento contínuo.
+O teste automatizado do roteiro simula Qwen e Tavily e usa SQLite real;
+a validação de campo requer a execução no Windows.

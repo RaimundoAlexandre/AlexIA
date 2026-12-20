@@ -570,3 +570,16 @@ persistência, com rastreabilidade mínima e sem dados pessoais. Planejar
 diagnóstico da seleção de fontes e medição separada de tempo de
 inicialização/geração/pesquisa em execução real. Nenhuma mudança de
 código, prioridade, testes ou configuração nesta etapa.
+
+**Requisito reafirmado pelo proprietário:** mesmo em modo Híbrido,
+o ciclo de aprendizado e a recuperação SINAPSE devem funcionar.
+O teste offline é complementar, não solução para falhas no Híbrido.
+Com SINAPSE ativa e modelo local: testar primeiro a recuperação de
+fatos verificados em ambos os modos, sem pesquisa redundante no Híbrido;
+testar aprendizado de um fato novo e correção mediante evidências
+permitidas no Híbrido, seguidos de recuperação em ambos os modos
+após reinício; testar abstenção segura quando não há evidência e
+ausência de rede no Local. Preservar a mesma persistência, categorias,
+privacidade e orçamento de recursos; não forçar consulta da SINAPSE
+em saudações ou tarefas para as quais não há conhecimento pertinente.
+A validação integrada real permanece pendente nos dois modos.

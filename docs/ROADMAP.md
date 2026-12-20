@@ -20,6 +20,17 @@ requisitos transversais, não etapas adiáveis.
   validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
   nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.
   Python controla decisões determinísticas; Qwen interpreta quando necessário.
+- Paridade de aprendizado e recuperação nos modos Local e Híbrido
+  (requisito reafirmado pelo proprietário em 20/12/2026): ambos, com
+  SINAPSE ativada e modelo local, devem identificar, classificar, consultar,
+  recuperar e aplicar conhecimentos persistidos. O Híbrido deve consultar
+  a SINAPSE primeiro e pesquisar apenas quando necessário e permitido,
+  verificar, corrigir e atualizar com evidências e persistir resultados
+  válidos para uso em ambos os modos. O Local não acessa a Internet:
+  aproveita evidências locais, não confirma fatos novos sem suporte e
+  informa limitações. A mudança de modo não deve invalidar nem duplicar
+  conhecimento. Testar os dois modos e a transição após reinício; não
+  considerar aprovação offline suficiente para aprovar o Híbrido.
 - Validação seletiva: fonte oficial competente pode bastar para sua própria
   informação; reproduções da mesma origem não são evidências independentes.
   Deduplicar antes de pesquisar, não reaprender respostas geradas, impedir

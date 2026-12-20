@@ -9,7 +9,7 @@ requisitos transversais, não etapas adiáveis.
 | Ordem | Prioridade | Situação |
 | --- | --- | --- |
 | 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
-| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento: primeiro ciclo restrito de fatos históricos; [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Auditoria de conflitos, recuperação e privacidade do ciclo histórico com 978 testes locais aprovados. Cobertura generalista pendente. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
 | 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
 | 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
 | 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
@@ -31,7 +31,7 @@ requisitos transversais, não etapas adiáveis.
   inferida fica para o futuro. Documentos pessoais, endereços, telefones,
   e-mails, credenciais e dados bancários sensíveis somente em contexto
   temporário; impedir persistência em histórico, logs, caches e aprendizado,
-  e transmissão automática a serviços externos. Implementação e testes pendentes.
+  e transmissão automática a serviços externos. Proteções parciais no chat e nas avaliações. Cobertura global e validação ainda pendentes.
 - Manter 4096 tokens, 16 GB RAM, 8 GB VRAM, 40 GB totais, portabilidade,
   funcionamento offline e ausência de serviços pagos. CI permanece conforme
   o estado existente; não executar bateria de 10 mil testes. Banco oficial

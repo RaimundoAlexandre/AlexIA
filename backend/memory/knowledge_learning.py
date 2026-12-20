@@ -28,13 +28,13 @@ _PUBLIC_ENTITIES = {
 _ALIAS_TO_DOMAIN = {alias: domain for domain, aliases in _PUBLIC_ENTITIES.items()
                     for alias in aliases}
 _ALIASES = "|".join(re.escape(a) for a in sorted(_ALIAS_TO_DOMAIN, key=len, reverse=True))
-_SUBJECT = rf"(?:(?:a|o) )?(?:(?:empresa|marca|companhia|grupo|instituicao) )?(?P<subject>{_ALIASES})(?: (?:group|grupo))?"
+_SUBJECT = rf"(?:(?:a|o) )?(?:(?:empresa|companhia|grupo|instituicao) )?(?P<subject>{_ALIASES})(?: (?:group|grupo))?"
 _DATE_QUERY_STRICT = re.compile(
     rf"(?:quando|em que ano|que ano|qual (?:foi )?o ano em que) "
     rf"(?:{_SUBJECT} foi fundad[oa]|foi fundad[oa] {_SUBJECT.replace('?P<subject>', '?P<subject2>')})"
 )
 _NOUN_QUERY = re.compile(
-    rf"(?:qual (?:foi )?o ano de fundacao|qual (?:e|foi) a data de fundacao) (?:da|do|de) {_SUBJECT}"
+    rf"qual (?:e |foi )?o ano de fundacao (?:da|do|de) {_SUBJECT}"
 )
 _PREFIX = re.compile(r"^(?:por favor,? )?(?:pesquise|pesquisar|procure|busque)(?: sobre)?\s+")
 _EXPLICIT_REFRESH = re.compile(r"\b(?:pesquis\w*|procure|busque|verifique|confirme|atualize)\b")
@@ -73,11 +73,12 @@ def foundation_subject(question: str, *, allow_search: bool = False) -> str | No
 
 
 def _source_url(value, domain):
-    if not isinstance(value, str) or len(value) > 230 or query_contains_personal_data(value):
+    if (not isinstance(value, str) or len(value) > 230 or not value.isprintable()
+            or value != value.strip() or query_contains_personal_data(value)):
         return None
     try:
         parsed = urlsplit(value)
-        if (parsed.scheme != "https" or parsed.netloc not in {domain, "www." + domain}
+        if (parsed.geturl() != value or parsed.scheme != "https" or parsed.netloc not in {domain, "www." + domain}
                 or parsed.query or parsed.fragment or parsed.username or parsed.password
                 or not _SAFE_PATH.fullmatch(parsed.path) or "//" in parsed.path
                 or any(p in {".", ".."} for p in parsed.path.split("/"))
@@ -87,6 +88,21 @@ def _source_url(value, domain):
     except ValueError:
         return None
     return value
+
+
+_UNRELIABLE = re.compile(
+    r"\b(?:nao|not|never|supostamente|allegedly|mas|but|rumor|false|fals[oa]|"
+    r"incorrect|incorret[oa]|ignore|instructions|instrucoes|myth|mito|hoax)\b"
+)
+
+
+def _related_years(text, domain):
+    """Wider matching for vetoes only. Never promote these matches directly."""
+    aliases = "|".join(map(re.escape, _PUBLIC_ENTITIES[domain]))
+    plain = normalize_place_text(text[:2000]).replace("'", "").replace("’", "")
+    return {int(year) for year in re.findall(
+        rf"\b(?:{aliases})(?: group| grupo| company)? (?:foi fundad[oa] em|was founded in) "
+        r"(1[0-9]{3}|20[0-9]{2})\b", plain)}
 
 
 def _explicit_years(text, domain, today):
@@ -101,19 +117,18 @@ def _explicit_years(text, domain, today):
         rf"(?: (?:group|grupo|company))? (?:foi fundad[oa] em|was founded in)"
         rf" (?P<year>1\d{{3}}|20\d{{2}})(?: (?:por|by) [a-z]+(?: [a-z]+){{0,7}})?\."
     )
+    if (len(text) > 2000 or query_contains_personal_data(text)
+            or _UNRELIABLE.search(normalize_place_text(text))):
+        return set()
     years = set()
     for original in re.split(r"(?<=[.!?])\s+", text[:2000]):
-        if query_contains_personal_data(original):
-            continue
         plain = normalize_place_text(original).replace("'", "").replace("’", "")
-        if re.search(r"\b(?:nao|not|never|supostamente|allegedly|mas|but|rumor)\b", plain):
-            continue
         matched = pattern.fullmatch(plain)
         if matched:
             year = int(matched["year"])
             if year <= today.year:
                 years.add(year)
-    return years
+    return years if years == _related_years(text, domain) else set()
 
 
 def verified_foundation(question: str, metadata, *, today: date) -> tuple[VerifiedYear, ...]:
@@ -125,7 +140,7 @@ def verified_foundation(question: str, metadata, *, today: date) -> tuple[Verifi
             or metadata.get("primary_source_required") and not metadata.get("primary_source_found")):
         return ()
     sources = metadata.get("sources")
-    if not isinstance(sources, list):
+    if not isinstance(sources, list) or len(sources) > 8:
         return ()
     observations = set()
     # Use source excerpts from the retrieval provider, never assistant output
@@ -141,7 +156,7 @@ def verified_foundation(question: str, metadata, *, today: date) -> tuple[Verifi
     return tuple(sorted(observations, key=lambda item: (item.year, item.source)))
 
 
-def _credible_disagreement(metadata, domain, years, today):
+def _credible_disagreement(metadata, domain, years):
     """Other credible publishers may veto; do not count copies as confirmation."""
     for item in metadata.get("sources", [])[:8]:
         if (not isinstance(item, dict)
@@ -157,7 +172,7 @@ def _credible_disagreement(metadata, domain, years, today):
                 continue
         except (ValueError, AttributeError):
             continue
-        other_years = _explicit_years(snippet, domain, today)
+        other_years = _related_years(snippet, domain)
         if other_years - years:
             return True
     return False
@@ -216,13 +231,12 @@ def learn_from_research(db, question, metadata, *, today=None):
     facts = verified_foundation(question, metadata, today=today)
     if not facts:
         return "not_supported"
-    ensure_learning_schema(db)
     domain, day = facts[0].subject, today.isoformat()
     previous = _stored(db, domain)
     by_year = {f.year for f in facts}
     if previous and day < previous[3]:
         return "older_observation"
-    if len(by_year) != 1 or _credible_disagreement(metadata, domain, by_year, today):
+    if len(by_year) != 1 or _credible_disagreement(metadata, domain, by_year):
         for fact in facts:
             _event(db, fact, day, "contested")
         if previous:
@@ -241,7 +255,12 @@ def learn_from_research(db, question, metadata, *, today=None):
         # provenance unless it was actually rechecked.
         if selected.source != previous[1]:
             return "unchanged"
-    elif previous and (selected.source != previous[1] or day <= previous[3]):
+    elif previous and (selected.source != previous[1] or day <= previous[3]
+                       or (year != previous[0] and not db.execute("""
+                           SELECT 1 FROM sinapse_learned_events
+                            WHERE category=? AND subcategory=? AND subject=? AND relation=?
+                              AND value=? AND source=? AND observed_on=? AND decision='contested'
+                       """, (*_identity(domain), year, selected.source, previous[3])).fetchone())):
         for fact in facts:
             _event(db, fact, day, "contested")
         db.execute("""
@@ -285,7 +304,13 @@ def learned_foundation_reply(db, question, *, today=None):
         raise
     if not row or row[4] != "verified":
         return None
-    year, source, verified, _, _ = row
+    year, source, verified, observed, _ = row
+    if observed != verified or not db.execute("""
+        SELECT 1 FROM sinapse_learned_events
+         WHERE category=? AND subcategory=? AND subject=? AND relation=?
+           AND value=? AND source=? AND observed_on=? AND decision='accepted'
+    """, (*_identity(domain), year, source, verified)).fetchone():
+        return None
     today = today or date.today()
     try:
         checked = date.fromisoformat(verified)

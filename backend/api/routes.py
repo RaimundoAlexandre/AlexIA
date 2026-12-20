@@ -289,7 +289,10 @@ def _build_learning_capability_reply(provider: str, enabled: bool) -> str:
     lines = [
         "A AlexIA não faz fine-tuning nem treinamento contínuo do Qwen3-8B. Os pesos "
         "do modelo e o arquivo GGUF não são modificados pelas conversas ou avaliações.",
-        "Enquanto uma conversa existe, suas mensagens ficam no SQLite. As avaliações "
+        "Com a SINAPSE habilitada, posso reutilizar offline anos de fundação de entidades "
+        "conhecidas, verificados em trechos de páginas oficiais no modo híbrido. "
+        "Esses registros independem de votos e sobrevivem à exclusão da conversa.",
+        "O histórico fica no SQLite, com omissão de conteúdo sensível detectado. As avaliações "
         "brutas também registram o voto, a categoria, o comentário opcional e a data; "
         "alterações de voto geram eventos com o valor anterior e o novo.",
         "Separadamente, a AlexIA mantém memória comportamental independente das conversas: "
@@ -709,13 +712,14 @@ def message_feedback(message_id: int, payload: FeedbackInput):
             status_code=422,
             detail="Use 1 para útil ou -1 para não útil.",
         )
+    safe_comment = "" if _private_text(payload.comment) else payload.comment
     try:
         with connect() as db:
             result = record_feedback(
                 db,
                 message_id,
                 payload.rating,
-                payload.comment,
+                safe_comment,
                 payload.category,
             )
             applications_updated = record_feedback_learning_outcome(
@@ -736,7 +740,7 @@ def message_feedback(message_id: int, payload: FeedbackInput):
                 result["feedback_id"],
                 message_id,
                 payload.rating,
-                payload.comment,
+                safe_comment,
                 payload.category,
                 learning_enabled=is_learning_enabled,
             )
@@ -1806,8 +1810,25 @@ def _build_research_audit_reply(db, conversation_id: int, before: int) -> str:
     return "\n".join(lines)
 
 
+_PRIVATE_TURN = "[Conteúdo temporário omitido por privacidade]"
+_PRIVATE_DETAIL = re.compile(
+    r"\b(?:cpf|rg|cnh|passaporte|senha|password|api[_ -]?key|token|ag[eê]ncia|"
+    r"conta banc[aá]ria|telefone|celular|endere[cç]o|cep|cart[aã]o(?: de cr[eé]dito)?)"
+    r"\s*(?:(?:é|eh|is|n[º°])\s+|[:=]\s*)\S+"
+    r"|\b(?:rua|avenida|travessa|alameda|av\.)\s+[\wÀ-ÿ .'-]{1,75},?\s+\d{1,6}\b"
+    r"|\b(?:cpf|rg|cnh|passaporte|cep|telefone|celular)\s+(?:[a-z]{0,3}\d[. -]?){4,}"
+    r"|\b(?:\d[ -]?){15,19}\b", re.I,
+)
+
+
+def _private_text(text):
+    return bool(text and (query_contains_personal_data(text) or _PRIVATE_DETAIL.search(text)))
+
+
 def _mark_generation_failed(message_id: int, error: str) -> None:
     detail = (str(error).strip() or "Falha desconhecida na geração.")[:1200]
+    if _private_text(detail):
+        detail = _PRIVATE_TURN
     with connect() as db:
         mark_pending_failed(db, message_id, detail)
 
@@ -1847,6 +1868,8 @@ def _send_message(
     if not content:
         raise HTTPException(status_code=422, detail="A mensagem não pode estar vazia")
 
+    private_turn = _private_text(content)
+    stored_question = _PRIVATE_TURN if private_turn else content
     # Persiste a pergunta primeiro, de forma independente da geração.
     if retry_message_id is None:
         with connect() as db:
@@ -1863,14 +1886,14 @@ def _send_message(
                 "INSERT INTO messages("
                 "conversation_id,role,content,generation_status"
                 ") VALUES(?,?,?,'pending')",
-                (conversation_id, "user", content),
+                (conversation_id, "user", stored_question),
             )
             user_message_id = cursor.lastrowid
-            if execution_request is None:
+            if execution_request is None and not private_turn:
                 preference_persisted = persist_explicit_user_preference(
                     db, user_message_id, content
                 )
-            if feedback_learning_enabled and execution_request is None:
+            if feedback_learning_enabled and execution_request is None and not private_turn:
                 record_explicit_correction(
                     db,
                     conversation_id,
@@ -1880,7 +1903,7 @@ def _send_message(
                 )
 
             if not history:
-                title = content[:48] + ("…" if len(content) > 48 else "")
+                title = stored_question[:48] + ("…" if len(stored_question) > 48 else "")
                 db.execute(
                     "UPDATE conversations SET title=?,"
                     "updated_at=datetime('now','localtime') WHERE id=?",
@@ -1919,9 +1942,12 @@ def _send_message(
                 )
 
             content = saved["content"]
+            if content == _PRIVATE_TURN or _private_text(content):
+                raise HTTPException(status_code=409, detail="Reenvie a mensagem temporária.")
+            stored_question = content
             execution_request = python_requests.extract(content)
             user_message_id = retry_message_id
-            if execution_request is None:
+            if execution_request is None and not private_turn:
                 preference_persisted = persist_explicit_user_preference(
                     db, user_message_id, content
                 )
@@ -1957,7 +1983,8 @@ def _send_message(
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 assistant_message_id = insert_completed_reply(
-                    db, conversation_id, user_message_id, answer,
+                    db, conversation_id, user_message_id,
+                    _PRIVATE_TURN if private_turn or _private_text(answer) else answer,
                 )
                 if assistant_message_id is None:
                     raise HTTPException(status_code=409,
@@ -1969,7 +1996,7 @@ def _send_message(
                     incremental=bool(window.checkpoint),
                 )
                 turn_index.advance(db, conversation_id, window, user_message_id,
-                                   content, assistant_message_id)
+                                   stored_question, assistant_message_id)
                 db.execute(
                     "UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
                     (conversation_id,),
@@ -2117,6 +2144,17 @@ def _send_message(
                 and question_analysis.topic == "learning_capabilities"
                 else None
             )
+            learned_answer = None
+            if (sinapse_enabled and provider == "local" and not context_free
+                    and literal_message_reply is None and not archived_artifact_context
+                    and not referenced_message_context and not private_turn
+                    and not question_analysis.explicit_search_requested
+                    and not question_analysis.requires_current_information
+                    and not question_analysis.requires_conversation_context):
+                try:
+                    learned_answer = knowledge_learning.learned_foundation_reply(db, content)
+                except sqlite3.Error as exc:
+                    logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
             user_preferences_context = build_user_preferences_context(
                 db, question_analysis
             )
@@ -2218,28 +2256,16 @@ def _send_message(
         phase_durations["python_review_ms"] = round((time.perf_counter() - phase_started) * 1000, 2)
         phase_started = time.perf_counter()
 
-        # Reuse verified stable general knowledge before implicit web research.
-        # Explicit research, other tasks and context-dependent questions keep
-        # their previous route. Only a recognized fact family opens the index.
-        learned_answer = None
-        if (sinapse_enabled and provider == "local" and not context_free
-                and literal_message_reply is None and not archived_artifact_context
-                and not referenced_message_context and not python_review_context
-                and not question_analysis.explicit_search_requested
-                and not question_analysis.requires_current_information
-                and not question_analysis.requires_conversation_context
-                and knowledge_learning.foundation_subject(content)):
-            try:
-                with connect() as db:
-                    learned_answer = knowledge_learning.learned_foundation_reply(db, content)
-            except sqlite3.Error as exc:
-                logger.warning("Consulta de aprendizado indisponível (%s)", type(exc).__name__)
         research_action = choose_research(
             provider=provider, operation_mode=operation_mode, analysis=question_analysis,
             literal_reply=literal_message_reply is not None or bool(archived_artifact_context) or direct_reply is not None
             or learned_answer is not None,
         )
-        if research_action == ResearchAction.LOCAL_ONLY:
+        if private_turn and research_action in {ResearchAction.WEB, ResearchAction.YOUTUBE}:
+            research_metadata = {"status": "privacy_blocked", "provider": None,
+                                 "sources": [], "notice_in_response": True}
+            direct_reply = _build_research_failure_reply(research_metadata)
+        elif research_action == ResearchAction.LOCAL_ONLY:
             # Explicit web requests must not silently degrade into an unverified
             # local-model answer when the application is in Local mode.
             research_metadata = {
@@ -2736,29 +2762,42 @@ def _send_message(
                     detail="A conversa foi excluída antes de a resposta ser salva.",
                 )
 
-            assistant_message_id = insert_completed_reply(
-                db, conversation_id, user_message_id, answer,
-                json.dumps(research_metadata, ensure_ascii=False) if research_metadata else None,
-            )
-            if assistant_message_id is None:
-                raise HTTPException(status_code=409,
-                                    detail="A solicitação não está mais pendente.")
             # Optional learning is isolated by a savepoint. The verified data
             # comes from the research provider, never from the generated reply.
             if (sinapse_enabled and provider == "local" and operation_mode == "hybrid"
-                    and research_succeeded and not question_analysis.external_search_prohibited
+                    and research_succeeded and not private_turn and not question_analysis.external_search_prohibited
                     and not question_analysis.requires_conversation_context
                     and not question_analysis.requires_current_information
                     and not source_retry_query and not requested_page and not place_summary_plan
                     and knowledge_learning.foundation_subject(content, allow_search=True)):
                 db.execute("SAVEPOINT sinapse_learning")
                 try:
-                    knowledge_learning.learn_from_research(db, content, research_metadata)
+                    decision = knowledge_learning.learn_from_research(db, content, research_metadata)
+                    if decision == "contested":
+                        answer = ("Encontrei informações divergentes sobre o ano de fundação. "
+                                  "Vou deixar a data em aberto até conseguir confirmá-la.")
+                        research_metadata["factual_evidence_status"] = "contested"
+                        research_metadata["generated_citation_integrity"] = research_metadata.get("citation_integrity")
+                        research_metadata["citation_integrity"] = {
+                            "status": "contested", "valid_references": 0, "removed_references": 0,
+                        }
+                        feedback_delivery = None
                 except (sqlite3.Error, ValueError, TypeError) as exc:
                     db.execute("ROLLBACK TO sinapse_learning")
                     logger.warning("Aprendizado SINAPSE indisponível (%s)", type(exc).__name__)
                 finally:
                     db.execute("RELEASE sinapse_learning")
+            stored_answer = _PRIVATE_TURN if private_turn or _private_text(answer) else answer
+            stored_metadata = json.dumps(research_metadata, ensure_ascii=False) if research_metadata else None
+            if private_turn or _private_text(stored_metadata):
+                stored_metadata = None
+            assistant_message_id = insert_completed_reply(
+                db, conversation_id, user_message_id, stored_answer,
+                stored_metadata,
+            )
+            if assistant_message_id is None:
+                raise HTTPException(status_code=409,
+                                    detail="A solicitação não está mais pendente.")
             if local_model_used and feedback_delivery is not None:
                 record_feedback_learning_application(
                     db,
@@ -2771,12 +2810,12 @@ def _send_message(
                 conversation_id,
                 window.delta,
                 user_message_id,
-                content,
+                stored_question,
                 assistant_message_id,
-                answer,
+                stored_answer,
                 incremental=bool(window.checkpoint),
             )
-            turn_index.advance(db, conversation_id, window, user_message_id, content,
+            turn_index.advance(db, conversation_id, window, user_message_id, stored_question,
                                assistant_message_id)
             db.execute(
                 "UPDATE conversations SET updated_at=datetime('now','localtime') "

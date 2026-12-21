@@ -129,7 +129,7 @@ def evidence_query(t):
         aliases=alias_parts(name)
         return min(aliases,key=lambda a:(len(a),a)) if len(aliases)>1 else name
     parts=(concise(t.subject),concise(t.scope),t.property.replace("_"," "),
-           " ".join(sorted(relation_terms(t))),*t.terms)
+           RELATION_TERMS.get(norm(t.property)," ".join(sorted(relation_terms(t)))),*t.terms)
     return " ".join(filter(None,parts))
 
 # A commercial listing or syndicated press release may name the entity
@@ -293,7 +293,14 @@ class Tavily:
                 pass
         return self(t,alternative_only=True)
 
-    def __call__(self,t,*,alternative_only=False):
+    def retry_missing(self,t,confirmed,previous):
+        """Seek new evidence from a different publisher, not a repeated verdict."""
+        publishers={s["publisher"] for s in confirmed}
+        fingerprints={(s["url"],norm(s["text"])) for s in previous}
+        return self(t,alternative_only=True,complementary_publishers=publishers,
+                    previous_evidence=fingerprints)
+
+    def __call__(self,t,*,alternative_only=False,complementary_publishers=(),previous_evidence=()):
         self.last_diagnostics={}
         query=t.query()
         if not alternative_only:
@@ -316,7 +323,15 @@ class Tavily:
                 return {}
             alternative=alternative_query(t)
             payload["query"]=alternative if alternative!=query else query+" reference encyclopedia"
-            if t.scope:
+            if complementary_publishers:
+                # Search within the existing trusted catalog for what is missing.
+                # Never query with the proposed/claimed value, or repeat an
+                # already confirmed publisher (including Wikipedia languages).
+                remaining=[d for d in domains_target
+                           if p._publisher_key("https://"+d) not in complementary_publishers]
+                payload["include_domains"]=remaining
+                payload["max_results"]=12
+            elif t.scope:
                 # The previous open fallback returned no eligible sources.
                 # Search the extended editorial catalog with a focused query.
                 payload["include_domains"]=list(dict.fromkeys([*domains_target,*EDITORIAL_REFERENCES]))
@@ -349,6 +364,9 @@ class Tavily:
                 if not valid_url(url):
                     rejected["invalid_or_private_url"]+=1
                     continue
+                if p._publisher_key(url) in complementary_publishers:
+                    rejected["already_supported_publisher"]+=1
+                    continue
                 if exact and not any(p._same_requested_page(url,page) for page in pages):
                     rejected["not_requested_page"]+=1
                     continue
@@ -371,6 +389,9 @@ class Tavily:
                 text=max(passages,key=lambda w:(direct_relation(w,t),score(w),len(w)),default="")
                 if not text:
                     rejected["no_relevant_passage"]+=1
+                    continue
+                if (url,norm(text)) in previous_evidence:
+                    rejected["repeated_evidence"]+=1
                     continue
                 candidate=dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official))
                 if isinstance(title,str):
@@ -432,8 +453,12 @@ class Tavily:
             slug=unquote(urlsplit(source["url"]).path.rsplit("/",1)[-1]).replace("_"," ")
             wiki_mismatch=(p._source_host(source).endswith(".wikipedia.org") and title_exact
                            and not literal_name_in(slug,t.subject))
-            return (not source["official"],wiki_mismatch,not title_exact,
-                    -relation_hit(source["text"],t),-score(source["text"])[0],-score(source["text"])[1])
+            # v22's validated ordering: a title is a type-disambiguation
+            # signal only when the user supplied a type. For ordinary facts,
+            # direct passage relevance outranks the superficial title match.
+            typed_title=bool(t.terms and title_exact)
+            return (not source["official"],wiki_mismatch,not typed_title,
+                    -score(source["text"])[0],-score(source["text"])[1])
         for s in sorted(candidates,key=rank_source):
             if not any(v["publisher"]==s["publisher"] for v in result.values()):
                 result["S"+str(len(result)+1)]=s
@@ -443,7 +468,8 @@ class Tavily:
         self.last_diagnostics={"returned":returned,"eligible":len(candidates),
                                "selected":len(result),"rejected":dict(rejected),
                                "domains":sorted(set(domains))[:12],"attempts":attempts,
-                               "targeted_domains":domains_target,
+                               "targeted_domains":payload.get("include_domains",domains_target),
+                               "complementary_publishers":sorted(complementary_publishers),
                                "attributed_primary_candidates":len(self.references.get(t.identity(),[]))}
         return result
 

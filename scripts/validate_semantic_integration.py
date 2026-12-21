@@ -59,7 +59,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-23",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-24",
               "context_test": args.contexto, "organic_test": args.ineditos, "regression_test": args.regressoes}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -342,7 +342,11 @@ def main():
                 if baseline_ok:
                     from scripts.semantic_organic_suite import run_organic
                     run_organic(report,turn,chat,mode,database,local,providers)
-                    if args.regressoes and report["organic_summary"]["approved"]:
+                    # Keep the three regression observations independent of
+                    # an unrelated organic failure (overall approval still
+                    # requires every suite). Avoid another complete test just
+                    # to discover whether hybrid/local consistency passed.
+                    if args.regressoes:
                         from scripts.semantic_organic_suite import run_v22_regressions
                         run_v22_regressions(report,turn,chat,mode,database,providers)
                 else:

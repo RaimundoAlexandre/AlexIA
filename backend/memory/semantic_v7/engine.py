@@ -2129,7 +2129,23 @@ class Coordinator:
                         and not checks.get(slot,{}).get("conflict")):
                     try:
                         report["search_calls"]+=1
-                        new_sources=self.search(t) if from_memory else retry(self.search,t)
+                        complementary=getattr(type(self.search),"retry_missing",None)
+                        diagnostic=item.get("proof_diagnostics",{})
+                        bound=set(diagnostic.get("literal_ids",[])+diagnostic.get("anchor_ids",[])
+                                  +diagnostic.get("grounded_ids",[]))
+                        confirmed=[v for k,v in sources.items() if k in bound
+                                   and k in checks.get(slot,{}).get("supports",[])
+                                   and k in proposals.get(slot,{}).get("sources",[])
+                                   and relevant_passage(t,v["text"])]
+                        # Only a verified positive subset from one publisher
+                        # justifies the narrower complementary search. Preserve
+                        # the scoped primary discovery path and the copy guard.
+                        if (not from_memory and not t.scope and reason=="independence"
+                                and callable(complementary)
+                                and len({v["publisher"] for v in confirmed})==1):
+                            new_sources=complementary(self.search,t,confirmed,list(sources.values()))
+                        else:
+                            new_sources=self.search(t) if from_memory else retry(self.search,t)
                         item["alternative_research"]=self.search.last_diagnostics.copy()
                         # Only reconsider when new evidence actually arrives.
                         # Reserve a place only for a previously corroborating publisher;

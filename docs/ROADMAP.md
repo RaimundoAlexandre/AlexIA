@@ -518,3 +518,5 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 
 - [ ] P04 v23: validar as regressões orgânicas de pesquisa, descrição, recuperação parcial e consistência local/híbrido (`--contexto --ineditos --regressoes`), sem mudar os critérios anteriores (12/11/5). Reutilizar somente evidências vigentes com nova validação; manter integridade do acervo v22 e corrigir registros antigos mediante evidência.
 - [ ] Melhoria visual solicitada: compactar os cartões de fontes (preferência do usuário: cerca de 70% menores nas duas dimensões), preservando legibilidade e links. Após validação cognitiva.
+- [x] Relatório real v23: 12/12, 5/5 e 9/11; confirmação de fonte insuficiente no lote, recuperação local parcial explícita; três regressões novas não executadas. Preservar `e82e78b`.
+- [ ] v24: restaurar ranking por evidência, confirmação complementar por editor distinto e executar 12/11/5 + 3 regressões com Qwen/Tavily reais. Não alterar conhecimentos existentes nem reduzir os requisitos de validação.

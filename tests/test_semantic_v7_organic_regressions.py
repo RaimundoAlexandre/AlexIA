@@ -109,3 +109,69 @@ class OrganicRegressions(unittest.TestCase):
                 if not conflict:
                     self.assertEqual({s["url"] for s in r["items"][0]["sources"]},
                                      {s["url"] for s in fresh.values()})
+
+    def test_title_does_not_displace_more_relevant_passage_for_untyped_fact(self):
+        t=replace(Target(**item("Aurora")),property="localização")
+        rows=[
+            {"url":"https://www.britannica.com/topic/aurora","title":"Aurora",
+             "content":"Aurora is discussed in a report about regional architecture."},
+            {"url":"https://en.wikipedia.org/wiki/Regional_geography","title":"Regional geography",
+             "content":"Aurora is located in the valley. Its location is near the river."},
+            {"url":"https://www.bbc.com/aurora","title":"Regional news",
+             "content":"Aurora is a settlement located in the northern valley."}]
+        with patch("backend.memory.semantic_v7.transport.p._request_json",return_value={"results":rows}):
+            result=Tavily("fake")(t)
+        self.assertEqual(result["S1"]["url"],rows[1]["url"])
+
+    def test_complementary_search_replaces_duplicate_not_single_source_policy(self):
+        t=Target(**item("Example"))
+        initial=[
+            {"url":"https://en.wikipedia.org/wiki/Example","title":"Example",
+             "content":"Example was created by Public Author, a developer."},
+            {"url":"https://www.bbc.com/news/example","title":"Example coverage",
+             "content":"Example was discussed in a report on other products."}]
+        fresh=[
+            {"url":"https://pt.wikipedia.org/wiki/Example","title":"Example",
+             "content":"Example was created by Public Author, a developer."},
+            initial[1],
+            {"url":"https://www.britannica.com/topic/example","title":"Example history",
+             "content":"Public Author founded Example during a community research project."}]
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(review(ids=("S1",))),
+                            envelope(proposal()),envelope(review())])
+        search=Tavily("fake")
+        with patch("backend.memory.semantic_v7.transport.p._request_json",
+                   side_effect=[{"results":initial},{"results":fresh}]) as request:
+            r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        i=r["items"][0]
+        self.assertEqual(i["status"],"learned",r)
+        self.assertEqual(search.calls,2)
+        payload=request.call_args_list[1].kwargs["payload"]
+        self.assertNotIn("pt.wikipedia.org",payload["include_domains"])
+        self.assertNotIn("en.wikipedia.org",payload["include_domains"])
+        self.assertIn("britannica.com",payload["include_domains"])
+        self.assertNotIn("Public Author",payload["query"])
+        self.assertEqual(i["alternative_research"]["rejected"]["already_supported_publisher"],1)
+        self.assertEqual(i["alternative_research"]["rejected"]["repeated_evidence"],1)
+        self.assertEqual({s["url"] for s in i["sources"] if s["id"] in i["accepted_source_ids"]},
+                         {initial[0]["url"],fresh[2]["url"]})
+        saved=self.store.find(t)
+        self.assertEqual(saved["value"],"Public Author")
+        offline=Coordinator(self.store,Mock(return_value='{"mode":"read","ids":[1]}'),search,False)
+        with patch("backend.memory.semantic_v7.transport.p._request_json") as request:
+            recovered=offline.turn("Quem criou Example?")
+        self.assertEqual(recovered["items"][0]["event_id"],saved["event_id"])
+        request.assert_not_called()
+
+    def test_complementary_search_without_new_publisher_remains_unverified(self):
+        initial=[
+            {"url":"https://en.wikipedia.org/wiki/Example","content":"Example was created by Public Author, a developer."},
+            {"url":"https://www.bbc.com/news/example","content":"Example is mentioned in news about unrelated products."}]
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(review(ids=("S1",)))])
+        search=Tavily("fake")
+        with patch("backend.memory.semantic_v7.transport.p._request_json",return_value={"results":initial}):
+            r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        self.assertEqual(r["items"][0]["status"],"unverified")
+        self.assertEqual(r["items"][0]["alternative_failure"],"no_new_evidence")
+        self.assertEqual(search.calls,2)
+        self.assertIsNone(self.store.find(Target(**item())))
+        self.assertEqual(q.call_count,3)

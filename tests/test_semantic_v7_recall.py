@@ -203,6 +203,58 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(r["search_calls"],0)
         self.assertFalse(r["items"][0]["review"])
 
+    def test_neutral_continuation_does_not_revalidate_fresh_fact(self):
+        for text in ("Quero saber mais sobre ela.","Me fale mais sobre isso.","Pode explicar um pouco mais?"):
+            for via_plan in (False,True):
+                with self.subTest(text=text,via_plan=via_plan):
+                    q=Mock(side_effect=['{"mode":"other","ids":[]}',model_plan(item("Neblina",review=True))]
+                           if via_plan else ['{"mode":"review","ids":[1]}'])
+                    c=Coordinator(self.store,q,self.deny,True)
+                    c.last_targets=[identity_data(self.t)]
+                    c.history=[{"user":"Quem criou Neblina?","assistant":"Neblina foi criada por Versão A."}]
+                    r=c.turn(text)
+                    self.assertEqual(r["items"][0]["status"],"local",r)
+                    self.assertFalse(r["items"][0]["review"])
+                    self.assertEqual(r["items"][0]["event_id"],self.store.find(self.t)["event_id"])
+                    self.deny.assert_not_called()
+
+    def test_explicit_followup_verification_still_searches(self):
+        for text in ("Consegue pesquisar?","Tem certeza?","Me fale mais sobre ela, confirme a informação."):
+            with self.subTest(text=text):
+                search=Mock(return_value={})
+                c=Coordinator(self.store,Mock(return_value='{"mode":"review","ids":[1]}'),search)
+                c.last_targets=[identity_data(self.t)]
+                c.history=[{"user":"Quem criou Neblina?","assistant":"Neblina foi criada por Versão A."}]
+                r=c.turn(text)
+                search.assert_called_once()
+                self.assertTrue(r["items"][0]["review"])
+
+    def test_contested_fact_does_not_get_reused_on_neutral_followup(self):
+        self.store.contest(self.t)
+        search=Mock(return_value={})
+        c=Coordinator(self.store,Mock(return_value=model_plan(item("Neblina",review=True))),search)
+        c.last_targets=[identity_data(self.t)]
+        c.history=[{"user":"Quem criou Neblina?","assistant":"Neblina foi criada por Versão A."}]
+        r=c.turn("Quero saber mais sobre ela.")
+        search.assert_called_once()
+        self.assertNotEqual(r["items"][0]["status"],"local")
+
+    def test_neutral_followup_with_expired_or_new_fact_still_searches(self):
+        for expired in (True,False):
+            with self.subTest(expired=expired):
+                search=Mock(return_value={})
+                target=dict(item("Neblina",review=True),property="criador" if expired else "data de lançamento")
+                plan=model_plan(target)
+                q=Mock(side_effect=[plan] if expired else ['{"mode":"other","ids":[]}',plan,'{"items":[{"slot":1,"id":null}]}'])
+                c=Coordinator(self.store,q,search)
+                c.last_targets=[identity_data(self.t)]
+                c.history=[{"user":"Quem criou Neblina?","assistant":"Neblina foi criada por Versão A."}]
+                with patch("backend.memory.semantic_v7.engine.fresh",return_value=not expired):
+                    r=c.turn("Quero saber mais sobre ela.")
+                search.assert_called_once()
+                self.assertEqual(search.call_args.args[0].property,target["property"])
+                self.assertNotEqual(r["items"][0]["status"],"local")
+
     def test_disagreeing_assertion_misclassified_as_read_still_requires_verification(self):
         q=Mock(return_value=READ)
         search=Mock(return_value={})

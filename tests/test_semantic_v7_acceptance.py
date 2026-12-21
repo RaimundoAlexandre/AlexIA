@@ -139,13 +139,18 @@ class FieldValidatorRegression(unittest.TestCase):
             response=original_results(*args,**kwargs)
             for page in response["results"]:
                 if page["url"]=="https://www.ign.com/example":
-                    page["content"]+=" Rebecca is part of the cast of the animated series."
+                    page["content"]+=" Rebecca is part of the cast of the animated series. Other details remain unknown."
             return response
 
         def partial(port,endpoint,payload):
             stage=payload["response_format"]["json_schema"]["name"]
             data=json.loads(payload["messages"][1]["content"])
-            if stage=="review" and data[0]["scope"] and norm(data[0]["property"])!="personalidade":
+            if stage=="select_memory" and "quero saber mais" in norm(data["message"]):
+                content=json.dumps(dict(mode="other",ids=[]))
+            elif stage in ("interpret","interpret_facts") and "quero saber mais" in norm(data["message"]):
+                content=semantic_plan(dict(item("Rebecca"),scope="Cyberpunk: Mercenários (Cyberpunk: Edgerunners)",
+                                           property="descrição",review=True))
+            elif stage=="review" and data[0]["scope"] and norm(data[0]["property"])!="personalidade":
                 row=data[0]
                 content=envelope(dict(review(row["slot"],row["proposal"]["sources"]),grounded=[]))
             elif stage=="attribute_equivalence":
@@ -154,6 +159,7 @@ class FieldValidatorRegression(unittest.TestCase):
                 self.assertEqual(list(data["sources"]),["S2"])
                 self.assertEqual(data["value"],"Personagem de Cyberpunk: Edgerunners")
                 picks=data["sources"]["S2"]["passages"]
+                self.assertTrue(all("Rebecca" in span for span in picks.values()))
                 self.assertEqual(payload["response_format"]["json_schema"]["schema"]["properties"]["pick"]["enum"],["",*picks])
                 pick=next(pid for pid,span in picks.items() if "part of the cast" in span)
                 content=json.dumps(dict(pick=pick,conflict=False,copied=False))
@@ -163,13 +169,18 @@ class FieldValidatorRegression(unittest.TestCase):
         with patch(__name__+".results",side_effect=with_alternate):
             turns=self.validate(partial)
         entity=turns["contexto_personagem"]
-        item=entity["items"][0]
-        self.assertEqual(item["attribute_equivalence"]["result"],"independence")
-        self.assertEqual(item["attribute_corroboration"]["result"],"verified")
-        self.assertEqual(item["accepted_source_ids"],["S1","S2"])
+        learned=entity["items"][0]
+        self.assertEqual(learned["attribute_equivalence"]["result"],"independence")
+        self.assertEqual(learned["attribute_corroboration"]["result"],"verified")
+        self.assertEqual(learned["accepted_source_ids"],["S1","S2"])
         self.assertEqual(entity["search_calls"],1)
         self.assertEqual(entity["events"].count("attribute_corroboration"),1)
         self.assertNotIn("attribute_focus",entity["events"])
+        self.assertEqual(turns["contexto_continua"]["search_calls"],0)
+        self.assertEqual(turns["contexto_continua"]["items"][0]["status"],"local")
+        self.assertEqual(turns["contexto_continua"]["items"][0]["event_id"],
+                         turns["contexto_pesquisa"]["items"][0]["event_id"])
+        self.assertGreater(turns["contexto_pesquisa"]["search_calls"],0)
         self.assertNotIn("attribute_corroboration",turns["contexto_atributo"]["events"])
 
     def test_wrong_attribute_recovered_before_another_search(self):

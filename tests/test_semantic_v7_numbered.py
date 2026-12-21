@@ -95,9 +95,11 @@ class NumberedEvidence(unittest.TestCase):
         packet=corroboration_packet(self.t,selected,{"S1":docs["S1"],"S2":docs["S2"]},docs,partial)
         self.assertEqual(set(packet["sources"]),{"S2"})
         self.assertNotIn("S2.1",packet["sources"]["S2"]["passages"])
+        self.assertTrue(all("Lira" in v for v in packet["sources"]["S2"]["passages"].values()))
+        self.assertNotIn("S2.2",packet["sources"]["S2"]["passages"]) # generic pronoun-only sentence
         self.assertEqual(packet["comparison"],{"S1":selected["anchors"][0]["text"]})
         pick=next(k for k,v in packet["sources"]["S2"]["passages"].items() if "foul mouth" in v)
-        for invalid in ("S1.2","S2.1","S3.1","S2.999",1):
+        for invalid in ("S1.2","S2.1","S2.2","S3.1","S2.999",1):
             with self.assertRaisesRegex(ValueError,"corroboration_shape"):
                 corroborate_attribute(Mock(return_value=json.dumps(dict(pick=invalid,conflict=False,copied=False))),
                                       self.t,selected,partial,docs,packet)

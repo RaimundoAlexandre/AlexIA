@@ -11,6 +11,17 @@ REFERENCE=re.compile(r"\b(ele|ela|eles|elas|dele|dela|deles|delas|seu|sua|seus|s
                      r"isso|disso|isto|esse|essa|esses|essas|este|esta|nesse|nessa|desse|dessa|anterior|errou|errado|errada|certeza)\b")
 
 
+# Explicitly neutral requests for continuation without a new named topic.
+# Shared by retrieval and planning so intent does not diverge between stages.
+NEUTRAL_CONTINUATION=re.compile(
+    r"^(?:(?:e|entao|agora|por favor|vc|voce|pode|poderia|consegue|conseguiria)\s+)*"
+    r"(?:(?:me\s+)?(?:fale|falar|conte|contar|diga|dizer|explique|explicar|informe|informar)|"
+    r"(?:quero|queria|gostaria de|gostaria)\s+saber)"
+    r"\s+(?:um pouco\s+)?(?:mais|melhor)"
+    r"(?:\s+(?:sobre|a respeito de)\s+(?:ele|ela|eles|elas|isso|isto|este|esta|esse|essa)"
+    r"|\s+a respeito disso)?(?:\s+(?:por favor|pf))?[?!. ]*$")
+
+
 def normalized(text):
     return "".join(c for c in unicodedata.normalize("NFKD",text.casefold())
                    if not unicodedata.combining(c))
@@ -146,7 +157,7 @@ class Lookup:
         # the message also contains a pronoun or a challenge.
         named=any(w[0].isupper() and tokens(w) for w in re.findall(r"\b\w+\b",message)[1:])
         if (not hits and previous and not named and not explicit_dispute_topic(message,previous)
-                and (REFERENCE.search(normalized(message)) or not message.strip())):
+                and (REFERENCE.search(normalized(message)) or NEUTRAL_CONTINUATION.fullmatch(normalized(message)) or not message.strip())):
             contextual=True
             for prev in previous:
                 for r in self.query(prev["subject"]+" "+prev["property"]):

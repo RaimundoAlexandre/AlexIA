@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 import time
-from .recall import Lookup, phrase, REFERENCE, tokens, explicit_dispute_topic, literal_name_in, compatible_scope, alias_parts, name_key
+from .recall import Lookup, phrase, REFERENCE, tokens, explicit_dispute_topic, literal_name_in, compatible_scope, alias_parts, name_key, NEUTRAL_CONTINUATION
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -155,7 +155,7 @@ def contextual_followup(text, previous, history):
     if not (previous or history) or TOPIC_SHIFT.match(norm(text)):
         return False
     n = norm(text)
-    if REFERENCE.search(n) or BARE_RESEARCH.fullmatch(n):
+    if REFERENCE.search(n) or BARE_RESEARCH.fullmatch(n) or NEUTRAL_CONTINUATION.fullmatch(n):
         return True
     if factual_question(text) or RESEARCH_REQUEST.match(n):
         return False
@@ -384,8 +384,9 @@ integral), conflict e copied. Em dúvida, não confirme. Não gere novo valor.""
 CHECK_CORROBORATION = """Leia exclusivamente a fonte indicada em sources.
 Qual trecho numerado prova value sobre subject no scope e na propriedade property?
 Escolha somente o ID de uma passagem NOVA que comprove a afirmação completa;
-use context para resolver pronomes, títulos e qualificadores. Uma afirmação de
-mesmo sentido, não necessariamente com as mesmas palavras, é prova. Menção
+use context para resolver pronomes, títulos e qualificadores. O trecho escolhido
+deve conter a relação que comprova value; context não substitui essa relação.
+Uma afirmação de mesmo sentido, mesmo com outras palavras, é prova. Menção
 isolada, mera possibilidade, negação, outra entidade ou atributo não são prova.
 Não complete lacunas com conhecimento externo. comparison serve apenas para
 detectar cópia ou conflito, nunca para completar a prova da fonte examinada.
@@ -1034,6 +1035,13 @@ def corroboration_packet(t,proposal,eligible,sources,review):
         rejected=anchors[k]
         alternatives={pid:span for pid,span in full.get(k,{}).get("passages",{}).items()
                       if not phrase(rejected,span) and not phrase(span,rejected)}
+        # If explicit mentions are available, do not offer generic fragments
+        # that rely on the distant context rather than the selected passage.
+        # This is a narrowing of candidates, never semantic confirmation.
+        direct={pid:span for pid,span in alternatives.items()
+                if literal_name_in(span,t.subject)}
+        if direct:
+            alternatives=direct
         if alternatives:
             return dict(**identity_data(t),value=proposal["value"],
                         sources={k:dict(passages=alternatives,context=source["text"],official=source["official"])},
@@ -1247,8 +1255,11 @@ class Coordinator:
         bare_dispute=bool(CHALLENGE.search(norm(first)) and not
                           (PASSIVE.fullmatch(first) or COPULA.fullmatch(first)))
         roles=assertion_roles(text) if not (courtesy or explicit_review or bare_dispute) else []
+        neutral_continuation=bool(contextual_request and NEUTRAL_CONTINUATION.fullmatch(norm(text))
+                                  and not (pages or roles or explicit_review or bare_dispute or research_request
+                                           or CHALLENGE.search(norm(text))))
         clear_factual=bool(roles or factual_question(text) or pages or
-                           CHALLENGE.search(norm(text)) or research_request or clarification_reply or attribute_fragment or
+                           CHALLENGE.search(norm(text)) or research_request or clarification_reply or attribute_fragment or neutral_continuation or
                            (contextual_request and INFORMATION_REQUEST.match(norm(text))))
         # An explicitly named dispute has its own target. Prior subjects/claims
         # must not contaminate it; a bare dispute still needs the last context.
@@ -1300,7 +1311,7 @@ class Coordinator:
                         raise ValueError("ambiguous_source")
                     selected=[records[i-1][0] for i in ids]
                     challenge=bool(CHALLENGE.search(norm(text)) or research_request)
-                    plain_question=factual_question(text) and not challenge and not pages and not roles
+                    plain_question=(factual_question(text) or neutral_continuation) and not challenge and not pages and not roles
                     if len(selected)>1 and ((selection["mode"]=="review" and not plain_question) or challenge):
                         raise ValueError("mixed_review_needs_plan")
                     proposed=[replace(t,review=(selection["mode"]=="review" and not plain_question) or challenge or bool(pages)) for t in selected]
@@ -1470,7 +1481,7 @@ class Coordinator:
                         raise ValueError("duplicate_target")
                     if len(targets)==1 and (CHALLENGE.search(norm(text)) or research_request):
                         targets=[replace(targets[0],review=True)]
-                    elif factual_question(text) and not (CHALLENGE.search(norm(text)) or roles or pages or research_request):
+                    elif (factual_question(text) or neutral_continuation) and not (CHALLENGE.search(norm(text)) or roles or pages or research_request):
                         targets=[replace(t,review=False) if not t.claim else t for t in targets]
                     break
                 except (ValueError,TypeError,KeyError) as exc:

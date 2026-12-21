@@ -461,3 +461,5 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 
 - [x] Validação real v7-context-4 (relatório 035522): 10/12; todos os sete critérios originais e três de interpretação contextual aprovados; contestação revalidada. Preservar essa versão (commit funcional `0036f33`).
 - [ ] Próxima sessão: corrigir exclusivamente a cobertura/relevância de provas em pesquisa contextual, que impediu aprendizado e recuperação do atributo. Diagnosticar busca restrita e alternativa sem elegíveis; preservar validação de fonte, rejeição de cópias, privacidade e todos os 10 critérios já aprovados. Revalidar os 12 juntos com Qwen/Tavily reais, antes de treinamento e outras funcionalidades.
+- [x] Implementar v7-context-5: descoberta de fontes primárias por atribuição independente, seleção por escopo e filtragem editorial, consulta complementar focada; 1.244 regressões aprovadas.
+- [ ] Validar v7-context-5 na mesma branch com Qwen3.5-4B e Tavily reais: manter os dez critérios aprovados e comprovar aprendizado e recuperação contextual. Caso a fonte não possa ser validada, não consolidar conhecimento incerto.

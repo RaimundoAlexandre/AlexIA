@@ -1163,7 +1163,12 @@ class Coordinator:
                                           next(iter(sources.values())))
                             novel=[v for v in new_sources.values()
                                    if (v["url"],norm(v["text"])) not in fingerprints]
-                            ordered=[previous,*novel,*sources.values(),*new_sources.values()]
+                            # A newly discovered competent primary source is
+                            # most useful to the small extractor. Keep a prior
+                            # source in the same packet for independent review.
+                            primary=next((v for v in novel if v["official"]),None)
+                            ordered=([primary,previous,*novel,*sources.values(),*new_sources.values()]
+                                     if primary else [previous,*novel,*sources.values(),*new_sources.values()])
                             for v in ordered:
                                 if not any(x["publisher"]==v["publisher"] for x in combined.values()):
                                     combined["S"+str(len(combined)+1)]=v

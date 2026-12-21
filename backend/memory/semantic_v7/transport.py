@@ -1,6 +1,7 @@
 """Bounded production transport ported from the validated v7 lab."""
 from collections import Counter
 import json
+import ipaddress
 import re
 import time
 from urllib.parse import urlsplit
@@ -8,7 +9,7 @@ from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
 from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage, MAX_MODEL
-from .recall import alias_parts
+from .recall import alias_parts, literal_name_in
 MAX_TAVILY=6
 MIN_RAM_MB=1536
 MIN_VRAM_MB=512
@@ -22,13 +23,14 @@ def guard_resources():
         raise ValueError("low_vram_stop")
     return state
 
-def select_text(raw,query,target=None):
+def select_text(raw,query,target=None, title=""):
     """Rank complete local passages only; retain neighboring text for negation/context."""
     words={w for w in re.findall(r"\w+",norm(query)) if len(w)>2}
-    chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n|\n(?=[#*])",raw[:40000])]
+    chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(
+        r"(?<=[.!?])\s+|\n+",raw[:40000])]
     if len(raw)>40000: chunks.pop()
     def allowed(s):
-        return (18<=len(s)<=700 and not private(s) and not re.search(
+        return (3<=len(s)<=700 and not private(s) and not re.search(
             r"\b(?:ignore|desconsidere|disregard)\b.{0,80}\b(?:instrucoes|instructions|prompt|system|anteriores)\b|<\/?system>",norm(s)))
     candidates=[i for i,s in enumerate(chunks) if allowed(s)]
     if not candidates: return ""
@@ -41,13 +43,27 @@ def select_text(raw,query,target=None):
     for i in candidates:
         window=chunks[i]
         windows.append(window)
-        for j in range(i+1,min(i+3,len(chunks))):
-            if j not in allowed_indices or len(window)+len(chunks[j])+1>700:
+        for j in range(i+1,min(i+5,len(chunks))):
+            if (j not in allowed_indices or re.match(r"^#{1,6}\s",chunks[j])
+                    or len(window)+len(chunks[j])+1>700):
                 break
             window+=" "+chunks[j]
             windows.append(window)
+    windows=[w for w in windows if len(w)>=18]
     if target is not None:
-        windows=[w for w in windows if relevant_passage(target,w)]
+        # A document's actual heading can identify the work or product whose
+        # body describes a member. Never infer scope from a URL, or accept a
+        # subject that appears only in a heading while the body describes others.
+        heading=re.sub(r"\s+"," ",title).strip() if isinstance(title,str) else ""
+        heading=heading if allowed(heading) and len(heading)<=180 else ""
+        relevant=[]
+        for w in windows:
+            if relevant_passage(target,w):
+                relevant.append(w)
+            elif (heading and target.scope and literal_name_in(w,target.subject)
+                    and literal_name_in(heading,target.scope) and len(heading)+len(w)+2<=700):
+                relevant.append(heading+". "+w)
+        windows=relevant
     return max(windows,key=lambda w:(score(w),len(w)),default="")
 
 # Bilingual relation vocabulary only helps rank evidence, never supplies facts.
@@ -70,6 +86,79 @@ def evidence_query(t):
            RELATION_TERMS.get(norm(t.property),""))
     return " ".join(filter(None,parts))
 
+# A commercial listing or syndicated press release may name the entity
+# without independently substantiating an encyclopedic attribute.
+NON_EDITORIAL=re.compile(r"(?:^|[./_-])(?:shop|store|shopping|product[s]?|press[-_]release[s]?|"
+                         r"newsletter|sponsored|advertorial|special:search)(?:[./_-]|$)",re.I)
+COMMERCIAL_RELATION=re.compile(r"\b(?:preco|custo|comprar|venda|loja|estoque|disponibilidade|"
+                               r"price|cost|buy|sale|stock|availability)\b")
+OFFICIAL_LINK=re.compile(r"\[([^\]\n]{3,150})\]\((https://[^\s()<>]{5,300})\)"
+                         r"\s*(?:[,–—-]\s*)?(?:by|por|de)\s+([^\n.!;|]{3,100})",re.I)
+OFFICIAL_LABEL=re.compile(r"\b(?:official|oficial)\b",re.I)
+
+def public_reference_url(url):
+    # Never follow arbitrary redirects, credentials, query strings, IPs,
+    # localhost or private/internal names from untrusted page content.
+    if not valid_url(url) or ".." in urlsplit(url).path or "%" in urlsplit(url).path:
+        return False
+    host=urlsplit(url).hostname
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return (len(host.split("."))>=2 and bool(re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,24}",host))
+                and not host.endswith((".local",".localhost",".internal",".test",".invalid",".example")))
+
+def explicit_primary_links(raw,title,t,url):
+    """A recognized independent document must explicitly name the exact
+    official link AND the issuer. A mere link, similar URL or self-label is
+    never enough. Keep reference metadata transient and bounded."""
+    if not isinstance(raw,str) or not isinstance(title,str):
+        return []
+    # Require the source itself to identify the entity, with its exact scope.
+    if not relevant_passage(t,title+" "+raw[:40000]):
+        return []
+    found=[]
+    for m in OFFICIAL_LINK.finditer(raw[:100000]):
+        label,link,issuer=m.groups()
+        issuer=issuer.strip(" *:,-")
+        if (not OFFICIAL_LABEL.search(label) or re.search(r"\b(?:not|nao|non|fake|unofficial|fan)\b",norm(label))
+                or not public_reference_url(link)
+                or private(label) or private(issuer) or not 3<=len(issuer)<=80 or len(issuer.split())>8
+                or not re.fullmatch(r"[\wÀ-ÿ .&'’-]+",issuer)
+                or not literal_name_in(raw[:m.start()],issuer)
+                or p._publisher_key(url)==p._publisher_key(link)
+                or NON_EDITORIAL.search(urlsplit(link).path)):
+            continue
+        # The reference must be scoped by its own article title, not an
+        # unrelated official link elsewhere on a long page.
+        if not relevant_passage(t,title):
+            surrounding=raw[max(0,m.start()-260):m.end()+120]
+            if not relevant_passage(t,surrounding):
+                continue
+        found.append(dict(url=link,issuer=issuer,referrer=url,label=label))
+        if len(found)>=2: break
+    return found
+
+def scoped_alternative_query(t):
+    # Do not include alleged answers. A single alternate title makes the
+    # query concrete; use language aliases for the property, not invented facts.
+    def concise(name):
+        options=alias_parts(name)
+        return min(options,key=lambda a:(len(a),a)) if len(options)>1 else name
+    names=" ".join('"'+n.replace('"','')+'"' for n in (t.subject,concise(t.scope)) if n)
+    relation=RELATION_TERMS.get(norm(t.property),t.property.replace("_"," "))
+    return (names+" "+relation)[:270]
+
+EDITORIAL_REFERENCES=("time.com","npr.org","pbs.org","theatlantic.com","thetimes.com",
+                       "newscientist.com","space.com","scientificamerican.com",
+                       "technologyreview.com","pcgamer.com","polygon.com","gamesradar.com",
+                       "artnews.com","smithsonianmag.com","nationalgeographic.com")
+def trusted_reference(url):
+    host=p._source_host({"url":url})
+    return p._is_trusted_independent_source({"url":url}) or any(
+        host==domain or host.endswith("."+domain) for domain in EDITORIAL_REFERENCES)
+
 def search_domains(query):
     preferred=p._suggest_official_domains(query)
     # Match the existing proof policy: PT/EN Wikipedia, known publishers,
@@ -83,6 +172,7 @@ class Tavily:
         self.key=key
         self.calls=0
         self.last_diagnostics={}
+        self.references={}
     def _request(self,exact,payload):
         if self.calls>=MAX_TAVILY:
             raise ValueError("search_budget")
@@ -92,11 +182,48 @@ class Tavily:
 
     def retry(self,t):
         """One alternate query after inconclusive evidence, not a retry of a verdict."""
+        refs=self.references.get(t.identity(),[])
+        if refs and not t.page and not t.pages and self.calls<MAX_TAVILY:
+            # Use only exact URLs attributed by a recognized external article.
+            # The extracted page must itself name the attributed issuer; a
+            # redirect or unsupported identity cannot gain official status.
+            found={}
+            try:
+                response=self._request(True,{"urls":[r["url"] for r in refs[:2]],
+                                             "extract_depth":"basic","format":"text"})
+                for row in response.get("results",[]):
+                    if not isinstance(row,dict): continue
+                    ref=next((r for r in refs if row.get("url")==r["url"]),None)
+                    raw=row.get("raw_content")
+                    if not ref or not isinstance(raw,str) or not literal_name_in(raw[:100000],ref["issuer"]):
+                        continue
+                    # Capture the literal issuer attribution from the fetched
+                    # document as well as the independent referrer's link.
+                    issuer_line=next((line.strip() for line in raw[:100000].splitlines()
+                        if 3<=len(line.strip())<=300 and not private(line)
+                        and literal_name_in(line,ref["issuer"])),None)
+                    if not issuer_line: continue
+                    text=select_text(raw,evidence_query(t),t,row.get("title",""))
+                    if not text: continue
+                    publisher=p._publisher_key(ref["url"])
+                    if any(x["publisher"]==publisher for x in found.values()): continue
+                    found["S"+str(len(found)+1)]=dict(url=ref["url"],publisher=publisher,text=text,
+                        official=True,authority=dict(ref,issuer_evidence=issuer_line))
+                if found:
+                    self.last_diagnostics={"returned":len(response.get("results",[])),"eligible":len(found),
+                        "selected":len(found),"attempts":["attributed_primary_extract"],
+                        "rejected":{},"domains":sorted({p._source_host(v) for v in found.values()}),
+                        "authorities":[{k:v["authority"][k] for k in ("url","issuer","referrer")} for v in found.values()]}
+                    return found
+            except (ValueError,TypeError,KeyError,RuntimeError):
+                pass
         return self(t,alternative_only=True)
 
     def __call__(self,t,*,alternative_only=False):
         self.last_diagnostics={}
         query=t.query()
+        if not alternative_only:
+            self.references.pop(t.identity(),None)
         if private(query) or not query or len(query)>270:
             raise ValueError("private_query")
         pages=t.pages or ((t.page,) if t.page else ())
@@ -112,9 +239,14 @@ class Tavily:
         if alternative_only:
             if exact:
                 return {}
-            alternative=evidence_query(t)
+            alternative=scoped_alternative_query(t) if t.scope else evidence_query(t)
             payload["query"]=alternative if alternative!=query else query+" reference encyclopedia"
-            if not p._suggest_official_domains(query):
+            if t.scope:
+                # The previous open fallback returned no eligible sources.
+                # Search the extended editorial catalog with a focused query.
+                payload["include_domains"]=list(dict.fromkeys([*domains_target,*EDITORIAL_REFERENCES]))
+                payload["max_results"]=12
+            elif not p._suggest_official_domains(query):
                 payload.pop("include_domains",None)
                 payload.pop("include_domains_mode",None)
         candidates=[]
@@ -149,28 +281,42 @@ class Tavily:
                     rejected["language"]+=1
                     continue
                 official=(p.registered_page(url,t.subject+" "+t.scope) or urlsplit(url).path in ("","/")) and p._official_entity_domain_match({"url":url},query)
-                if not official and not p._is_trusted_independent_source({"url":url}):
+                if not official and not (trusted_reference(url) if t.scope else p._is_trusted_independent_source({"url":url})):
                     rejected["publisher_not_approved"]+=1
                     continue
+                if (not official and not exact and not COMMERCIAL_RELATION.search(norm(t.property))
+                        and NON_EDITORIAL.search(domain+urlsplit(url).path)):
+                    rejected["non_editorial"]+=1
+                    continue
                 texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
-                passages=[select_text(raw,rank_query,t) for raw in texts if isinstance(raw,str)]
+                title=row.get("title","")
+                passages=[select_text(raw,rank_query,t,title) for raw in texts if isinstance(raw,str)]
                 text=max(passages,key=score,default="")
                 if not text:
                     rejected["no_relevant_passage"]+=1
                     continue
                 candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
+                if not exact and not official and t.scope:
+                    refs=self.references.setdefault(t.identity(),[])
+                    for ref in explicit_primary_links(row.get("raw_content"),title,t,url):
+                        if len(refs)<2 and not any(x["url"]==ref["url"] for x in refs):
+                            refs.append(ref)
         collect(self._request(exact,payload))
         attempts.append("extract" if exact else ("evidence_alternative" if alternative_only else "restricted"))
         # One bounded alternative only if there are not enough eligible publishers.
         # The alternative still uses the same trust policy and contains no claimed answer.
         if (not exact and not alternative_only and self.calls<MAX_TAVILY and not any(s["official"] for s in candidates)
-                and len({s["publisher"] for s in candidates})<2):
-            alternative=evidence_query(t)
+                and len({s["publisher"] for s in candidates})<2 and not self.references.get(t.identity())):
+            alternative=scoped_alternative_query(t) if t.scope else evidence_query(t)
             if alternative==query:
                 alternative=query+" reference encyclopedia"
             try:
                 retry=dict(payload,query=alternative)
-                if not p._suggest_official_domains(query):
+                if t.scope:
+                    retry["include_domains"]=list(dict.fromkeys([*domains_target,*EDITORIAL_REFERENCES]))
+                    retry["max_results"]=12
+                    attempts.append("restricted_alternative")
+                elif not p._suggest_official_domains(query):
                     # Discover outside the initial rank restriction; accepted
                     # publishers and actual relevant evidence are still required.
                     retry.pop("include_domains",None)
@@ -193,7 +339,8 @@ class Tavily:
         self.last_diagnostics={"returned":returned,"eligible":len(candidates),
                                "selected":len(result),"rejected":dict(rejected),
                                "domains":sorted(set(domains))[:12],"attempts":attempts,
-                               "targeted_domains":domains_target}
+                               "targeted_domains":domains_target,
+                               "attributed_primary_candidates":len(self.references.get(t.identity(),[]))}
         return result
 
 class Qwen:

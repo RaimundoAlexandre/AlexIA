@@ -552,3 +552,37 @@ novo formato e SQLite real, saídas Qwen/Tavily simuladas). Reteste
 `extended_4b.py --executar` necessário com Qwen3.5-4B e Tavily reais,
 sem modificar a instalação original. Checkpoint real aprovado v5
 8803c500 permanece disponível. Não houve migração de bancos antigos.
+
+### Revisão v7 – referências de evidência e aprovação parcial
+
+Relatório real ampliado do commit 0c871c0: 15/20 critérios. Aprendizado,
+classificação, contextualização, contestação e persistência de dois
+assuntos funcionaram. O terceiro foi interpretado corretamente, mas
+o validador retornou unsupported_id em três buscas com as mesmas
+três fontes candidatas. O relatório não continha a lista de IDs
+propostos/aprovados; portanto não se sabe se houve ID desconhecido,
+duplicação, formato inválido ou subconjunto legítimo de aprovação.
+
+- A extração e a revisão passam a ter esquema de citações limitado
+  aos IDs reais do próprio slot. Se a build de llama.cpp rejeitar
+  esse esquema, recua para o esquema anterior naquela etapa; a
+  validação exata em Python continua obrigatória.
+- A prova usa somente a interseção entre a proposta e os IDs aprovados
+  pelo revisor. Uma terceira fonte não corroborante não invalida
+  duas independentes realmente comprobatórias. Contradições, cópias,
+  IDs inexistentes, âncoras inventadas, falta de apoio e insuficiência
+  de publicadores continuam bloqueando a gravação.
+- Falhas mecânicas de formato/referências têm uma tentativa limitada
+  de reparo sobre os mesmos trechos, sem nova pesquisa. Não se força
+  uma revisão negativa a aprovar. O relatório registra contagens,
+  natureza dos erros de IDs, resultado do reparo e IDs aceitos, sem
+  registrar saída bruta do modelo.
+- Mantidos a classificação independente, a taxonomia, os limites de
+  4096 tokens, seis chamadas Tavily, 36 inferências por instância,
+  privacidade, SQLite e consulta prévia à SINAPSE.
+- Regressão ampliada usa três candidatos, dos quais dois
+  independentes são aprovados. 78 testes locais aprovados com
+  respostas simuladas e SQLite real. Necessário repetir
+  `extended_4b.py --executar` com modelo e pesquisa reais.
+  O roteiro não depende de relatórios antigos nem de bancos anteriores.
+  Nenhuma modificação na instalação original.

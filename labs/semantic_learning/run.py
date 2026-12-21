@@ -19,7 +19,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from engine import Coordinator, Store, SCHEMAS, norm, private, valid_url
+from engine import Coordinator, Store, SCHEMAS, schema_for, norm, private, valid_url
 
 PORT=8082
 MAX_TAVILY=6
@@ -181,6 +181,7 @@ class Qwen:
         self.calls=0
         self.measurements=[]
         self.constrained=True
+        self.static_schema_stages=set()
     def __call__(self,stage,prompt,data):
         if self.calls>=MAX_MODEL: raise ValueError("model_budget")
         guard_resources()
@@ -197,13 +198,15 @@ class Qwen:
         for attempt in range(2):
             if self.calls>=MAX_MODEL: raise ValueError("model_budget")
             constrained=self.constrained and stage in SCHEMAS
+            bound=constrained and stage in ("extract","review") and stage not in self.static_schema_stages
             if constrained:
-                payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":SCHEMAS[stage]}}
+                schema=schema_for(stage,data) if bound else SCHEMAS[stage]
+                payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":schema}}
             else:
                 payload.pop("response_format",None)
             start=time.monotonic()
             self.calls+=1
-            measurement=dict(stage=stage,input_tokens=count,output_limit=limit,constrained=constrained,temperature=payload["temperature"],top_p=payload["top_p"])
+            measurement=dict(stage=stage,input_tokens=count,output_limit=limit,constrained=constrained,bound_citations=bound,temperature=payload["temperature"],top_p=payload["top_p"])
             try:
                 result=local._post_server_json(PORT,"/v1/chat/completions",payload)
                 choice=result["choices"][0]
@@ -221,8 +224,14 @@ class Qwen:
                 cause=exc.__cause__
                 if (constrained and getattr(cause,"code",None) in (400,422)
                     and re.search(r"schema|grammar|response_format",str(exc),re.I)):
-                    self.constrained=False
-                    measurement["failure"]="schema_not_supported"
+                    if bound:
+                        # Compatibility fallback is limited to this stage;
+                        # Python still checks the exact citation IDs.
+                        self.static_schema_stages.add(stage)
+                        measurement["failure"]="bound_schema_not_supported"
+                    else:
+                        self.constrained=False
+                        measurement["failure"]="schema_not_supported"
                     continue
                 measurement["failure"]="local_model_error"
                 raise ValueError("model_transport_error") from None

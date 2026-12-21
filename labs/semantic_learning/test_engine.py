@@ -72,6 +72,99 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("Public Author",a["answer"])
         self.assertEqual(self.store.find(t)["value"],"Public Author")
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],1)
+    def test_partial_reviewer_approval_uses_only_verified_independent_sources(self):
+        candidates=dict(SOURCES,S3=dict(url="https://example.edu/other",publisher="example.edu",
+                            official=False,text="Unrelated information about another subject."))
+        proposed=proposal(ids=("S1","S2","S3"))
+        checked=review(ids=("S1","S2"))
+        selected,reason=proof(Target(**item()),proposed,checked,candidates)
+        self.assertEqual(reason,"verified")
+        self.assertEqual([s["url"] for s in selected],[SOURCES["S1"]["url"],SOURCES["S2"]["url"]])
+        q=Mock(side_effect=[model_plan(item()),envelope(proposed),envelope(checked)])
+        r=Coordinator(self.store,q,Mock(return_value=candidates)).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["accepted_source_ids"],["S1","S2"])
+        self.assertEqual(r["items"][0]["proof_diagnostics"]["overlap"],2)
+        self.assertEqual(r["model_calls"],3)
+        self.assertEqual(len(json.loads(self.store.find(Target(**item()))["proof"])),2)
+
+    def test_inadequate_subset_and_real_conflict_never_retry(self):
+        for checked,reason in ((review(ids=("S1",)),"independence"),
+                               (review(ids=("S1","S9"),conflict=True),"conflict_or_copy"),
+                               (review(ids=()),"no_supported_source")):
+            q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(checked)])
+            search=Mock(return_value=SOURCES)
+            r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+            self.assertEqual(r["items"][0]["reason"],reason)
+            self.assertEqual(r["model_calls"],3)
+            search.assert_called_once()
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0],0)
+
+    def test_invalid_review_id_one_repair_without_research(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),
+                            envelope(review(ids=("S1","S9"))),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["proof_repair"]["initial"]["review_issue"],"unknown")
+        self.assertEqual(r["items"][0]["proof_repair"]["final_reason"],"verified")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","extract","review","review"])
+        self.assertEqual(q.call_args_list[2].args[2],q.call_args_list[3].args[2])
+        search.assert_called_once()
+
+    def test_invalid_proposal_id_requires_new_extraction_and_review(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal(ids=("S1","S9"))),
+                            envelope(review(ids=("S1",))),envelope(proposal()),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["proof_repair"]["initial"]["proposal_issue"],"unknown")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","extract","review","extract","review"])
+        search.assert_called_once()
+
+    def test_persistently_invalid_reference_not_saved(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),
+                            envelope(review(ids=("S1","S9"))),envelope(review(ids=("S1","S9")))])
+        r=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Example?")
+        self.assertEqual(r["items"][0]["reason"],"unsupported_id")
+        self.assertEqual(r["model_calls"],4)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],0)
+
+    def test_source_schema_is_bounded_per_slot(self):
+        from engine import schema_for
+        packets=[dict(slot=1,sources={"S1":{},"S2":{}}),dict(slot=2,sources={"S1":{}})]
+        for stage,key in (("extract","sources"),("review","supports")):
+            schema=schema_for(stage,packets)
+            alternatives=schema["properties"]["items"]["items"]["anyOf"]
+            self.assertEqual([v["properties"]["slot"]["const"] for v in alternatives],[1,2])
+            self.assertEqual([v["properties"][key]["items"]["enum"] for v in alternatives],[["S1","S2"],["S1"]])
+        with patch("run.guard_resources"),patch("run.local._count_prompt_tokens",return_value=800),patch(
+                "run.local._post_server_json",return_value={"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}) as post:
+            Qwen()("review","review",packets)
+        self.assertEqual(post.call_args.args[2]["response_format"]["json_schema"]["schema"],schema_for("review",packets))
+
+    def test_bound_schema_incompatible_runtime_retains_static_constraints(self):
+        from run import local
+        from copy import deepcopy
+        cause=ValueError("schema")
+        cause.code=400
+        error=local.LocalModelError("schema unsupported")
+        error.__cause__=cause
+        sent=[]
+        def post(port,endpoint,data):
+            sent.append(deepcopy(data))
+            if len(sent)==1:
+                raise error
+            return {"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}
+        q=Qwen()
+        packets=[dict(slot=1,sources={"S1":{}})]
+        with patch("run.guard_resources"),patch("run.local._count_prompt_tokens",return_value=800),patch("run.local._post_server_json",side_effect=post):
+            q("review","review",packets)
+        self.assertNotEqual(sent[0]["response_format"]["json_schema"]["schema"],SCHEMAS["review"])
+        self.assertEqual(sent[1]["response_format"]["json_schema"]["schema"],SCHEMAS["review"])
+        self.assertTrue(q.constrained)
+        self.assertEqual(q.static_schema_stages,{"review"})
+
     def test_proof_rejects_copied_same_publisher_and_invented_id(self):
         t=Target(**item())
         self.assertEqual(proof(t,proposal(ids=("S1","S9")),review(ids=("S1","S9")),SOURCES)[1],"unsupported_id")

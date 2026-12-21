@@ -48,7 +48,8 @@ class ExtendedRunnerTest(unittest.TestCase):
             ("select_memory",read),
             ("interpret_facts",semantic_plan(dict(moon,subject="Titã"))),
             ("interpret_facts",semantic_plan(moon)),
-            *proof("Titã"),
+            ("extract",envelope(proposal(value="Titã",ids=("S1","S2","S3")))),
+            ("review",envelope(review(ids=("S1","S2")))),
             ("classify",envelope(classification(1,"ciencias/astronomia","invented anchor"))),
             ("classify",envelope(classification(1,"ciencias/astronomia","O maior satélite natural de Saturno"))),
             ("select_memory",read),
@@ -70,6 +71,12 @@ class ExtendedRunnerTest(unittest.TestCase):
                 snippets={"Guernica":"Guernica foi pintada por Pablo Picasso.",
                           "Dom Casmurro":"Machado de Assis escreveu Dom Casmurro.",
                           "Saturno":"O maior satélite natural de Saturno é Titã."}
+                if t.subject=="Saturno":
+                    return {"S1":dict(url="https://example.org/reference",publisher="example.org",official=False,text=snippets[t.subject]),
+                        "S2":dict(url="https://example.net/reference",publisher="example.net",official=False,
+                                  text="Titã é a maior lua do planeta Saturno, no Sistema Solar."),
+                        "S3":dict(url="https://example.edu/other",publisher="example.edu",official=False,
+                                  text="Existem outros corpos celestes no Sistema Solar.")}
                 return {"S1":dict(url="https://example.org/reference",publisher="example.org",
                     official=True,text=snippets[t.subject])}
         with tempfile.TemporaryDirectory() as tmp, patch("extended_4b.runtime",return_value=nullcontext()), \
@@ -84,6 +91,7 @@ class ExtendedRunnerTest(unittest.TestCase):
         self.assertIn("clause_plan",report["stages"]["batch"]["events"])
         self.assertIn("plan_rejected:ungrounded_subject",report["stages"]["new_topic"]["events"])
         self.assertEqual(report["stages"]["new_topic"]["events"].count("classify"),2)
+        self.assertEqual(report["stages"]["new_topic"]["items"][0]["accepted_source_ids"],["S1","S2"])
         self.assertEqual(report["stages"]["batch"]["items"][0]["scope"],"")
         self.assertEqual(len(report["criteria"]),20)
         self.assertEqual(report["stages"]["restart_mixed"]["search_calls"],0)

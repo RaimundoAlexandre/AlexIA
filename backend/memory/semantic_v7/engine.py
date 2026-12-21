@@ -1215,8 +1215,8 @@ class Coordinator:
             report["events"].append(stage)
             return self.model(stage,prompt,payload)
         def repair_budget():
-            # Reserve two calls for classifying verified facts, including one
-            # retry. Count actual transport attempts when available.
+            # Reserve capacity for two independent classifications (or one
+            # classification and its retry). Count actual transport attempts.
             used=getattr(self.model,"calls",None)
             return (used if type(used) is int else report["model_calls"])<=MAX_MODEL-4
         def evaluate(t,proposal,check,sources,item,*,numbered=False):
@@ -1842,15 +1842,25 @@ class Coordinator:
                     unresolved={i:v for i,v in needs.items() if i not in locations}
                     if not unresolved:
                         break
-                    try:
-                        prompt=CLASSIFY+("\nRepare apenas os itens restantes. Escolha um caminho existente e o ID de um trecho verificado." if attempt else "")
-                        output=rows(call("classify",prompt,list(unresolved.values())),unresolved)
-                        for slot,v in unresolved.items():
+                    prompt=CLASSIFY+("\nRepare apenas os itens restantes. Escolha um caminho existente e o ID de um trecho verificado." if attempt else "")
+                    # Each classification sees only its own verified fact.
+                    # A valid category from a neighbouring slot must never
+                    # be suggested by a shared classification prompt.
+                    for slot,v in unresolved.items():
+                        used=getattr(self.model,"calls",None)
+                        if (used if type(used) is int else report["model_calls"])>=MAX_MODEL:
+                            report["events"].append("classification_budget_exhausted")
+                            break
+                        try:
+                            instruction=prompt
+                            if len(needs)>1:
+                                instruction+="\nClassifique somente o fato fornecido e preserve seu número de slot."
+                            output=rows(call("classify",instruction,[v]),{slot})
                             location=classify_result(output.get(slot),v["sources"])
                             if location:
                                 locations[slot]=location
-                    except (ValueError,TypeError,KeyError):
-                        report["events"].append("classification_output_rejected")
+                        except (ValueError,TypeError,KeyError):
+                            report["events"].append("classification_output_rejected")
             for slot,(t,old,sources,selected,value) in accepted.items():
                 item=report["items"][slot-1]
                 if slot not in locations:

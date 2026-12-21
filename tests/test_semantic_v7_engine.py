@@ -425,6 +425,41 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.store.db.execute("SELECT category,subcategory FROM sinapse_v7_facts").fetchone()[:],
                          ("tecnologia","programacao"))
 
+    def test_isolated_classification_rejects_other_slot_and_retries_only_failure(self):
+        targets=[item("Nimbo"),item("Orbe")]
+        packets=[]
+        def model(stage,prompt,data):
+            if stage in ("interpret","interpret_facts"):
+                return semantic_plan(*targets)
+            if stage=="extract":
+                return envelope(proposal(1),proposal(2))
+            if stage=="review":
+                return envelope(review(1),review(2))
+            if stage=="classify":
+                self.assertEqual(len(data),1)
+                entry=data[0]
+                slot=entry["slot"]
+                packets.append(slot)
+                self.assertIn(entry["subject"],entry["sources"]["S1"]["text"])
+                other=targets[1 if slot==1 else 0]["subject"]
+                self.assertNotIn(other,json.dumps(data))
+                if packets==[1]:
+                    # The first response points at the other fact: reject it,
+                    # without preventing that fact's own classification.
+                    return envelope(dict(slot=2,path="educacao/literatura",source="S1"))
+                return envelope(dict(slot=slot,path="tecnologia/software" if slot==1
+                                     else "educacao/literatura",source="S1"))
+            raise AssertionError(stage)
+        r=Coordinator(self.store,Mock(side_effect=model),Mock(side_effect=sources_for)).turn(
+            "Quem criou Nimbo e Orbe?")
+        self.assertEqual(packets,[1,2,1])
+        self.assertIn("classification_output_rejected",r["events"])
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual([(i["category"],i["subcategory"]) for i in r["items"]],
+                         [("tecnologia","software"),("educacao","literatura")])
+        self.assertEqual(r["search_calls"],2)
+        self.assertEqual(r["model_calls"],6)
+
     def test_unclassifiable_verified_fact_not_saved_in_wrong_category(self):
         q=Mock(side_effect=[semantic_plan(item("Nimbo")),envelope(proposal()),
             envelope(review()),

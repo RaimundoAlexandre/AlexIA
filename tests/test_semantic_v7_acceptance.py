@@ -335,6 +335,7 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertTrue(all(report["criteria"].values()))
         self.assertFalse(report["organic_checks"]["aprendizado_pintura"])
         self.assertFalse(report["organic_checks"]["recuperacao_pintura"])
+        self.assertTrue(report["organic_details"]["recuperacao_pintura"]["checks"]["same_event"])
         self.assertFalse(report["organic_summary"]["approved"])
 
     def run_organic_fixture(self,wrong_category=False):
@@ -385,8 +386,11 @@ class FieldValidatorRegression(unittest.TestCase):
             elif stage=="review" and all(x["subject"] in cases for x in data):
                 content=envelope(*[dict(review(x["slot"],x["proposal"]["sources"]),grounded=[]) for x in data])
             elif stage=="classify" and all(x["subject"] in cases for x in data):
+                # Reproduce 133406: joint classification copies the last
+                # subject's category into the first. Separate calls avoid it.
                 content=envelope(*[dict(slot=x["slot"],source="S1",
-                    path="historia/acontecimentos" if wrong_category and x["subject"]=="Guernica" else cases[x["subject"]][2])
+                    path=cases[data[-1]["subject"]][2] if len(data)>1 else
+                    "historia/acontecimentos" if wrong_category and x["subject"]=="Guernica" else cases[x["subject"]][2])
                     for x in data])
             else:
                 return completion(port,endpoint,payload)
@@ -397,6 +401,8 @@ class FieldValidatorRegression(unittest.TestCase):
             self.assertEqual((report["organic_summary"]["passed"],report["organic_summary"]["total"]),(11,11))
             self.assertTrue(all(report["organic_summary"]["novel_topics"].values()))
             self.assertEqual(report["organic_summary"]["search_requests"],5)
+            batch=next(t["trace"] for t in report["turns"] if t["label"]=="inedito_lote")
+            self.assertEqual(batch["events"].count("classify"),2)
             self.assertTrue(report["organic_details"]["continuidade"]["checks"]["no_search"])
             self.assertTrue(all(report["organic_details"]["recuperacao_"+key]["checks"]["no_network"]
                                 for key in ("geografia","literatura","quimica","pintura")))

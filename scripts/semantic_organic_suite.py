@@ -130,7 +130,7 @@ def run_organic(report, turn, chat, mode, database, local, providers):
     components, row, item = observation(database, trace, "geografia", status="learned")
     components.update(novel=novel["geografia"], isolated=len(trace.get("items", [])) == 1)
     record("aprendizado_geografia", components, trace, item)
-    saved["geografia"] = row if checks["aprendizado_geografia"] else None
+    saved["geografia"] = row if all(v for k,v in components.items() if k != "category") else None
 
     trace = turn("inedito_contestacao", c, "Acho que você errou. A capital da Nova Zelândia é Auckland.")
     components, row, item = observation(database, trace, "geografia", status="revalidated")
@@ -138,7 +138,7 @@ def run_organic(report, turn, chat, mode, database, local, providers):
     components["same_identity"] = bool(before and row and row["key"] == before["key"]
                                         and row["event_id"] != before["event_id"])
     record("autocorrecao", components, trace, item)
-    if checks["autocorrecao"]:
+    if all(v for k,v in components.items() if k != "category"):
         saved["geografia"] = row
 
     before = event_count(database)
@@ -157,13 +157,13 @@ def run_organic(report, turn, chat, mode, database, local, providers):
         components, row, item = observation(database, trace, key, status="learned")
         components.update(novel=novel[key], batch=len(trace.get("items", [])) == 2)
         record("aprendizado_"+key, components, trace, item)
-        saved[key] = row if checks["aprendizado_"+key] else None
+        saved[key] = row if all(v for k,v in components.items() if k != "category") else None
 
     trace = turn("inedito_pintura", chat(), "Estava lendo sobre arte. Quem pintou o quadro Guernica?")
     components, row, item = observation(database, trace, "pintura", status="learned")
     components.update(novel=novel["pintura"], isolated=len(trace.get("items", [])) == 1)
     record("aprendizado_pintura", components, trace, item)
-    saved["pintura"] = row if checks["aprendizado_pintura"] else None
+    saved["pintura"] = row if all(v for k,v in components.items() if k != "category") else None
 
     # Stop the inference server once; both retrievals occur in new local chats.
     if local._process is not None:

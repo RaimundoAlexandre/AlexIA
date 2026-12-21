@@ -173,6 +173,7 @@ class Tavily:
         self.calls=0
         self.last_diagnostics={}
         self.references={}
+        self.queries={}
     def _request(self,exact,payload):
         if self.calls>=MAX_TAVILY:
             raise ValueError("search_budget")
@@ -224,6 +225,7 @@ class Tavily:
         query=t.query()
         if not alternative_only:
             self.references.pop(t.identity(),None)
+            self.queries[t.identity()]=set()
         if private(query) or not query or len(query)>270:
             raise ValueError("private_query")
         pages=t.pages or ((t.page,) if t.page else ())
@@ -301,6 +303,16 @@ class Tavily:
                     for ref in explicit_primary_links(row.get("raw_content"),title,t,url):
                         if len(refs)<2 and not any(x["url"]==ref["url"] for x in refs):
                             refs.append(ref)
+        if not exact:
+            used=self.queries.setdefault(t.identity(),set())
+            if alternative_only and payload["query"] in used:
+                # A retrieval fallback already ran. Use the relation-focused
+                # bilingual query, not the same search with a new label.
+                focused=evidence_query(t)[:270].strip()
+                payload["query"]=focused if focused not in used else (focused+" independent reference")[:270].strip()
+            if payload["query"] in used:
+                return {}
+            used.add(payload["query"])
         collect(self._request(exact,payload))
         attempts.append("extract" if exact else ("evidence_alternative" if alternative_only else "restricted"))
         # One bounded alternative only if there are not enough eligible publishers.
@@ -324,6 +336,7 @@ class Tavily:
                     attempts.append("open_alternative")
                 else:
                     attempts.append("restricted_alternative")
+                self.queries[t.identity()].add(retry["query"])
                 collect(self._request(False,retry))
             except Exception as exc:
                 rejected["alternative_"+type(exc).__name__]+=1

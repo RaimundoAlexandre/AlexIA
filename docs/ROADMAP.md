@@ -467,3 +467,7 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [x] Diagnóstico real v7-context-5 (relatório 093347): 11/12 nominais, 10/12 efetivos; falso positivo no aprendizado de atributo e perda de escopo na recuperação após reinício.
 - [x] Implementar v7-context-6: validação da relação propriedade/valor, bloqueio e reparo limitado de valores tautológicos, recuperação do escopo explícito verificado, teste de aprendizado mais rigoroso; 1.252 regressões automatizadas aprovadas.
 - [ ] Validar os 12 critérios em conjunto no PC com Qwen3.5-4B/Tavily reais usando `validate_semantic_integration.py --contexto`. Não declarar aprendizado contextual aprovado até comprovar atributo correto persistido e recuperação após reinício, mantendo os dez critérios anteriores. Sem treinamento ou novos recursos antes da aprovação.
+
+- [x] Relatório v7-context-6 (094429): 8/12; regressões no lote e contestação, aprendizado e recuperação contextual pendentes; demais oito preservados.
+- [x] Implementar v7-context-7: revisão semântica única por fonte, prompts enxutos, reparo explícito de valor inválido e nova prova após fallback sem pesquisar consulta repetida. Preservar critérios de confiabilidade e limite de 4096 tokens; 1.255 regressões automatizadas aprovadas.
+- [ ] Reexecutar os 12 critérios juntos com Qwen3.5-4B/Tavily reais na branch P04, verificar evidência e eventos persistidos; não aprovar resultados simulados como prova de campo.

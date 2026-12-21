@@ -3,11 +3,12 @@ import sqlite3
 import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.memory.semantic_v7.engine import (
-    Coordinator, Store, Target, informative_value, proof, restore_explicit_scope,
+    Coordinator, Store, Target, informative_value, proof, restore_explicit_scope, schema_for, SCHEMAS,
 )
+from backend.memory.semantic_v7.transport import Tavily
 from scripts.validate_semantic_integration import attribute_fixture_passes
 from test_semantic_v7_engine import item, model_plan, semantic_plan, proposal, review, envelope
 
@@ -54,6 +55,7 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertEqual(r["items"][0]["proof_repair"]["initial_reason"],"non_informative_value")
         self.assertEqual(r["items"][0]["proof_repair"]["final_reason"],"verified")
         search.assert_called_once()
+        self.assertEqual(q.call_args_list[3].args[2][0]["rejected_value"],"Nimbo")
         self.assertEqual(self.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
 
     def test_same_rejected_value_never_persisted_or_reviewed_again(self):
@@ -64,10 +66,11 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertEqual(q.call_count,4)
         self.assertEqual(self.db.execute("SELECT count(*) FROM sinapse_v7_facts").fetchone()[0],0)
 
-    def test_review_must_explicitly_confirm_the_requested_relation(self):
+    def test_review_must_confirm_the_relation_per_source(self):
         wrong=proposal(value="Nimbo is a character")
-        self.assertEqual(proof(self.t,wrong,review(answers_property=False),self.sources)[1],"relation_mismatch")
-        incomplete=review(); incomplete.pop("answers_property")
+        self.assertEqual(proof(self.t,wrong,review(ids=()),self.sources)[1],"no_supported_source")
+        self.assertEqual(proof(self.t,wrong,review(ids=("S1",)),self.sources)[1],"value_absent_from_evidence")
+        incomplete=review(); incomplete.pop("supports")
         self.assertEqual(proof(self.t,wrong,incomplete,self.sources)[1],"review_shape")
 
     def test_existing_bad_projection_not_reused_or_erased(self):
@@ -111,6 +114,58 @@ class FactIntegrityTests(unittest.TestCase):
         other=replace(self.t,scope="Horizonte Verde")
         self.assertEqual(restore_explicit_scope(empty,records+[(other,"calmo",2)],
             "Compare personalidade de Nimbo em Horizonte Blue e Horizonte Verde"),empty)
+
+    def test_review_schema_has_one_relation_verdict_per_source(self):
+        entry=dict(slot=1,sources=self.sources)
+        for schema in (SCHEMAS["review"],schema_for("review",[entry])):
+            fields=schema["properties"]["items"]["items"]["properties"]
+            self.assertEqual(set(fields),{"slot","supports","grounded","conflict","copied"})
+
+    def test_new_evidence_after_search_fallback_can_learn_and_recall(self):
+        # Initial relevant sources do not establish the specific attribute.
+        first={k:dict(v,text="Nimbo appears in Horizonte Blue, a novel.") for k,v in self.sources.items()}
+        novel={
+            "S1":dict(url="https://example.com/new",publisher="example.com",official=False,
+                      text="Nimbo from Horizonte Blue acts courageously."),
+            "S2":dict(url="https://example.edu/new",publisher="example.edu",official=False,
+                      text="In Horizonte Blue, the character Nimbo is described as courageous.")}
+        class Search:
+            last_diagnostics={"attempts":["restricted","restricted_alternative"]}
+            def __call__(self,t): return first
+            def retry(self,t):
+                self.last_diagnostics={"attempts":["evidence_alternative"]}
+                return novel
+        q=Mock(side_effect=[self.plan(),envelope(proposal(value="corajoso")),envelope(review(ids=())),
+                            envelope(proposal(value="corajoso")),
+                            envelope(dict(review(),grounded=["S1","S2"])),
+                            envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
+        r=Coordinator(self.store,q,Search()).turn(self.full_question)
+        self.assertEqual(r["items"][0]["status"],"learned",r)
+        self.assertEqual(r["search_calls"],2)
+        self.assertEqual(r["items"][0]["accepted_source_ids"],["S1","S2"])
+        self.assertEqual([x["url"] for x in r["items"][0]["sources"][:2]],
+                         [v["url"] for v in novel.values()])
+        eid=r["items"][0]["event_id"]
+        offline=Mock(side_effect=AssertionError("offline"))
+        q2=Mock(side_effect=['{"mode":"other","ids":[]}',self.plan(scope="Horizonte Blue")])
+        recalled=Coordinator(Store(self.db),q2,offline,False).turn(self.question)
+        self.assertEqual(recalled["items"][0]["event_id"],eid)
+        self.assertEqual(recalled["items"][0]["value"],"corajoso")
+        offline.assert_not_called()
+
+    def test_tavily_never_repeats_initial_fallback_query(self):
+        tavily=Tavily("fake-test")
+        # First result only has one publisher, which triggers fallback.
+        response={"results":[{"url":"https://en.wikipedia.org/wiki/Nimbo",
+              "content":"Nimbo from Horizonte Blue is courageous."}]}
+        with patch("backend.memory.semantic_v7.transport.p._request_json",return_value=response) as req:
+            tavily(self.t)
+            self.assertEqual(tavily.calls,2)
+            tavily.retry(self.t)
+            queries=[c.kwargs["payload"]["query"] for c in req.call_args_list]
+            self.assertEqual(len(queries),3)
+            self.assertEqual(len(set(queries)),3)
+            self.assertTrue(all("Nimbo" in x for x in queries))
 
     def test_fixture_requires_expected_attribute_not_name_or_wrong_relation(self):
         for value in ("Nimbo","Nimbo é uma personagem","não é corajoso","personalidade"):

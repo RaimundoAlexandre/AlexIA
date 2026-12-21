@@ -32,8 +32,8 @@ def classification(slot,path,anchor,source="S1"):
 def proposal(slot=1,value="Public Author",ids=("S1","S2")):
     return dict(slot=slot,value=value,sources=list(ids))
 
-def review(slot=1,ids=("S1","S2"),conflict=False,copied=False,answers_property=True):
-    return dict(slot=slot,supports=list(ids),answers_property=answers_property,conflict=conflict,copied=copied)
+def review(slot=1,ids=("S1","S2"),conflict=False,copied=False):
+    return dict(slot=slot,supports=list(ids),conflict=conflict,copied=copied)
 
 def envelope(*items):
     return json.dumps({"items":items})

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage, MAX_MODEL
+from .engine import SCHEMAS, schema_for, norm, private, safe, valid_url, relevant_passage, MAX_MODEL
 from .recall import alias_parts, literal_name_in, phrase
 MAX_TAVILY=6
 MIN_RAM_MB=1536
@@ -103,7 +103,10 @@ RELATION_TERMS={"criador":"creator created developed founder developed by",
                 "localizacao":"location located where",
                 "municipio":"municipality city located",
                 "data":"date year founded",
-                "autor":"author written writer",
+                "autor":"author written writer autoria escrito escreveu",
+                "desenvolvedor":"developer developed by desenvolvimento",
+                "data de lancamento":"release date released lançamento",
+                "simbolo quimico":"chemical symbol",
                 "descricao":"description overview",
                 "personalidade":"personality traits temperament",
                 "caracteristicas":"characteristics features traits"}
@@ -113,7 +116,7 @@ def evidence_query(t):
         aliases=alias_parts(name)
         return min(aliases,key=lambda a:(len(a),a)) if len(aliases)>1 else name
     parts=(concise(t.subject),concise(t.scope),t.property.replace("_"," "),
-           RELATION_TERMS.get(norm(t.property),""))
+           RELATION_TERMS.get(norm(t.property),""),*t.terms)
     return " ".join(filter(None,parts))
 
 # A commercial listing or syndicated press release may name the entity
@@ -178,7 +181,17 @@ def scoped_alternative_query(t):
         return min(options,key=lambda a:(len(a),a)) if len(options)>1 else name
     names=" ".join('"'+n.replace('"','')+'"' for n in (t.subject,concise(t.scope)) if n)
     relation=RELATION_TERMS.get(norm(t.property),t.property.replace("_"," "))
-    return (names+" "+relation)[:270]
+    return (names+" "+relation+" "+" ".join(t.terms))[:270].strip()
+
+def alternative_query(t):
+    if t.scope:
+        return scoped_alternative_query(t)
+    query=evidence_query(t)
+    # A multiword entity should remain a phrase when broad retrieval failed.
+    if len(t.subject.split())>1 and query.startswith(t.subject):
+        query='"'+t.subject.replace('"','')+'"'+query[len(t.subject):]
+    return query[:270].strip()
+
 
 EDITORIAL_REFERENCES=("time.com","npr.org","pbs.org","theatlantic.com","thetimes.com",
                        "newscientist.com","space.com","scientificamerican.com",
@@ -271,7 +284,7 @@ class Tavily:
         if alternative_only:
             if exact:
                 return {}
-            alternative=scoped_alternative_query(t) if t.scope else evidence_query(t)
+            alternative=alternative_query(t)
             payload["query"]=alternative if alternative!=query else query+" reference encyclopedia"
             if t.scope:
                 # The previous open fallback returned no eligible sources.
@@ -329,7 +342,12 @@ class Tavily:
                 if not text:
                     rejected["no_relevant_passage"]+=1
                     continue
-                candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
+                candidate=dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official))
+                if isinstance(title,str):
+                    title=" ".join(title.split())[:160].strip()
+                    if safe(title,160):
+                        candidate["title"]=title
+                candidates.append(candidate)
                 if not exact and not official and t.scope:
                     refs=self.references.setdefault(t.identity(),[])
                     for ref in explicit_primary_links(row.get("raw_content"),title,t,url):
@@ -351,7 +369,7 @@ class Tavily:
         # The alternative still uses the same trust policy and contains no claimed answer.
         if (not exact and not alternative_only and self.calls<MAX_TAVILY and not any(s["official"] for s in candidates)
                 and len({s["publisher"] for s in candidates})<2 and not self.references.get(t.identity())):
-            alternative=scoped_alternative_query(t) if t.scope else evidence_query(t)
+            alternative=alternative_query(t)
             if alternative==query:
                 alternative=query+" reference encyclopedia"
             try:
@@ -375,7 +393,11 @@ class Tavily:
                 attempts.append("alternative_failed")
         result={}
         # Relevance before provider order; competent official pages get priority.
-        for s in sorted(candidates,key=lambda x:(not x["official"],-score(x["text"])[0],-score(x["text"])[1])):
+        def rank_source(source):
+            heading=source.get("title","")
+            title_exact=bool(t.terms and heading and norm(heading.split(" - ")[0].split(" | ")[0])==norm(t.subject))
+            return (not source["official"],not title_exact,-score(source["text"])[0],-score(source["text"])[1])
+        for s in sorted(candidates,key=rank_source):
             if not any(v["publisher"]==s["publisher"] for v in result.values()):
                 result["S"+str(len(result)+1)]=s
             else:

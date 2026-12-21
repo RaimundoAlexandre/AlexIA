@@ -261,6 +261,100 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(q.call_args.args[2]["history"],[])
         self.assertEqual(r["search_calls"],0)
 
+    def test_typed_introduction_then_elliptical_attribute_and_pronominal_correction(self):
+        # Generalized counterpart of the manual game transcript. No stored
+        # answer, source or entity-specific production rule is injected.
+        stages=[]
+        def model(stage,prompt,data):
+            stages.append(stage)
+            if stage in ("interpret","interpret_facts"):
+                message=data["message"]
+                if "conhece" in message:
+                    return semantic_plan(dict(item("Nimbo"),property="descisão"))
+                if "lançado" in message or "lançamento" in message:
+                    return semantic_plan(dict(item("jogo"),property="data de lançamento"))
+                if "desenvolvido" in message:
+                    self.assertEqual(data["asserted_roles"][0]["entity_span"],"Nimbo")
+                    self.assertEqual(data["asserted_roles"][0]["asserted_value"],"Empresa Errada")
+                    return semantic_plan(dict(item("Nimbo"),property="desenvolvedor"))
+            if stage=="match":
+                # Try to match a newly requested attribute to the generic
+                # overview; the coordinator must refuse the substitution.
+                overview=next((x for x in data[0]["candidates"] if x["property"]=="descrição"),None)
+                return envelope(dict(slot=data[0]["slot"],id=overview["id"] if overview else None))
+            if stage=="extract":
+                entry=data[0];prop=entry["property"]
+                if prop=="descrição":
+                    self.assertEqual(entry["entity_type_hint"],"jogo")
+                return envelope(proposal(value={"descrição":"jogo de aventura",
+                    "data de lançamento":"2020","desenvolvedor":"Estúdio Certo"}[prop]))
+            if stage=="review":
+                return envelope(review())
+            if stage=="classify":
+                return envelope(dict(slot=data[0]["slot"],source="S1",kind="jogo eletrônico",path="entretenimento/jogos_eletronicos"))
+            raise AssertionError(stage)
+        def search(t):
+            if t.property=="descrição":
+                self.assertIn("jogo",t.query())
+                texts=("Nimbo é um jogo de aventura publicado em 2020.","O jogo de aventura Nimbo explora mundos.")
+            elif t.property=="data de lançamento":
+                texts=("Nimbo foi lançado em 2020.","O jogo Nimbo chegou ao público em 2020.")
+            else:
+                self.assertEqual(t.subject,"Nimbo")
+                self.assertEqual(t.claim,"Empresa Errada")
+                texts=("Nimbo foi desenvolvido pelo Estúdio Certo.","O Estúdio Certo desenvolveu Nimbo.")
+            return {key:dict(SOURCES[key],text=text,title="Fonte sobre Nimbo") for key,text in zip(SOURCES,texts)}
+        c=Coordinator(self.store,Mock(side_effect=model),Mock(side_effect=search))
+        first=c.turn("Você conhece o jogo Nimbo?")
+        self.assertEqual(first["items"][0]["property"],"descrição")
+        self.assertEqual(first["items"][0]["status"],"learned")
+        self.assertNotIn("https://",first["answer"])
+        self.assertEqual(first["items"][0]["sources"][0]["title"],"Fonte sobre Nimbo")
+        second=c.turn("E quando foi lançado?")
+        self.assertEqual(second["items"][0]["subject"],"Nimbo")
+        self.assertEqual(second["items"][0]["property"],"data de lançamento")
+        self.assertEqual(second["items"][0]["value"],"2020")
+        self.assertIn("elliptical_subject_bound",second["events"])
+        self.assertIn("unrelated_overview_match_rejected",second["events"])
+        third=c.turn("Acredito que ele foi desenvolvido pela Empresa Errada.")
+        self.assertEqual(third["items"][0]["subject"],"Nimbo")
+        self.assertEqual(third["items"][0]["value"],"Estúdio Certo")
+        self.assertNotIn("Empresa Errada",third["answer"])
+        self.assertEqual(c.search.call_count,3)
+
+    def test_typed_search_alternative_preserves_entity_phrase_type_and_excludes_claim(self):
+        from backend.memory.semantic_v7.transport import alternative_query
+        t=Target(**dict(item("Vento Azul",claim="Resposta falsa"),property="autor"),terms=("romance",))
+        self.assertIn("romance",t.query())
+        query=alternative_query(t)
+        self.assertIn('"Vento Azul"',query)
+        self.assertIn("romance",query)
+        self.assertIn("author",query)
+        self.assertNotIn("Resposta falsa",query)
+
+    def test_presentation_cards_keep_accepted_sources_for_each_fact(self):
+        from backend.memory.semantic_v7.integration import metadata
+        def source(i,official=False):
+            return dict(id=f"S{i}",url=f"https://example.com/{i}",title=f"Fonte {i}",official=official)
+        result=dict(status="verified",search_requests=2,items=[
+            dict(status="learned",accepted_source_ids=["S1","S2","S3"],sources=[source(1),source(2,True),source(3),source(4)]),
+            dict(status="learned",accepted_source_ids=["S5","S6"],sources=[source(5),source(6)])])
+        report=metadata(result)
+        self.assertEqual([s["title"] for s in report["sources"]],["Fonte 2","Fonte 1","Fonte 5","Fonte 6"])
+        self.assertEqual(report["sources"][0]["source_role"],"official_entity_domain")
+        self.assertEqual(report["semantic_v7"]["items"][0]["accepted_source_ids"],["S1","S2","S3"])
+
+    def test_typed_overview_does_not_accept_alternate_entity_title(self):
+        from backend.memory.semantic_v7.engine import usable_value, literal_type_hint, definite_followup
+        t=Target(**dict(item("Vento"),property="descrição"),terms=("cidade",))
+        self.assertEqual(literal_type_hint("Você conhece a cidade de Vento?","Vento"),"cidade")
+        self.assertFalse(usable_value(t,"Protocolo de Vento"))
+        self.assertTrue(usable_value(t,"cidade localizada no litoral"))
+        prior=[dict(subject="Vento",scope="",property="descrição")]
+        history=[{"user":"Você conhece a cidade de Vento?","assistant":"cidade localizada no litoral"}]
+        self.assertTrue(definite_followup("qual a população da cidade?",prior,history))
+        self.assertFalse(definite_followup("E quando foi lançado novo jogo?",prior,history))
+
     def test_assertion_value_cannot_be_interpreted_as_entity(self):
         wrong=model_plan(item("Uma Empresa"),dict(item("Vento"),category="geografia",
                          subcategory="paises",property="sede"))

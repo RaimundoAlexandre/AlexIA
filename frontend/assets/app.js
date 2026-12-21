@@ -816,7 +816,7 @@ function appendResearchMetadata(wrapper, rawMetadata) {
     String(metadata.provider || "").toLowerCase().includes("tavily");
   const isCompactWebResearch = isGoogleResearch || isTavilyResearch;
   const hasPlaceGroups = Array.isArray(metadata.place_groups) && metadata.place_groups.length > 0;
-  const visibleSourceLimit = isYouTubeResearch || hasPlaceGroups ? 4 : 2;
+  const visibleSourceLimit = metadata.learning_decision === "semantic_v7" ? 4 : isYouTubeResearch || hasPlaceGroups ? 4 : 2;
   const visibleSources = sources
     .filter(source => source && typeof source === "object" && source.shown_to_model !== false)
     .slice(0, visibleSourceLimit)

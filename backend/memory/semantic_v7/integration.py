@@ -123,12 +123,15 @@ def metadata(report):
         accepted = set(item.get("accepted_source_ids", []))
         candidates = (item.get("previous_sources", []) if item["status"] == "retained"
                       else item.get("sources", []))
-        for source in candidates:
-            if item["status"] in {"local", "retained"} or source.get("id") in accepted:
-                url = source["url"]
-                sources[url] = {"url": url, "title": url,
-                                "domain": providers._source_host(source),
-                                "source_role": "official" if source.get("official") else "independent"}
+        verified = [source for source in candidates
+                    if item["status"] in {"local", "retained"} or source.get("id") in accepted]
+        # Present up to two sources per fact, including both slots in a batch.
+        # Keep the full accepted IDs and proof in the trace and SQLite.
+        for source in sorted(verified, key=lambda row: not row.get("official"))[:2]:
+            url = source["url"]
+            sources[url] = {"url": url, "title": source.get("title") or providers._source_host(source) or url,
+                            "domain": providers._source_host(source),
+                            "source_role": "official_entity_domain" if source.get("official") else "trusted_independent"}
     return {"status": report["status"], "provider": "Tavily Search" if report["search_requests"] else None,
             "sources": list(sources.values()), "learning_decision": "semantic_v7",
             "semantic_v7": {k: v for k, v in report.items() if k != "answer"}}

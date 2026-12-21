@@ -56,7 +56,7 @@ def model_output(stage,data,prompt):
         text=norm(data["message"])
         if "python" in text:
             return semantic_plan(item("Python"),dict(item("Austrália"),property="capital"))
-        if "conhece o anime" in text:
+        if "conhece o anime" in text or "fale sobre o anime" in text:
             return semantic_plan(dict(item(scope),property="descrição"))
         if "obrigado" in text:
             return json.dumps(dict(action="chat",reply="Por nada!"))
@@ -153,6 +153,20 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertTrue(all(report["criteria"].values()))
         self.assertFalse(report["context_overview_checks"]["approved"])
         self.assertFalse(report["context_overview_checks"]["persisted"])
+
+    def test_missing_overview_recall_cannot_approve_report(self):
+        def miss_recall(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage in ("select_memory","interpret","interpret_facts") and "fale sobre o anime" in norm(data["message"]):
+                content=json.dumps(dict(mode="other",ids=[])) if stage=="select_memory" else semantic_plan(item("Rebecca"))
+                return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+            return completion(port,endpoint,payload)
+        report=self.validate(miss_recall,expected_failure=True)
+        self.assertTrue(all(report["criteria"].values()))
+        self.assertTrue(report["context_overview_checks"]["approved"])
+        self.assertFalse(report["context_overview_recall_checks"]["approved"])
+        self.assertFalse(report["context_overview_recall_checks"]["same_event"])
 
     def test_missing_translation_verdict_preserves_all_criteria(self):
         def omit_flags(port,endpoint,payload):
@@ -345,6 +359,10 @@ class FieldValidatorRegression(unittest.TestCase):
             self.assertEqual(report["contestacao_resultado"],"revalidada")
             self.assertEqual(report["context_attribute_checks"],{"meaningful":True,"persisted":True})
             self.assertEqual(report["context_overview_checks"],{"meaningful":True,"persisted":True,"approved":True})
+            checks=report["context_overview_recall_checks"]
+            self.assertTrue(all(checks[k] for k in ("local_read","same_event","same_value","no_search","unchanged","approved")))
+            self.assertEqual(checks["original_event_id"],checks["recalled_event_id"])
+            self.assertEqual(checks["model_calls"],1)
             self.assertEqual(report["context_entity_checks"],{"persisted":True,"continuity_verified":True})
             captured=next(x for x in report["turns"] if x["label"]=="contexto_atributo")
             self.assertTrue(captured["public_evidence"])

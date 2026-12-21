@@ -51,7 +51,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-15",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-16",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -182,6 +182,7 @@ def main():
                                    (overview_item.get("event_id"),)).fetchone()
                     overview_saved=bool(row and all(row[k]==overview_item.get(k) for k in
                         ("subject","scope","property","value")) and json.loads(row["proof"]))
+                    original_overview=dict(row) if overview_saved else None
                 report["context_overview_checks"]={"meaningful":overview_meaningful,"persisted":overview_saved,
                     "approved":bool(overview_meaningful and overview_saved and overview_item.get("status") in
                                     {"learned","updated","revalidated","local"})}
@@ -245,12 +246,47 @@ def main():
                     fact.get("status")=="local" and correct_scope(fact) and fact.get("event_id")==learned.get("event_id")
                     and fact.get("value")==learned.get("value") and not web.called and recalled.get("search_requests")==0)
 
+                # Another fresh chat after the same local server restart.
+                # Do not include the learned value or its record ID in the request.
+                with database.connect() as db:
+                    overview_events_before=db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0]
+                with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as overview_web:
+                    overview_recalled=turn("contexto_obra_reinicio",chat(),
+                        "Fale sobre o anime Cyberpunk: Mercenários (Cyberpunk: Edgerunners).")
+                recovered=next((x for x in overview_recalled.get("items",[]) if
+                    x.get("subject")==overview_item.get("subject") and
+                    x.get("scope")==overview_item.get("scope") and
+                    x.get("property")==overview_item.get("property")),{})
+                with database.connect() as db:
+                    row=db.execute("SELECT subject,scope,property,value,proof FROM sinapse_v7_facts WHERE event_id=?",
+                                   (overview_item.get("event_id"),)).fetchone()
+                    overview_events_after=db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0]
+                same_event=bool(overview_saved and recovered.get("event_id")==overview_item.get("event_id")
+                    and recovered.get("event_id") in overview_recalled.get("retrieval",{}).get("used_event_ids",[]))
+                same_value=bool(overview_saved and recovered.get("value")==overview_item.get("value")
+                    and all(recovered.get(k)==overview_item.get(k) for k in ("category","subcategory")))
+                no_search=bool(not overview_web.called and overview_recalled.get("search_requests")==0
+                               and overview_recalled.get("search_calls")==0)
+                unchanged=bool(original_overview and row and dict(row)==original_overview
+                               and overview_events_before==overview_events_after)
+                local_read=bool(recovered.get("status")=="local" and
+                                "local_read" in overview_recalled.get("events",[]) and
+                                len(overview_recalled.get("items",[]))==1)
+                report["context_overview_recall_checks"]={
+                    "local_read":local_read,"same_event":same_event,"same_value":same_value,
+                    "no_search":no_search,"unchanged":unchanged,
+                    "original_event_id":overview_item.get("event_id"),"recalled_event_id":recovered.get("event_id"),
+                    "model_calls":overview_recalled.get("model_calls"),
+                    "approved":bool(report["context_overview_checks"]["approved"] and
+                                    local_read and same_event and same_value and no_search and unchanged)}
+
         except Exception as exc:
             report["error"]=type(exc).__name__ + ": " + str(exc)[:200]
         finally:
             if local._process is not None:
                 local.stop_local_server()
-            overview_ok=not args.contexto or report.get("context_overview_checks",{}).get("approved",False)
+            overview_ok=not args.contexto or (report.get("context_overview_checks",{}).get("approved",False)
+                and report.get("context_overview_recall_checks",{}).get("approved",False))
             report["result"]="APROVADO" if len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")

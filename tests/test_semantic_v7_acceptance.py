@@ -88,6 +88,39 @@ def completion(port,endpoint,payload):
 
 class FieldValidatorRegression(unittest.TestCase):
     def test_all_criteria_in_one_disposable_database(self):
+        turns=self.validate(completion)
+        self.assertNotIn("attribute_focus",turns["contexto_atributo"]["events"])
+        self.assertFalse(any("attribute_focus" in turn.get("events",[]) for turn in turns.values()))
+
+    def test_wrong_attribute_recovered_before_another_search(self):
+        # Mirror the field failure: the subject and scope were right, one
+        # quote was missing, and the reviewer supported neither publisher.
+        def reject_first(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="attribute" and norm(data[0]["property"])=="personalidade":
+                content=envelope(attribute("aparece na série","not in source","in the series"))
+            elif stage=="review" and data[0]["proposal"]["value"]=="aparece na série":
+                content=envelope(dict(review(ids=()),grounded=[]))
+            elif stage=="attribute_focus":
+                self.assertNotIn("aparece na série",str(data))
+                self.assertEqual(set(data["sources"]),{"S1","S2"})
+                schema=payload["response_format"]["json_schema"]["schema"]
+                self.assertEqual(schema["required"],["S1","S2","value"])
+                content=json.dumps(dict(S1="loyal",S2="faithful",value="leal"))
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        turns=self.validate(reject_first)
+        attr=turns["contexto_atributo"]
+        self.assertEqual(attr["events"].count("attribute_focus"),1)
+        self.assertEqual(attr["events"].count("review"),2)
+        self.assertEqual(attr["search_calls"],1)
+        self.assertEqual(attr["items"][0]["value"],"leal")
+        self.assertEqual(attr["items"][0]["attribute_focus"]["initial"]["anchor_ids"],["S2"])
+        self.assertEqual(attr["items"][0]["accepted_source_ids"],["S1","S2"])
+
+    def validate(self,infer):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
             args=["validate_semantic_integration.py","--instalacao",folder,"--modelo",
@@ -97,7 +130,7 @@ class FieldValidatorRegression(unittest.TestCase):
                   patch.object(local,"get_local_status",return_value={"server_running":False}),
                   patch.object(local,"load_local_config",return_value={}),
                   patch.object(local,"_process",None), patch.object(local,"ensure_local_server"),
-                  patch.object(local,"_post_server_json",side_effect=completion),
+                  patch.object(local,"_post_server_json",side_effect=infer),
                   patch.object(local,"_count_prompt_tokens",return_value=1200),
                   patch.object(transport,"guard_resources"), patch.object(integration,"guard_resources"),
                   patch.object(providers,"_tavily_key",return_value="offline-test"),
@@ -119,3 +152,4 @@ class FieldValidatorRegression(unittest.TestCase):
             self.assertEqual(turns["contexto_reinicio"]["search_requests"],0)
             self.assertEqual(turns["contexto_reinicio"]["items"][0]["event_id"],
                              turns["contexto_atributo"]["items"][0]["event_id"])
+            return turns

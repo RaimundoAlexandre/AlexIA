@@ -50,7 +50,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-8",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-9",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (

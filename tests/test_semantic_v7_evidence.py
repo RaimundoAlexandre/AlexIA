@@ -121,3 +121,104 @@ class EvidenceRegression(unittest.TestCase):
         self.assertEqual(fields["slot"]["const"],2)
         self.assertEqual(fields["anchors"]["items"]["properties"]["id"]["enum"],["S1","S2"])
         self.assertEqual(fields["anchors"]["maxItems"],2)
+
+
+class AttributeFocusTests(unittest.TestCase):
+    def setUp(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.store=Store(db)
+        self.target=dict(item("Arvoredo"),scope="Horizonte Azul",property="material")
+        self.question="Qual o material de Arvoredo em Horizonte Azul?"
+        self.docs={
+            "S1":dict(SOURCES["S1"],text="Arvoredo em Horizonte Azul é uma obra antiga. […] "
+                      "Em Horizonte Azul, Arvoredo foi moldado em cerâmica."),
+            "S2":dict(SOURCES["S2"],text="The Horizonte Azul exhibition features Arvoredo, made of ceramic.")}
+        self.fixed=dict(S1="cerâmica",S2="ceramic",value="cerâmica")
+        self.checked=dict(review(),grounded=["S2"])
+
+    def run_turn(self,*extra,docs=None,initial=None,used=0):
+        docs=docs or self.docs
+        first=attribute("obra antiga",*("obra antiga","exhibition")[:len(docs)])
+        q=Mock(side_effect=[model_plan(self.target),envelope(first),
+                            envelope(initial or review(ids=())),*extra])
+        q.calls=used
+        search=Mock(return_value=docs)
+        turn=Coordinator(self.store,q,search).turn(self.question)
+        search.assert_called_once()
+        return turn,q
+
+    def test_new_quotes_reviewed_against_originals_and_saved(self):
+        turn,q=self.run_turn(json.dumps(self.fixed),envelope(self.checked))
+        self.assertEqual(turn["items"][0]["status"],"learned",turn)
+        self.assertEqual(turn["items"][0]["attribute_focus"]["result"],"verified")
+        self.assertEqual(len(q.call_args_list[3].args[2]["sources"]["S1"]["passages"]),2)
+        self.assertEqual(q.call_args.args[2][0]["sources"]["S1"]["text"],self.docs["S1"]["text"])
+        saved=self.store.find(Target(**self.target))
+        self.assertEqual(saved["value"],"cerâmica")
+        self.assertEqual([s["anchor"] for s in json.loads(saved["proof"])],["cerâmica","ceramic"])
+
+    def test_no_repair_for_repeated_evidence_conflict_or_exhausted_budget(self):
+        for options in (dict(initial=review(ids=(),conflict=True)),
+                        dict(initial=review(ids=(),copied=True)),
+                        dict(initial=dict(review(ids=()),grounded=["S1"])),
+                        dict(docs={"S1":self.docs["S1"]}),
+                        dict(docs=dict(self.docs,S2=dict(self.docs["S2"],text=self.docs["S1"]["text"]))),
+                        dict(docs=dict(self.docs,S2=dict(self.docs["S2"],publisher="example.org"))),
+                        dict(docs=dict(self.docs,S2=dict(self.docs["S2"],text="Arvoredo em outro escopo."))),
+                        dict(used=9)):
+            with self.subTest(options=options):
+                turn,q=self.run_turn(**options)
+                self.assertEqual(q.call_count,3)
+                self.assertNotIn("attribute_focus",turn["events"])
+                self.assertIsNone(self.store.find(Target(**self.target)))
+
+    def test_invalid_or_recycled_output_is_not_reviewed_again(self):
+        for bad in (dict(self.fixed,S3="cerâmica"),dict(self.fixed,S1="madeira"),
+                    dict(self.fixed,S1="antiga Em Horizonte"),dict(self.fixed,S2=""),
+                    dict(self.fixed,S1="obra antiga",S2="exhibition"),
+                    dict(self.fixed,value="OBRA ANTIGA."),dict(self.fixed,value="material"),
+                    dict(self.fixed,value=""),dict(value="cerâmica"),[]):
+            with self.subTest(bad=bad):
+                turn,q=self.run_turn(json.dumps(bad))
+                self.assertEqual(q.call_count,4)
+                self.assertEqual(turn["items"][0]["status"],"unverified")
+                self.assertIsNone(self.store.find(Target(**self.target)))
+
+    def test_review_still_required_for_translation_and_independence(self):
+        for response in (envelope(),envelope(review()),envelope(review(ids=())),
+                         envelope(dict(self.checked,conflict=True)),envelope(dict(self.checked,copied=True)),
+                         envelope(review(ids=("S1",))),envelope(review(ids=("S1","S3")))):
+            with self.subTest(response=response):
+                turn,q=self.run_turn(json.dumps(self.fixed),response)
+                self.assertEqual(q.call_count,5)
+                self.assertEqual(turn["items"][0]["status"],"unverified")
+                self.assertIsNone(self.store.find(Target(**self.target)))
+
+    def test_single_official_publisher_still_needs_review(self):
+        docs={"S1":dict(self.docs["S1"],official=True)}
+        turn,q=self.run_turn(json.dumps(dict(S1="cerâmica",value="cerâmica")),
+                             envelope(review(ids=("S1",))),docs=docs)
+        self.assertEqual(q.call_count,5)
+        self.assertEqual(turn["items"][0]["status"],"learned",turn)
+
+    def test_malformed_review_keeps_existing_fallback_to_new_evidence(self):
+        initial=self.docs
+        primary=dict(initial["S1"],publisher="museum.example",official=True,
+                     url="https://museum.example/catalog",
+                     text="No acervo Horizonte Azul a obra Arvoredo tem como material a cerâmica.")
+        class Search:
+            last_diagnostics={"attempts":["restricted"]}
+            def __call__(self,t): return initial
+            def retry(self,t): return {"S1":primary}
+
+        q=Mock(side_effect=[model_plan(self.target),
+                            envelope(attribute("obra antiga","obra antiga","exhibition")),
+                            envelope(review(ids=())),json.dumps(self.fixed),
+                            envelope(review(ids=("S3",))),
+                            envelope(attribute("cerâmica","cerâmica")),envelope(review(ids=("S1",)))])
+        turn=Coordinator(self.store,q,Search()).turn(self.question)
+        self.assertEqual(turn["items"][0]["attribute_focus"]["result"],"unsupported_id")
+        self.assertEqual(turn["search_calls"],2)
+        saved=self.store.find(Target(**self.target))
+        self.assertEqual([s["url"] for s in json.loads(saved["proof"])],[primary["url"]])

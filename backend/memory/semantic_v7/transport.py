@@ -415,14 +415,14 @@ class Qwen:
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
         greedy=stage=="baseline_greedy"
-        factual=stage in ("extract","attribute","review","classify")
+        factual=stage in ("extract","attribute","attribute_focus","review","classify")
         payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.2 if factual else 0.7,
                  "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
                  "max_tokens":limit,"stream":False,"chat_template_kwargs":{"enable_thinking":False}}
         for attempt in range(2):
             if self.calls>=MAX_MODEL: raise ValueError("model_budget")
             constrained=self.constrained and stage in SCHEMAS
-            bound=constrained and stage in ("extract","attribute","review","classify") and stage not in self.static_schema_stages
+            bound=constrained and factual and stage not in self.static_schema_stages
             if constrained:
                 schema=schema_for(stage,data) if bound else SCHEMAS[stage]
                 payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":schema}}

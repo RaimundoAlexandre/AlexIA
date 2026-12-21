@@ -474,4 +474,6 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 
 - [x] Auditar v7-context-7 (6/12 no relatório 095315) contra v7-context-4 (10/12, `0036f33`). Duas falhas de validação impediram gravações e afetaram seis critérios. Diagnóstico completo em `P04_LEARNING_AUDIT.md`.
 - [x] v7-context-8 recupera o contrato de lote da v4 e exige evidência literal por fonte em atributos com escopo. Confirmação de grafias alternativas, melhor seleção de trechos e isolamento de lotes mistos. 1.265 regressões aprovadas, incluindo os 12 critérios juntos com serviços simulados.
-- [ ] Validar v7-context-8 com Qwen3.5-4B e Tavily reais no PC. Confirmar o mesmo evento recuperado offline, a contestação e o conteúdo efetivamente salvo. O teste offline não substitui essa aprovação.
+- [x] Preservar v7-context-8 em `11fdc14`. O teste real 100631 aprovou 10/12. A extração de outra propriedade impediu o aprendizado e a recuperação contextual.
+- [x] v7-context-9 isola a extração por fonte após rejeição integral do atributo. Os dois cenários controlados passaram nos 12 critérios, com 1.272 regressões aprovadas no total.
+- [ ] Validar v7-context-9 com Qwen3.5-4B e Tavily reais via `validate_semantic_integration.py --contexto`. Conferir os dez critérios anteriores, o atributo salvo com prova e a reutilização do mesmo evento sem internet após reiniciar.

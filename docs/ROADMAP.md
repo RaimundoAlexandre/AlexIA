@@ -443,3 +443,9 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [x] Unificação gradual do acervo dinâmico: migração conservadora, transacional, deduplicação, diário original preservado e recuperação v7/FTS incremental; regressões de migração e rollback.
 - [ ] Validar sétimo critério de recuperação do acervo legado em banco descartável com Qwen real; depois testar conversas orgânicas e concluir a transição das rotas residuais.
 - [ ] Backup e validação do banco original antes de ativar o v7 por padrão. Não apagar tabelas legadas.
+
+#### Promoção P04 e ativação no PC
+- [x] Aprovação real da unificação no banco descartável: 7/7 critérios (relatório 024040).
+- [x] Preparar promoção da integração à branch de desenvolvimento P04, sem alterar master; script de backup, ensaio e ativação local.
+- [ ] Executar `scripts/activate_semantic_v7.py` na pasta original AlexIA, validar backup e migração do banco real. Manter as versões de referência até confirmação.
+- [ ] Testes orgânicos Local/Híbrido, rotas residuais, painel SINAPSE e avaliação de desempenho. Treinamento e conclusão global somente após validação.

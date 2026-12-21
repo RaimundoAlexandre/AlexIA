@@ -1261,3 +1261,11 @@ simulados no teste de integração. Windows real ainda não reexecutado.
 - O comando de validação existente ganha um sétimo critério: migração e recuperação offline de um fato de teste controlado no banco descartável, com procedência, evento e data preservados. Não é uma consulta real das páginas desse fixture nem uma leitura do banco do usuário. Nenhum arquivo do projeto original ou laboratório v7 foi alterado.
 
 - Suíte final: 1.205 testes automatizados aprovados; 87 testes semânticos e de migração. A validação de campo da nova versão permanece pendente.
+
+### Promoção da integração aprovada à P04
+- Relatório real de unificação `report(20261221-024040).json`: 7/7 critérios aprovados no banco descartável, inclusive recuperação da informação legada controlada e recuperação após reinício sem pesquisa. Contestação inconclusiva preservou o evento previamente verificado; atualização por evidência diferente coberta pelos testes de regressão, não comprovada por esse caso real.
+- Promoção à única branch de desenvolvimento P04 `feature/p04-cognitive-optimization`; checkpoints do laboratório e da integração preservados. A master permanece intacta.
+- Ativação local explícita pelo script `scripts/activate_semantic_v7.py`: fecha-se a aplicação, cria-se backup SQLite consistente (incluindo WAL via API SQLite), confere integridade e vínculos, ensaia migração em cópia descartável, compara todo acervo anterior, migra de forma aditiva, confere diário e dados preservados, valida SHA-256 do modelo e grava override portátil local. Não elimina modelos, conversas, categorias nem tabelas anteriores; preserva o modo escolhido e habilita provedor local/SINAPSE. Nenhum envio de dados pessoais ou pesquisa durante a migração.
+- O banco real do PC não foi acessado nesta sessão. A ativação e a conferência desse banco dependem de executar o script na instalação original; não apagar backups nem o laboratório antes disso. Rotas residuais e testes orgânicos continuam pendentes. O override local não é versionado e mantém a configuração base e modelo anterior disponíveis.
+
+- Regressão da promoção: 1.209 testes aprovados; quatro testes adicionais do ativador cobrem backup/ensaio, repetição idempotente, modelo inválido, banco corrompido e falha de configuração. CLI isolada `python -I` conferida.

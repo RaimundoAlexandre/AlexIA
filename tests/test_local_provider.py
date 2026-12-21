@@ -590,6 +590,7 @@ class LocalProviderTests(unittest.TestCase):
     def test_config_defaults_are_loaded(self):
         with patch("backend.providers.local.LOCAL_CONFIG_PATH") as config_path:
             config_path.exists.return_value = False
+            config_path.with_name.return_value.exists.return_value = False
             config = load_local_config()
         self.assertEqual(config["port"], 8081)
         self.assertEqual(config["threads"], 0)

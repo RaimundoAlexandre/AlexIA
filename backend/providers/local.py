@@ -199,15 +199,16 @@ class _TokenizationUnavailable(LocalModelError):
 
 def load_local_config() -> dict[str, Any]:
     config = dict(_DEFAULTS)
-    if LOCAL_CONFIG_PATH.exists():
-        try:
-            user_config = json.loads(LOCAL_CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(user_config, dict):
+    # Local activation must survive git pull and remain portable.
+    for path in (LOCAL_CONFIG_PATH, LOCAL_CONFIG_PATH.with_name("local_model.override.json")):
+        if path.exists():
+            try:
+                user_config = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(user_config, dict):
+                    raise ValueError("configuração deve ser um objeto JSON")
                 config.update(user_config)
-        except (OSError, json.JSONDecodeError) as exc:
-            raise LocalModelError(
-                f"Não foi possível ler Configuracoes/local_model.json: {exc}"
-            ) from exc
+            except (OSError, ValueError) as exc:
+                raise LocalModelError(f"Não foi possível ler {path.name}: {exc}") from exc
     return config
 
 

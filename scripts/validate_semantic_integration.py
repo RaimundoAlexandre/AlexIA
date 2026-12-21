@@ -1,7 +1,7 @@
 """Real Qwen/Tavily validation of the normal chat route, with a disposable DB."""
 import argparse
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import date, datetime
 import json
 from pathlib import Path
 import socket
@@ -32,7 +32,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-integration-review-1"}
+    report = {"criteria": {}, "turns": [], "revision": "v7-integration-unification-1"}
     with ExitStack() as stack:
         for obj, attr, value in (
             (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
@@ -101,12 +101,29 @@ def main():
             with database.connect() as db:
                 report["criteria"]["persistencia"]=db.execute("SELECT count(*) FROM sinapse_v7_facts").fetchone()[0]==2
                 report["criteria"]["sem_escrita_legada"]=db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0]==0
+                # Controlled legacy fixture in this disposable database only.
+                # This tests migration/retrieval, not independent web validation.
+                row=("geografia","paises","brasil","public_capital",json.dumps("Brasília",ensure_ascii=False),
+                     json.dumps(["https://pt.wikipedia.org/wiki/Brasil","https://www.britannica.com/topic/Brasil"]),date.today().isoformat())
+                db.execute("INSERT INTO sinapse_learned_facts VALUES(?,?,?,?,?,?,?,?,'verified')",(*row,row[-1]))
+                db.execute("INSERT INTO sinapse_learned_events VALUES(?,?,?,?,?,?,?,'accepted')",row)
+            with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as web:
+                fifth=turn("acervo_legado_controlado",chat(),"Qual é a capital do Brasil?")
+            item=next((i for i in fifth.get("items",[]) if i["subject"].casefold()=="brasil"),{})
+            with database.connect() as db:
+                saved=db.execute("SELECT verified,proof,event_id FROM sinapse_v7_facts WHERE subject='brasil'").fetchone()
+                before=db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0]
+                report["criteria"]["acervo_legado"]=(item.get("status")=="local" and item.get("value","").casefold()=="brasília"
+                    and fifth.get("migration",{}).get("imported")==1 and fifth.get("search_requests")==0 and not web.called
+                    and bool(saved) and saved["verified"].startswith(row[-1]) and item.get("event_id")==saved["event_id"]
+                    and all(s.get("origin")=="legacy" for s in json.loads(saved["proof"])) and before==1)
+
         except Exception as exc:
             report["error"]=type(exc).__name__ + ": " + str(exc)[:200]
         finally:
             if local._process is not None:
                 local.stop_local_server()
-            report["result"]="APROVADO" if len(report["criteria"])==6 and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
+            report["result"]="APROVADO" if len(report["criteria"])==7 and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

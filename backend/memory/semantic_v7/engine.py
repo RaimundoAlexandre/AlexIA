@@ -474,28 +474,34 @@ class Store:
             raise ValueError("journal_mismatch")
         return r
     def save(self,t,value,proof):
+        with self.db:
+            self.write_verified(t,value,proof,datetime.now(timezone.utc).isoformat())
+
+    def write_verified(self,t,value,proof,verified):
+        """Internal projection writer; caller owns the transaction."""
         require_location(t.category,t.subcategory)
-        now=datetime.now(timezone.utc).isoformat()
         key=json.dumps(t.identity(),ensure_ascii=False)
         evidence=json.dumps(proof,ensure_ascii=False,sort_keys=True)
-        event=dict(key=key,value=value,proof=evidence,verified=now,category=t.category,subcategory=t.subcategory)
-        with self.db:
-            eid=self.db.execute("INSERT INTO sinapse_v7_events(payload,at) VALUES(?,?)",(json.dumps(event,ensure_ascii=False),now)).lastrowid
-            self.db.execute("""INSERT INTO sinapse_v7_facts(subject,scope,property,category,subcategory,volatility,value,proof,key,event_id,verified)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,
-                 volatility=excluded.volatility,proof=excluded.proof,event_id=excluded.event_id,verified=excluded.verified,
-                 category=excluded.category,subcategory=excluded.subcategory""",
-                (t.subject,t.scope,t.property,t.category,t.subcategory,t.volatility,value,evidence,key,eid,now))
-            self.db.execute("DELETE FROM sinapse_v7_contested WHERE key=?",(key,))
-            saved=self.find(t)
-            self.lookup.update(saved)
-            if saved["event_id"]!=eid:
-                raise ValueError("write_verification")
+        event=dict(key=key,value=value,proof=evidence,verified=verified,category=t.category,subcategory=t.subcategory)
+        eid=self.db.execute("INSERT INTO sinapse_v7_events(payload,at) VALUES(?,?)",(json.dumps(event,ensure_ascii=False),verified)).lastrowid
+        self.db.execute("""INSERT INTO sinapse_v7_facts(subject,scope,property,category,subcategory,volatility,value,proof,key,event_id,verified)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,
+             volatility=excluded.volatility,proof=excluded.proof,event_id=excluded.event_id,verified=excluded.verified,
+             category=excluded.category,subcategory=excluded.subcategory""",
+            (t.subject,t.scope,t.property,t.category,t.subcategory,t.volatility,value,evidence,key,eid,verified))
+        self.db.execute("DELETE FROM sinapse_v7_contested WHERE key=?",(key,))
+        saved=self.find(t)
+        self.lookup.update(saved)
+        if saved["event_id"]!=eid:
+            raise ValueError("write_verification")
     def close(self):
         self.db.close()
 
 def fresh(row):
     ttl=3650 if row["volatility"]=="stable" else 30
+    # Imported records retain the old verifier's shorter validity.
+    if any(s.get("origin")=="legacy" for s in json.loads(row["proof"])):
+        ttl=min(ttl,365)
     return datetime.fromisoformat(row["verified"])+timedelta(days=ttl)>datetime.now(timezone.utc)
 
 def reference_problem(ids,sources,minimum=0):

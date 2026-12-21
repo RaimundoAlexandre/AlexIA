@@ -42,31 +42,41 @@ class Lookup:
     def __init__(self,db):
         self.db=db
         self.fts=True
-        # A temporary, per-connection index also works on old lab databases.
+        # The ordinary change queue works even on builds lacking FTS5. No
+        # trigger calls an optional virtual-table module, so portability is kept.
         try:
-            db.execute("CREATE VIRTUAL TABLE temp.recall_idx USING fts5(subject,property,scope)")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sinapse_v7_recall_idx'").fetchone():
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sinapse_v7_recall_idx'").fetchone():
+                        db.execute("CREATE TABLE IF NOT EXISTS sinapse_v7_index_queue(id INTEGER PRIMARY KEY)")
+                        db.execute("""CREATE VIRTUAL TABLE sinapse_v7_recall_idx USING fts5(subject,property,scope)""")
+                        for action,ref in (("INSERT","new"),("DELETE","old"),("UPDATE OF subject,property,scope","new")):
+                            suffix=action.split()[0].lower()
+                            db.execute(f"""CREATE TRIGGER sinapse_v7_index_{suffix} AFTER {action} ON sinapse_v7_facts
+                                BEGIN INSERT OR IGNORE INTO sinapse_v7_index_queue(id) VALUES({ref}.id); END""")
+                        db.execute("""INSERT OR IGNORE INTO sinapse_v7_index_queue SELECT id FROM sinapse_v7_facts""")
+            db.execute("SELECT rowid FROM sinapse_v7_recall_idx LIMIT 0")
         except sqlite3.OperationalError as exc:
             if "no such module" not in str(exc):
                 raise
             self.fts=False
-        self.version=None
-        self.sync()
 
     def sync(self):
-        if not self.fts:
+        if not self.fts or not self.db.execute("SELECT 1 FROM sinapse_v7_index_queue LIMIT 1").fetchone():
             return
-        version=self.db.execute("PRAGMA data_version").fetchone()[0]
-        if self.version!=version:
-            with self.db:
-                self.db.execute("DELETE FROM recall_idx")
-                self.db.execute("""INSERT INTO recall_idx(rowid,subject,property,scope)
-                    SELECT id,subject,property,scope FROM sinapse_v7_facts""")
-            self.version=version
+        # Update only modified IDs; the queue and index are committed together.
+        # A portable build without FTS5 leaves the queue for a later capable build.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("DELETE FROM sinapse_v7_recall_idx WHERE rowid IN (SELECT id FROM sinapse_v7_index_queue)")
+            self.db.execute("""INSERT INTO sinapse_v7_recall_idx(rowid,subject,property,scope)
+                SELECT f.id,f.subject,f.property,f.scope FROM sinapse_v7_facts f
+                JOIN sinapse_v7_index_queue q ON f.id=q.id""")
+            self.db.execute("DELETE FROM sinapse_v7_index_queue")
 
     def update(self,row):
-        if self.fts:
-            self.db.execute("INSERT OR REPLACE INTO recall_idx(rowid,subject,property,scope) VALUES(?,?,?,?)",
-                            tuple(row[k] for k in ("id","subject","property","scope")))
+        pass  # the database queues modified identities transactionally
 
     def query(self,text,limit=32):
         terms=sorted(tokens(text),key=lambda w:(-len(w),w))[:48]
@@ -81,8 +91,8 @@ class Lookup:
             q=" OR ".join('"'+t+'"' for t in terms)
             try:
                 return [dict(r) for r in self.db.execute(f"""SELECT {fields}
-                    FROM recall_idx JOIN sinapse_v7_facts f ON f.id=recall_idx.rowid
-                    WHERE recall_idx MATCH ? ORDER BY bm25(recall_idx,8,1,2), f.id LIMIT ?""",(q,limit))]
+                    FROM sinapse_v7_recall_idx JOIN sinapse_v7_facts f ON f.id=sinapse_v7_recall_idx.rowid
+                    WHERE sinapse_v7_recall_idx MATCH ? ORDER BY bm25(sinapse_v7_recall_idx,8,1,2), f.id LIMIT ?""",(q,limit))]
             except sqlite3.OperationalError:
                 self.mode="fallback"
         # Builds without FTS5 still retrieve by whole words. No vector service needed.

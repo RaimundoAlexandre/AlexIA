@@ -55,3 +55,35 @@ class RouteTests(OfflineRouteTestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM sinapse_v7_facts").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],2)
             self.assertEqual(db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0],0)
+
+    def test_import_legacy_and_recall_through_main_route(self):
+        import json
+        from datetime import date
+        day=date.today().isoformat()
+        row=("geografia","paises","brasil","public_capital",json.dumps("Brasília"),
+             json.dumps(["https://pt.wikipedia.org/wiki/Brasil","https://www.britannica.com/topic/Brasil"]),day)
+        with connect(self.path) as db:
+            db.execute("INSERT INTO sinapse_learned_facts VALUES(?,?,?,?,?,?,?,?,'verified')",(*row,day))
+            db.execute("INSERT INTO sinapse_learned_events VALUES(?,?,?,?,?,?,?,'accepted')",row)
+        config=dict(semantic_v7_enabled=True,model_path="Modelos/Geral/Qwen3.5-4B-Q4_K_M.gguf",
+                    port=8081,context_size=4096)
+        model=Mock(return_value='{"mode":"read","ids":[1]}')
+        model.calls=1
+        search=Mock(side_effect=AssertionError("network"))
+        search.calls=0
+        self.config["mode"]="local"
+        with (patch.object(routes,"load_local_config",return_value=config),
+              patch.object(local,"ensure_local_server"),
+              patch.object(integration,"guard_resources"),
+              patch.object(integration,"Qwen",return_value=model),
+              patch.object(integration,"Tavily",return_value=search)):
+            first=self.send("Qual é a capital do Brasil?")
+            second=self.send("Qual é a capital do Brasil?",2)
+        self.assertIn("Brasília",first["assistant_message"])
+        self.assertEqual(first["research_metadata"]["semantic_v7"]["migration"]["imported"],1)
+        self.assertEqual(second["research_metadata"]["semantic_v7"]["migration"]["status"],"unchanged")
+        self.assertEqual(second["source"],"sinapse")
+        search.assert_not_called()
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0],1)

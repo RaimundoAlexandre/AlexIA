@@ -4,9 +4,11 @@ import re
 
 from backend.analysis.question_analyzer import analyze_question
 from backend.providers import local
+from backend.memory import sinapse
 from backend.research import providers
 from .engine import Coordinator, Store, private, safe, factual_question, assertion_roles, CHALLENGE, norm
 from .transport import Qwen, Tavily, guard_resources
+from .legacy import migrate
 
 MODEL = "Qwen3.5-4B-Q4_K_M.gguf"
 
@@ -73,9 +75,24 @@ def context(db, conversation, before, private_check):
     return history[-2:], previous
 
 
-def run(db, message, config, history, previous, *, online):
+def run(db, message, config, history, previous, *, online, analysis=None, route_history=None):
     guard_resources()
     store = Store(db)
+    migration = migrate(store)
+    # The shipped, reviewed packs remain a distinct read-only reference layer.
+    # Reuse their deterministic specialist answers only for ordinary requests,
+    # never bypass a stored identity (including a contested one) or a correction.
+    if (analysis is not None and sinapse.eligible(analysis)
+            and not CHALLENGE.search(norm(message)) and not assertion_roles(message)
+            and "https://" not in message):
+        candidates,_,_=store.lookup.shortlist(message,previous)
+        if not candidates:
+            consultation=sinapse.consult(message,analysis,history=route_history)
+            if consultation.verified_answer:
+                return dict(items=[],events=["sinapse_lookup","curated_read"],
+                            answer=consultation.verified_answer,status="verified",
+                            model_calls=0,search_calls=0,model_attempts=0,search_requests=0,
+                            retrieval={"method":"curated","curated":True},migration=migration,targets=[])
     model = Qwen(config)
     # No API key is read and no Tavily callable is invoked in local mode.
     key = providers._tavily_key() if online else ""
@@ -84,6 +101,7 @@ def run(db, message, config, history, previous, *, online):
     engine.history = history
     engine.last_targets = previous
     report = engine.turn(message)
+    report["migration"] = migration
     report["targets"] = engine.last_targets
     report["model_attempts"] = model.calls
     report["search_requests"] = search.calls

@@ -438,3 +438,8 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [ ] Somente após aprovação, promover a integração à branch principal de desenvolvimento.
 - [x] Corrigir suspensão prematura na integração v7: revisão inconclusiva preserva evento válido; correção comprovada atualiza. Regressão de recuperação offline e contestação sem evidência.
 - [ ] Repetir a validação real na branch de integração com o GGUF 4B existente; distinguir revalidação comprovada de preservação inconclusiva.
+
+- [x] Validação real da integração anterior: 6/6 critérios (relatório 022406).
+- [x] Unificação gradual do acervo dinâmico: migração conservadora, transacional, deduplicação, diário original preservado e recuperação v7/FTS incremental; regressões de migração e rollback.
+- [ ] Validar sétimo critério de recuperação do acervo legado em banco descartável com Qwen real; depois testar conversas orgânicas e concluir a transição das rotas residuais.
+- [ ] Backup e validação do banco original antes de ativar o v7 por padrão. Não apagar tabelas legadas.

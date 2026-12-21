@@ -2108,7 +2108,8 @@ def _send_message(
                         local.ensure_local_server()
                         with connect() as db:
                             result = semantic.run(db, content, local_config, semantic_history, previous,
-                                                  online=operation_mode == "hybrid" and not analysis.external_search_prohibited)
+                                                  online=operation_mode == "hybrid" and not analysis.external_search_prohibited,
+                                                  analysis=analysis, route_history=history)
                     answer = result["answer"]
                     metadata = semantic.metadata(result)
                     # Use the same completion/persistence protocol as the ordinary route.
@@ -2135,7 +2136,8 @@ def _send_message(
                                 result["model_attempts"], result.get("retrieval", {}).get("used_event_ids", []))
                     return {"user_message": content, "user_message_id": user_message_id,
                             "assistant_message": answer, "assistant_message_id": assistant_message_id,
-                            "provider": provider, "source": "sinapse" if result.get("retrieval", {}).get("used_event_ids") else provider,
+                            "provider": provider, "source": "sinapse" if (result.get("retrieval", {}).get("used_event_ids") or
+                                                               result.get("retrieval", {}).get("curated")) else provider,
                             "research_metadata": metadata}
 
         with connect() as db:

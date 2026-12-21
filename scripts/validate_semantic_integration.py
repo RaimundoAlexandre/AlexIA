@@ -55,7 +55,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-18",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-19",
               "context_test": args.contexto, "organic_test": args.ineditos}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -85,6 +85,7 @@ def main():
             # Capture the exact public evidence supplied to scoped extraction
             # in this disposable validator only. No credentials or user history.
             evidence=[]
+            classification_evidence=[]
             invoke=Qwen.__call__
             def audited(model,stage,prompt,payload):
                 if label.startswith(("contexto_","inedito_")) and stage in {"attribute","attribute_focus","attribute_corroboration"}:
@@ -100,6 +101,13 @@ def main():
                                     sources[key]={"passages":safe_passages,"official":source.get("official")}
                         if sources and len(evidence)<24:
                             evidence.append(dict(stage=stage,sources=sources))
+                if stage=="classify" and isinstance(payload,list):
+                    for entry in payload:
+                        sources={key:source["text"] for key,source in entry["sources"].items()
+                                 if isinstance(source.get("text"),str) and len(source["text"])<=2400
+                                 and not private(source["text"])}
+                        if sources and len(classification_evidence)<8:
+                            classification_evidence.append(dict(slot=entry["slot"],sources=sources))
                 return invoke(model,stage,prompt,payload)
             with patch.object(Qwen,"__call__",audited):
                 result = routes.send_message(c,routes.MessageInput(content=message))
@@ -107,6 +115,8 @@ def main():
             entry=dict(label=label,answer=result["assistant_message"],trace=data)
             if evidence:
                 entry["public_evidence"]=evidence
+            if classification_evidence:
+                entry["classification_evidence"]=classification_evidence
             report["turns"].append(entry)
             print(label,data.get("status"),[(i["subject"],i["status"]) for i in data.get("items",[])],flush=True)
             return data
@@ -284,6 +294,43 @@ def main():
                     "approved":bool(report["context_overview_checks"]["approved"] and
                                     local_read and same_event and same_value and no_search and unchanged)}
 
+            # Keep the twelve historical criteria intact, but independently
+            # check their previously unchecked category and journal metadata.
+            from backend.memory.semantic_v7.engine import norm
+            expected_paths={
+                "python":(("python",),("tecnologia","programacao"),
+                          ("lote","fonte","reinicio_local")),
+                "australia":(("australia",),("geografia","paises"),
+                             ("lote","contestacao","reinicio_local")),
+                "brasil":(("brasil",),("geografia","paises"),("acervo_legado_controlado",)),
+            }
+            if args.contexto:
+                expected_paths.update(
+                    obra=((norm(overview_item.get("subject","")),),("entretenimento","animes_mangas"),
+                          ("contexto_obra","contexto_obra_reinicio")),
+                    personagem=(("rebecca","rebeca"),("entretenimento","animes_mangas"),
+                                 ("contexto_personagem","contexto_pesquisa","contexto_continua",
+                                  "contexto_atributo","contexto_reinicio")))
+            by_label={turn["label"]:turn["trace"] for turn in report["turns"]}
+            classification_checks={}
+            with database.connect() as db:
+                for key,(subjects,path,labels) in expected_paths.items():
+                    observations=[]
+                    for label in labels:
+                        items=[i for i in by_label.get(label,{}).get("items",[])
+                               if norm(i.get("subject","")) in subjects]
+                        if not items:
+                            observations.append(False)
+                        for item in items:
+                            row=db.execute("SELECT payload FROM sinapse_v7_events WHERE id=?",
+                                           (item.get("event_id"),)).fetchone()
+                            event=json.loads(row[0]) if row else {}
+                            observations.append((item.get("category"),item.get("subcategory"))==path
+                                                and (event.get("category"),event.get("subcategory"))==path)
+                    classification_checks[key]=bool(observations and all(observations))
+            report["baseline_classification_checks"]={**classification_checks,
+                                                        "approved":all(classification_checks.values())}
+
             if args.ineditos:
                 baseline_ok=(len(report["criteria"])==12 and all(report["criteria"].values())
                              and report["context_overview_checks"]["approved"]
@@ -302,7 +349,8 @@ def main():
             overview_ok=not args.contexto or (report.get("context_overview_checks",{}).get("approved",False)
                 and report.get("context_overview_recall_checks",{}).get("approved",False))
             organic_ok=not args.ineditos or report.get("organic_summary",{}).get("approved",False)
-            report["result"]="APROVADO" if organic_ok and len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
+            classification_ok=report.get("baseline_classification_checks",{}).get("approved",False)
+            report["result"]="APROVADO" if organic_ok and classification_ok and len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

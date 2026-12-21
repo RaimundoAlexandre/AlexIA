@@ -24,7 +24,7 @@ class ContextSourceTest(unittest.TestCase):
 
     def test_exact_prior_plan_researched_without_model_reinterpretation(self):
         q=Mock(side_effect=[envelope(proposal()),envelope(review()),
-                            envelope(dict(slot=1,path="tecnologia/software",source="S1",anchor="Nimbo was designed"))])
+                            envelope(dict(slot=1,kind="tipo de entidade",path="tecnologia/software",source="S1",anchor="Nimbo was designed"))])
         search=Mock(return_value=self.source())
         c=Coordinator(self.store,q,search)
         c.last_targets=[dict(subject="Nimbo",scope="",property="criador")]
@@ -140,7 +140,7 @@ class ContextSourceTest(unittest.TestCase):
         from test_semantic_v7_engine import semantic_plan
         targets=semantic_plan(item("Nimbo"))
         q=Mock(side_effect=[targets,envelope(proposal()),envelope(review()),
-                            envelope(dict(slot=1,path="tecnologia/software",source="S2"))])
+                            envelope(dict(slot=1,kind="tipo de entidade",path="tecnologia/software",source="S2"))])
         c=Coordinator(self.store,q,Mock(return_value=self.source()))
         r=c.turn("Quem criou Nimbo?")
         self.assertEqual(r["items"][0]["status"],"learned")
@@ -154,8 +154,8 @@ class ContextSourceTest(unittest.TestCase):
         from test_semantic_v7_engine import semantic_plan
         q=Mock(side_effect=[semantic_plan(item("Nimbo")),envelope(proposal(ids=("S1",))),
                             envelope(review(ids=("S1",))),
-                            envelope(dict(slot=1,path="tecnologia/software",source="S2")),
-                            envelope(dict(slot=1,path="inventada/pasta",source="S1"))])
+                            envelope(dict(slot=1,kind="tipo de entidade",path="tecnologia/software",source="S2")),
+                            envelope(dict(slot=1,kind="tipo de entidade",path="inventada/pasta",source="S1"))])
         sources=self.source()
         sources["S1"]["official"]=True
         r=Coordinator(self.store,q,Mock(return_value=sources)).turn("Quem criou Nimbo?")

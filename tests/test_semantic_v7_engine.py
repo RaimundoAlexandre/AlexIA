@@ -25,7 +25,7 @@ def semantic_plan(*items):
     return model_plan(*[{k:v for k,v in i.items() if k not in {"category","subcategory"}} for i in items])
 
 def classification(slot,path,anchor,source="S1"):
-    return dict(slot=slot,path=path,source=source,anchor=anchor)
+    return dict(slot=slot,kind="tipo de entidade",path=path,source=source,anchor=anchor)
 
 def proposal(slot=1,value="Public Author",ids=("S1","S2")):
     return dict(slot=slot,value=value,sources=list(ids))
@@ -425,6 +425,30 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.store.db.execute("SELECT category,subcategory FROM sinapse_v7_facts").fetchone()[:],
                          ("tecnologia","programacao"))
 
+    def test_classification_prefers_proven_context_and_keeps_only_accepted_sources(self):
+        from backend.memory.semantic_v7.engine import classification_sources, classify_result, schema_for
+        t=Target(**dict(item("Horizonte"),scope="romance",property="autor"))
+        proven="O romance Horizonte é de Public Author."
+        full=proven+" A adaptação para televisão recebeu vários prêmios."
+        sources={"S1":dict(SOURCES["S1"],text=full),
+                 "S2":dict(SOURCES["S2"],text="O romance Horizonte foi escrito por Public Author."),
+                 "S3":dict(SOURCES["S2"],url="https://example.net/rejected",text="Horizonte é um filme.")}
+        verified=[dict(sources["S1"],anchor=proven),dict(sources["S2"],anchor="Public Author")]
+        packet=classification_sources(t,sources,verified)
+        self.assertEqual(packet,{"S1":{"text":proven},"S2":{"text":sources["S2"]["text"]}})
+        schema=schema_for("classify",[dict(slot=2,sources=packet)])
+        props=schema["properties"]["items"]["items"]["properties"]
+        self.assertEqual(list(props),["slot","source","kind","path"])
+        self.assertEqual(props["source"]["enum"],["S1","S2",""])
+        valid=dict(slot=2,source="S1",kind="obra literária",path="educacao/literatura")
+        self.assertEqual(classify_result(valid,packet),("educacao","literatura"))
+        self.assertIsNone(classify_result(dict(valid,kind=""),packet))
+        self.assertIsNone(classify_result(dict(valid,source="S3"),packet))
+        self.assertIsNone(classify_result(dict(valid,kind="Literatura",path="entretenimento/filmes_series"),packet))
+        self.assertIsNone(classify_result(dict(valid,kind="país",path="geografia/cidades"),packet))
+        self.assertEqual(classify_result(dict(valid,kind="país",path="geografia/paises"),packet),
+                         ("geografia","paises"))
+
     def test_isolated_classification_rejects_other_slot_and_retries_only_failure(self):
         targets=[item("Nimbo"),item("Orbe")]
         packets=[]
@@ -446,8 +470,8 @@ class EngineTest(unittest.TestCase):
                 if packets==[1]:
                     # The first response points at the other fact: reject it,
                     # without preventing that fact's own classification.
-                    return envelope(dict(slot=2,path="educacao/literatura",source="S1"))
-                return envelope(dict(slot=slot,path="tecnologia/software" if slot==1
+                    return envelope(dict(slot=2,kind="tipo de entidade",path="educacao/literatura",source="S1"))
+                return envelope(dict(slot=slot,kind="tipo de entidade",path="tecnologia/software" if slot==1
                                      else "educacao/literatura",source="S1"))
             raise AssertionError(stage)
         r=Coordinator(self.store,Mock(side_effect=model),Mock(side_effect=sources_for)).turn(

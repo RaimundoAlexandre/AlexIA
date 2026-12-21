@@ -95,7 +95,7 @@ def model_output(stage,data,prompt):
     if stage=="classify":
         paths={"Austrália":"geografia/paises","Python":"tecnologia/programacao",
                "Rebecca":"entretenimento/animes_mangas",scope:"entretenimento/animes_mangas"}
-        return envelope(*[dict(slot=x["slot"],path=paths[x["subject"]],source="S1") for x in data])
+        return envelope(*[dict(slot=x["slot"],kind="tipo de entidade",path=paths[x["subject"]],source="S1") for x in data])
     raise AssertionError(stage)
 
 
@@ -327,6 +327,19 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertFalse(report["context_entity_checks"]["persisted"])
         self.assertEqual(sum(report["criteria"].values()),11)
 
+    def test_baseline_category_regression_is_reported_without_changing_twelve_criteria(self):
+        def wrong_path(port,endpoint,payload):
+            if payload["response_format"]["json_schema"]["name"]=="classify":
+                data=json.loads(payload["messages"][1]["content"])
+                if data[0]["subject"]=="Austrália":
+                    content=envelope(dict(slot=data[0]["slot"],kind="cidade",source="S1",path="geografia/cidades"))
+                    return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+            return completion(port,endpoint,payload)
+        report=self.validate(wrong_path,expected_failure=True)
+        self.assertTrue(all(report["criteria"].values()))
+        self.assertFalse(report["baseline_classification_checks"]["australia"])
+        self.assertFalse(report["baseline_classification_checks"]["approved"])
+
     def test_organic_suite_preserves_baseline_and_retrieves_all_new_facts(self):
         self.run_organic_fixture()
 
@@ -388,7 +401,7 @@ class FieldValidatorRegression(unittest.TestCase):
             elif stage=="classify" and all(x["subject"] in cases for x in data):
                 # Reproduce 133406: joint classification copies the last
                 # subject's category into the first. Separate calls avoid it.
-                content=envelope(*[dict(slot=x["slot"],source="S1",
+                content=envelope(*[dict(slot=x["slot"],source="S1",kind="tipo de entidade",
                     path=cases[data[-1]["subject"]][2] if len(data)>1 else
                     "historia/acontecimentos" if wrong_category and x["subject"]=="Guernica" else cases[x["subject"]][2])
                     for x in data])
@@ -439,6 +452,7 @@ class FieldValidatorRegression(unittest.TestCase):
                 [(t["label"],t["answer"]) for t in report["turns"]]))
             self.assertEqual(len(report["criteria"]),12)
             self.assertTrue(all(report["criteria"].values()))
+            self.assertTrue(report["baseline_classification_checks"]["approved"])
             self.assertEqual(report["contestacao_resultado"],"revalidada")
             self.assertEqual(report["context_attribute_checks"],{"meaningful":True,"persisted":True})
             self.assertEqual(report["context_overview_checks"],{"meaningful":True,"persisted":True,"approved":True})

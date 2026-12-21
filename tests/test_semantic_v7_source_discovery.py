@@ -33,7 +33,7 @@ class SourceDiscoveryTests(unittest.TestCase):
             envelope(attribute("aventureiro","adventurous")),envelope(dict(review(ids=("S1",)),grounded=["S1"])),
             # Newly attributed primary S1, initial reference retained as S2.
             envelope(attribute("Aventuroso e leal","Aventuroso e leal")),envelope(review(ids=("S1",))),
-            envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
+            envelope(dict(slot=1,kind="tipo de entidade",path="entretenimento/filmes_series",source="S1"))])
         with patch("backend.memory.semantic_v7.transport.p._request_json",side_effect=[self.first,self.extracted]) as request:
             r=Coordinator(store,q,search).turn("Qual a personalidade de Nimbo de Horizonte Azul?")
         self.assertEqual(r["items"][0]["status"],"learned",r)

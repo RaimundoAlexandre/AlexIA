@@ -49,7 +49,7 @@ class FactIntegrityTests(unittest.TestCase):
         q=numbered_mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
                             json.dumps(dict(S1="courageous",S2="courageous",value="corajoso")),
                             envelope(dict(review(),grounded=["S1","S2"])),
-                            envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
+                            envelope(dict(slot=1,kind="tipo de entidade",path="entretenimento/filmes_series",source="S1"))])
         search=Mock(return_value=self.sources)
         r=Coordinator(self.store,q,search).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"learned",r)
@@ -141,7 +141,7 @@ class FactIntegrityTests(unittest.TestCase):
         q=numbered_mock(side_effect=[self.plan(),envelope(attribute("corajoso","a novel","a novel")),envelope(review(ids=())),
                             envelope(attribute("corajoso","courageously","courageous")),
                             envelope(dict(review(),grounded=["S1","S2"])),
-                            envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
+                            envelope(dict(slot=1,kind="tipo de entidade",path="entretenimento/filmes_series",source="S1"))])
         r=Coordinator(self.store,q,Search()).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"learned",r)
         self.assertEqual(r["search_calls"],2)

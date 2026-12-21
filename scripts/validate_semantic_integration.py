@@ -35,7 +35,11 @@ def main():
     parser.add_argument("--executar", action="store_true")
     parser.add_argument("--contexto", action="store_true",
                         help="Valida também conversas orgânicas, sem alterar o banco original.")
+    parser.add_argument("--ineditos", action="store_true",
+                        help="Após os 12 critérios, testa quatro assuntos inéditos em conversas reais.")
     args = parser.parse_args()
+    if args.ineditos and not args.contexto:
+        parser.error("Use --ineditos junto com --contexto.")
     if not args.executar:
         parser.error("Use --executar para autorizar Qwen e consultas Tavily reais.")
     from backend.api import routes
@@ -51,8 +55,8 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-16",
-              "context_test": args.contexto}
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-17",
+              "context_test": args.contexto, "organic_test": args.ineditos}
     with ExitStack() as stack:
         for obj, attr, value in (
             (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
@@ -83,7 +87,7 @@ def main():
             evidence=[]
             invoke=Qwen.__call__
             def audited(model,stage,prompt,payload):
-                if label.startswith("contexto_") and stage in {"attribute","attribute_focus","attribute_corroboration"}:
+                if label.startswith(("contexto_","inedito_")) and stage in {"attribute","attribute_focus","attribute_corroboration"}:
                     packet=payload if isinstance(payload,list) else [payload]
                     for entry in packet:
                         sources={}
@@ -280,6 +284,16 @@ def main():
                     "approved":bool(report["context_overview_checks"]["approved"] and
                                     local_read and same_event and same_value and no_search and unchanged)}
 
+            if args.ineditos:
+                baseline_ok=(len(report["criteria"])==12 and all(report["criteria"].values())
+                             and report["context_overview_checks"]["approved"]
+                             and report["context_overview_recall_checks"]["approved"])
+                if baseline_ok:
+                    from scripts.semantic_organic_suite import run_organic
+                    run_organic(report,turn,chat,mode,database,local,providers)
+                else:
+                    report["organic_summary"]={"approved":False,"status":"blocked_baseline"}
+
         except Exception as exc:
             report["error"]=type(exc).__name__ + ": " + str(exc)[:200]
         finally:
@@ -287,7 +301,8 @@ def main():
                 local.stop_local_server()
             overview_ok=not args.contexto or (report.get("context_overview_checks",{}).get("approved",False)
                 and report.get("context_overview_recall_checks",{}).get("approved",False))
-            report["result"]="APROVADO" if len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
+            organic_ok=not args.ineditos or report.get("organic_summary",{}).get("approved",False)
+            report["result"]="APROVADO" if organic_ok and len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

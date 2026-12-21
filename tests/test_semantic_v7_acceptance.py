@@ -327,11 +327,88 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertFalse(report["context_entity_checks"]["persisted"])
         self.assertEqual(sum(report["criteria"].values()),11)
 
-    def validate(self,infer,expected_failure=False):
+    def test_organic_suite_preserves_baseline_and_retrieves_all_new_facts(self):
+        self.run_organic_fixture()
+
+    def test_organic_failure_does_not_erase_baseline_results(self):
+        report=self.run_organic_fixture(wrong_category=True)
+        self.assertTrue(all(report["criteria"].values()))
+        self.assertFalse(report["organic_checks"]["aprendizado_pintura"])
+        self.assertFalse(report["organic_checks"]["recuperacao_pintura"])
+        self.assertFalse(report["organic_summary"]["approved"])
+
+    def run_organic_fixture(self,wrong_category=False):
+        cases={
+            "Nova Zelândia":("capital","Wellington","geografia/paises",
+                "A capital da Nova Zelândia é Wellington.",
+                "Nova Zelândia possui Wellington como sede do governo e capital."),
+            "Frankenstein":("autor","Mary Shelley","educacao/literatura",
+                "Frankenstein é um romance escrito por Mary Shelley.",
+                "Mary Shelley publicou o romance Frankenstein anonimamente."),
+            "tungstênio":("símbolo químico","W","ciencias/quimica",
+                "Tungstênio tem símbolo químico W.",
+                "O elemento tungstênio é representado pelo símbolo W na tabela periódica."),
+            "Guernica":("pintor","Pablo Picasso","artes_cultura/pintura",
+                "Guernica é uma pintura de Pablo Picasso.",
+                "Pablo Picasso pintou Guernica em 1937."),
+        }
+        original_results=results
+        def with_novel(endpoint,*,payload,**kwargs):
+            query=norm(payload.get("query",""))
+            for subject,(_,_,_,a,b) in cases.items():
+                if norm(subject) in query:
+                    return {"results":[
+                        {"url":"https://pt.wikipedia.org/wiki/Organic_"+str(list(cases).index(subject)),
+                         "content":a},
+                        {"url":"https://www.britannica.com/topic/organic-"+str(list(cases).index(subject)),
+                         "content":b}]}
+            return original_results(endpoint,payload=payload,**kwargs)
+
+        def novel_model(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            message=norm(data.get("message","")) if isinstance(data,dict) else ""
+            named=[subject for subject in cases if norm(subject) in message]
+            if stage in ("interpret","interpret_facts") and named:
+                targets=[dict(item(subject),property=cases[subject][0]) for subject in named]
+                if "capital da nova zelandia e wellington" in message:
+                    targets[0]["claim"]="Wellington"
+                content=semantic_plan(*targets)
+            elif stage=="select_memory" and any(x["subject"] in cases for x in data["memory"]):
+                available=[x for x in data["memory"] if x["subject"] in cases]
+                if named:
+                    available=[x for x in available if x["subject"] in named]
+                content=json.dumps(dict(mode="review" if "errou" in message else "read",
+                                        ids=[x["id"] for x in available]))
+            elif stage=="extract" and all(x["subject"] in cases for x in data):
+                content=envelope(*[proposal(x["slot"],cases[x["subject"]][1]) for x in data])
+            elif stage=="review" and all(x["subject"] in cases for x in data):
+                content=envelope(*[dict(review(x["slot"],x["proposal"]["sources"]),grounded=[]) for x in data])
+            elif stage=="classify" and all(x["subject"] in cases for x in data):
+                content=envelope(*[dict(slot=x["slot"],source="S1",
+                    path="historia/acontecimentos" if wrong_category and x["subject"]=="Guernica" else cases[x["subject"]][2])
+                    for x in data])
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        with patch(__name__+".results",side_effect=with_novel):
+            report=self.validate(novel_model,expected_failure=wrong_category,organic=True)
+        if not wrong_category:
+            self.assertEqual((report["organic_summary"]["passed"],report["organic_summary"]["total"]),(11,11))
+            self.assertTrue(all(report["organic_summary"]["novel_topics"].values()))
+            self.assertEqual(report["organic_summary"]["search_requests"],5)
+            self.assertTrue(report["organic_details"]["continuidade"]["checks"]["no_search"])
+            self.assertTrue(all(report["organic_details"]["recuperacao_"+key]["checks"]["no_network"]
+                                for key in ("geografia","literatura","quimica","pintura")))
+        return report
+
+    def validate(self,infer,expected_failure=False,organic=False):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
             args=["validate_semantic_integration.py","--instalacao",folder,"--modelo",
                   str(root/integration.MODEL),"--executar","--contexto"]
+            if organic:
+                args.append("--ineditos")
             with (patch.object(validator,"ROOT",root), patch.object(sys,"argv",args),
                   patch.object(local,"_inspect_model_file",return_value={"looks_complete":True}),
                   patch.object(local,"get_local_status",return_value={"server_running":False}),
@@ -373,4 +450,4 @@ class FieldValidatorRegression(unittest.TestCase):
             self.assertEqual(turns["contexto_reinicio"]["search_requests"],0)
             self.assertEqual(turns["contexto_reinicio"]["items"][0]["event_id"],
                              turns["contexto_atributo"]["items"][0]["event_id"])
-            return turns
+            return report if organic else turns

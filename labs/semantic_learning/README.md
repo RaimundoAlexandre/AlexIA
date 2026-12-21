@@ -514,3 +514,41 @@ Fontes de conferência do gabarito (não são injetadas no modelo):
 SQLite real. Necessária execução de campo no Windows para avaliar os
 novos assuntos. Um resultado aprovado caracteriza o cenário testado,
 não comprova 98% de acerto generalista.
+
+### Revisão v6 – separar interpretação e classificação
+
+Relatório de campo ampliado no commit 224c49f: 7/20 critérios. Os três
+valores foram realmente verificados e recuperados após reiniciar, sem
+duplicação de fatos. Contudo, os dois primeiros planos factuais em lote
+e a recuperação inicial do livro foram rejeitados como invalid_output;
+as duas tentativas da pergunta astronômica foram ungrounded_subject.
+O relatório anterior não preserva as saídas brutas, portanto não é
+possível afirmar qual campo específico causou invalid_output. A
+classificação confundiu o livro com personalidade, o planeta com país,
+e repetiu o nome da pintura no escopo. O saldo 7/20 inclui falhas
+consequentes desses erros iniciais, não 13 fatos incorretos.
+
+- O esquema semântico atual extrai somente entidade, relação, escopo,
+  alegação, revisão e volatilidade. Não precisa decidir categoria para
+  pesquisar ou recuperar um fato. Planos legados com categoria continuam
+  aceitos por compatibilidade; pares inválidos ficam pendentes.
+- Uma classificação independente, depois da comprovação, usa apenas
+  evidências aceitas e um caminho completo do catálogo com âncora
+  literal. Sem caminho autorizado e âncora válida após até duas
+  tentativas, informa o valor verificado mas não o grava em pasta
+  incorreta. Categorias já armazenadas são preservadas na revalidação.
+- A tentativa de reparo usa nomes literais como pistas, não fatos; uma
+  pergunta composta com cláusulas interrogativas e nomes explícitos
+  pode ser interpretada separadamente, sem pesquisa até consolidar
+  e validar todos os alvos. Remove escopo idêntico ao próprio nome.
+- Agradecimentos isolados usam um prompt social, sem instruções de
+  classificação; diagnóstico de JSON inválido explícito. Preservados
+  validador factual, política de fontes, SQLite, recuperação prévia
+  à geração, 4096 tokens, limites de 36 inferências por instância e
+  seis chamadas Tavily. Nenhuma regra por entidade ou resposta gabaritada.
+
+71 testes locais aprovados (incluindo os três roteiros de ciclo com o
+novo formato e SQLite real, saídas Qwen/Tavily simuladas). Reteste
+`extended_4b.py --executar` necessário com Qwen3.5-4B e Tavily reais,
+sem modificar a instalação original. Checkpoint real aprovado v5
+8803c500 permanece disponível. Não houve migração de bancos antigos.

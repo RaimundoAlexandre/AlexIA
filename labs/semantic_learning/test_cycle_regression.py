@@ -12,7 +12,7 @@ from unittest.mock import patch
 from compare import probes
 from engine import Coordinator, Store
 from run_controlled import deny, name, turn, validate, MAX_MODEL
-from test_engine import item, model_plan, envelope, proposal, review
+from test_engine import item, model_plan, semantic_plan, classification, envelope, proposal, review
 
 
 class ScriptedModel:
@@ -47,11 +47,13 @@ class CycleRegressionTest(unittest.TestCase):
             ("interpret_facts",model_plan(item(a))),
             ("interpret",clarify),
             ("interpret_facts",model_plan(item("Uma Pessoa"),dict(item(b),**cat))),
-            ("interpret_facts",model_plan(dict(item("A linguagem "+a),property="criada por"),
+            ("interpret_facts",semantic_plan(dict(item("A linguagem "+a),property="criada por"),
                                          dict(item("a capital do país "+b),**dict(cat,property="é")))),
             ("extract",envelope(proposal(value=old,ids=("S1",)))),
             ("extract",envelope(proposal(2,value=capital))),
             ("review",envelope(review(ids=("S1",)),review(2))),
+            ("classify",envelope(classification(1,"tecnologia/programacao","A linguagem de programação "+a),
+                                 classification(2,"geografia/paises","O país "+b))),
             ("select_memory",read),
             ("extract",envelope(proposal(value=new,ids=("S1",)))),
             ("review",envelope(review(ids=("S1",)))),

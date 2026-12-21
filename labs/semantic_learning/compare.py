@@ -267,7 +267,7 @@ def main():
         revision=git.stdout.strip()
     except (OSError,subprocess.SubprocessError):
         pass
-    result=dict(flow_version="memory-first-v5",revision=revision,context=4096,
+    result=dict(flow_version="memory-first-v6",revision=revision,context=4096,
                 seed=42,thinking=False,tavily_calls=0,models={})
     print("Fluxo:",result["flow_version"],"| Revisao:",revision,flush=True)
     def save():

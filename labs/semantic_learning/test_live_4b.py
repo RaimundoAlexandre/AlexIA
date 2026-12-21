@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import live_4b
-from test_engine import item, model_plan, envelope, proposal, review
+from test_engine import item, semantic_plan, classification, envelope, proposal, review
 from test_cycle_regression import ScriptedModel
 
 class LiveRunnerTest(unittest.TestCase):
@@ -27,10 +27,12 @@ class LiveRunnerTest(unittest.TestCase):
         def evidence(value):
             return [("extract",envelope(proposal(value=value,ids=("S1",)))),
                     ("review",envelope(review(ids=("S1",))))]
-        first=ScriptedModel([("interpret",chat),("interpret_facts",model_plan(item("Python"))),
-              *evidence("Guido van Rossum"),("select_memory",verify),*evidence("Guido van Rossum"),
-              ("select_memory",read),("interpret",chat),("interpret_facts",model_plan(au)),
-              *evidence("Camberra"),("select_memory",verify),*evidence("Camberra")])
+        first=ScriptedModel([("interpret",chat),("interpret_facts",semantic_plan(item("Python"))),
+              *evidence("Guido van Rossum"),("classify",envelope(classification(1,"tecnologia/programacao","Python foi criado por Guido van Rossum"))),
+              ("select_memory",verify),*evidence("Guido van Rossum"),
+              ("select_memory",read),("interpret",chat),("interpret_facts",semantic_plan(au)),
+              *evidence("Camberra"),("classify",envelope(classification(1,"geografia/paises","A capital da Austrália"))),
+              ("select_memory",verify),*evidence("Camberra")])
         second=ScriptedModel([("select_memory",read),("select_memory",read)])
         class Search:
             calls=0

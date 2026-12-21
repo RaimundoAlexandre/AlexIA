@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import extended_4b
-from test_engine import item, model_plan, envelope, proposal, review
+from test_engine import item, semantic_plan, classification, envelope, proposal, review
 from test_cycle_regression import ScriptedModel
 
 
@@ -34,14 +34,23 @@ class ExtendedRunnerTest(unittest.TestCase):
                     ("review",envelope(review(ids=("S1",))))]
         first=ScriptedModel([
             ("interpret",chat),
-            ("interpret_facts",model_plan(painting,book)),
+            # Reproduce two failure classes seen in the field report:
+            # invalid structured plan and subject replaced by its answer.
+            ("interpret_facts","invalid json"),
+            ("interpret_facts",semantic_plan(dict(painting,scope="Guernica"))),
+            ("interpret_facts",semantic_plan(book)),
             ("extract",envelope(proposal(value="Pablo Picasso",ids=("S1",)),
                                 proposal(2,value="Machado de Assis",ids=("S1",)))),
             ("review",envelope(review(ids=("S1",)),review(2,ids=("S1",)))),
+            ("classify",envelope(classification(1,"artes_cultura/pintura","Guernica foi pintada"),
+                                 classification(2,"educacao/literatura","Machado de Assis escreveu Dom Casmurro"))),
             ("interpret",chat),
             ("select_memory",read),
-            ("interpret_facts",model_plan(moon)),
+            ("interpret_facts",semantic_plan(dict(moon,subject="Titã"))),
+            ("interpret_facts",semantic_plan(moon)),
             *proof("Titã"),
+            ("classify",envelope(classification(1,"ciencias/astronomia","invented anchor"))),
+            ("classify",envelope(classification(1,"ciencias/astronomia","O maior satélite natural de Saturno"))),
             ("select_memory",read),
             ("interpret",chat),
             ("select_memory",recheck),
@@ -72,6 +81,10 @@ class ExtendedRunnerTest(unittest.TestCase):
         self.assertEqual(report["result"],"APROVADO",report["criteria"])
         self.assertEqual(len(report["stages"]),17)
         self.assertEqual(report["calls"]["tavily"],4)
+        self.assertIn("clause_plan",report["stages"]["batch"]["events"])
+        self.assertIn("plan_rejected:ungrounded_subject",report["stages"]["new_topic"]["events"])
+        self.assertEqual(report["stages"]["new_topic"]["events"].count("classify"),2)
+        self.assertEqual(report["stages"]["batch"]["items"][0]["scope"],"")
         self.assertEqual(len(report["criteria"]),20)
         self.assertEqual(report["stages"]["restart_mixed"]["search_calls"],0)
         self.assertEqual(sorted(report["stages"]["restart_mixed"]["retrieval"]["used_event_ids"]),[2,4])

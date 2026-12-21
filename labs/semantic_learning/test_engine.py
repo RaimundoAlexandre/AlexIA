@@ -17,6 +17,12 @@ def item(subject="Example",claim="",review=False,ref=None):
 def model_plan(*items):
     return json.dumps(dict(action="facts",items=[{k:v for k,v in i.items() if k not in {"page","ref"}} for i in items]))
 
+def semantic_plan(*items):
+    return model_plan(*[{k:v for k,v in i.items() if k not in {"category","subcategory"}} for i in items])
+
+def classification(slot,path,anchor,source="S1"):
+    return dict(slot=slot,path=path,source=source,anchor=anchor)
+
 def proposal(slot=1,value="Public Author",ids=("S1","S2")):
     return dict(slot=slot,value=value,sources=list(ids))
 
@@ -279,6 +285,33 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((r["items"][0]["category"],r["items"][0]["subcategory"]),("tecnologia","programacao"))
         self.assertEqual(self.store.db.execute("SELECT category,subcategory FROM facts").fetchone()[:],
                          ("tecnologia","programacao"))
+
+    def test_unclassifiable_verified_fact_not_saved_in_wrong_category(self):
+        q=Mock(side_effect=[semantic_plan(item("Nimbo")),envelope(proposal()),
+            envelope(review()),
+            envelope(classification(1,"inventada/pasta","Example was designed")),
+            envelope(classification(1,"tecnologia/software","trecho inventado"))])
+        c=Coordinator(self.store,q,Mock(return_value=SOURCES))
+        r=c.turn("Quem criou Nimbo?")
+        self.assertEqual(r["items"][0]["status"],"verified_unclassified")
+        self.assertIn("Public Author",r["answer"])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM facts").fetchone()[0],0)
+        self.assertEqual(r["search_calls"],1)
+        self.assertEqual(r["events"].count("classify"),2)
+
+    def test_inconsistent_legacy_category_does_not_block_semantic_plan(self):
+        wrong=dict(item("Nimbo"),category="geografia",subcategory="programacao")
+        q=Mock(side_effect=[model_plan(wrong),envelope(proposal()),envelope(review()),
+            envelope(classification(1,"tecnologia/software","Example was designed"))])
+        r=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Nimbo?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["category"],"tecnologia")
+        self.assertEqual(r["events"].count("classify"),1)
+
+    def test_store_refuses_uncategorized_fact(self):
+        with self.assertRaises(ValueError):
+            self.store.save(Target(**dict(item(),category="",subcategory="")),"Public Author",list(SOURCES.values()))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],0)
 
     def test_classification_cannot_be_based_on_invented_anchor_or_invalid_category(self):
         from engine import verified_location

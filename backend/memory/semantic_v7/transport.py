@@ -7,10 +7,9 @@ from urllib.parse import urlsplit
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage
+from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage, MAX_MODEL
 from .recall import alias_parts
 MAX_TAVILY=6
-MAX_MODEL=12
 MIN_RAM_MB=1536
 MIN_VRAM_MB=512
 
@@ -91,7 +90,11 @@ class Tavily:
         return p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
             method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
 
-    def __call__(self,t):
+    def retry(self,t):
+        """One alternate query after inconclusive evidence, not a retry of a verdict."""
+        return self(t,alternative_only=True)
+
+    def __call__(self,t,*,alternative_only=False):
         self.last_diagnostics={}
         query=t.query()
         if private(query) or not query or len(query)>270:
@@ -106,6 +109,14 @@ class Tavily:
                  {"query":query,"search_depth":"basic","max_results":8,"include_answer":False,
                   "include_raw_content":"markdown","topic":"general","auto_parameters":False,
                   "include_domains":domains_target,"include_domains_mode":"restrict"})
+        if alternative_only:
+            if exact:
+                return {}
+            alternative=evidence_query(t)
+            payload["query"]=alternative if alternative!=query else query+" reference encyclopedia"
+            if not p._suggest_official_domains(query):
+                payload.pop("include_domains",None)
+                payload.pop("include_domains_mode",None)
         candidates=[]
         rejected=Counter()
         domains=[]
@@ -149,10 +160,10 @@ class Tavily:
                     continue
                 candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
         collect(self._request(exact,payload))
-        attempts.append("extract" if exact else "restricted")
+        attempts.append("extract" if exact else ("evidence_alternative" if alternative_only else "restricted"))
         # One bounded alternative only if there are not enough eligible publishers.
         # The alternative still uses the same trust policy and contains no claimed answer.
-        if (not exact and self.calls<MAX_TAVILY and not any(s["official"] for s in candidates)
+        if (not exact and not alternative_only and self.calls<MAX_TAVILY and not any(s["official"] for s in candidates)
                 and len({s["publisher"] for s in candidates})<2):
             alternative=evidence_query(t)
             if alternative==query:
@@ -212,13 +223,14 @@ class Qwen:
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
         greedy=stage=="baseline_greedy"
-        payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.7,
+        factual=stage in ("extract","review","classify")
+        payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.2 if factual else 0.7,
                  "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
                  "max_tokens":limit,"stream":False,"chat_template_kwargs":{"enable_thinking":False}}
         for attempt in range(2):
             if self.calls>=MAX_MODEL: raise ValueError("model_budget")
             constrained=self.constrained and stage in SCHEMAS
-            bound=constrained and stage in ("extract","review") and stage not in self.static_schema_stages
+            bound=constrained and stage in ("extract","review","classify") and stage not in self.static_schema_stages
             if constrained:
                 schema=schema_for(stage,data) if bound else SCHEMAS[stage]
                 payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":schema}}

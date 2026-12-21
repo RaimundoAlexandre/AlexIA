@@ -456,3 +456,5 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 
 - [x] Diagnóstico de campo contextual v7-context-2: 8/12, sete critérios anteriores preservados. Implementadas retomada exata da pesquisa, resolução de atributo, equivalência literal de escopo e validação individual de trechos.
 - [ ] Validar v7-context-3 no PC: 12 critérios reais; pesquisar com escopo correto, aprender atributo e recuperar o mesmo evento após reinício. Não declarar aprovação sem relatório.
+- [x] Diagnóstico real v7-context-3: 5/12, interpretação contextual aprovada mas perda de cinco critérios anteriormente aprovados; simplificada seleção de provas e categorias, recuperação de categoria por escopo e busca complementar limitada; 1.237 regressões automatizadas aprovadas.
+- [ ] Validar v7-context-4 com Qwen3.5-4B/Tavily reais: executar os mesmos 12 critérios juntos, sem reduzir os critérios nem alterar banco original. Tratar qualquer regressão antes de novos recursos ou treinamento.

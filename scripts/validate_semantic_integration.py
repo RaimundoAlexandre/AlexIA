@@ -43,14 +43,15 @@ def main():
     from backend.providers import local
     from backend.research import providers
     from backend.memory.semantic_v7.integration import MODEL
-    from backend.memory.semantic_v7.transport import guard_resources
+    from backend.memory.semantic_v7.transport import Qwen, guard_resources
+    from backend.memory.semantic_v7.engine import private, informative_value
     installation = args.instalacao.resolve()
     model = args.modelo.resolve()
     if model.name != MODEL or not local._inspect_model_file(model)["looks_complete"]:
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-9",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-10",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -77,9 +78,29 @@ def main():
         def chat():
             return routes.create_conversation()["conversation"]["id"]
         def turn(label,c,message):
-            result = routes.send_message(c,routes.MessageInput(content=message))
+            # Capture the exact public evidence supplied to scoped extraction
+            # in this disposable validator only. No credentials or user history.
+            evidence=[]
+            invoke=Qwen.__call__
+            def audited(model,stage,prompt,payload):
+                if label.startswith("contexto_") and stage in {"attribute","attribute_focus"}:
+                    packet=payload if isinstance(payload,list) else [payload]
+                    for entry in packet:
+                        sources={}
+                        for key,source in entry.get("sources",{}).items():
+                            text=source.get("text") or " […] ".join(source.get("passages",[]))
+                            if isinstance(text,str) and len(text)<=1000 and not private(text):
+                                sources[key]={"text":text,"official":source.get("official")}
+                        if sources and len(evidence)<24:
+                            evidence.append(dict(stage=stage,sources=sources))
+                return invoke(model,stage,prompt,payload)
+            with patch.object(Qwen,"__call__",audited):
+                result = routes.send_message(c,routes.MessageInput(content=message))
             data = (result.get("research_metadata") or {}).get("semantic_v7",{})
-            report["turns"].append(dict(label=label,answer=result["assistant_message"],trace=data))
+            entry=dict(label=label,answer=result["assistant_message"],trace=data)
+            if evidence:
+                entry["public_evidence"]=evidence
+            report["turns"].append(entry)
             print(label,data.get("status"),[(i["subject"],i["status"]) for i in data.get("items",[])],flush=True)
             return data
         def values(data):
@@ -150,13 +171,29 @@ def main():
                 turn("contexto_obra",c,"Você conhece o anime Cyberpunk: Mercenários (Cyberpunk: Edgerunners)?")
                 target=turn("contexto_personagem",c,"E você conhece Rebecca, uma personagem desse anime?")
                 first_character=character(target)
-                report["criteria"]["contexto_entidade"]=bool(first_character) and correct_scope(first_character)
+                def persisted(item):
+                    if item.get("status") not in {"learned","updated","revalidated","local"} or not correct_scope(item):
+                        return False
+                    if not informative_value(item.get("subject",""),item.get("property",""),item.get("value","")):
+                        return False
+                    with database.connect() as db:
+                        row=db.execute("SELECT subject,scope,property,value,proof FROM sinapse_v7_facts WHERE event_id=?",
+                                       (item.get("event_id"),)).fetchone()
+                        return bool(row and all(row[k]==item.get(k) for k in
+                            ("subject","scope","property","value")) and json.loads(row["proof"]))
+                # Check before revalidation replaces the projection event.
+                entity_saved=persisted(first_character)
+                report["criteria"]["contexto_entidade"]=bool(first_character) and correct_scope(first_character) and entity_saved
                 request=turn("contexto_pesquisa",c,"Consegue pesquisar?")
                 asked=character(request)
                 report["criteria"]["contexto_pesquisa"]=bool(asked) and correct_scope(asked) and request.get("search_requests",0)>0
                 # Intervening conversational turns must not destroy the anchor.
                 turn("contexto_social",c,"Obrigado!")
-                turn("contexto_continua",c,"Quero saber mais sobre ela.")
+                continued=turn("contexto_continua",c,"Quero saber mais sobre ela.")
+                continued_item=character(continued)
+                report["context_entity_checks"]={"persisted":entity_saved,
+                    "continuity_verified":persisted(continued_item)}
+                report["criteria"]["contexto_entidade"] &= report["context_entity_checks"]["continuity_verified"]
                 personality=turn("contexto_atributo",c,"Personalidade.")
                 learned=character(personality)
                 report["criteria"]["contexto_atributo"]=bool(learned) and correct_scope(learned) and (

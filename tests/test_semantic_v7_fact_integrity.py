@@ -1,4 +1,5 @@
 """Reject nonanswers and recover explicit scope without weakening evidence."""
+import json
 import sqlite3
 import unittest
 from dataclasses import replace
@@ -45,22 +46,23 @@ class FactIntegrityTests(unittest.TestCase):
 
     def test_invalid_extraction_repaired_once_then_verified_and_saved(self):
         q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
-                            envelope(attribute("corajoso","courageous","courageous")),
+                            json.dumps(dict(S1="courageous",S2="courageous",value="corajoso")),
                             envelope(dict(review(),grounded=["S1","S2"])),
                             envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
         search=Mock(return_value=self.sources)
         r=Coordinator(self.store,q,search).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"learned",r)
         self.assertEqual(r["items"][0]["value"],"corajoso")
-        self.assertEqual(r["items"][0]["proof_repair"]["initial_reason"],"non_informative_value")
-        self.assertEqual(r["items"][0]["proof_repair"]["final_reason"],"verified")
+        self.assertEqual(r["items"][0]["attribute_focus"]["initial_reason"],"non_informative_value")
+        self.assertEqual(r["items"][0]["attribute_focus"]["result"],"verified")
         search.assert_called_once()
-        self.assertEqual(q.call_args_list[3].args[2][0]["rejected_value"],"Nimbo")
+        self.assertNotIn("rejected_value",q.call_args_list[3].args[2])
+        self.assertEqual(q.call_args_list[3].args[0],"attribute_focus")
         self.assertEqual(self.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
 
     def test_same_rejected_value_never_persisted_or_reviewed_again(self):
         q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
-                            envelope(attribute("Nimbo","Nimbo","Nimbo"))])
+                            json.dumps(dict(S1="Nimbo",S2="Nimbo",value="Nimbo"))])
         r=Coordinator(self.store,q,Mock(return_value=self.sources)).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"unverified")
         self.assertEqual(q.call_count,4)

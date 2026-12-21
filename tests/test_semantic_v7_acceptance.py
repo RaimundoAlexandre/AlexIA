@@ -37,10 +37,10 @@ def results(endpoint,*,payload,**kwargs):
                            "content":"Python was created by Guido van Rossum in the early 1990s."}]}
     return {"results":[
         {"url":"https://en.wikipedia.org/wiki/Example","title":"Cyberpunk: Edgerunners",
-         "content":"Rebecca appears in Cyberpunk: Edgerunners.",
-         "raw_content":"Rebecca appears in Cyberpunk: Edgerunners. Her companions consider her loyal."},
+         "content":"Rebecca is a character in Cyberpunk: Edgerunners.",
+         "raw_content":"Rebecca is a character in Cyberpunk: Edgerunners. Her companions consider her loyal."},
         {"url":"https://www.ign.com/example","title":"Cyberpunk: Edgerunners",
-         "content":"In the series Cyberpunk: Edgerunners, Rebecca remains faithful to her friends."}]}
+         "content":"In the series Cyberpunk: Edgerunners, Rebecca is a fictional character who remains faithful to her friends."}]}
 
 
 def model_output(stage,data,prompt):
@@ -56,15 +56,27 @@ def model_output(stage,data,prompt):
         prop="personalidade" if "personalidade" in text else "descrição"
         return semantic_plan(dict(item("Rebecca"),scope=scope,property=prop))
     if stage=="select_memory":
-        check="errou" in norm(data["message"]) or data["supplied_sources"]
-        return json.dumps(dict(mode="review" if check else "read",ids=[x["id"] for x in data["memory"]]))
+        text=norm(data["message"])
+        check="errou" in text or data["supplied_sources"]
+        memory=data["memory"]
+        if "personalidade" in text:
+            memory=[x for x in memory if norm(x["property"])=="personalidade"]
+            if not memory:
+                return json.dumps(dict(mode="other",ids=[]))
+        return json.dumps(dict(mode="review" if check else "read",ids=[x["id"] for x in memory]))
+    if stage=="match":
+        return envelope(*[dict(slot=x["slot"],id=None) for x in data])
     if stage=="extract":
         return envelope(*[proposal(r["slot"],"Canberra") if r["subject"]=="Austrália"
                           else proposal(r["slot"],"Guido van Rossum",("S1",))
                           for r in data if r["subject"] in ("Austrália","Python")])
     if stage=="attribute":
         return envelope(*[attribute("leal","loyal","faithful",slot=r["slot"])
-                          for r in data if norm(r["property"])=="personalidade"])
+                          if norm(r["property"])=="personalidade" else
+                          attribute("Personagem de Cyberpunk: Edgerunners",
+                                    "character in Cyberpunk: Edgerunners",
+                                    "fictional character",slot=r["slot"])
+                          for r in data])
     if stage=="review":
         rows=[]
         for r in data:
@@ -99,7 +111,7 @@ class FieldValidatorRegression(unittest.TestCase):
             stage=payload["response_format"]["json_schema"]["name"]
             data=json.loads(payload["messages"][1]["content"])
             if stage=="attribute" and norm(data[0]["property"])=="personalidade":
-                content=envelope(attribute("aparece na série","not in source","in the series"))
+                content=envelope(attribute("aparece na série","not in source","In the series"))
             elif stage=="review" and data[0]["proposal"]["value"]=="aparece na série":
                 content=envelope(dict(review(ids=()),grounded=[]))
             elif stage=="attribute_focus":
@@ -120,7 +132,58 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertEqual(attr["items"][0]["attribute_focus"]["initial"]["anchor_ids"],["S2"])
         self.assertEqual(attr["items"][0]["accepted_source_ids"],["S1","S2"])
 
-    def validate(self,infer):
+    def test_tautological_attribute_and_invalid_entity_quote_recover_together(self):
+        def reject_first(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="attribute":
+                row=data[0]
+                if norm(row["property"])=="personalidade":
+                    content=envelope(attribute("Rebecca","not in source","Rebecca"))
+                else:
+                    # An informative value with invented evidence, as in v9.
+                    content=envelope(attribute("Personagem de Cyberpunk: Edgerunners",
+                                               "not in source","fictional character"))
+            elif stage=="review" and data[0]["proposal"]["value"]=="Rebecca":
+                content=envelope(dict(review(ids=()),grounded=[]))
+            elif stage=="attribute_focus":
+                if "personalidade" in norm(data["pergunta"]):
+                    content=json.dumps(dict(S1="loyal",S2="faithful",value="leal"))
+                else:
+                    content=json.dumps(dict(S1="character in Cyberpunk: Edgerunners",
+                                            S2="fictional character",
+                                            value="Personagem de Cyberpunk: Edgerunners"))
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        turns=self.validate(reject_first)
+        for label,reason in (("contexto_personagem","invalid_anchor"),
+                             ("contexto_atributo","non_informative_value")):
+            trace=turns[label]
+            item=trace["items"][0]
+            self.assertIn(item["status"],("learned","updated"))
+            self.assertEqual(trace["events"].count("attribute_focus"),1)
+            self.assertNotIn("proof_repair",item)
+            self.assertEqual(item["attribute_focus"]["initial_reason"],reason)
+            self.assertEqual(item["attribute_focus"]["result"],"verified")
+            self.assertEqual(trace["search_calls"],1)
+        self.assertEqual(turns["contexto_continua"]["items"][0]["status"],"local")
+
+    def test_unlearned_entity_is_not_counted_as_approved(self):
+        def no_entity(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="attribute" and norm(data[0]["property"])!="personalidade":
+                return {"choices":[{"finish_reason":"stop","message":{"content":envelope()}}]}
+            return completion(port,endpoint,payload)
+        report=self.validate(no_entity,expected_failure=True)
+        self.assertFalse(report["criteria"]["contexto_entidade"])
+        self.assertTrue(report["criteria"]["contexto_aprendizado"])
+        self.assertTrue(report["criteria"]["contexto_recuperacao"])
+        self.assertFalse(report["context_entity_checks"]["persisted"])
+        self.assertEqual(sum(report["criteria"].values()),11)
+
+    def validate(self,infer,expected_failure=False):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
             args=["validate_semantic_integration.py","--instalacao",folder,"--modelo",
@@ -140,12 +203,21 @@ class FieldValidatorRegression(unittest.TestCase):
                   redirect_stdout(io.StringIO())):
                 status=validator.main()
             report=json.loads(next(root.glob("Logs/*/report.json")).read_text(encoding="utf-8"))
+            if expected_failure:
+                self.assertEqual(status,1)
+                self.assertNotIn("error",report)
+                self.assertEqual(len(report["criteria"]),12)
+                return report
             self.assertEqual(status,0,(report.get("error"),report["criteria"],
                 [(t["label"],t["answer"]) for t in report["turns"]]))
             self.assertEqual(len(report["criteria"]),12)
             self.assertTrue(all(report["criteria"].values()))
             self.assertEqual(report["contestacao_resultado"],"revalidada")
             self.assertEqual(report["context_attribute_checks"],{"meaningful":True,"persisted":True})
+            self.assertEqual(report["context_entity_checks"],{"persisted":True,"continuity_verified":True})
+            captured=next(x for x in report["turns"] if x["label"]=="contexto_atributo")
+            self.assertTrue(captured["public_evidence"])
+            self.assertIn("loyal",str(captured["public_evidence"]))
             turns={t["label"]:t["trace"] for t in report["turns"]}
             self.assertEqual(turns["lote"]["search_requests"],2)
             self.assertEqual(turns["lote"]["items"][1]["spelling_check"]["result"],"verified")

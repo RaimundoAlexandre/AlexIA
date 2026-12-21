@@ -202,6 +202,20 @@ class AttributeFocusTests(unittest.TestCase):
         self.assertEqual(q.call_count,5)
         self.assertEqual(turn["items"][0]["status"],"learned",turn)
 
+    def test_bad_third_quote_is_discarded_before_review(self):
+        docs=dict(self.docs,S3=dict(self.docs["S2"],publisher="third.example",
+            url="https://third.example/article",text="Arvoredo appears in the Horizonte Azul collection."))
+        q=Mock(side_effect=[model_plan(self.target),
+                            envelope(attribute("obra antiga","obra antiga","exhibition")),
+                            envelope(review(ids=())),
+                            json.dumps(dict(self.fixed,S3="invented quote")),
+                            envelope(self.checked)])
+        turn=Coordinator(self.store,q,Mock(return_value=docs)).turn(self.question)
+        self.assertEqual(turn["items"][0]["status"],"learned",turn)
+        self.assertEqual(turn["items"][0]["accepted_source_ids"],["S1","S2"])
+        self.assertEqual(q.call_args.args[2][0]["proposal"]["sources"],["S1","S2"])
+        self.assertEqual(q.call_count,5)
+
     def test_malformed_review_keeps_existing_fallback_to_new_evidence(self):
         initial=self.docs
         primary=dict(initial["S1"],publisher="museum.example",official=True,

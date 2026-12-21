@@ -8,7 +8,7 @@ STOP=set("""a o as os de do da das dos e ou em no na nos nas um uma uns umas ao 
 que quem qual quais quanto como onde quando para por com sobre me te eu voce vc
 ele ela seu sua esse essa isso este esta isto dele dela foi ser sao as um mesmo""".split())
 REFERENCE=re.compile(r"\b(ele|ela|eles|elas|dele|dela|deles|delas|seu|sua|seus|suas|"
-                     r"isso|disso|nesse|nessa|anterior|errou|errado|errada|certeza)\b")
+                     r"isso|disso|isto|esse|essa|esses|essas|este|esta|nesse|nessa|desse|dessa|anterior|errou|errado|errada|certeza)\b")
 
 
 def normalized(text):

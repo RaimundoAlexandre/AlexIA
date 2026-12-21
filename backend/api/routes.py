@@ -2131,9 +2131,11 @@ def _send_message(
                                            stored_question, assistant_message_id)
                         db.execute("UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
                                    (conversation_id,))
-                    logger.info("Aprendizado SINAPSE v7: mensagem_id=%s status=%s buscas=%d qwen_attempts=%d recuperados=%s",
+                    logger.info("Aprendizado SINAPSE v7: mensagem_id=%s status=%s buscas=%d qwen_attempts=%d recuperados=%s modo=%s pesquisa_disponivel=%s etapas=%s resolucoes=%s",
                                 assistant_message_id, result["status"], result["search_requests"],
-                                result["model_attempts"], result.get("retrieval", {}).get("used_event_ids", []))
+                                result["model_attempts"], result.get("retrieval", {}).get("used_event_ids", []),
+                                operation_mode, result.get("research_available"),
+                                result["events"], [(i["status"], i.get("reason")) for i in result["items"]])
                     return {"user_message": content, "user_message_id": user_message_id,
                             "assistant_message": answer, "assistant_message_id": assistant_message_id,
                             "provider": provider, "source": "sinapse" if (result.get("retrieval", {}).get("used_event_ids") or

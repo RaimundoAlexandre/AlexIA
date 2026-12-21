@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--instalacao", required=True, type=Path)
     parser.add_argument("--modelo", required=True, type=Path)
     parser.add_argument("--executar", action="store_true")
+    parser.add_argument("--contexto", action="store_true",
+                        help="Valida também conversas orgânicas, sem alterar o banco original.")
     args = parser.parse_args()
     if not args.executar:
         parser.error("Use --executar para autorizar Qwen e consultas Tavily reais.")
@@ -32,7 +34,8 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-integration-unification-1"}
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-2",
+              "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
             (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
@@ -118,12 +121,49 @@ def main():
                     and bool(saved) and saved["verified"].startswith(row[-1]) and item.get("event_id")==saved["event_id"]
                     and all(s.get("origin")=="legacy" for s in json.loads(saved["proof"])) and before==1)
 
+            if args.contexto:
+                from backend.memory.semantic_v7.engine import norm
+                mode("hybrid")
+                c=chat()
+                def character(data):
+                    return next((x for x in data.get("items",[])
+                                 if norm(x.get("subject","")) in {"rebecca","rebeca"}),{})
+                def correct_scope(item):
+                    scope=norm(item.get("scope",""))
+                    return "cyberpunk" in scope or "edgerunners" in scope
+                turn("contexto_obra",c,"Você conhece o anime Cyberpunk: Mercenários (Cyberpunk: Edgerunners)?")
+                target=turn("contexto_personagem",c,"E você conhece Rebecca, uma personagem desse anime?")
+                first_character=character(target)
+                report["criteria"]["contexto_entidade"]=bool(first_character) and correct_scope(first_character)
+                request=turn("contexto_pesquisa",c,"Consegue pesquisar?")
+                asked=character(request)
+                report["criteria"]["contexto_pesquisa"]=bool(asked) and correct_scope(asked) and request.get("search_requests",0)>0
+                # Intervening conversational turns must not destroy the anchor.
+                turn("contexto_social",c,"Obrigado!")
+                turn("contexto_continua",c,"Quero saber mais sobre ela.")
+                personality=turn("contexto_atributo",c,"Personalidade.")
+                learned=character(personality)
+                report["criteria"]["contexto_atributo"]=bool(learned) and correct_scope(learned) and (
+                    "personalidade" in norm(learned.get("property","")) or "temperamento" in norm(learned.get("property","")))
+                report["criteria"]["contexto_aprendizado"]=report["criteria"]["contexto_atributo"] and (
+                    learned.get("status") in {"learned","updated","revalidated","local"}
+                    and bool(learned.get("value")) and learned.get("event_id") is not None)
+                if local._process is not None:
+                    local.stop_local_server()
+                mode("local")
+                with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as web:
+                    recalled=turn("contexto_reinicio",chat(),"Qual a personalidade de Rebecca no anime Cyberpunk: Edgerunners?")
+                fact=character(recalled)
+                report["criteria"]["contexto_recuperacao"]=report["criteria"]["contexto_aprendizado"] and (
+                    fact.get("status")=="local" and fact.get("event_id")==learned.get("event_id")
+                    and fact.get("value")==learned.get("value") and not web.called and recalled.get("search_requests")==0)
+
         except Exception as exc:
             report["error"]=type(exc).__name__ + ": " + str(exc)[:200]
         finally:
             if local._process is not None:
                 local.stop_local_server()
-            report["result"]="APROVADO" if len(report["criteria"])==7 and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
+            report["result"]="APROVADO" if len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

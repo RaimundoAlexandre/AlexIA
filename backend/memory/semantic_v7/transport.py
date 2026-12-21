@@ -174,6 +174,15 @@ class Qwen:
         messages=[{"role":"system","content":prompt},
                   {"role":"user","content":(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,separators=(",",":")))+("" if self.model else "\n/no_think")}]
         count=local._count_prompt_tokens(messages,self.port)
+        # The actual tokenizer decides whether the bounded recent history fits.
+        # Never shrink the user's current request or evidence packets.
+        if stage in ("interpret","interpret_facts","select_memory") and isinstance(data,dict):
+            history=list(data.get("history",[]))
+            while count>4096-160-192 and history:
+                history.pop(0)
+                reduced=dict(data,history=history)
+                messages[1]["content"]=json.dumps(reduced,ensure_ascii=False,separators=(",",":"))
+                count=local._count_prompt_tokens(messages,self.port)
         available=4096-count-160
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")

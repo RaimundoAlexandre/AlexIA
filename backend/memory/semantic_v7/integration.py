@@ -6,7 +6,7 @@ from backend.analysis.question_analyzer import analyze_question
 from backend.providers import local
 from backend.memory import sinapse
 from backend.research import providers
-from .engine import Coordinator, Store, private, safe, factual_question, assertion_roles, CHALLENGE, norm
+from .engine import Coordinator, Store, private, safe, factual_question, assertion_roles, CHALLENGE, norm, bounded_history, TOPIC_SHIFT, MAX_CONTEXT_TURNS, MAX_MESSAGE_CHARS, RESEARCH_REQUEST
 from .transport import Qwen, Tavily, guard_resources
 from .legacy import migrate
 
@@ -22,7 +22,7 @@ def active(config):
 def eligible(message, analysis, previous):
     # Keep specialist operations, private memory, code, calculations and
     # explicit realtime requests in their established application routes.
-    if (len(message) > 800 or private(message) or analysis.requires_current_information
+    if (len(message) > MAX_MESSAGE_CHARS or private(message) or analysis.requires_current_information
             or analysis.topic not in {"general", "programming", "technical_advice"}
             or analysis.intent not in {"general_question", "continuity_follow_up",
                                        "programming_help", "technical_advice"}):
@@ -34,17 +34,22 @@ def eligible(message, analysis, previous):
         return True
     return bool(factual_question(message) or assertion_roles(message)
                 or CHALLENGE.search(norm(message)) or "https://" in message
+                or RESEARCH_REQUEST.match(norm(message))
                 or (previous and analysis.requires_conversation_context))
 
 
 def context(db, conversation, before, private_check):
-    """Only the two immediately preceding public turns, from this chat."""
+    """Bounded recent public turns and the last relevant factual anchor.
+
+    Assistant text is conversational context only, not verified knowledge.
+    Private turns and explicit topic changes form hard context boundaries.
+    """
     previous = []
     history = []
     rows = db.execute(
         "SELECT role,content,research_metadata FROM messages WHERE conversation_id=? "
-        "AND id<? AND generation_status='completed' ORDER BY id DESC LIMIT 4",
-        (conversation, before)).fetchall()
+        "AND id<? AND generation_status='completed' ORDER BY id DESC LIMIT ?",
+        (conversation, before, MAX_CONTEXT_TURNS * 2)).fetchall()
     for row in reversed(rows):
         text = row["content"]
         if not text or private_check(text) or private(text) or text.startswith("[Conteúdo temporário"):
@@ -52,27 +57,30 @@ def context(db, conversation, before, private_check):
             previous = []
             continue
         if row["role"] == "user":
-            history.append({"user": re.sub(r"https://[^\s<>]+", "[fonte]", text)[:800], "assistant": ""})
+            if TOPIC_SHIFT.match(norm(text)):
+                history=[]
+                previous=[]
+            history.append({"user":text,"assistant":""})
         elif history:
-            history[-1]["assistant"] = "[resposta anterior]"
-    for row in rows:
-        if not row["content"] or private_check(row["content"]) or private(row["content"]) or row["content"].startswith("[Conteúdo temporário"):
-            break
-        if row["role"] != "assistant":
-            continue
-        try:
-            metadata = json.loads(row["research_metadata"] or "{}")
-            targets = metadata.get("semantic_v7", {}).get("targets", [])
-            if isinstance(targets, list):
-                previous = [t for t in targets if isinstance(t, dict)
-                            and set(t) == {"subject", "scope", "property"}
-                            and all(safe(v, 100, True) and not private_check(v) for v in t.values())][:2]
-        except (ValueError, TypeError, AttributeError):
-            pass
-        break
-    if not history:
-        previous = []
-    return history[-2:], previous
+            history[-1]["assistant"] = text
+            try:
+                metadata = json.loads(row["research_metadata"] or "{}")
+                trace = metadata.get("semantic_v7", {})
+                if trace.get("status")=="clarify":
+                    history[-1]["clarified"]=True
+                targets = trace.get("targets", [])
+                if isinstance(targets, list):
+                    valid = [t for t in targets if isinstance(t, dict)
+                             and set(t) == {"subject", "scope", "property"}
+                             and all(safe(v, 100, True) and not private_check(v) for v in t.values())][:2]
+                    if valid:
+                        previous=valid
+                    elif trace.get("status")=="interpretation_failed":
+                        # A failed explicit new subject intentionally clears the old anchor.
+                        previous=[]
+            except (ValueError, TypeError, AttributeError):
+                previous=[]
+    return bounded_history(history), previous if history else []
 
 
 def run(db, message, config, history, previous, *, online, analysis=None, route_history=None):
@@ -102,6 +110,7 @@ def run(db, message, config, history, previous, *, online, analysis=None, route_
     engine.last_targets = previous
     report = engine.turn(message)
     report["migration"] = migration
+    report["research_available"] = bool(online and key)
     report["targets"] = engine.last_targets
     report["model_attempts"] = model.calls
     report["search_requests"] = search.calls

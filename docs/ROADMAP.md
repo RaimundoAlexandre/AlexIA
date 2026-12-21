@@ -449,3 +449,7 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [x] Preparar promoção da integração à branch de desenvolvimento P04, sem alterar master; script de backup, ensaio e ativação local.
 - [ ] Executar `scripts/activate_semantic_v7.py` na pasta original AlexIA, validar backup e migração do banco real. Manter as versões de referência até confirmação.
 - [ ] Testes orgânicos Local/Híbrido, rotas residuais, painel SINAPSE e avaliação de desempenho. Treinamento e conclusão global somente após validação.
+
+- [x] Backup real e integridade do SQLite confirmados pelo operador: 21 tabelas, 233 registros legados; nenhuma conversa ou fato aprendido no banco pré-ativação; Qwen3.5-4B ativado.
+- [x] Validação real pós-ativação controlada: 7/7 critérios.
+- [ ] Regressão orgânica de continuidade: contexto limitado, esclarecimentos repetidos e pesquisa não acionada. Correção generalista implementada; executar `validate_semantic_integration.py --contexto` e confirmar as novas métricas antes de declarar aprovação.

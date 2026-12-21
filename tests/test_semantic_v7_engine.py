@@ -1,0 +1,560 @@
+"""Small offline safety suite; does not substitute real Qwen/Tavily validation."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from backend.memory.semantic_v7.engine import Coordinator, Store as SQLiteStore, proof, Target, decode, SCHEMAS
+from backend.memory.semantic_v7.transport import select_text, Tavily, Qwen, guard_resources
+
+import sqlite3
+
+class Store(SQLiteStore):
+    def __init__(self, path):
+        super().__init__(sqlite3.connect(path))
+
+def item(subject="Example",claim="",review=False,ref=None):
+    return dict(subject=subject,property="criador",scope="",category="tecnologia",
+                subcategory="software",volatility="stable",claim=claim,review=review,page="",ref=ref)
+
+def model_plan(*items):
+    return json.dumps(dict(action="facts",items=[{k:v for k,v in i.items() if k not in {"page","ref"}} for i in items]))
+
+def semantic_plan(*items):
+    return model_plan(*[{k:v for k,v in i.items() if k not in {"category","subcategory"}} for i in items])
+
+def classification(slot,path,anchor,source="S1"):
+    return dict(slot=slot,path=path,source=source,anchor=anchor)
+
+def proposal(slot=1,value="Public Author",ids=("S1","S2")):
+    return dict(slot=slot,value=value,sources=list(ids))
+
+def review(slot=1,ids=("S1","S2"),conflict=False,copied=False):
+    return dict(slot=slot,supports=list(ids),conflict=conflict,copied=copied)
+
+def envelope(*items):
+    return json.dumps({"items":items})
+
+SOURCES={
+    "S1":dict(url="https://example.org/a",publisher="example.org",official=False,
+              text="Example was designed by Public Author in a public research project."),
+    "S2":dict(url="https://example.net/b",publisher="example.net",official=False,
+              text="Public Author is the creator of Example, released to the community.")}
+
+class EngineTest(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"lab.sqlite3";self.store=Store(self.path)
+        self.addCleanup(self.store.close)
+    def test_real_pipeline_persists_and_recovers_without_search(self):
+        q=Mock(side_effect=[model_plan(item(claim="Wrong")),envelope(proposal()),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        c=Coordinator(self.store,q,search)
+        a=c.turn("Example foi criado por Wrong.")
+        self.assertEqual(a["items"][0]["status"],"learned")
+        self.assertEqual(a["items"][0]["value"],"Public Author")
+        self.assertEqual(q.call_count,3)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],1)
+        new=Store(self.path);self.addCleanup(new.close)
+        offline=Coordinator(new,Mock(side_effect=['{"mode":"read","ids":[1]}']),Mock(side_effect=AssertionError()),False)
+        b=offline.turn("Quem desenvolveu Example?")
+        self.assertEqual(b["items"][0]["status"],"local")
+        self.assertEqual(b["search_calls"],0)
+        self.assertEqual(b["model_calls"],1)
+    def test_correction_fresh_failed_proof_preserves_record(self):
+        t=Target(**item())
+        self.store.save(t,"Public Author",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',envelope(proposal()),envelope(review(conflict=True))])
+        search=Mock(return_value=SOURCES)
+        c=Coordinator(self.store,q,search)
+        c.last_targets=[{"subject":"Example","scope":"","property":"criador"}]
+        c.history=[{"user":"Quem criou Example?","assistant":"Public Author"}]
+        a=c.turn("Você errou, verifique.")
+        search.assert_called_once()
+        self.assertEqual(a["items"][0]["reason"],"conflict_or_copy")
+        self.assertNotIn("Public Author",a["answer"])
+        self.assertEqual(self.store.find(t)["value"],"Public Author")
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],1)
+    def test_partial_reviewer_approval_uses_only_verified_independent_sources(self):
+        candidates=dict(SOURCES,S3=dict(url="https://example.edu/other",publisher="example.edu",
+                            official=False,text="Unrelated information about another subject."))
+        proposed=proposal(ids=("S1","S2","S3"))
+        checked=review(ids=("S1","S2"))
+        selected,reason=proof(Target(**item()),proposed,checked,candidates)
+        self.assertEqual(reason,"verified")
+        self.assertEqual([s["url"] for s in selected],[SOURCES["S1"]["url"],SOURCES["S2"]["url"]])
+        q=Mock(side_effect=[model_plan(item()),envelope(proposed),envelope(checked)])
+        r=Coordinator(self.store,q,Mock(return_value=candidates)).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["accepted_source_ids"],["S1","S2"])
+        self.assertEqual(r["items"][0]["proof_diagnostics"]["overlap"],2)
+        self.assertEqual(r["model_calls"],3)
+        self.assertEqual(len(json.loads(self.store.find(Target(**item()))["proof"])),2)
+
+    def test_inadequate_subset_and_real_conflict_never_retry(self):
+        for checked,reason in ((review(ids=("S1",)),"independence"),
+                               (review(ids=("S1","S9"),conflict=True),"conflict_or_copy"),
+                               (review(ids=()),"no_supported_source")):
+            q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(checked)])
+            search=Mock(return_value=SOURCES)
+            r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+            self.assertEqual(r["items"][0]["reason"],reason)
+            self.assertEqual(r["model_calls"],3)
+            search.assert_called_once()
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_facts").fetchone()[0],0)
+
+    def test_invalid_review_id_one_repair_without_research(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),
+                            envelope(review(ids=("S1","S9"))),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["proof_repair"]["initial"]["review_issue"],"unknown")
+        self.assertEqual(r["items"][0]["proof_repair"]["final_reason"],"verified")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","extract","review","review"])
+        self.assertEqual(q.call_args_list[2].args[2],q.call_args_list[3].args[2])
+        search.assert_called_once()
+
+    def test_invalid_proposal_id_requires_new_extraction_and_review(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal(ids=("S1","S9"))),
+                            envelope(review(ids=("S1",))),envelope(proposal()),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        r=Coordinator(self.store,q,search).turn("Quem criou Example?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["proof_repair"]["initial"]["proposal_issue"],"unknown")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","extract","review","extract","review"])
+        search.assert_called_once()
+
+    def test_persistently_invalid_reference_not_saved(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),
+                            envelope(review(ids=("S1","S9"))),envelope(review(ids=("S1","S9")))])
+        r=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Example?")
+        self.assertEqual(r["items"][0]["reason"],"unsupported_id")
+        self.assertEqual(r["model_calls"],4)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],0)
+
+    def test_source_schema_is_bounded_per_slot(self):
+        from backend.memory.semantic_v7.engine import schema_for
+        packets=[dict(slot=1,sources={"S1":{},"S2":{}}),dict(slot=2,sources={"S1":{}})]
+        for stage,key in (("extract","sources"),("review","supports")):
+            schema=schema_for(stage,packets)
+            alternatives=schema["properties"]["items"]["items"]["anyOf"]
+            self.assertEqual([v["properties"]["slot"]["const"] for v in alternatives],[1,2])
+            self.assertEqual([v["properties"][key]["items"]["enum"] for v in alternatives],[["S1","S2"],["S1"]])
+        with patch("backend.memory.semantic_v7.transport.guard_resources"),patch("backend.memory.semantic_v7.transport.local._count_prompt_tokens",return_value=800),patch(
+                "backend.memory.semantic_v7.transport.local._post_server_json",return_value={"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}) as post:
+            Qwen({"port":8081})("review","review",packets)
+        self.assertEqual(post.call_args.args[2]["response_format"]["json_schema"]["schema"],schema_for("review",packets))
+
+    def test_bound_schema_incompatible_runtime_retains_static_constraints(self):
+        from backend.memory.semantic_v7.transport import local
+        from copy import deepcopy
+        cause=ValueError("schema")
+        cause.code=400
+        error=local.LocalModelError("schema unsupported")
+        error.__cause__=cause
+        sent=[]
+        def post(port,endpoint,data):
+            sent.append(deepcopy(data))
+            if len(sent)==1:
+                raise error
+            return {"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}
+        q=Qwen({"port":8081})
+        packets=[dict(slot=1,sources={"S1":{}})]
+        with patch("backend.memory.semantic_v7.transport.guard_resources"),patch("backend.memory.semantic_v7.transport.local._count_prompt_tokens",return_value=800),patch("backend.memory.semantic_v7.transport.local._post_server_json",side_effect=post):
+            q("review","review",packets)
+        self.assertNotEqual(sent[0]["response_format"]["json_schema"]["schema"],SCHEMAS["review"])
+        self.assertEqual(sent[1]["response_format"]["json_schema"]["schema"],SCHEMAS["review"])
+        self.assertTrue(q.constrained)
+        self.assertEqual(q.static_schema_stages,{"review"})
+
+    def test_proof_rejects_copied_same_publisher_and_invented_id(self):
+        t=Target(**item())
+        self.assertEqual(proof(t,proposal(ids=("S1","S9")),review(ids=("S1","S9")),SOURCES)[1],"unsupported_id")
+        dup=dict(SOURCES,S2=dict(SOURCES["S1"],url="https://example.net/b",publisher="example.net"))
+        self.assertEqual(proof(t,proposal(),review(),dup)[1],"independence")
+        same=dict(SOURCES,S2=dict(SOURCES["S2"],publisher="example.org"))
+        self.assertEqual(proof(t,proposal(),review(),same)[1],"independence")
+        self.assertEqual(proof(t,proposal(value="Imaginary"),review(),SOURCES)[1],"value_absent_from_evidence")
+    def test_privacy_and_unbound_url_no_search(self):
+        model=Mock(return_value=json.dumps({"action":"facts","items":[dict(item(),page="https://invented.example/")]}))
+        search=Mock()
+        c=Coordinator(self.store,model,search)
+        self.assertEqual(c.turn("Meu e-mail é x@example.invalid")["status"],"private_or_limit")
+        model.assert_not_called()
+        self.assertEqual(c.turn("Confira https://example.org/page")["status"],"interpretation_failed")
+        search.assert_not_called()
+        self.assertEqual(self.store.index(),{})
+    def test_unknown_category_and_malformed_json(self):
+        bad=dict(item(),category="inventada")
+        search=Mock()
+        c=Coordinator(self.store,Mock(return_value=model_plan(bad)),search)
+        self.assertEqual(c.turn("Algo público?")["status"],"interpretation_failed")
+        search.assert_not_called()
+        with self.assertRaises(ValueError):
+            decode('{"action":"facts","action":"chat"}')
+    def test_two_items_independent_one_unverified(self):
+        q=Mock(side_effect=[model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),envelope(review(),review(2,conflict=True))])
+        a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Example e Other, quem criou?")
+        self.assertEqual([i["status"] for i in a["items"]],["learned","unverified"])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_facts").fetchone()[0],1)
+    def test_missing_batch_fact_gets_one_isolated_extraction_without_new_research(self):
+        q=Mock(side_effect=[model_plan(item(),item("Other")),envelope(proposal()),
+                            envelope(proposal(2)),envelope(review(),review(2))])
+        search=Mock(return_value=SOURCES)
+        c=Coordinator(self.store,q,search)
+        r=c.turn("Example e Other, quem criou?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(search.call_count,2)
+        self.assertEqual([x["slot"] for x in q.call_args_list[2].args[2]],[2])
+        self.assertIn("extract_missing_slot",r["events"])
+
+    def test_courtesy_does_not_receive_old_topics(self):
+        q=Mock(return_value='{"action":"chat","reply":"De nada!"}')
+        c=Coordinator(self.store,q,Mock())
+        c.history=[{"user":"Quem criou Example?","assistant":"Public Author"}]
+        r=c.turn("Muito obrigado!")
+        self.assertEqual(r["status"],"chat")
+        self.assertEqual(q.call_args.args[2]["history"],[])
+        self.assertEqual(r["search_calls"],0)
+
+    def test_assertion_value_cannot_be_interpreted_as_entity(self):
+        wrong=model_plan(item("Uma Empresa"),dict(item("Vento"),category="geografia",
+                         subcategory="paises",property="sede"))
+        right=model_plan(dict(item("Nimbo"),property="fabricante"),
+                         dict(item("Vento"),category="geografia",subcategory="paises",property="sede"))
+        q=Mock(side_effect=[wrong,right])
+        search=Mock()
+        r=Coordinator(self.store,q,search,False).turn(
+            "O dispositivo Nimbo foi fabricado por Uma Empresa e a sede do grupo Vento é Outra Cidade. Confira esses fatos.")
+        self.assertEqual([x["subject"] for x in r["items"]],["Nimbo","Vento"])
+        self.assertIn("plan_rejected:asserted_entity_missing",r["events"])
+        self.assertEqual(q.call_args_list[0].args[0],"interpret_facts")
+        self.assertEqual(q.call_args_list[0].args[2]["asserted_roles"],
+                         [{"entity_span":"O dispositivo Nimbo","asserted_value":"Uma Empresa","predicate":"fabricado"},
+                          {"entity_span":"a sede do grupo Vento","asserted_value":"Outra Cidade","predicate":"é"}])
+        search.assert_not_called()
+
+    def test_fact_question_cannot_escape_as_chat_with_history(self):
+        q=Mock(side_effect=['{"action":"chat","reply":"Conversa não pertinente."}',
+                            model_plan(dict(item("Horizonte"),property="capital"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Estamos falando de Neblina.","assistant":"Certo!"}]
+        r=c.turn("Agora quero saber qual é a capital de Horizonte.")
+        self.assertEqual(r["status"],"partial")
+        self.assertEqual(r["items"][0]["subject"],"Horizonte")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","interpret_facts"])
+
+    def test_named_correction_without_memory_does_not_inherit_other_subject(self):
+        q=Mock(return_value=model_plan(item("Nimbo",review=True),item("Vento",review=True)))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Nimbo e Vento?","assistant":"[resposta factual]"}]
+        r=c.turn("Você errou sobre Nimbo. O nome correto é Outra Pessoa. Verifique novamente.")
+        self.assertEqual([x["subject"] for x in r["items"]],["Nimbo"])
+        self.assertTrue(r["items"][0]["review"])
+        self.assertEqual(q.call_args.args[2]["history"],[{"user":"Quem criou Nimbo e Vento?","assistant":"[resposta anterior omitida]"}])
+        self.assertNotIn("asserted_roles",q.call_args.args[2])
+
+    def test_generic_review_reuses_prior_relation_without_other_subject(self):
+        q=Mock(return_value=model_plan(dict(item("Nimbo",review=True),property="verificação")))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.last_targets=[{"subject":"Nimbo","scope":"","property":"fabricante"},
+                        {"subject":"Vento","scope":"","property":"capital"}]
+        r=c.turn("Você errou sobre Nimbo. Confira novamente.")
+        self.assertEqual([(x["subject"],x["property"]) for x in r["items"]],[("Nimbo","fabricante")])
+        self.assertEqual(r["model_calls"],1)
+
+    def test_identity_does_not_strip_proper_names_or_change_attribute(self):
+        q=Mock(side_effect=[model_plan(dict(item("Rio de Janeiro"),property="descrição")),
+                            model_plan(dict(item("São Paulo"),property="descrição"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        r=c.turn("O Rio de Janeiro é bonito.")
+        self.assertEqual(r["items"][0]["subject"],"Rio de Janeiro")
+        r=c.turn("A cidade de São Paulo é bonita.")
+        self.assertEqual((r["items"][0]["subject"],r["items"][0]["property"]),("São Paulo","descrição"))
+
+    def test_assertion_does_not_overwrite_wrong_relation_selected_from_memory(self):
+        self.store.save(Target(**dict(item("Vento"),property="população")),"Valor anterior",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',
+            model_plan(dict(item("Vento"),property="capital")),
+            '{"items":[{"slot":1,"id":null}]}'])
+        c=Coordinator(self.store,q,Mock(),False)
+        r=c.turn("A capital do país Vento é Outra Cidade.")
+        self.assertIn("selection_rejected",r["events"])
+        self.assertEqual(r["items"][0]["property"],"capital")
+        self.assertEqual(self.store.db.execute("SELECT property,value FROM sinapse_v7_facts").fetchone()[:],("população","Valor anterior"))
+
+    def test_referenced_question_uses_fact_schema_and_context(self):
+        q=Mock(return_value=model_plan(dict(item("Praia Nimbo"),property="município")))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quero conhecer a Praia Nimbo.","assistant":"Claro!"}]
+        r=c.turn("Ela fica em qual município?")
+        self.assertEqual(r["items"][0]["subject"],"Praia Nimbo")
+        self.assertEqual(q.call_args.args[0],"interpret_facts")
+
+    def test_bare_correction_uses_last_subject_not_generic_name(self):
+        q=Mock(return_value=model_plan(item("Nimbo",review=True)))
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Nimbo?","assistant":"[resposta factual]"}]
+        c.last_targets=[{"subject":"Nimbo","property":"criador","scope":""}]
+        r=c.turn("Você errou. O nome correto é Outra Pessoa.")
+        self.assertEqual(r["items"][0]["subject"],"Nimbo")
+        self.assertTrue(r["items"][0]["review"])
+        self.assertNotIn("asserted_roles",q.call_args.args[2])
+
+    def test_conversational_request_not_forced_into_facts(self):
+        q=Mock(return_value='{"action":"chat","reply":"Claro! Qual é sua cidade?"}')
+        c=Coordinator(self.store,q,Mock())
+        for s in ("Quero passear, mas não sei onde. Pode me ajudar?",
+                  "Meu projeto é Atlas.", "Qual praia você recomenda?"):
+            r=c.turn(s)
+            self.assertEqual(r["status"],"chat")
+            self.assertEqual(q.call_args.args[0],"interpret")
+            self.assertEqual(r["search_calls"],0)
+
+    def test_excerpts_do_not_bridge_private_passage(self):
+        text=select_text("Example was created by Public Author. Meu e-mail é x@example.invalid. It is software.","Example criador")
+        self.assertNotIn("example.invalid",text)
+        self.assertNotIn("It is software",text)
+
+    def test_empty_factual_plan_recovers_with_bounded_retry(self):
+        search=Mock(return_value=SOURCES)
+        q=Mock(side_effect=['{"action":"facts","items":[]}',
+            model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),
+            envelope(review(),review(2))])
+        a=Coordinator(self.store,q,search).turn("Quem criou Example e Other?")
+        self.assertIn("plan_rejected:fact_items_count",a["events"])
+        self.assertEqual(a["interpretations"][0]["item_count"],0)
+        self.assertEqual(search.call_count,2)
+        self.assertEqual([i["status"] for i in a["items"]],["learned","learned"])
+
+    def test_omission_detected_before_any_search(self):
+        q=Mock(side_effect=[model_plan(item()),
+            model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),envelope(review(),review(2))])
+        a=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Example e Other?")
+        self.assertIn("plan_rejected:missing_named_target",a["events"])
+        self.assertEqual(len(a["items"]),2)
+        self.assertEqual(a["model_calls"],4)
+
+    def test_persistent_partial_coverage_never_claims_success(self):
+        t=Target(**item())
+        self.store.save(t,"Public Author",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"read","ids":[1]}',
+                            model_plan(item(ref=1)),model_plan(item(ref=1))])
+        search=Mock()
+        a=Coordinator(self.store,q,search,False).turn("Quem criou Example e Other?")
+        self.assertEqual(a["status"],"interpretation_failed")
+        search.assert_not_called()
+        self.assertEqual(a["model_calls"],3)
+
+    def test_social_variant_no_research_no_write(self):
+        s=Mock()
+        c=Coordinator(self.store,Mock(return_value='{"action":"chat","reply":"De nada!"}'),s)
+        a=c.turn("Obrigado!")
+        self.assertEqual(a["status"],"chat")
+        self.assertEqual(a["answer"],"De nada!")
+        self.assertEqual(self.store.index(),{})
+        s.assert_not_called()
+
+    def test_discourse_prefix_keeps_fact_route_and_discards_old_subject(self):
+        q=Mock(side_effect=['{"action":"clarify","reply":"A capital é Canberra."}',
+                            model_plan(dict(item("Austrália"),property="capital",
+                                            category="geografia",subcategory="paises"))])
+        c=Coordinator(self.store,q,Mock(),False)
+        c.history=[{"user":"Quem criou Python?","assistant":"[resposta factual]"}]
+        c.last_targets=[{"subject":"Python","scope":"","property":"criador"}]
+        r=c.turn("Mudando de assunto, qual é a capital da Austrália?")
+        self.assertEqual(r["items"][0]["subject"],"Austrália")
+        self.assertEqual([x.args[0] for x in q.call_args_list],["interpret_facts","interpret_facts"])
+        self.assertEqual(q.call_args_list[0].args[2]["history"],[])
+        self.assertEqual(q.call_args_list[0].args[2]["last_targets"],[])
+
+    def test_verified_evidence_repairs_classification(self):
+        wrong=dict(item("Nimbo"),category="educacao",subcategory="gramatica")
+        sources={"S1":dict(SOURCES["S1"],official=True,
+            text="Nimbo is a programming language created by Public Author.")}
+        checked=dict(review(ids=("S1",)),classification=dict(category="tecnologia",
+            subcategory="programacao",source="S1",anchor="Nimbo is a programming language"))
+        q=Mock(side_effect=[model_plan(wrong),envelope(proposal(ids=("S1",))),envelope(checked)])
+        r=Coordinator(self.store,q,Mock(return_value=sources)).turn("Quem criou a linguagem Nimbo?")
+        self.assertIn("classification_corrected",r["events"])
+        self.assertEqual((r["items"][0]["category"],r["items"][0]["subcategory"]),("tecnologia","programacao"))
+        self.assertEqual(self.store.db.execute("SELECT category,subcategory FROM sinapse_v7_facts").fetchone()[:],
+                         ("tecnologia","programacao"))
+
+    def test_unclassifiable_verified_fact_not_saved_in_wrong_category(self):
+        q=Mock(side_effect=[semantic_plan(item("Nimbo")),envelope(proposal()),
+            envelope(review()),
+            envelope(classification(1,"inventada/pasta","Example was designed")),
+            envelope(classification(1,"tecnologia/software","trecho inventado"))])
+        c=Coordinator(self.store,q,Mock(return_value=SOURCES))
+        r=c.turn("Quem criou Nimbo?")
+        self.assertEqual(r["items"][0]["status"],"verified_unclassified")
+        self.assertIn("Public Author",r["answer"])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_facts").fetchone()[0],0)
+        self.assertEqual(r["search_calls"],1)
+        self.assertEqual(r["events"].count("classify"),2)
+
+    def test_inconsistent_legacy_category_does_not_block_semantic_plan(self):
+        wrong=dict(item("Nimbo"),category="geografia",subcategory="programacao")
+        q=Mock(side_effect=[model_plan(wrong),envelope(proposal()),envelope(review()),
+            envelope(classification(1,"tecnologia/software","Example was designed"))])
+        r=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Nimbo?")
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["items"][0]["category"],"tecnologia")
+        self.assertEqual(r["events"].count("classify"),1)
+
+    def test_store_refuses_uncategorized_fact(self):
+        with self.assertRaises(ValueError):
+            self.store.save(Target(**dict(item(),category="",subcategory="")),"Public Author",list(SOURCES.values()))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],0)
+
+    def test_classification_cannot_be_based_on_invented_anchor_or_invalid_category(self):
+        from backend.memory.semantic_v7.engine import verified_location
+        t=Target(**item("Nimbo"))
+        selected=[SOURCES["S1"]]
+        for anchor,cat in (("invented text","educacao"),("Example was designed","inventada")):
+            checked=dict(review(ids=("S1",)),classification=dict(category=cat,
+                subcategory="gramatica",source="S1",anchor=anchor))
+            self.assertEqual(verified_location(t,checked,selected,SOURCES,None),("tecnologia","software"))
+
+    def test_restricted_research_fallback_and_budget(self):
+        t=Target(**item("Python"))
+        rejected={"results":[{"url":"https://awari.com.br/pagina","content":"Python was created by someone."}]}
+        accepted={"results":[{"url":"https://docs.python.org/3/license.html",
+                              "content":"Python was created by Guido van Rossum."}]}
+        search=Tavily("fake-test")
+        with patch("backend.memory.semantic_v7.transport.p._request_json",side_effect=[rejected,accepted]) as request:
+            sources=search(t)
+        self.assertEqual(search.calls,2)
+        self.assertTrue(sources["S1"]["official"])
+        self.assertEqual(search.last_diagnostics["attempts"],["restricted","restricted_alternative"])
+        for call in request.call_args_list:
+            payload=call.kwargs["payload"]
+            self.assertIn("python.org",payload["include_domains"])
+            self.assertIn("pt.wikipedia.org",payload["include_domains"])
+            self.assertIn("en.wikipedia.org",payload["include_domains"])
+            self.assertNotIn("awari.com.br",payload["include_domains"])
+            self.assertEqual(payload["search_depth"],"basic")
+            self.assertNotIn("Guido",payload["query"])
+        search.calls=6
+        with patch("backend.memory.semantic_v7.transport.p._request_json") as request:
+            with self.assertRaisesRegex(ValueError,"search_budget"):
+                search(t)
+            request.assert_not_called()
+
+    def test_normalized_property_and_search_diagnostics(self):
+        t=Target(**dict(item(),property="public_creator"))
+        self.assertEqual(t.query(),"Example public creator")
+        payload={"results":[
+            {"url":"https://untrusted.invalid/article","content":"Example was created by Public Author."},
+            {"url":"https://www.britannica.com/topic/example","content":"",
+             "raw_content":"Example was created by Public Author. Its history is recorded in public sources."},
+            {"url":"https://pt.wikipedia.org/wiki/Example","content":"Public Author founded Example in a public project."},
+            {"url":"https://pt.wikipedia.org/wiki/Other?bad=1","content":"invalid link"}]}
+        search=Tavily("fake-test")
+        with patch("backend.memory.semantic_v7.transport.p._request_json",return_value=payload) as request:
+            sources=search(t)
+        self.assertEqual(len(sources),2)
+        self.assertEqual(search.last_diagnostics["returned"],4)
+        self.assertEqual(search.last_diagnostics["rejected"]["publisher_not_approved"],1)
+        self.assertEqual(search.last_diagnostics["rejected"]["invalid_or_private_url"],1)
+        self.assertIn("britannica.com",request.call_args.kwargs["payload"]["include_domains"])
+        self.assertEqual(request.call_args.kwargs["payload"]["include_raw_content"],"markdown")
+
+    def test_constrained_transport_and_token_budget(self):
+        q=Qwen({"port":8081})
+        with patch("backend.memory.semantic_v7.transport.guard_resources"), patch("backend.memory.semantic_v7.transport.local._count_prompt_tokens",return_value=800), patch(
+              "backend.memory.semantic_v7.transport.local._post_server_json",return_value={"choices":[{"finish_reason":"stop",
+              "message":{"content":'{"action":"chat","reply":"Olá!"}'}}]}) as post:
+            q("interpret","prompt",{"message":"Olá"})
+        payload=post.call_args.args[2]
+        self.assertEqual(payload["response_format"]["json_schema"]["schema"],SCHEMAS["interpret"])
+        self.assertEqual(SCHEMAS["interpret"]["anyOf"][0]["properties"]["items"]["minItems"],1)
+        self.assertLessEqual(payload["max_tokens"]+800+160,4096)
+
+    def test_translated_value_requires_literal_anchors_and_review(self):
+        t=Target(**item())
+        translated=dict(SOURCES,S1=dict(SOURCES["S1"],text="Example was created by The Public Writer."),
+            S2=dict(SOURCES["S2"],text="The Public Writer designed Example in a community project."))
+        candidate=dict(proposal(value="O Escritor Público"),anchors=[
+            {"id":"S1","text":"The Public Writer"},{"id":"S2","text":"The Public Writer"}])
+        self.assertEqual(proof(t,candidate,review(),translated)[1],"verified")
+        self.assertEqual(proof(t,dict(candidate,anchors=candidate["anchors"][:1]),review(),translated)[1],"value_absent_from_evidence")
+        self.assertEqual(proof(t,dict(candidate,anchors=[{"id":"S1","text":"Invented"}]),review(),translated)[1],"invalid_anchor")
+        self.assertEqual(proof(t,candidate,review(conflict=True),translated)[1],"conflict_or_copy")
+
+    def test_source_binding_and_no_previous_urls(self):
+        official={"S1":dict(SOURCES["S1"],official=True)}
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",))),
+                            model_plan(item("Other")),envelope(proposal(ids=("S1",))),envelope(review(ids=("S1",)))])
+        search=Mock(return_value=official)
+        c=Coordinator(self.store,q,search)
+        a=c.turn("Quem criou Example? [fonte](https://example.org/a)")
+        self.assertEqual(a["status"],"verified")
+        self.assertEqual(search.call_args.args[0].page,"https://example.org/a")
+        c.turn("Quem criou Other?")
+        self.assertEqual(search.call_args.args[0].page,"")
+        self.assertNotIn("https://",json.dumps(q.call_args_list[3].args[2]))
+        self.assertNotIn("index",q.call_args_list[3].args[2])
+    def test_paraphrase_uses_canonical_record_and_no_search(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"other","ids":[]}',model_plan(dict(item(),property="desenvolvedor")),
+                            envelope({"slot":1,"id":1})])
+        s=Mock()
+        a=Coordinator(self.store,q,s,False).turn("Quem desenvolveu Example?")
+        self.assertEqual(a["status"],"verified")
+        self.assertEqual(a["items"][0]["property"],"criador")
+        self.assertEqual(a["items"][0]["value"],"Public Author")
+        s.assert_not_called()
+        self.assertEqual(len(self.store.index()),1)
+    def test_failed_correction_is_not_reused_as_verified(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}'])
+        c=Coordinator(self.store,q,Mock(return_value={}))
+        a=c.turn("Verifique novamente Example")
+        self.assertEqual(a["status"],"partial")
+        self.assertTrue(self.store.is_contested(original))
+        c=Coordinator(self.store,Mock(side_effect=[model_plan(item())]),Mock(),False)
+        self.assertEqual(c.turn("Quem criou Example?")["items"][0]["status"],"offline")
+        self.assertEqual(self.store.find(original)["value"],"Public Author")
+    def test_extra_target_rejected_before_search(self):
+        q=Mock(side_effect=[model_plan(item(),item("Other")),
+                            model_plan(item()),envelope(proposal()),envelope(review())])
+        s=Mock(return_value=SOURCES)
+        a=Coordinator(self.store,q,s).turn("Quem criou Example?")
+        self.assertEqual(a["status"],"verified")
+        self.assertEqual(len(a["items"]),1)
+        s.assert_called_once()
+    def test_multiple_explicit_sources_bound_to_single_target(self):
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(review())])
+        s=Mock(return_value=SOURCES)
+        a=Coordinator(self.store,q,s).turn("Confirme Example em https://example.org/a e https://example.net/b")
+        self.assertEqual(a["status"],"verified")
+        self.assertEqual(s.call_args.args[0].pages,("https://example.org/a","https://example.net/b"))
+    def test_correction_updates_record_and_unblocks(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        sources={k:dict(v,text=v["text"].replace("Public Author","New Author")) for k,v in SOURCES.items()}
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',envelope(proposal(value="New Author")),envelope(review())])
+        a=Coordinator(self.store,q,Mock(return_value=sources)).turn("Você errou, reveja Example.")
+        self.assertEqual(a["items"][0]["status"],"updated")
+        self.assertEqual(self.store.find(original)["value"],"New Author")
+        self.assertFalse(self.store.is_contested(original))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],2)
+
+    def test_hardware_guard_does_not_continue_under_hard_floor(self):
+        with patch("backend.memory.semantic_v7.transport.get_system_resources",return_value={"memory":{"available_mb":1000},"gpu":None}):
+            with self.assertRaisesRegex(ValueError,"low_ram_stop"):
+                guard_resources()
+        with patch("backend.memory.semantic_v7.transport.get_system_resources",return_value={"memory":{"available_mb":4000},"gpu":{"memory_free_mb":200}}):
+            with self.assertRaisesRegex(ValueError,"low_vram_stop"):
+                guard_resources()
+
+if __name__=="__main__":
+    unittest.main()

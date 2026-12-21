@@ -429,3 +429,10 @@ Manter a revisão de produção aprovada em 3b3438132fdd6ca89b572d8ebb9d1d91fcd1
 | Otimização | feature/runtime-efficiency | Cache de identidade estática do sistema e suspensão do timer de monitoramento em aba oculta; métricas dinâmicas não são congeladas. Medições integrais de Qwen, portabilidade e encerramento continuam necessárias no hardware real. |
 
 Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar a reformulação experimental de avaliações ou a reconfiguração da CI. Master não alterada. Não iniciar treinamento do Qwen. As etapas não equivalem a certificação de release; validar os novos contratos em cópia descartável antes de habilitar executor ou aplicar pacotes reais. Referências: https://www.sqlite.org/rowvalue.html ; https://docs.wasmtime.dev/security.html ; https://theupdateframework.io/docs/security/ ; https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/.
+
+#### Transição do laboratório semântico v7
+- [x] Preservar versão v7 aprovada no laboratório (20/20 critérios reais, commit 0b029f3c).
+- [x] Integrar caminho opt-in do coordenador v7 ao backend original em branch independente; conservar 4096 tokens, regras de privacidade, modo local/híbrido e taxonomia.
+- [ ] Validar integração no PC com Qwen3.5-4B e Tavily reais, corrigir regressões antes da ativação padrão.
+- [ ] Unificar as projeções SINAPSE sem perda do acervo anterior; medir custo de recuperação em escala e testar conversas orgânicas, demais ferramentas e painel SINAPSE.
+- [ ] Somente após aprovação, promover a integração à branch principal de desenvolvimento.

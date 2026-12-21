@@ -1,4 +1,5 @@
 import json
+import hashlib
 import logging
 import os
 import psutil
@@ -528,18 +529,35 @@ def _normalize_model_path(value: object) -> str | None:
         return None
 
 
+@lru_cache(maxsize=4)
+def _verified_semantic_model(path: Path, size: int, mtime: int) -> bool:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+                digest.update(block)
+        stat = path.stat()
+        return (stat.st_size == size and stat.st_mtime_ns == mtime
+                and digest.hexdigest() == "25082a7dd3776cc3c741c6347d3bd04523f05796607b3fbc32fa3a25dfa1418c")
+    except OSError:
+        return False
+
+
 def _inspect_model_file(model: Path) -> dict[str, Any]:
     """Distingue arquivo ausente de arquivo presente abaixo do tamanho esperado."""
     try:
         exists = model.is_file()
         size_bytes = model.stat().st_size if exists else 0
+        complete = (exists and (_verified_semantic_model(model, size_bytes, model.stat().st_mtime_ns)
+                    if model.name == "Qwen3.5-4B-Q4_K_M.gguf" else size_bytes >= 4_500_000_000))
     except OSError:
         exists = False
         size_bytes = 0
+        complete = False
     return {
         "exists": exists,
         "size_bytes": size_bytes,
-        "looks_complete": exists and size_bytes >= 4_500_000_000,
+        "looks_complete": complete,
     }
 
 
@@ -865,13 +883,16 @@ def _post_server_json(port: int, endpoint: str, payload: dict[str, Any]) -> dict
 
 def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
     """Count chat input tokens, preferring llama.cpp's dedicated counting route."""
+    config = load_local_config()
+    template = ({"chat_template_kwargs": {"enable_thinking": False}}
+                if _model_path(config).name == "Qwen3.5-4B-Q4_K_M.gguf" else {})
     try:
         counted = _post_server_json(
             port,
             "/v1/chat/completions/input_tokens",
             {
-                "model": "Qwen3-8B-GGUF",
-                "messages": messages,
+                "model": "Qwen3.5-4B-Q4_K_M" if template else "Qwen3-8B-GGUF",
+                "messages": messages, **template,
             },
         )
     except _TokenizationUnavailable:
@@ -891,7 +912,7 @@ def _count_prompt_tokens(messages: list[dict[str, str]], port: int) -> int:
         )
 
     # Compatibility path for builds without the dedicated counting endpoint.
-    rendered = _post_server_json(port, "/apply-template", {"messages": messages})
+    rendered = _post_server_json(port, "/apply-template", {"messages": messages, **template})
     prompt = rendered.get("prompt")
     if not isinstance(prompt, str) or not prompt:
         raise _TokenizationUnavailable("O llama.cpp não retornou o prompt formatado.")
@@ -1638,6 +1659,11 @@ def generate_reply(
             "stream": False,
             "timings_per_token": True,
         }
+        if _model_path(config).name == "Qwen3.5-4B-Q4_K_M.gguf":
+            payload.update(model="Qwen3.5-4B-Q4_K_M",
+                           chat_template_kwargs={"enable_thinking": False})
+            payload["messages"] = [dict(m, content=m["content"].replace("Qwen3-8B", "Qwen3.5-4B"))
+                                   if m["role"] == "system" else m for m in prompt_messages]
         # Nos pares de validação, solicite a mesma semente para os dois lados.
         # Conversas normais continuam usando a amostragem padrão do servidor.
         if sampling_seed is not None:

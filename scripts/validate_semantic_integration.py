@@ -1,0 +1,105 @@
+"""Real Qwen/Tavily validation of the normal chat route, with a disposable DB."""
+import argparse
+from contextlib import ExitStack
+from datetime import datetime
+import json
+from pathlib import Path
+import socket
+import sys
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--instalacao", required=True, type=Path)
+    parser.add_argument("--modelo", required=True, type=Path)
+    parser.add_argument("--executar", action="store_true")
+    args = parser.parse_args()
+    if not args.executar:
+        parser.error("Use --executar para autorizar Qwen e consultas Tavily reais.")
+    from backend.api import routes
+    from backend.core import database, paths
+    from backend.providers import local
+    from backend.research import providers
+    from backend.memory.semantic_v7.integration import MODEL
+    from backend.memory.semantic_v7.transport import guard_resources
+    installation = args.instalacao.resolve()
+    model = args.modelo.resolve()
+    if model.name != MODEL or not local._inspect_model_file(model)["looks_complete"]:
+        parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
+    folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    folder.mkdir(parents=True)
+    report = {"criteria": {}, "turns": [], "revision": "v7"}
+    with ExitStack() as stack:
+        for obj, attr, value in (
+            (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
+            (providers,"ROOT_DIR",installation),(local,"LOGS_DIR",folder),
+            (paths,"DATA_DIR",folder),(paths,"LOGS_DIR",folder),(paths,"CONFIG_DIR",folder),
+            (database,"DB_PATH",folder/"validation.sqlite3")):
+            stack.enter_context(patch.object(obj,attr,value))
+        if local.get_local_status()["server_running"]:
+            parser.error("Encerre a AlexIA original antes do teste, para não carregar dois modelos.")
+        if not providers._tavily_key():
+            parser.error("TAVILY_API_KEY ausente na instalação original.")
+        config = local.load_local_config()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port = sock.getsockname()[1]
+        config.update(model_path=str(model),port=port,context_size=4096,semantic_v7_enabled=True)
+        stack.enter_context(patch.object(local,"load_local_config",return_value=config))
+        stack.enter_context(patch.object(routes,"load_local_config",return_value=config))
+        database.initialize_database()
+        def mode(value):
+            routes.update_config(routes.ConfigInput(provider="local",mode=value,sinapse_enabled=True,
+                                                    feedback_learning_enabled=False))
+        def chat():
+            return routes.create_conversation()["conversation"]["id"]
+        def turn(label,c,message):
+            result = routes.send_message(c,routes.MessageInput(content=message))
+            data = (result.get("research_metadata") or {}).get("semantic_v7",{})
+            report["turns"].append(dict(label=label,answer=result["assistant_message"],trace=data))
+            print(label,data.get("status"),[(i["subject"],i["status"]) for i in data.get("items",[])],flush=True)
+            return data
+        def values(data):
+            return {i["subject"].casefold():i.get("value") for i in data.get("items",[])
+                    if i["status"] in {"local","learned","updated","revalidated"}}
+        def correct(data):
+            v=values(data)
+            return v.get("python","").casefold()=="guido van rossum" and v.get("austrália","").casefold() in {"camberra","canberra"}
+        try:
+            guard_resources()
+            mode("hybrid")
+            c=chat()
+            first=turn("lote",c,"Quem criou Python e qual é a capital da Austrália?")
+            report["criteria"]["lote"]=correct(first) and first.get("events",[])[0:1]==["sinapse_lookup"]
+            second=turn("contestacao",c,"Você errou sobre a capital da Austrália. É Sydney.")
+            report["criteria"]["contestacao"]=values(second).get("austrália","").casefold() in {"camberra","canberra"} and second.get("search_requests",0)>0
+            third=turn("fonte",c,"Verifique quem criou Python nesta fonte oficial: https://docs.python.org/3/license.html")
+            report["criteria"]["fonte"]=values(third).get("python","").casefold()=="guido van rossum" and any(
+                s.get("official") and s.get("url")=="https://docs.python.org/3/license.html"
+                for i in third.get("items",[]) for s in i.get("sources",[])
+                if s.get("id") in i.get("accepted_source_ids",[]))
+            if local._process is not None:
+                local.stop_local_server()
+            mode("local")
+            with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as web:
+                fourth=turn("reinicio_local",chat(),"Quem criou Python e qual é a capital da Austrália?")
+            report["criteria"]["recuperacao"]=correct(fourth) and not web.called and fourth.get("search_requests")==0 and len(fourth.get("retrieval",{}).get("used_event_ids",[]))==2
+            with database.connect() as db:
+                report["criteria"]["persistencia"]=db.execute("SELECT count(*) FROM sinapse_v7_facts").fetchone()[0]==2
+                report["criteria"]["sem_escrita_legada"]=db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0]==0
+        except Exception as exc:
+            report["error"]=type(exc).__name__ + ": " + str(exc)[:200]
+        finally:
+            if local._process is not None:
+                local.stop_local_server()
+            report["result"]="APROVADO" if len(report["criteria"])==6 and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
+            (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+            print(report["result"],report["criteria"],folder/"report.json")
+    return 0 if report["result"]=="APROVADO" else 1
+
+if __name__=="__main__":
+    raise SystemExit(main())

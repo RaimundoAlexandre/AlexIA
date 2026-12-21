@@ -2089,6 +2089,55 @@ def _send_message(
                 "provider": provider, "source": "application", "research_metadata": None,
             }
 
+        # Validated v7 is opt-in on this integration branch. A handled public
+        # turn must not fall through to the older learning pipelines.
+        if (sinapse_enabled and provider == "local" and generation_lease is not None
+                and not private_turn and not preference_persisted):
+            from backend.memory.semantic_v7 import integration as semantic
+            local_config = load_local_config()
+            if semantic.active(local_config):
+                analysis = analyze_question(content, history=history)
+                with connect() as db:
+                    semantic_history, previous = semantic.context(db, conversation_id, user_message_id, _private_text)
+                    literal = build_literal_message_reply(db, conversation_id, content, before=user_message_id)
+                    reference, _ = build_requested_message_context(db, conversation_id, content, before=user_message_id)
+                if literal is None and not reference and semantic.eligible(content, analysis, previous):
+                    conversation_activity.set_state(conversation_id, "analysis")
+                    from backend.providers import local
+                    with local_generation_gate.acquire(generation_lease):
+                        local.ensure_local_server()
+                        with connect() as db:
+                            result = semantic.run(db, content, local_config, semantic_history, previous,
+                                                  online=operation_mode == "hybrid" and not analysis.external_search_prohibited)
+                    answer = result["answer"]
+                    metadata = semantic.metadata(result)
+                    # Use the same completion/persistence protocol as the ordinary route.
+                    conversation_activity.set_state(conversation_id, "finalizing")
+                    with connect() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        stored_answer = _PRIVATE_TURN if _private_text(answer) else answer
+                        serialized = json.dumps(metadata, ensure_ascii=False)
+                        assistant_message_id = insert_completed_reply(
+                            db, conversation_id, user_message_id, stored_answer,
+                            None if _private_text(serialized) else serialized)
+                        if assistant_message_id is None:
+                            raise HTTPException(status_code=409, detail="A solicitação não está mais pendente.")
+                        persist_memory_from_history(db, conversation_id, window.delta,
+                                                    user_message_id, stored_question,
+                                                    assistant_message_id, stored_answer,
+                                                    incremental=bool(window.checkpoint))
+                        turn_index.advance(db, conversation_id, window, user_message_id,
+                                           stored_question, assistant_message_id)
+                        db.execute("UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?",
+                                   (conversation_id,))
+                    logger.info("Aprendizado SINAPSE v7: mensagem_id=%s status=%s buscas=%d qwen_attempts=%d recuperados=%s",
+                                assistant_message_id, result["status"], result["search_requests"],
+                                result["model_attempts"], result.get("retrieval", {}).get("used_event_ids", []))
+                    return {"user_message": content, "user_message_id": user_message_id,
+                            "assistant_message": answer, "assistant_message_id": assistant_message_id,
+                            "provider": provider, "source": "sinapse" if result.get("retrieval", {}).get("used_event_ids") else provider,
+                            "research_metadata": metadata}
+
         with connect() as db:
             literal_message_reply = build_literal_message_reply(
                 db, conversation_id, content, before=user_message_id

@@ -352,6 +352,22 @@ class FieldValidatorRegression(unittest.TestCase):
     def test_organic_suite_preserves_baseline_and_retrieves_all_new_facts(self):
         self.run_organic_fixture()
 
+    def test_article_scope_and_gratitude_regression_preserves_all_criteria(self):
+        report=self.run_organic_fixture(article_and_thanks=True)
+        by_label={turn["label"]:turn for turn in report["turns"]}
+        learned=by_label["inedito_afirmacao"]["trace"]
+        self.assertEqual(learned["items"][0]["scope"],"")
+        self.assertIn("article_scope_removed",learned["events"])
+        social=by_label["inedito_social"]["trace"]
+        self.assertEqual(social["status"],"chat")
+        self.assertIn("social_reply_fallback",social["events"])
+        self.assertEqual(social["search_requests"],0)
+        self.assertEqual(by_label["inedito_social"]["answer"],"De nada!")
+        self.assertNotIn("(A)",by_label["inedito_afirmacao"]["answer"])
+        self.assertTrue(report["organic_details"]["aprendizado_geografia"]["checks"]["scope"])
+        for key in ("continuidade","recuperacao_geografia"):
+            self.assertTrue(report["organic_details"][key]["checks"]["same_event"])
+
     def test_organic_failure_does_not_erase_baseline_results(self):
         report=self.run_organic_fixture(wrong_category=True)
         self.assertTrue(all(report["criteria"].values()))
@@ -360,7 +376,7 @@ class FieldValidatorRegression(unittest.TestCase):
         self.assertTrue(report["organic_details"]["recuperacao_pintura"]["checks"]["same_event"])
         self.assertFalse(report["organic_summary"]["approved"])
 
-    def run_organic_fixture(self,wrong_category=False):
+    def run_organic_fixture(self,wrong_category=False,article_and_thanks=False):
         cases={
             "Nova Zelândia":("capital","Wellington","geografia/paises",
                 "A capital da Nova Zelândia é Wellington.",
@@ -396,7 +412,13 @@ class FieldValidatorRegression(unittest.TestCase):
                 targets=[dict(item(subject),property=cases[subject][0]) for subject in named]
                 if "capital da nova zelandia e wellington" in message:
                     targets[0]["claim"]="Wellington"
+                    if article_and_thanks:
+                        targets[0]["scope"]="A"
                 content=semantic_plan(*targets)
+            elif stage=="interpret" and article_and_thanks and message=="obrigado pela ajuda!":
+                # Reproduce the real report's incorrect factual action on courtesy,
+                # even with the previous target no longer given to the model.
+                content=semantic_plan(dict(item("Nova Zelândia"),property="capital",scope="A"))
             elif stage=="select_memory" and any(x["subject"] in cases for x in data["memory"]):
                 available=[x for x in data["memory"] if x["subject"] in cases]
                 if named:

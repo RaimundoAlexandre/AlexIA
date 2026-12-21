@@ -534,6 +534,49 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.store.index(),{})
         s.assert_not_called()
 
+    def test_gratitude_with_request_keeps_fact_route(self):
+        from backend.memory.semantic_v7.engine import gratitude_only
+        for text in ("Obrigado pela ajuda!","Muito obrigada pelas informações.",
+                     "Valeu pela explicação!", "Agradeço pela sua atenção."):
+            self.assertTrue(gratitude_only(text),text)
+        for text in ("Obrigado pela ajuda! Quem criou Example?",
+                     "Valeu, agora pesquise sobre Example.","Obrigado pela ajuda, mas você errou."):
+            self.assertFalse(gratitude_only(text),text)
+        q=Mock(side_effect=[model_plan(item()),envelope(proposal()),envelope(review())])
+        search=Mock(return_value=SOURCES)
+        r=Coordinator(self.store,q,search).turn("Obrigado pela ajuda! Quem criou Example?")
+        self.assertEqual(r["items"][0]["status"],"learned")
+        search.assert_called_once()
+
+    def test_article_scope_plain_article_vs_explicit_identifier(self):
+        from backend.memory.semantic_v7.engine import article_scope_grounded
+        for scope,text in (("A","A capital de Nimbo é Aurora."),
+                           ("o","O autor de Nimbo é Autor Público."),
+                           ("uma","Uma invenção foi feita por Autor Público.")):
+            self.assertFalse(article_scope_grounded(scope,text))
+        for scope,text in (("A","Qual a ordem de Nimbo no grupo A?"),
+                           ("a","Nimbo na versão (a) foi criado por Autor Público."),
+                           ("O","Quem escreveu Nimbo da série O?")):
+            self.assertTrue(article_scope_grounded(scope,text))
+        t=Target(**dict(item(),scope="A"))
+        self.store.save(t,"Public Author",list(SOURCES.values()))
+        # Do not conflate a bad historical key with an unscoped identity;
+        # no migration or deletion, and no output that claims a false match.
+        q=Mock(return_value=model_plan(dict(item(),scope="A")))
+        offline=Coordinator(self.store,q,Mock(side_effect=AssertionError("no web")),False)
+        r=offline.turn("Quem criou Example?")
+        self.assertEqual(r["items"][0]["scope"],"")
+        self.assertEqual(r["items"][0]["status"],"offline")
+        self.assertIn("article_scope_record_ignored",r["events"])
+        self.assertEqual(self.store.find(t)["value"],"Public Author")
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
+        # Explicit identification remains usable, with the same stored event.
+        q=Mock(return_value='{"mode":"read","ids":[1]}')
+        r=Coordinator(self.store,q,Mock(),False).turn("Quem criou Example no grupo A?")
+        self.assertEqual(r["items"][0]["scope"],"A")
+        self.assertEqual(r["items"][0]["status"],"local")
+        self.assertEqual(r["items"][0]["event_id"],1)
+
     def test_discourse_prefix_keeps_fact_route_and_discards_old_subject(self):
         q=Mock(side_effect=['{"action":"clarify","reply":"A capital é Canberra."}',
                             model_plan(dict(item("Austrália"),property="capital",

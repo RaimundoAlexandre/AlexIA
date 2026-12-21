@@ -16,6 +16,7 @@ CASES = {
         "properties": ("capital", "cidade capital", "capital do país"),
         "values": ("Wellington",),
         "path": ("geografia", "paises"),
+        "scope": "",  # The fixture names an unambiguous country, no qualifier.
     },
     "literatura": {
         "subjects": ("Frankenstein", "romance Frankenstein", "livro Frankenstein"),
@@ -86,6 +87,8 @@ def observation(database, trace, key, *, status, expected=None):
                           ("subject", "scope", "property", "value", "category", "subcategory", "event_id"))),
         "proof": valid_evidence,
     }
+    if "scope" in case:
+        checks["scope"] = bool(item) and item.get("scope") == case["scope"]
     if status == "local":
         checks.update(same_event=bool(expected and row == expected and item.get("event_id") in
                       trace.get("retrieval", {}).get("used_event_ids", [])),

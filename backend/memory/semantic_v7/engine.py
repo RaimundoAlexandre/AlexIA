@@ -271,9 +271,24 @@ def bounded_history(history):
     return list(reversed(result))
 
 
+# Whole-message language signals only. Do not swallow a question, correction
+# or research request appended to a courtesy.
+GRATITUDE_ONLY=re.compile(
+    r"(?:(?:otimo|perfeito|beleza|bom|show)[,!. ]+)?"
+    r"(?:(?:muito )?obrigad[oa]|valeu|(?:eu )?agradeco)"
+    r"(?: (?:pel[oa]s?|por) (?:(?:a|o|as|os|sua|seu|suas|seus|toda a|todo o) )?"
+    r"(?:ajuda|informacao|informacoes|resposta|respostas|explicacao|explicacoes|atencao|"
+    r"apoio|orientacao|esclarecimento|esclarecimentos|dica|dicas|tempo|paciencia|tudo|"
+    r"ajudar|explicar|responder|esclarecer))?[!.? ]*$")
+
+
+def gratitude_only(text):
+    return bool(GRATITUDE_ONLY.fullmatch(norm(text)))
+
+
 def social_only(text):
     # Limit context pollution for standalone courtesies. Qwen still writes the answer.
-    return bool(re.fullmatch(r"(?:oi|ola|bom dia|boa tarde|boa noite|"
+    return gratitude_only(text) or bool(re.fullmatch(r"(?:oi|ola|bom dia|boa tarde|boa noite|"
                              r"(?:otimo[,!]? |muito )?obrigad[oa]|valeu|"
                              r"so te agradeci|so agradeci|sim|nao|ok|certo|entendi|bacana|legal|otimo|beleza|perfeito|tchau|ate logo|ate mais)[!.?\s]*",norm(text)) or re.fullmatch(
         r"(?:oi|ola|bom dia|boa tarde|boa noite)[!.?\s]+(?:pode|poderia) me ajudar[!.?\s]*",norm(text)))
@@ -735,10 +750,30 @@ def factual_identity(t,role=None):
                 prop=predicate
     return replace(t,subject=subject,property=prop)
 
+ARTICLE_SCOPES={"a","o","as","os","um","uma","uns","umas"}
+
+
+def article_scope_grounded(scope, text):
+    """A bare grammatical article is not an identity qualifier.
+
+    Preserve explicitly labelled/quoted identifiers (e.g. group A), not an
+    initial article that happens to appear anywhere in the request.
+    """
+    if norm(scope) not in ARTICLE_SCOPES:
+        return True
+    # Quoted or parenthesized qualifiers are explicit, including lower case
+    # letters. An uppercase identifier after a word on the same line also
+    # differs from the ordinary initial article of a sentence.
+    if any(re.search(re.escape(left)+r" *"+re.escape(scope)+r" *"+re.escape(right),text,re.I)
+           for left,right in (("(",")"),("“","”"),('"','"'),("'","'"))):
+        return True
+    return bool(re.search(r"\b[a-zà-ÿ][\w-]* +"+re.escape(scope.upper())+r"(?!\w)",text))
+
+
 def contextual_scope(scope,history):
     # A type alone ("anime", "livro", "empresa", etc.) is not an
     # identity qualifier. Expand only an explicit name attached to it.
-    if not scope or not scope.islower() or len(scope.split())>2:
+    if not scope or norm(scope) in ARTICLE_SCOPES or not scope.islower() or len(scope.split())>2:
         return scope
     names=[]
     for h in history:
@@ -1470,12 +1505,40 @@ class Coordinator:
         if TOPIC_SHIFT.match(norm(text)):
             self.history=[]
             self.last_targets=[]
+        if not pages and gratitude_only(text):
+            # An unambiguous social-only turn cannot be converted by the
+            # model into a new fact, even when the prior target is available.
+            # Preserve the earlier anchor/event and never touch research.
+            report["events"].append("social_only")
+            report["retrieval"]=dict(method="not_applicable",contextual=False,event_ids=[],ms=0.0)
+            try:
+                reply=decode(call("interpret",CHAT_ONLY,dict(message=text,history=[],last_targets=[],
+                                                           supplied_sources=0)))
+                if (isinstance(reply,dict) and set(reply)=={"action","reply"}
+                        and reply["action"]=="chat" and safe(reply["reply"],450)):
+                    return finish(reply["reply"],"chat")
+            except (ValueError,TypeError,KeyError,RuntimeError):
+                pass
+            report["events"].append("social_reply_fallback")
+            return finish("De nada!","chat")
+        # Only user text can ground an article-shaped literal qualifier.
+        scoped_history=bounded_history(self.history)
+        def scope_allowed(subject,scope):
+            return (article_scope_grounded(scope,text) or any(
+                literal_name_in(h["user"],subject) and article_scope_grounded(scope,h["user"])
+                for h in scoped_history))
         started=time.perf_counter()
         report["events"].append("sinapse_lookup")
         try:
             records,mode,contextual=self.store.retrieve(text,self.last_targets)
         except (ValueError,TypeError,KeyError,sqlite3.Error):
             return finish("Não consegui consultar a memória com segurança.","memory_error")
+        # Legacy bad article-shaped scopes are left intact on disk. Do not
+        # offer them to Qwen as relevant identities without an explicit qualifier.
+        filtered=[(t,value,e) for t,value,e in records if scope_allowed(t.subject,t.scope)]
+        if len(filtered)!=len(records):
+            report["events"].append("article_scope_record_ignored")
+        records=filtered
         memory=[dict(id=i,**identity_data(t),value=value)
                 for i,(t,value,_) in enumerate(records,1)]
         report["retrieval"]=dict(method=mode,contextual=contextual,
@@ -1721,6 +1784,10 @@ class Coordinator:
                              or any(x.claim and (phrase(x.claim,t.scope) or phrase(t.scope,x.claim))
                                     for x in targets)) else t for t in targets]
                     targets=[factual_identity(t) for t in targets]
+                    for i,t in enumerate(targets):
+                        if not scope_allowed(t.subject,t.scope):
+                            targets[i]=replace(t,scope="")
+                            report["events"].append("article_scope_removed")
                     targets=[replace(t,scope=contextual_scope(t.scope,payload["history"])) for t in targets]
                     targets=[replace(t,scope="") if norm(t.scope)==norm(t.subject) else t for t in targets]
                     if contextual_request and not explicit_review:
@@ -1780,6 +1847,9 @@ class Coordinator:
         # Preserve the literal type in an introductory query, not as a new
         # namespace. It guides retrieval/review without changing stored identity.
         for i,t in enumerate(targets):
+            if not scope_allowed(t.subject,t.scope):
+                t=targets[i]=replace(t,scope="",ref=None)
+                report["events"].append("article_scope_removed")
             canonical_title=normalize_intro_alias(t,text)
             if canonical_title!=t:
                 t=targets[i]=canonical_title

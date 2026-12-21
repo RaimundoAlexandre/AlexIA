@@ -36,6 +36,12 @@ def results(endpoint,*,payload,**kwargs):
     if "python" in query:
         return {"results":[{"url":"https://docs.python.org/3/license.html",
                            "content":"Python was created by Guido van Rossum in the early 1990s."}]}
+    if "cyberpunk" in query and "rebecca" not in query:
+        return {"results":[
+            {"url":"https://en.wikipedia.org/wiki/ExampleWork","title":"Cyberpunk: Edgerunners",
+             "content":"Cyberpunk: Edgerunners is an animated series set in Night City. The neighborhood of Silver Hill is mentioned."},
+            {"url":"https://www.ign.com/example-work","title":"Cyberpunk: Edgerunners",
+             "content":"Cyberpunk: Edgerunners se passa em Night City, uma metrópole fictícia. A série acompanha um jovem."}]}
     return {"results":[
         {"url":"https://en.wikipedia.org/wiki/Example","title":"Cyberpunk: Edgerunners",
          "content":"Rebecca is a character in Cyberpunk: Edgerunners.",
@@ -69,8 +75,9 @@ def model_output(stage,data,prompt):
         return envelope(*[dict(slot=x["slot"],id=None) for x in data])
     if stage=="extract":
         return envelope(*[proposal(r["slot"],"Canberra") if r["subject"]=="Austrália"
-                          else proposal(r["slot"],"Guido van Rossum",("S1",))
-                          for r in data if r["subject"] in ("Austrália","Python")])
+                          else proposal(r["slot"],"Guido van Rossum",("S1",)) if r["subject"]=="Python"
+                          else proposal(r["slot"],"Ambientado em Night City")
+                          for r in data if r["subject"] in ("Austrália","Python",scope)])
     if stage=="attribute":
         return envelope(*[attribute("leal","loyal","faithful",slot=r["slot"])
                           if norm(r["property"])=="personalidade" else
@@ -82,12 +89,12 @@ def model_output(stage,data,prompt):
         rows=[]
         for r in data:
             ids=r["proposal"]["sources"]
-            grounded=["S2"] if prompt==CHECK_SPELLING else ids if r["scope"] else []
+            grounded=["S2"] if prompt==CHECK_SPELLING else ids if r["scope"] or r["subject"]==scope else []
             rows.append(dict(review(r["slot"],ids),grounded=grounded))
         return envelope(*rows)
     if stage=="classify":
         paths={"Austrália":"geografia/paises","Python":"tecnologia/programacao",
-               "Rebecca":"entretenimento/animes_mangas"}
+               "Rebecca":"entretenimento/animes_mangas",scope:"entretenimento/animes_mangas"}
         return envelope(*[dict(slot=x["slot"],path=paths[x["subject"]],source="S1") for x in data])
     raise AssertionError(stage)
 
@@ -105,6 +112,47 @@ class FieldValidatorRegression(unittest.TestCase):
         turns=self.validate(completion)
         self.assertNotIn("attribute_focus",turns["contexto_atributo"]["events"])
         self.assertFalse(any("attribute_focus" in turn.get("events",[]) or "attribute_equivalence" in turn.get("events",[]) for turn in turns.values()))
+
+    def test_general_description_uses_common_fact_before_research(self):
+        def title_only(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="extract" and "cyberpunk" in norm(data[0]["subject"]):
+                content=envelope(proposal(data[0]["slot"],"Cyberpunk: Edgerunners",("S1",)))
+            elif stage=="attribute_focus" and "termos_comuns" in data:
+                self.assertIn("night city",data["termos_comuns"])
+                self.assertNotIn("silver hill",data["termos_comuns"])
+                content=json.dumps({**{k:next(pid for pid,span in source["passages"].items() if "Night City" in span)
+                                       for k,source in data["sources"].items()},"value":"Ambientado em Night City"})
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        turns=self.validate(title_only)
+        overview=turns["contexto_obra"]
+        learned=overview["items"][0]
+        self.assertEqual(learned["status"],"learned")
+        self.assertEqual(learned["value"],"Ambientado em Night City")
+        self.assertEqual(learned["attribute_focus"]["initial_reason"],"non_informative_value")
+        self.assertEqual(learned["attribute_focus"]["result"],"verified")
+        self.assertEqual(learned["accepted_source_ids"],["S1","S2"])
+        self.assertEqual(overview["search_calls"],1)
+        self.assertEqual(overview["events"].count("attribute_focus"),1)
+
+    def test_general_description_failure_is_visible_even_when_twelve_pass(self):
+        def no_overview(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="extract" and "cyberpunk" in norm(data[0]["subject"]):
+                content=envelope(proposal(data[0]["slot"],"Cyberpunk: Edgerunners",("S1",)))
+            elif stage=="attribute_focus" and "termos_comuns" in data:
+                content=json.dumps({**{k:"" for k in data["sources"]},"value":""})
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        report=self.validate(no_overview,expected_failure=True)
+        self.assertTrue(all(report["criteria"].values()))
+        self.assertFalse(report["context_overview_checks"]["approved"])
+        self.assertFalse(report["context_overview_checks"]["persisted"])
 
     def test_missing_translation_verdict_preserves_all_criteria(self):
         def omit_flags(port,endpoint,payload):
@@ -296,6 +344,7 @@ class FieldValidatorRegression(unittest.TestCase):
             self.assertTrue(all(report["criteria"].values()))
             self.assertEqual(report["contestacao_resultado"],"revalidada")
             self.assertEqual(report["context_attribute_checks"],{"meaningful":True,"persisted":True})
+            self.assertEqual(report["context_overview_checks"],{"meaningful":True,"persisted":True,"approved":True})
             self.assertEqual(report["context_entity_checks"],{"persisted":True,"continuity_verified":True})
             captured=next(x for x in report["turns"] if x["label"]=="contexto_atributo")
             self.assertTrue(captured["public_evidence"])

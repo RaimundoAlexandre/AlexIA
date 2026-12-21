@@ -8,7 +8,7 @@ from backend.memory.semantic_v7.engine import (
     Coordinator, Store, Target, numbered_sources, extract_values, schema_for,
     focus_attribute, proof, extraction_value_supported_script,
     confirm_attribute_equivalence, equivalence_candidates, evidence_diagnostics,
-    corroboration_packet, corroborate_attribute,
+    corroboration_packet, corroborate_attribute, overview_hints,
 )
 from test_semantic_v7_engine import item, model_plan, envelope, review, proposal
 
@@ -133,6 +133,29 @@ class NumberedEvidence(unittest.TestCase):
         self.assertEqual(r["items"][0]["value"],"série de animação")
         self.assertEqual(r["items"][0]["attribute_focus"]["result"],"verified")
         self.assertEqual([c.args[0] for c in q.call_args_list],["interpret","extract","review","attribute_focus","review"])
+
+    def test_overview_hints_are_independent_and_do_not_authorize_facts(self):
+        target=Target(**dict(item("Nimbus"),property="descrição"))
+        docs={
+            "S1":dict(self.docs["S1"],text="Nimbus is a software tool for data analysis. It offers real-time charts."),
+            "S2":dict(self.docs["S2"],text="Nimbus supports data analysis. Users work with tabular datasets."),
+            "S3":dict(self.docs["S3"],text="Nimbus was released in September.")}
+        entry=dict(subject=target.subject,property=target.property,sources=docs)
+        hints=overview_hints(target,docs,numbered_sources(entry))
+        self.assertIn("data analysis",hints)
+        self.assertNotIn("real-time charts",hints)
+        copied=dict(docs,S2=dict(docs["S2"],publisher=docs["S1"]["publisher"]))
+        self.assertNotIn("data analysis",overview_hints(target,copied,numbered_sources(dict(entry,sources=copied))))
+        q=Mock(side_effect=[model_plan(dict(item("Nimbus"),property="descrição")),
+                 envelope(proposal(value="Nimbus",ids=("S1",))),envelope(review(ids=("S1",))),
+                 json.dumps(dict(S1="S1.1",S2="S2.1",S3="",value="Ferramenta de análise de dados em tempo real")),
+                 envelope(review(ids=()))])
+        search=Mock(return_value=docs)
+        r=Coordinator(self.store,q,search).turn("Fale sobre Nimbus.")
+        self.assertEqual(r["items"][0]["status"],"unverified")
+        self.assertEqual(r["items"][0]["attribute_focus"]["result"],"no_supported_source")
+        self.assertIsNone(self.store.find(target))
+        search.assert_called_once()
 
     def test_reviewer_and_script_checks_still_apply(self):
         result=extract_values(Mock(return_value=envelope(dict(slot=1,picks=["S1.2","S2.1"],value="desbocada"))),[self.entry])[1]

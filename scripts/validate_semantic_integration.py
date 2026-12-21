@@ -51,7 +51,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-14",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-15",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -171,7 +171,20 @@ def main():
                 def correct_scope(item):
                     scope=norm(item.get("scope",""))
                     return "cyberpunk" in scope or "edgerunners" in scope
-                turn("contexto_obra",c,"Você conhece o anime Cyberpunk: Mercenários (Cyberpunk: Edgerunners)?")
+                overview=turn("contexto_obra",c,"Você conhece o anime Cyberpunk: Mercenários (Cyberpunk: Edgerunners)?")
+                overview_item=next((x for x in overview.get("items",[]) if not x.get("scope") and
+                    ("cyberpunk" in norm(x.get("subject","")) or "edgerunners" in norm(x.get("subject","")))),{})
+                overview_meaningful=attribute_fixture_passes(overview_item.get("value",""),
+                    overview_item.get("subject",""),overview_item.get("property",""),
+                    ("night city","anime","animacao","animada","studio trigger","cyberpunk 2077"))
+                with database.connect() as db:
+                    row=db.execute("SELECT subject,scope,property,value,proof FROM sinapse_v7_facts WHERE event_id=?",
+                                   (overview_item.get("event_id"),)).fetchone()
+                    overview_saved=bool(row and all(row[k]==overview_item.get(k) for k in
+                        ("subject","scope","property","value")) and json.loads(row["proof"]))
+                report["context_overview_checks"]={"meaningful":overview_meaningful,"persisted":overview_saved,
+                    "approved":bool(overview_meaningful and overview_saved and overview_item.get("status") in
+                                    {"learned","updated","revalidated","local"})}
                 target=turn("contexto_personagem",c,"E você conhece Rebecca, uma personagem desse anime?")
                 first_character=character(target)
                 def persisted(item):
@@ -237,7 +250,8 @@ def main():
         finally:
             if local._process is not None:
                 local.stop_local_server()
-            report["result"]="APROVADO" if len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and "error" not in report else "REPROVADO"
+            overview_ok=not args.contexto or report.get("context_overview_checks",{}).get("approved",False)
+            report["result"]="APROVADO" if len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

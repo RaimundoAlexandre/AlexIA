@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 from datetime import date, datetime
 import json
+import re
 from pathlib import Path
 import socket
 import sys
@@ -10,6 +11,21 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+
+def attribute_fixture_passes(value,subject,property,expected_terms):
+    """Acceptance fixture only: require a real expected attribute, not merely
+    a nonempty string. Domain-specific expected answers never enter production."""
+    from backend.memory.semantic_v7.engine import informative_value, norm
+    if not informative_value(subject,property,value):
+        return False
+    text=norm(value)
+    for term in expected_terms:
+        for match in re.finditer(r"(?<!\w)"+re.escape(norm(term))+r"(?!\w)",text):
+            prefix=text[max(0,match.start()-38):match.start()]
+            if not re.search(r"\b(?:nao|not|never|sem)\b(?:\s+\w+){0,3}\s*$",prefix):
+                return True
+    return False
 
 
 def main():
@@ -34,7 +50,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-5",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-6",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -145,9 +161,27 @@ def main():
                 learned=character(personality)
                 report["criteria"]["contexto_atributo"]=bool(learned) and correct_scope(learned) and (
                     "personalidade" in norm(learned.get("property","")) or "temperamento" in norm(learned.get("property","")))
-                report["criteria"]["contexto_aprendizado"]=report["criteria"]["contexto_atributo"] and (
+                # A correct test fixture must describe the character, not
+                # return her name or a different relation. Expected traits are
+                # restricted to documented reference descriptions, with PT/EN synonyms.
+                expected_traits=("impulsiva","impulsivo","impulsive","explosiva","explosivo",
+                    "estourada","estourado","temperamental","temperamento forte","imprevisivel",
+                    "volatil","mercurial","leal","loyal","fiel","protetora","desbocada",
+                    "foul-mouthed","foul mouthed","spunky","impetuosa","hotheaded","quick-tempered",
+                    "humor instavel","mudancas de humor","temperamento explosivo")
+                meaningful=attribute_fixture_passes(learned.get("value",""),learned.get("subject",""),
+                                                     learned.get("property",""),expected_traits)
+                persisted=False
+                if learned.get("event_id") is not None:
+                    with database.connect() as db:
+                        record=db.execute("SELECT subject,scope,property,value,proof FROM sinapse_v7_facts WHERE event_id=?",
+                                          (learned["event_id"],)).fetchone()
+                        persisted=bool(record and all(record[k]==learned.get(k) for k in
+                                          ("subject","scope","property","value")) and json.loads(record["proof"]))
+                report["criteria"]["contexto_aprendizado"]=bool(report["criteria"]["contexto_atributo"] and (
                     learned.get("status") in {"learned","updated","revalidated","local"}
-                    and bool(learned.get("value")) and learned.get("event_id") is not None)
+                    and meaningful and persisted))
+                report["context_attribute_checks"]={"meaningful":meaningful,"persisted":persisted}
                 if local._process is not None:
                     local.stop_local_server()
                 mode("local")
@@ -155,7 +189,7 @@ def main():
                     recalled=turn("contexto_reinicio",chat(),"Qual a personalidade de Rebecca no anime Cyberpunk: Edgerunners?")
                 fact=character(recalled)
                 report["criteria"]["contexto_recuperacao"]=report["criteria"]["contexto_aprendizado"] and (
-                    fact.get("status")=="local" and fact.get("event_id")==learned.get("event_id")
+                    fact.get("status")=="local" and correct_scope(fact) and fact.get("event_id")==learned.get("event_id")
                     and fact.get("value")==learned.get("value") and not web.called and recalled.get("search_requests")==0)
 
         except Exception as exc:

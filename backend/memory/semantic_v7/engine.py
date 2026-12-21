@@ -845,14 +845,17 @@ class Coordinator:
         if len({t.identity() for t in targets})!=len(targets):
             return finish("Não consegui separar os fatos solicitados.","interpretation_failed")
         self.last_targets=[identity_data(t) for t in targets]
-        pending={}; answers={}
+        pending={}; answers={}; previous_verified={}
         for slot,t in enumerate(targets,1):
             item={"slot":slot,"subject":t.subject,"scope":t.scope,"property":t.property,"review":t.review,"category":t.category,"subcategory":t.subcategory,"status":"pending"}
             report["items"].append(item)
             old=self.store.find(t)
             force=t.review or bool(t.page) or bool(t.claim and (not old or norm(t.claim)!=norm(old["value"])))
-            if old and force:
-                self.store.contest(t)
+            # A user assertion is a reason to check, not evidence against an
+            # existing fact. Do not invalidate the last verified record merely
+            # because the network/model fails or a reviewer selects too few sources.
+            if old and force and fresh(old) and not self.store.is_contested(t):
+                previous_verified[slot]=old
             if old and fresh(old) and not force and not self.store.is_contested(t):
                 report["events"].append("local_read")
                 report["retrieval"].setdefault("used_event_ids",[]).append(old["event_id"])
@@ -939,6 +942,8 @@ class Coordinator:
                     accepted[slot]=(t,old,sources,selected,proposals[slot]["value"])
                 else:
                     item["status"]="unverified"
+                    if checks.get(slot,{}).get("conflict") is True:
+                        item["review_conflict_reported"]=True
             needs={}
             locations={}
             for slot,(t,old,sources,selected,value) in accepted.items():
@@ -980,10 +985,36 @@ class Coordinator:
                     self.store.save(t,value,selected)
                 except (sqlite3.Error,ValueError):
                     item["status"]="storage_error"
+                    # A newly corroborated different value must not coexist
+                    # with a silently reusable obsolete projection.
+                    if old and norm(old["value"])!=norm(value):
+                        try:
+                            self.store.contest(t)
+                        except sqlite3.Error:
+                            item["quarantine_failed"]=True
                     continue
                 item.update(status="revalidated" if old and norm(old["value"])==norm(value) else "updated" if old else "learned",value=value,event_id=self.store.find(t)["event_id"])
                 answers[slot]=t.label()+": "+value+". "+ " ".join(s["url"] for s in selected)
         for i,t in enumerate(targets,1):
+            item=report["items"][i-1]
+            old=previous_verified.get(i)
+            if (old and item["status"] in {"offline","no_sources","search_unavailable","unverified"}
+                    and safe(old["value"],160) and not self.store.is_contested(t)):
+                require_location(old["category"],old["subcategory"])
+                # Keep the original verification date/event. Inconclusive
+                # evidence is never promoted and never presented as fresh proof.
+                cause=item["status"]
+                previous_sources=[dict(url=s["url"],official=s["official"]) for s in json.loads(old["proof"])]
+                item.update(status="retained", review_outcome="inconclusive",
+                            review_failure=cause, value=old["value"], event_id=old["event_id"],
+                            category=old["category"], subcategory=old["subcategory"],
+                            previous_sources=previous_sources)
+                report["events"].append("prior_verified_retained")
+                report["retrieval"].setdefault("used_event_ids",[]).append(old["event_id"])
+                report["retrieval"].setdefault("retained_event_ids",[]).append(old["event_id"])
+                note=("A revisão apontou divergências, sem comprovar uma alteração." if item.get("review_conflict_reported")
+                      else "Não consegui confirmar a alteração; a revisão ficou inconclusiva.")
+                answers[i]=t.label()+": "+old["value"]+" (último conhecimento validado). "+note
             answers.setdefault(i,t.label()+": não consegui confirmar com evidências suficientes.")
         ok=all(i["status"] in {"local","learned","updated","revalidated"} for i in report["items"])
         return finish("\n".join(answers[i] for i in sorted(answers)),"verified" if ok else "partial")

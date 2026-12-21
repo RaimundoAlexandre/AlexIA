@@ -436,3 +436,5 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [ ] Validar integração no PC com Qwen3.5-4B e Tavily reais, corrigir regressões antes da ativação padrão.
 - [ ] Unificar as projeções SINAPSE sem perda do acervo anterior; medir custo de recuperação em escala e testar conversas orgânicas, demais ferramentas e painel SINAPSE.
 - [ ] Somente após aprovação, promover a integração à branch principal de desenvolvimento.
+- [x] Corrigir suspensão prematura na integração v7: revisão inconclusiva preserva evento válido; correção comprovada atualiza. Regressão de recuperação offline e contestação sem evidência.
+- [ ] Repetir a validação real na branch de integração com o GGUF 4B existente; distinguir revalidação comprovada de preservação inconclusiva.

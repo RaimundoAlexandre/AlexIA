@@ -132,8 +132,9 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(q.call_count,1)
         self.assertTrue(r["items"][0]["review"])
         search.assert_called_once()
-        self.assertTrue(self.store.is_contested(self.t))
-        self.assertNotIn("Versão A",r["answer"])
+        self.assertFalse(self.store.is_contested(self.t))
+        self.assertIn("último conhecimento validado",r["answer"])
+        self.assertEqual(r["items"][0]["status"],"retained")
 
     def test_dispute_in_batch_does_not_contest_other_fact(self):
         other=replace(self.t,subject="Vento")
@@ -143,7 +144,7 @@ class RecallTest(unittest.TestCase):
         search=Mock(return_value={})
         r=Coordinator(self.store,q,search).turn("Confirme o autor de Neblina e diga o de Vento.")
         self.assertEqual(search.call_count,1)
-        self.assertTrue(self.store.is_contested(self.t))
+        self.assertFalse(self.store.is_contested(self.t))
         self.assertFalse(self.store.is_contested(other))
         self.assertIn("Versão B",r["answer"])
 
@@ -208,8 +209,9 @@ class RecallTest(unittest.TestCase):
         r=Coordinator(self.store,q,search).turn("Neblina foi criada por Outra Pessoa.")
         self.assertEqual(r["status"],"partial")
         self.assertEqual(search.call_args.args[0].claim,"Outra Pessoa")
-        self.assertTrue(self.store.is_contested(self.t))
-        self.assertNotIn("Versão A",r["answer"])
+        self.assertFalse(self.store.is_contested(self.t))
+        self.assertIn("último conhecimento validado",r["answer"])
+        self.assertEqual(r["items"][0]["status"],"retained")
 
     def test_failed_named_correction_clears_unrelated_last_subject(self):
         q=Mock(return_value=model_plan(item("Horizonte"),item("Inexistente")))

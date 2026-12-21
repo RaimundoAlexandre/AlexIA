@@ -32,7 +32,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7"}
+    report = {"criteria": {}, "turns": [], "revision": "v7-integration-review-1"}
     with ExitStack() as stack:
         for obj, attr, value in (
             (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
@@ -76,7 +76,17 @@ def main():
             first=turn("lote",c,"Quem criou Python e qual é a capital da Austrália?")
             report["criteria"]["lote"]=correct(first) and first.get("events",[])[0:1]==["sinapse_lookup"]
             second=turn("contestacao",c,"Você errou sobre a capital da Austrália. É Sydney.")
-            report["criteria"]["contestacao"]=values(second).get("austrália","").casefold() in {"camberra","canberra"} and second.get("search_requests",0)>0
+            # A false correction must either be independently disproved or
+            # be explicitly inconclusive while retaining the same verified event.
+            prior=next((i for i in first.get("items",[]) if i["subject"].casefold()=="austrália"),{})
+            disputed=next((i for i in second.get("items",[]) if i["subject"].casefold()=="austrália"),{})
+            retained=(disputed.get("status")=="retained" and disputed.get("review_outcome")=="inconclusive"
+                      and prior.get("event_id") is not None and disputed.get("event_id")==prior.get("event_id")
+                      and disputed.get("event_id") in second.get("retrieval",{}).get("retained_event_ids",[]))
+            confirmed=disputed.get("status")=="revalidated"
+            report["criteria"]["contestacao"]=(disputed.get("value","").casefold() in {"camberra","canberra"}
+                and (retained or confirmed) and second.get("search_requests",0)>0)
+            report["contestacao_resultado"]="revalidada" if confirmed else "inconclusiva_preservada" if retained else "falhou"
             third=turn("fonte",c,"Verifique quem criou Python nesta fonte oficial: https://docs.python.org/3/license.html")
             report["criteria"]["fonte"]=values(third).get("python","").casefold()=="guido van rossum" and any(
                 s.get("official") and s.get("url")=="https://docs.python.org/3/license.html"

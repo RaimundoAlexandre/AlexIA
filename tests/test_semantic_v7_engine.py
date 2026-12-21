@@ -75,7 +75,9 @@ class EngineTest(unittest.TestCase):
         a=c.turn("Você errou, verifique.")
         search.assert_called_once()
         self.assertEqual(a["items"][0]["reason"],"conflict_or_copy")
-        self.assertNotIn("Public Author",a["answer"])
+        self.assertIn("último conhecimento validado",a["answer"])
+        self.assertEqual(a["items"][0]["status"],"retained")
+        self.assertFalse(self.store.is_contested(t))
         self.assertEqual(self.store.find(t)["value"],"Public Author")
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sinapse_v7_events").fetchone()[0],1)
     def test_partial_reviewer_approval_uses_only_verified_independent_sources(self):
@@ -512,17 +514,65 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(a["items"][0]["value"],"Public Author")
         s.assert_not_called()
         self.assertEqual(len(self.store.index()),1)
-    def test_failed_correction_is_not_reused_as_verified(self):
+    def test_inconclusive_correction_keeps_previous_verified_event(self):
         original=Target(**item())
         self.store.save(original,"Public Author",list(SOURCES.values()))
         q=Mock(side_effect=['{"mode":"review","ids":[1]}'])
         c=Coordinator(self.store,q,Mock(return_value={}))
         a=c.turn("Verifique novamente Example")
         self.assertEqual(a["status"],"partial")
-        self.assertTrue(self.store.is_contested(original))
-        c=Coordinator(self.store,Mock(side_effect=[model_plan(item())]),Mock(),False)
-        self.assertEqual(c.turn("Quem criou Example?")["items"][0]["status"],"offline")
+        self.assertFalse(self.store.is_contested(original))
+        self.assertEqual(a["items"][0]["status"],"retained")
+        self.assertEqual(a["items"][0]["event_id"],1)
+        c=Coordinator(self.store,Mock(return_value='{"mode":"read","ids":[1]}'),Mock(),False)
+        self.assertEqual(c.turn("Quem criou Example?")["items"][0]["status"],"local")
         self.assertEqual(self.store.find(original)["value"],"Public Author")
+    def test_partial_independence_review_keeps_verified_event_and_does_not_refresh(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        before=self.store.find(original)
+        q=Mock(side_effect=['{"mode":"review","ids":[1]}',envelope(proposal()),
+                            envelope(review(ids=("S1",)))])
+        search=Mock(return_value=SOURCES)
+        a=Coordinator(self.store,q,search).turn("Você errou sobre Example. Verifique novamente.")
+        result=a["items"][0]
+        self.assertEqual((result["status"],result["reason"]),("retained","independence"))
+        self.assertEqual(a["status"],"partial")
+        self.assertEqual(result["event_id"],before["event_id"])
+        self.assertEqual(self.store.find(original),before)
+        self.assertFalse(self.store.is_contested(original))
+        self.assertEqual(q.call_count,3)
+        search.assert_called_once()
+        other=Store(self.path)
+        self.addCleanup(other.close)
+        deny=Mock(side_effect=AssertionError("no web"))
+        recalled=Coordinator(other,Mock(return_value='{"mode":"read","ids":[1]}'),deny,False).turn("Quem criou Example?")
+        self.assertEqual(recalled["items"][0]["value"],"Public Author")
+        self.assertEqual(recalled["retrieval"]["used_event_ids"],[before["event_id"]])
+        deny.assert_not_called()
+
+    def test_inconclusive_review_does_not_return_expired_or_previously_contested_fact(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        for expired in (True,False):
+            if not expired:
+                self.store.contest(original)
+            q=Mock(return_value=model_plan(item(review=True)))
+            with patch("backend.memory.semantic_v7.engine.fresh",return_value=not expired):
+                a=Coordinator(self.store,q,Mock(return_value={})).turn("Verifique Example")
+            self.assertNotEqual(a["items"][0]["status"],"retained")
+            self.assertNotIn("Public Author",a["answer"])
+
+    def test_offline_contestation_does_not_poison_valid_record(self):
+        original=Target(**item())
+        self.store.save(original,"Public Author",list(SOURCES.values()))
+        deny=Mock(side_effect=AssertionError("no web"))
+        a=Coordinator(self.store,Mock(return_value='{"mode":"review","ids":[1]}'),deny,False).turn("Verifique Example")
+        self.assertEqual(a["items"][0]["status"],"retained")
+        self.assertFalse(self.store.is_contested(original))
+        self.assertEqual(a["search_calls"],0)
+        deny.assert_not_called()
+
     def test_extra_target_rejected_before_search(self):
         q=Mock(side_effect=[model_plan(item(),item("Other")),
                             model_plan(item()),envelope(proposal()),envelope(review())])

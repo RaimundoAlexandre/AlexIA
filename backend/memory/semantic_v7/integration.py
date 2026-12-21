@@ -94,8 +94,10 @@ def metadata(report):
     sources = {}
     for item in report["items"]:
         accepted = set(item.get("accepted_source_ids", []))
-        for source in item.get("sources", []):
-            if item["status"] == "local" or source.get("id") in accepted:
+        candidates = (item.get("previous_sources", []) if item["status"] == "retained"
+                      else item.get("sources", []))
+        for source in candidates:
+            if item["status"] in {"local", "retained"} or source.get("id") in accepted:
                 url = source["url"]
                 sources[url] = {"url": url, "title": url,
                                 "domain": providers._source_host(source),

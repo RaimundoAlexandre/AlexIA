@@ -104,7 +104,34 @@ class FieldValidatorRegression(unittest.TestCase):
     def test_all_criteria_in_one_disposable_database(self):
         turns=self.validate(completion)
         self.assertNotIn("attribute_focus",turns["contexto_atributo"]["events"])
-        self.assertFalse(any("attribute_focus" in turn.get("events",[]) for turn in turns.values()))
+        self.assertFalse(any("attribute_focus" in turn.get("events",[]) or "attribute_equivalence" in turn.get("events",[]) for turn in turns.values()))
+
+    def test_missing_translation_verdict_preserves_all_criteria(self):
+        def omit_flags(port,endpoint,payload):
+            stage=payload["response_format"]["json_schema"]["name"]
+            data=json.loads(payload["messages"][1]["content"])
+            if stage=="review" and data[0]["scope"] and norm(data[0]["property"])!="personalidade":
+                row=data[0]
+                content=envelope(dict(review(row["slot"],row["proposal"]["sources"]),grounded=[]))
+            elif stage=="attribute_equivalence":
+                self.assertTrue(all(v["anchor"] in v["context"] for v in data["sources"].values()))
+                self.assertEqual(data["value"],"Personagem de Cyberpunk: Edgerunners")
+                schema=payload["response_format"]["json_schema"]["schema"]
+                self.assertEqual(schema["properties"]["confirmed"]["items"]["enum"],list(data["sources"]))
+                content=json.dumps(dict(confirmed=list(data["sources"]),conflict=False,copied=False))
+            else:
+                return completion(port,endpoint,payload)
+            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+        turns=self.validate(omit_flags)
+        entity=turns["contexto_personagem"]
+        self.assertEqual(entity["items"][0]["status"],"learned")
+        self.assertEqual(entity["items"][0]["attribute_equivalence"]["result"],"verified")
+        self.assertEqual(entity["items"][0]["attribute_equivalence"]["initial"]["grounded_ids"],[])
+        self.assertEqual(entity["events"].count("attribute_equivalence"),1)
+        self.assertNotIn("attribute_focus",entity["events"])
+        self.assertEqual(entity["search_calls"],1)
+        self.assertEqual(turns["contexto_continua"]["items"][0]["event_id"],turns["contexto_pesquisa"]["items"][0]["event_id"])
+        self.assertNotIn("attribute_equivalence",turns["contexto_atributo"]["events"])
 
     def test_wrong_attribute_recovered_before_another_search(self):
         # Mirror the field failure: the subject and scope were right, one

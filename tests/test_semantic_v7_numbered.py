@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from backend.memory.semantic_v7.engine import (
     Coordinator, Store, Target, numbered_sources, extract_values, schema_for,
     focus_attribute, proof, extraction_value_supported_script,
+    confirm_attribute_equivalence, equivalence_candidates, evidence_diagnostics,
 )
 from test_semantic_v7_engine import item, model_plan, envelope, review, proposal
 
@@ -64,6 +65,26 @@ class NumberedEvidence(unittest.TestCase):
         self.assertEqual(recalled["items"][0]["value"],"desbocada")
         self.assertEqual(recalled["items"][0]["event_id"],saved["event_id"])
         offline.assert_not_called()
+
+    def test_equivalence_requires_explicit_complete_independent_confirmation(self):
+        proposal=extract_values(Mock(return_value=envelope(dict(slot=1,picks=["S1.2","S2.1"],value="desbocada"))),[self.entry])[1]
+        initial=dict(review(),grounded=[])
+        candidates=equivalence_candidates(self.t,proposal,initial,self.docs,evidence_diagnostics(self.t,proposal,initial,self.docs))
+        self.assertEqual(set(candidates),{"S1","S2"})
+        for verdict in (dict(confirmed=[],conflict=False,copied=False),
+                        dict(confirmed=["S1"],conflict=False,copied=False),
+                        dict(confirmed=["S1","S2"],conflict=True,copied=False),
+                        dict(confirmed=["S1","S2"],conflict=False,copied=True)):
+            with self.subTest(verdict=verdict):
+                selected,reason,_=confirm_attribute_equivalence(Mock(return_value=json.dumps(verdict)),self.t,proposal,candidates,self.docs)
+                self.assertIsNone(selected,reason)
+        for bad in (["S1","S3"],["S1","S1"],["S1.2","S2.1"],None):
+            with self.assertRaisesRegex(ValueError,"equivalence_shape"):
+                confirm_attribute_equivalence(Mock(return_value=json.dumps(dict(confirmed=bad,conflict=False,copied=False))),self.t,proposal,candidates,self.docs)
+        for rejected in (dict(initial,supports=["S1"]),dict(initial,conflict=True),dict(initial,copied=True)):
+            self.assertFalse(equivalence_candidates(self.t,proposal,rejected,self.docs,evidence_diagnostics(self.t,proposal,rejected,self.docs)))
+        copied=dict(self.docs,S2=dict(self.docs["S2"],publisher=self.docs["S1"]["publisher"]))
+        self.assertFalse(equivalence_candidates(self.t,proposal,initial,copied,evidence_diagnostics(self.t,proposal,initial,copied)))
 
     def test_unscoped_tautology_uses_numbered_repair_without_changing_normal_extraction(self):
         t=dict(item("Projeto Aurora"),property="descrição")

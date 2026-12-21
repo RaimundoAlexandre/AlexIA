@@ -197,8 +197,9 @@ class AttributeFocusTests(unittest.TestCase):
                          envelope(dict(self.checked,conflict=True)),envelope(dict(self.checked,copied=True)),
                          envelope(review(ids=("S1",))),envelope(review(ids=("S1","S3")))):
             with self.subTest(response=response):
-                turn,q=self.run_turn(json.dumps(self.fixed),response)
-                self.assertEqual(q.call_count,5)
+                extra=(json.dumps(dict(confirmed=[],conflict=False,copied=False)),) if response==envelope(review()) else ()
+                turn,q=self.run_turn(json.dumps(self.fixed),response,*extra)
+                self.assertEqual(q.call_count,5+len(extra))
                 self.assertEqual(turn["items"][0]["status"],"unverified")
                 self.assertIsNone(self.store.find(Target(**self.target)))
 

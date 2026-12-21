@@ -453,3 +453,6 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [x] Backup real e integridade do SQLite confirmados pelo operador: 21 tabelas, 233 registros legados; nenhuma conversa ou fato aprendido no banco pré-ativação; Qwen3.5-4B ativado.
 - [x] Validação real pós-ativação controlada: 7/7 critérios.
 - [ ] Regressão orgânica de continuidade: contexto limitado, esclarecimentos repetidos e pesquisa não acionada. Correção generalista implementada; executar `validate_semantic_integration.py --contexto` e confirmar as novas métricas antes de declarar aprovação.
+
+- [x] Diagnóstico de campo contextual v7-context-2: 8/12, sete critérios anteriores preservados. Implementadas retomada exata da pesquisa, resolução de atributo, equivalência literal de escopo e validação individual de trechos.
+- [ ] Validar v7-context-3 no PC: 12 critérios reais; pesquisar com escopo correto, aprender atributo e recuperar o mesmo evento após reinício. Não declarar aprovação sem relatório.

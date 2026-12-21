@@ -25,6 +25,37 @@ def phrase(text,part):
                                    r"(?![\w+#])",normalized(text)))
 
 
+def name_key(text):
+    # Punctuation in a literal title need not be identical in every publisher.
+    return " ".join(re.sub(r"[:;,()–—-]", " ", normalized(text)).split())
+
+
+def alias_parts(name):
+    """Only a literal parenthesized alternate title, never a generic qualifier."""
+    full=name_key(name)
+    match=re.fullmatch(r"([^()]+)\s*\(([^()]+)\)", name.strip())
+    if not match:
+        return {full}
+    left,right=map(name_key,match.groups())
+    # Require shared title vocabulary and exclude differing numbered titles.
+    if (len(tokens(left))>=2 and len(tokens(right))>=2 and tokens(left)&tokens(right)
+            and re.findall(r"\d+",left)==re.findall(r"\d+",right)):
+        return {full,left,right}
+    return {full}
+
+
+def literal_name_in(text,name):
+    return bool(name and any(phrase(name_key(text),part) for part in alias_parts(name)))
+
+
+def compatible_scope(a,b):
+    if not a or not b:
+        return a==b
+    return (name_key(a)==name_key(b) or
+            name_key(a) in alias_parts(b) or name_key(b) in alias_parts(a))
+
+
+
 def explicit_dispute_topic(text,previous):
     """An explicit topic after 'sobre' cannot inherit an unrelated prior fact.
     A demonstrative or the prior property alone may still be contextual."""
@@ -127,7 +158,7 @@ class Lookup:
         # scopes of the same name when neither the message nor the context resolves it.
         prior=" ".join(x["subject"]+" "+x["scope"] for x in previous)
         def specificity(r):
-            return (2 if phrase(message,r["scope"]) else 1 if phrase(prior,r["scope"]) else 0)
+            return (2 if literal_name_in(message,r["scope"]) else 1 if literal_name_in(prior,r["scope"]) else 0)
         selected=[]
         groups={}
         for row in hits:

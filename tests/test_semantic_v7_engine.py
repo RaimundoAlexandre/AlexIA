@@ -44,6 +44,10 @@ SOURCES={
     "S2":dict(url="https://example.net/b",publisher="example.net",official=False,
               text="Public Author is the creator of Example, released to the community.")}
 
+def sources_for(target):
+    return {k:dict(v,text=v["text"].replace("Example",target.subject)) for k,v in SOURCES.items()}
+
+
 class EngineTest(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
@@ -206,7 +210,7 @@ class EngineTest(unittest.TestCase):
     def test_missing_batch_fact_gets_one_isolated_extraction_without_new_research(self):
         q=Mock(side_effect=[model_plan(item(),item("Other")),envelope(proposal()),
                             envelope(proposal(2)),envelope(review(),review(2))])
-        search=Mock(return_value=SOURCES)
+        search=Mock(side_effect=sources_for)
         c=Coordinator(self.store,q,search)
         r=c.turn("Example e Other, quem criou?")
         self.assertEqual(r["status"],"verified")
@@ -323,7 +327,7 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("It is software",text)
 
     def test_empty_factual_plan_recovers_with_bounded_retry(self):
-        search=Mock(return_value=SOURCES)
+        search=Mock(side_effect=sources_for)
         q=Mock(side_effect=['{"action":"facts","items":[]}',
             model_plan(item(),item("Other")),envelope(proposal(),proposal(2)),
             envelope(review(),review(2))])
@@ -390,9 +394,9 @@ class EngineTest(unittest.TestCase):
     def test_unclassifiable_verified_fact_not_saved_in_wrong_category(self):
         q=Mock(side_effect=[semantic_plan(item("Nimbo")),envelope(proposal()),
             envelope(review()),
-            envelope(classification(1,"inventada/pasta","Example was designed")),
+            envelope(classification(1,"inventada/pasta","Nimbo was designed")),
             envelope(classification(1,"tecnologia/software","trecho inventado"))])
-        c=Coordinator(self.store,q,Mock(return_value=SOURCES))
+        c=Coordinator(self.store,q,Mock(side_effect=sources_for))
         r=c.turn("Quem criou Nimbo?")
         self.assertEqual(r["items"][0]["status"],"verified_unclassified")
         self.assertIn("Public Author",r["answer"])
@@ -403,8 +407,8 @@ class EngineTest(unittest.TestCase):
     def test_inconsistent_legacy_category_does_not_block_semantic_plan(self):
         wrong=dict(item("Nimbo"),category="geografia",subcategory="programacao")
         q=Mock(side_effect=[model_plan(wrong),envelope(proposal()),envelope(review()),
-            envelope(classification(1,"tecnologia/software","Example was designed"))])
-        r=Coordinator(self.store,q,Mock(return_value=SOURCES)).turn("Quem criou Nimbo?")
+            envelope(classification(1,"tecnologia/software","Nimbo was designed"))])
+        r=Coordinator(self.store,q,Mock(side_effect=sources_for)).turn("Quem criou Nimbo?")
         self.assertEqual(r["status"],"verified")
         self.assertEqual(r["items"][0]["category"],"tecnologia")
         self.assertEqual(r["events"].count("classify"),1)

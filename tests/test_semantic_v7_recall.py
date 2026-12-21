@@ -170,7 +170,7 @@ class RecallTest(unittest.TestCase):
         import subprocess
         import sys
         from test_semantic_v7_engine import envelope, proposal, review
-        sources={k:dict(v,text=v["text"].replace("Public Author","New Author"))
+        sources={k:dict(v,text=v["text"].replace("Example","Neblina").replace("Public Author","New Author"))
                  for k,v in SOURCES.items()}
         q=Mock(side_effect=['{"mode":"review","ids":[1]}',
                             envelope(proposal(value="New Author")),envelope(review())])

@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from .engine import SCHEMAS, schema_for, norm, private, valid_url
+from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage
+from .recall import alias_parts
 MAX_TAVILY=6
 MAX_MODEL=12
 MIN_RAM_MB=1536
@@ -22,7 +23,7 @@ def guard_resources():
         raise ValueError("low_vram_stop")
     return state
 
-def select_text(raw,query):
+def select_text(raw,query,target=None):
     """Rank complete local passages only; retain neighboring text for negation/context."""
     words={w for w in re.findall(r"\w+",norm(query)) if len(w)>2}
     chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n|\n(?=[#*])",raw[:40000])]
@@ -34,13 +35,21 @@ def select_text(raw,query):
     if not candidates: return ""
     def score(s):
         return sum(1 for w in words if re.search(r"(?<!\w)"+re.escape(w)+r"(?!\w)",norm(s)))
-    # Preserve original adjacency; never bridge removed or redacted passages.
-    best=max(candidates,key=lambda i:score(chunks[i]))
-    selected=chunks[best]
-    for i in (best+1,best-1):
-        if 0<=i<len(chunks) and allowed(chunks[i]) and len(selected)+len(chunks[i])+1<=700:
-            selected=(chunks[i]+" "+selected) if i<best else (selected+" "+chunks[i])
-    return selected
+    # Rank adjacent windows rather than individual keyword-heavy sentences.
+    # Require the subject and scope in the actual passage, not merely in the URL.
+    windows=[]
+    allowed_indices=set(candidates)
+    for i in candidates:
+        window=chunks[i]
+        windows.append(window)
+        for j in range(i+1,min(i+3,len(chunks))):
+            if j not in allowed_indices or len(window)+len(chunks[j])+1>700:
+                break
+            window+=" "+chunks[j]
+            windows.append(window)
+    if target is not None:
+        windows=[w for w in windows if relevant_passage(target,w)]
+    return max(windows,key=lambda w:(score(w),len(w)),default="")
 
 # Bilingual relation vocabulary only helps rank evidence, never supplies facts.
 RELATION_TERMS={"criador":"creator created developed founder developed by",
@@ -49,10 +58,18 @@ RELATION_TERMS={"criador":"creator created developed founder developed by",
                 "localizacao":"location located where",
                 "municipio":"municipality city located",
                 "data":"date year founded",
-                "autor":"author written writer"}
+                "autor":"author written writer",
+                "descricao":"description overview",
+                "personalidade":"personality traits temperament",
+                "caracteristicas":"characteristics features traits"}
 
 def evidence_query(t):
-    return " ".join(filter(None,(t.query(),RELATION_TERMS.get(norm(t.property),""))))
+    def concise(name):
+        aliases=alias_parts(name)
+        return min(aliases,key=lambda a:(len(a),a)) if len(aliases)>1 else name
+    parts=(concise(t.subject),concise(t.scope),t.property.replace("_"," "),
+           RELATION_TERMS.get(norm(t.property),""))
+    return " ".join(filter(None,parts))
 
 def search_domains(query):
     preferred=p._suggest_official_domains(query)
@@ -125,10 +142,10 @@ class Tavily:
                     rejected["publisher_not_approved"]+=1
                     continue
                 texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
-                passages=[select_text(raw,rank_query) for raw in texts if isinstance(raw,str)]
+                passages=[select_text(raw,rank_query,t) for raw in texts if isinstance(raw,str)]
                 text=max(passages,key=score,default="")
                 if not text:
-                    rejected["no_public_passage"]+=1
+                    rejected["no_relevant_passage"]+=1
                     continue
                 candidates.append(dict(url=url,publisher=p._publisher_key(url),text=text,official=bool(official)))
         collect(self._request(exact,payload))
@@ -141,8 +158,16 @@ class Tavily:
             if alternative==query:
                 alternative=query+" reference encyclopedia"
             try:
-                collect(self._request(False,dict(payload,query=alternative)))
-                attempts.append("restricted_alternative")
+                retry=dict(payload,query=alternative)
+                if not p._suggest_official_domains(query):
+                    # Discover outside the initial rank restriction; accepted
+                    # publishers and actual relevant evidence are still required.
+                    retry.pop("include_domains",None)
+                    retry.pop("include_domains_mode",None)
+                    attempts.append("open_alternative")
+                else:
+                    attempts.append("restricted_alternative")
+                collect(self._request(False,retry))
             except Exception as exc:
                 rejected["alternative_"+type(exc).__name__]+=1
                 attempts.append("alternative_failed")

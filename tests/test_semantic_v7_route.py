@@ -87,3 +87,58 @@ class RouteTests(OfflineRouteTestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0],1)
+
+    def test_contextual_research_attribute_and_alias_on_main_route(self):
+        import json
+        config=dict(semantic_v7_enabled=True,model_path="Modelos/Geral/Qwen3.5-4B-Q4_K_M.gguf",
+                    port=8081,context_size=4096)
+        scope="Horizonte Azul (Horizonte Blue)"
+        def inference(stage,prompt,data):
+            if stage in {"interpret","interpret_facts"}:
+                return model_plan(dict(item("Nimbo"),scope=scope))
+            if stage=="select_memory":
+                selected=[r["id"] for r in data["memory"] if r["property"].casefold()=="material"]
+                return json.dumps(dict(mode="read",ids=selected)) if selected else '{"mode":"other","ids":[]}'
+            if stage=="match":
+                return envelope(*[dict(slot=r["slot"],id=None) for r in data])
+            if stage=="extract":
+                return envelope(*[proposal(r["slot"],value="madeira" if r["property"].casefold()=="material"
+                                          else "Public Author") for r in data])
+            if stage=="review":
+                return envelope(*[review(r["slot"]) for r in data])
+            raise AssertionError(stage)
+        model=Mock(side_effect=inference)
+        model.calls=0
+        def sources(t):
+            if t.property.casefold()=="material":
+                return {k:dict(v,text=("O protótipo Nimbo da obra Horizonte Azul usa madeira em sua estrutura."
+                                      if k=="S1" else "A madeira compõe o Nimbo, objeto de Horizonte Azul."))
+                        for k,v in SOURCES.items()}
+            return {k:dict(v,text=v["text"].replace("Example","Nimbo")+" Horizonte Azul.") for k,v in SOURCES.items()}
+        search=Mock(side_effect=sources)
+        search.calls=0
+        with (patch.object(routes,"load_local_config",return_value=config),
+              patch.object(local,"ensure_local_server"),
+              patch.object(integration,"guard_resources"),
+              patch.object(integration,"Qwen",return_value=model),
+              patch.object(integration,"Tavily",return_value=search),
+              patch.object(integration.providers,"_tavily_key",return_value="test")):
+            first=self.send("Quem criou Nimbo de Horizonte Azul (Horizonte Blue)?")
+            self.assertIn("Public Author",first["assistant_message"])
+            retry=self.send("Consegue pesquisar?")
+            self.assertIn("context_research",retry["research_metadata"]["semantic_v7"]["events"])
+            self.send("Obrigado!")
+            learned=self.send("Material.")
+            fact=learned["research_metadata"]["semantic_v7"]["items"][0]
+            self.assertEqual(fact["value"],"madeira")
+            self.assertEqual(fact["status"],"learned")
+            self.config["mode"]="local"
+            recalled=self.send("Qual é o material de Nimbo de Horizonte Blue?",2)
+            r=recalled["research_metadata"]["semantic_v7"]["items"][0]
+            self.assertEqual(r["status"],"local")
+            self.assertEqual(r["event_id"],fact["event_id"])
+            self.assertEqual(search.call_count,3)
+        self.search.assert_not_called()
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM sinapse_v7_facts").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT count(*) FROM sinapse_learned_facts").fetchone()[0],0)

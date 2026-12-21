@@ -37,7 +37,11 @@ def main():
                         help="Valida também conversas orgânicas, sem alterar o banco original.")
     parser.add_argument("--ineditos", action="store_true",
                         help="Após os 12 critérios, testa quatro assuntos inéditos em conversas reais.")
+    parser.add_argument("--regressoes", action="store_true",
+                        help="Valida os problemas orgânicos observados na v22, após os critérios anteriores.")
     args = parser.parse_args()
+    if args.regressoes and not args.ineditos:
+        parser.error("Use --regressoes junto com --contexto --ineditos.")
     if args.ineditos and not args.contexto:
         parser.error("Use --ineditos junto com --contexto.")
     if not args.executar:
@@ -55,8 +59,8 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-22",
-              "context_test": args.contexto, "organic_test": args.ineditos}
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-23",
+              "context_test": args.contexto, "organic_test": args.ineditos, "regression_test": args.regressoes}
     with ExitStack() as stack:
         for obj, attr, value in (
             (local,"ROOT_DIR",installation),(local,"LOCAL_CONFIG_PATH",installation/"Configuracoes"/"local_model.json"),
@@ -338,6 +342,9 @@ def main():
                 if baseline_ok:
                     from scripts.semantic_organic_suite import run_organic
                     run_organic(report,turn,chat,mode,database,local,providers)
+                    if args.regressoes and report["organic_summary"]["approved"]:
+                        from scripts.semantic_organic_suite import run_v22_regressions
+                        run_v22_regressions(report,turn,chat,mode,database,providers)
                 else:
                     report["organic_summary"]={"approved":False,"status":"blocked_baseline"}
 
@@ -350,7 +357,8 @@ def main():
                 and report.get("context_overview_recall_checks",{}).get("approved",False))
             organic_ok=not args.ineditos or report.get("organic_summary",{}).get("approved",False)
             classification_ok=report.get("baseline_classification_checks",{}).get("approved",False)
-            report["result"]="APROVADO" if organic_ok and classification_ok and len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
+            regression_ok=not args.regressoes or report.get("regression_summary",{}).get("approved",False)
+            report["result"]="APROVADO" if regression_ok and organic_ok and classification_ok and len(report["criteria"])==(12 if args.contexto else 7) and all(report["criteria"].values()) and overview_ok and "error" not in report else "REPROVADO"
             (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
             print(report["result"],report["criteria"],folder/"report.json")
     return 0 if report["result"]=="APROVADO" else 1

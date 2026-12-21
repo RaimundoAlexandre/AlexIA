@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
-from .engine import SCHEMAS, schema_for, norm, private, safe, valid_url, relevant_passage, MAX_MODEL
+from .engine import SCHEMAS, schema_for, norm, private, safe, valid_url, relevant_passage, attribute_coverage, MAX_MODEL
 from .recall import alias_parts, literal_name_in, phrase
 MAX_TAVILY=6
 MIN_RAM_MB=1536
@@ -111,12 +111,25 @@ RELATION_TERMS={"criador":"creator created developed founder developed by",
                 "personalidade":"personality traits temperament",
                 "caracteristicas":"characteristics features traits"}
 
+def relation_terms(t):
+    prop=norm(t.property)
+    direct=RELATION_TERMS.get(prop)
+    if direct is None:
+        matching=[v for k,v in RELATION_TERMS.items() if phrase(k,prop) or phrase(prop,k)]
+        direct=" ".join(matching) if len(matching)==1 else ""
+    return set(re.findall(r"\w+",prop+" "+direct))-{ "de","do","da","by","the","of" }
+
+
+def relation_hit(text,t):
+    return len(relation_terms(t)&set(re.findall(r"\w+",norm(text))))
+
+
 def evidence_query(t):
     def concise(name):
         aliases=alias_parts(name)
         return min(aliases,key=lambda a:(len(a),a)) if len(aliases)>1 else name
     parts=(concise(t.subject),concise(t.scope),t.property.replace("_"," "),
-           RELATION_TERMS.get(norm(t.property),""),*t.terms)
+           " ".join(sorted(relation_terms(t))),*t.terms)
     return " ".join(filter(None,parts))
 
 # A commercial listing or syndicated press release may name the entity
@@ -223,6 +236,23 @@ class Tavily:
         self.calls+=1
         return p._request_json("https://api.tavily.com/"+("extract" if exact else "search"),
             method="POST",payload=payload,headers={"Authorization":"Bearer "+self.key})
+
+    def from_memory(self,t,proofs):
+        """Read-only evidence reuse; the coordinator performs a fresh semantic review."""
+        candidates=[]
+        for source in proofs:
+            if (not valid_url(source.get("url")) or not relevant_passage(t,source["text"])
+                    or not relation_hit(source["text"],t)):
+                continue
+            if not any(v["publisher"]==source["publisher"] for v in candidates):
+                candidates.append({k:v for k,v in source.items() if k!="anchor"})
+        candidates=sorted(candidates,key=lambda s:(not s["official"],-relation_hit(s["text"],t)))[:3]
+        if not attribute_coverage(candidates):
+            return {}
+        self.last_diagnostics=dict(attempts=["related_memory"],selected=len(candidates),
+                                   returned=0,eligible=len(candidates),rejected={},
+                                   domains=sorted({p._source_host(v) for v in candidates}))
+        return {"S"+str(i):v for i,v in enumerate(candidates,1)}
 
     def retry(self,t):
         """One alternate query after inconclusive evidence, not a retry of a verdict."""
@@ -395,8 +425,15 @@ class Tavily:
         # Relevance before provider order; competent official pages get priority.
         def rank_source(source):
             heading=source.get("title","")
-            title_exact=bool(t.terms and heading and norm(heading.split(" - ")[0].split(" | ")[0])==norm(t.subject))
-            return (not source["official"],not title_exact,-score(source["text"])[0],-score(source["text"])[1])
+            title_exact=bool(heading and norm(heading.split(" - ")[0].split(" | ")[0])==norm(t.subject))
+            # Wiki result title may be a generated label rather than the real article.
+            # Penalize inconsistent URLs rather than rejecting legitimate redirects.
+            from urllib.parse import unquote
+            slug=unquote(urlsplit(source["url"]).path.rsplit("/",1)[-1]).replace("_"," ")
+            wiki_mismatch=(p._source_host(source).endswith(".wikipedia.org") and title_exact
+                           and not literal_name_in(slug,t.subject))
+            return (not source["official"],wiki_mismatch,not title_exact,
+                    -relation_hit(source["text"],t),-score(source["text"])[0],-score(source["text"])[1])
         for s in sorted(candidates,key=rank_source):
             if not any(v["publisher"]==s["publisher"] for v in result.values()):
                 result["S"+str(len(result)+1)]=s

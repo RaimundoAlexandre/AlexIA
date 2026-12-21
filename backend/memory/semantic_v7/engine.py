@@ -152,6 +152,7 @@ MAX_CONTEXT_CHARS = 3600
 
 BELIEF_PREFIX=re.compile(r"^(?:acredito|acho|penso|imagino|suponho|creio)\s+que\s+",re.I)
 ELLIPTIC_WH=re.compile(r"^(?:e|entao|mas|agora)\s+(?:quem|quando|onde|como|quanto)\s+(?:foi|foram|era|eram|e|sao|tem|teve|aconteceu|comecou)(?:\s+\w+(?:ad[oa]s?|id[oa]s?))?[?!. ]*$")
+OPEN_OVERVIEW=re.compile(r"^(?:(?:por favor|vc|voce|pode|poderia)\s+)*(?:me\s+)?(?:fale|conte|explique)\s+sobre\s+\S")
 INTRODUCTION=re.compile(r"^(?:(?:voc[eê]|vc)\s+)?(?:conhece|conhecia|fale sobre|me fale sobre)\s+(?:o|a|os|as)\s+",re.I)
 
 
@@ -297,19 +298,29 @@ def named_spans(text):
     return list(dict.fromkeys(re.findall(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*(?:\s+(?:(?:de|da|do|das|dos)\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*)*",text)))[:12]
 
 def question_parts(text):
-    parts=re.split(r"\s+e\s+(?=(?:quem|qual|quais|onde|quando|quanto|quantos|quantas)\b)",text,flags=re.I)
-    return parts if len(parts)==2 and all(named_spans(p) for p in parts) else []
+    # Independent interrogatives may use punctuation, or lower-case common
+    # nouns. Capitalization is not evidence that a request is complete.
+    parts=re.split(r"(?:[?]\s+(?:e\s+)?|\s+e\s+)(?=(?:quem|qual|quais|onde|quando|quanto|quantos|quantas)\b)",text,flags=re.I)
+    return parts if len(parts)==2 and all(DIRECT_QUESTION.search(norm(p)) for p in parts) else []
 
 def missing_named_target(text,targets):
     # A narrow guard for coordinated explicit names. Do not infer subjects from
     # category-specific vocabulary or try to parse all Portuguese grammar.
-    if not re.search(r"\b(?:e|tambem|alem)\b",norm(text)) or not FACT_REQUEST.search(norm(text)):
-        return False
     if CHALLENGE.search(norm(text)):
         return False
     parts=question_parts(text)
-    if parts and (len(targets)!=2 or any(not any(phrase(part,t.subject) for t in targets) for part in parts)):
+    if parts and len(targets)!=2:
         return True
+    if parts and any(not any(phrase(part,t.subject) for t in targets) for part in parts):
+        # An explicit second request cannot be satisfied by two attributes
+        # of the first entity. Permit only an actual contextual reference.
+        same_entity=len({t.identity()[:2] for t in targets})==1
+        missing=[part for part in parts if not any(phrase(part,t.subject) for t in targets)]
+        if not same_entity or not all(REFERENCE.search(norm(part)) or
+                ELLIPTIC_WH.fullmatch("e "+norm(part)) for part in missing):
+            return True
+    if not re.search(r"\b(?:e|tambem|alem)\b",norm(text)) or not FACT_REQUEST.search(norm(text)):
+        return False
     represented=" ".join(t.subject+" "+t.scope+" "+t.claim for t in targets)
     return any(not phrase(represented,name) for name in re.findall(
         r"\b(?:e|também|além de)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\w+#-]*)",text))
@@ -888,6 +899,21 @@ class Store:
         return [r for r in rows if (phrase(t.subject,r["subject"]) or phrase(r["subject"],t.subject))
                 and compatible_scope(t.scope,r["scope"])][:6]
 
+    def related_evidence(self,t):
+        """Bounded same-entity evidence, never a ready-made answer to a new relation."""
+        proofs=[]
+        for row in self.candidates(t):
+            if (norm(row["subject"]),norm(row["scope"]))!=t.identity()[:2]:
+                continue
+            other=replace(t,property=row["property"])
+            if other.identity()==t.identity():
+                continue
+            saved=self.find(other)
+            if (saved and fresh(saved) and fresh(dict(saved,volatility=t.volatility))
+                    and not self.is_contested(other) and usable_value(other,saved["value"])):
+                proofs.extend(json.loads(saved["proof"]))
+        return proofs[:12]
+
     def scoped_location(self,t):
         if not t.scope:
             return None
@@ -978,7 +1004,8 @@ def evidence_diagnostics(t,proposal,review,sources):
     supported=review.get("supports")
     p_issue=reference_problem(proposed,sources,1)
     r_issue=reference_problem(supported,sources)
-    result=dict(proposal_issue=p_issue,review_issue=r_issue,available=len(sources))
+    result=dict(proposal_issue=p_issue,review_issue=r_issue,available=len(sources),
+                conflict=review.get("conflict") is True,copied=review.get("copied") is True)
     if safe(proposal.get("value"),160):
         result["proposed_value"]=proposal["value"]
         result["literal_ids"]=[k for k,s in sources.items() if phrase(s["text"],proposal["value"])]
@@ -1572,6 +1599,7 @@ class Coordinator:
                                            or CHALLENGE.search(norm(text))))
         typed_alias=literal_intro_alias(text) if not courtesy and not roles else None
         intro_request=bool(INTRODUCTION.match(text) and not PERSONAL_QUESTION.search(norm(text)))
+        open_overview=bool(OPEN_OVERVIEW.match(norm(text)) and not PERSONAL_QUESTION.search(norm(text)))
         clear_factual=bool(roles or factual_question(text) or intro_request or pages or
                            CHALLENGE.search(norm(text)) or research_request or clarification_reply or attribute_fragment or neutral_continuation or
                            (contextual_request and INFORMATION_REQUEST.match(norm(text))))
@@ -1715,11 +1743,11 @@ class Coordinator:
                         if set(plan)!={"action","reply"} or not safe(plan.get("reply"),450):
                             raise ValueError("social_shape")
                         if not attempt and (clear_factual or
-                            (action=="clarify" and (FACT_REQUEST.search(norm(text)) or
+                            open_overview or (action=="clarify" and (FACT_REQUEST.search(norm(text)) or
                                                     (contextual_request and prior_targets)))):
                             retry_facts=True
                             raise ValueError("check_ambiguity")
-                        if retry_facts:
+                        if retry_facts or open_overview:
                             raise ValueError("fact_request_unresolved")
                         return finish(plan["reply"],"chat" if courtesy else action)
                     if action!="facts" or set(plan)!={"action","items"}:
@@ -1841,7 +1869,7 @@ class Coordinator:
                             str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z_]+",str(exc)) else "invalid_output")
                     report["events"].append("plan_rejected:"+reason)
                     if attempt:
-                        if clear_factual and (not contextual_request or explicit_review or topic_shift):
+                        if (clear_factual or open_overview) and (not contextual_request or explicit_review or topic_shift):
                             self.last_targets=[]
                         return finish("Não consegui identificar com segurança o que você quer verificar. Pode reformular o pedido?","interpretation_failed")
         # Preserve the literal type in an introductory query, not as a new
@@ -1909,7 +1937,7 @@ class Coordinator:
                     row=next((r for r in candidates if r["id"]==ref),None)
                     if row is None: raise ValueError("unknown_ref")
                     candidate=replace(targets[i-1],property=row["property"])
-                    if (explicit_ellipsis or resolved_assertion) and broad_overview(candidate) and not broad_overview(targets[i-1]):
+                    if broad_overview(candidate) and not broad_overview(targets[i-1]):
                         report["events"].append("unrelated_overview_match_rejected")
                         continue
                     targets[i-1]=replace(targets[i-1],**{k:row[k] for k in
@@ -1941,13 +1969,20 @@ class Coordinator:
                             sources=[source_summary(s) for s in json.loads(old["proof"])])
                 answers[slot]=display_fact(t,old["value"])
                 continue
-            if not self.online:
-                item["status"]="offline"
-                answers[slot]=f"Não encontrei na SINAPSE {t.property} de {t.subject}. A pesquisa na internet está indisponível neste modo."
-                continue
             try:
-                report["search_calls"]+=1
-                sources=self.search(t)
+                reuse=getattr(type(self.search),"from_memory",None)
+                sources={}
+                if callable(reuse) and not old and not force and not broad_overview(t):
+                    sources=reuse(self.search,t,self.store.related_evidence(t))
+                    if sources:
+                        report["events"].append("related_evidence_reused")
+                if not sources and not self.online:
+                    item["status"]="offline"
+                    answers[slot]=f"Não encontrei na SINAPSE {t.property} de {t.subject}. A pesquisa na internet está indisponível neste modo."
+                    continue
+                if not sources:
+                    report["search_calls"]+=1
+                    sources=self.search(t)
                 diagnostics=getattr(self.search,"last_diagnostics",None)
                 if isinstance(diagnostics,dict):
                     item["research"]=diagnostics.copy()
@@ -2084,14 +2119,17 @@ class Coordinator:
                 # silently replace an explicitly supplied page.
                 retry=getattr(type(self.search),"retry",None)
                 attempts=item.get("research",{}).get("attempts",[])
-                if (not selected and repair_budget() and callable(retry) and not t.page and not t.pages
-                        and attempts and attempts[0]=="restricted"
-                        and reason in {"no_claim","no_supported_source","independence",
+                from_memory=bool(attempts and attempts[0]=="related_memory")
+                copied_only=bool(checks.get(slot,{}).get("copied") and not checks.get(slot,{}).get("conflict"))
+                if (self.online and not selected and repair_budget() and callable(retry) and not t.page and not t.pages
+                        and attempts and attempts[0] in {"restricted","related_memory"}
+                        and (reason in {"no_claim","no_supported_source","independence",
                                        "irrelevant_evidence","value_absent_from_evidence","proof_repair_failed","non_informative_value"}
-                        and not checks.get(slot,{}).get("conflict") and not checks.get(slot,{}).get("copied")):
+                             or copied_only)
+                        and not checks.get(slot,{}).get("conflict")):
                     try:
                         report["search_calls"]+=1
-                        new_sources=retry(self.search,t)
+                        new_sources=self.search(t) if from_memory else retry(self.search,t)
                         item["alternative_research"]=self.search.last_diagnostics.copy()
                         # Only reconsider when new evidence actually arrives.
                         # Reserve a place only for a previously corroborating publisher;
@@ -2113,7 +2151,8 @@ class Coordinator:
                             # most useful to the small extractor. Keep a prior
                             # source in the same packet for independent review.
                             primary=next((v for v in novel if v["official"]),None)
-                            ordered=[v for v in [primary,previous,*novel,*sources.values(),*new_sources.values()] if v is not None]
+                            # Copied evidence cannot be recycled into the replacement packet.
+                            ordered=novel if copied_only else [v for v in [primary,previous,*novel,*sources.values(),*new_sources.values()] if v is not None]
                             for v in ordered:
                                 if not any(x["publisher"]==v["publisher"] for x in combined.values()):
                                     combined["S"+str(len(combined)+1)]=v

@@ -193,3 +193,36 @@ def run_organic(report, turn, chat, mode, database, local, providers):
         approved=len(checks) == 11 and all(checks.values()), novel_topics=novel,
         search_requests=sum(t.get("search_requests", 0) for t in organic_turns),
         model_calls=sum(t.get("model_calls", 0) for t in organic_turns))
+
+
+def run_v22_regressions(report, turn, chat, mode, database, providers):
+    """Additional real-route checks; expected answers are evaluator-only.
+    No seeded facts, no production writes, and only one new internet topic.
+    """
+    checks=report["regression_checks"]={}
+    mode("hybrid")
+    trace=turn("inedito_regressao_descricao",chat(),"Fale sobre Edimburgo.")
+    found=[i for i in trace.get("items",[]) if canonical(i.get("subject"))=="edimburgo"]
+    item=found[0] if len(found)==1 else {}
+    row=snapshot(database,item)
+    checks["descricao_hibrida"] = bool(row and item.get("status")=="learned"
+        and item.get("reason")=="verified" and trace.get("search_requests",0)>0
+        and attribute_coverage(json.loads(row["proof"])))
+    before=event_count(database)
+    mode("local")
+    with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as web:
+        trace=turn("inedito_regressao_local",chat(),"Fale sobre Edimburgo.")
+    local=[i for i in trace.get("items",[]) if canonical(i.get("subject"))=="edimburgo"]
+    checks["descricao_local_consistente"]=bool(not web.called and event_count(database)==before
+        and len(local)==1 and (local[0].get("status")=="local" and row
+            and local[0].get("event_id")==row["event_id"] if row else local[0].get("status")=="offline"))
+    with patch.object(providers,"_request_json",side_effect=AssertionError("rede proibida no modo local")) as web:
+        trace=turn("inedito_regressao_lote_parcial",chat(),
+                   "Quem escreveu o romance Frankenstein? E qual é o símbolo químico do paládio?")
+    items=trace.get("items",[])
+    checks["recuperacao_parcial_explicita"]=bool(not web.called and len(items)==2
+        and any(subject_matches(i,CASES["literatura"]) and i.get("status")=="local" for i in items)
+        and any(canonical(i.get("subject")) in {"paladio","paládio"} and i.get("status")=="offline" for i in items)
+        and event_count(database)==before)
+    report["regression_summary"]=dict(passed=sum(checks.values()),total=len(checks),
+                                      approved=all(checks.values()))

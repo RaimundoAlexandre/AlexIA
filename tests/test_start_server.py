@@ -37,6 +37,8 @@ class EntryPointTests(unittest.TestCase):
     def test_dead_server_never_opens_page(self):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "LOGS", Path(tmp)),
               patch.object(launcher, "occupied", return_value=False),
+              patch.object(launcher.subprocess, "run", return_value=Mock(returncode=0)),
+              patch.dict(launcher.os.environ),
               patch.object(launcher.subprocess, "Popen") as spawn,
               patch.object(launcher, "open_page") as page):
             spawn.return_value.poll.return_value = 2

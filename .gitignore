@@ -59,3 +59,7 @@ Update/Applied/**
 # Estado local de ferramentas de desenvolvimento/testes.
 .pytest_cache/
 /.claude/settings.local.json
+
+# Ativação local do modelo validado (não versionar).
+/Configuracoes/local_model.override.json
+/Configuracoes/local_model.override.json.*.tmp

@@ -5,11 +5,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.system import resources
 
 
-class SystemResourceTests(unittest.TestCase):
+class SystemResourceTests(OfflineRouteTestCase):
     def setUp(self):
         self.cache_patch = patch.object(
             resources,

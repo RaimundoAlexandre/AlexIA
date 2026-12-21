@@ -12,7 +12,8 @@ from scripts import update_package as up
 class UpdatePackageTests(unittest.TestCase):
     def test_verify_apply_rollback_and_protect_data(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            # Windows pode abreviar o caminho temporário em formato 8.3.
+            root = Path(folder).resolve()
             (root / "backend").mkdir()
             (root / "data").mkdir()
             (root / "data/db").write_bytes(b"private")

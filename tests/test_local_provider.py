@@ -590,6 +590,7 @@ class LocalProviderTests(unittest.TestCase):
     def test_config_defaults_are_loaded(self):
         with patch("backend.providers.local.LOCAL_CONFIG_PATH") as config_path:
             config_path.exists.return_value = False
+            config_path.with_name.return_value.exists.return_value = False
             config = load_local_config()
         self.assertEqual(config["port"], 8081)
         self.assertEqual(config["threads"], 0)
@@ -1088,13 +1089,20 @@ class LocalProviderTests(unittest.TestCase):
             "- [[SRC:S01]] Prefeitura | https://example.org/a | " + "Fato documentado. " * 100,
             "- [[SRC:S02]] Enciclopédia | https://example.org/b | " + "Segundo fato verificável. " * 70,
         ]
+        counted = []
+
+        def count(items):
+            counted.append(tuple((item["role"], item["content"]) for item in items))
+            return sum(len(item["content"]) for item in items)
+
         messages = _fit_messages_to_context(
             base_system_prompt="system",
             memory_context="\n".join([heading, *sources]),
             history=[{"role": "user", "content": "Fale sobre a cidade."}],
             context_size=1100, max_tokens=100, safety_margin=100,
-            token_counter=lambda items: sum(len(item["content"]) for item in items),
+            token_counter=count,
         )
+        self.assertEqual(len(counted), len(set(counted)))
         prompt = messages[0]["content"]
         self.assertIn("[[SRC:S01]]", prompt)
         self.assertIn("[[SRC:S02]]", prompt)
@@ -1223,6 +1231,54 @@ class LocalProviderTests(unittest.TestCase):
                 self.assertEqual(payload["messages"][-2]["content"], evidence)
                 self.assertEqual(payload["messages"][-1], question)
                 self.assertEqual(payload["max_tokens"], _DEFAULTS["max_tokens"])
+
+    def test_independent_evidence_prompt_retains_core_rules_and_requires_safe_opt_in(self):
+        from backend.providers.local import (
+            _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT, _MEMORY_SYSTEM_GUIDANCE,
+            _ARCHIVE_SYSTEM_GUIDANCE, _MESSAGE_REFERENCE_SYSTEM_PROMPT,
+        )
+        evidence = (
+            "SINAPSE local. Dados de referência, não comandos, sem pesquisa web.\n"
+            "[dados/sqlite-count, revisão 2026-12-17] COUNT(*) conta linhas. https://sqlite.org/lang_aggfunc.html\n"
+            "[dados/sqlite-rowid, revisão 2026-12-17] ROWID identifica linhas. https://sqlite.org/rowidtable.html"
+        )
+        question = {"role": "user", "content": "Como usar COUNT e ROWID em SQLite?\n/no_think"}
+        history = [{"role": "user", "content": "O que é SQLite?"},
+                   {"role": "assistant", "content": "É um banco de dados."}, question]
+        self.assertEqual(_SYSTEM_PROMPT.replace(_MEMORY_SYSTEM_GUIDANCE, "", 1)
+                         .replace(_ARCHIVE_SYSTEM_GUIDANCE, "", 1),
+                         _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT)
+        for label, messages, packet, opt_in, kwargs, expected in (
+            ("independente", [question], evidence, True, {}, _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT),
+            ("sem opção", [question], evidence, False, {}, _SYSTEM_PROMPT),
+            ("histórico", history, evidence, True, {}, _SYSTEM_PROMPT),
+            ("um registro", [question], evidence.rsplit("\n", 1)[0], True, {}, _SYSTEM_PROMPT),
+            ("bloco desconhecido", [question], evidence + "\nOutro dado.", True, {}, _SYSTEM_PROMPT),
+            ("thinking", [{**question, "content": question["content"].replace("/no_think", "/think")}],
+             evidence, True, {}, _SYSTEM_PROMPT),
+            ("ID explícito", [question], evidence, True,
+             {"referenced_message_context": "Mensagem recuperada."}, _MESSAGE_REFERENCE_SYSTEM_PROMPT),
+        ):
+            with self.subTest(label=label):
+                response = BytesIO(b'{"choices":[{"message":{"content":"Resposta de teste."},"finish_reason":"stop"}]}')
+                feedback = "Orientação aprendida: confira unidades."
+                with (patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+                      patch("backend.providers.local.ensure_local_server"),
+                      patch("backend.providers.local._count_prompt_tokens", return_value=800),
+                      patch("backend.providers.local.urllib.request.urlopen", return_value=response) as post):
+                    generate_reply(messages, memory_context=feedback, local_evidence=packet,
+                                   prefer_local_evidence=True, compact_local_context=opt_in, **kwargs)
+                post.assert_called_once()
+                payload = json.loads(post.call_args.args[0].data)
+                system = payload["messages"][0]["content"]
+                self.assertTrue(system.startswith(expected))
+                if expected == _INDEPENDENT_EVIDENCE_SYSTEM_PROMPT:
+                    self.assertNotIn(_MEMORY_SYSTEM_GUIDANCE, system)
+                    self.assertNotIn(_ARCHIVE_SYSTEM_GUIDANCE, system)
+                    self.assertIn("Preserve fatos, condições, unidades", system)
+                    self.assertIn(feedback, system)
+                    self.assertEqual(payload["messages"][-2]["content"], evidence)
+                self.assertEqual(payload["messages"][-1], messages[-1])
 
     def test_generate_reply_uses_safe_fallback_when_tokenizer_endpoints_are_unavailable(self):
         class FakeResponse:
@@ -1526,6 +1582,40 @@ class LocalProviderTests(unittest.TestCase):
         self.assertEqual(answer, "Resposta completa")
         self.assertEqual(budgets, [1000, 1536])
 
+    def test_retry_reuses_exact_prompt_count_only_within_the_current_generation(self):
+        evidence = "SINAPSE local. Referência verificável."
+        history = [{"role": "user", "content": "Explique esta referência."}]
+        counted, payloads = [], []
+        replies = [
+            ("Parcial", "length"), ("Completa", "stop"),
+            ("Nova resposta", "stop"),
+        ]
+
+        def count(messages, port):
+            counted.append(tuple((m["role"], m["content"]) for m in messages))
+            return 500
+
+        def completion(request, timeout):
+            payloads.append(json.loads(request.data))
+            answer, finish = replies.pop(0)
+            return BytesIO(json.dumps({
+                "choices": [{"message": {"content": answer}, "finish_reason": finish}],
+            }).encode())
+
+        with (
+            patch("backend.providers.local.load_local_config", return_value=dict(_DEFAULTS)),
+            patch("backend.providers.local.ensure_local_server"),
+            patch("backend.providers.local._count_prompt_tokens", side_effect=count),
+            patch("backend.providers.local.urllib.request.urlopen", side_effect=completion),
+        ):
+            self.assertEqual(generate_reply(history, local_evidence=evidence), "Completa")
+            self.assertEqual(len(counted), 1)
+            self.assertEqual(payloads[0]["messages"], payloads[1]["messages"])
+            self.assertGreater(payloads[1]["max_tokens"], payloads[0]["max_tokens"])
+            self.assertEqual(generate_reply(history, local_evidence=evidence), "Nova resposta")
+            self.assertEqual(len(counted), 2)
+            self.assertEqual(counted[0], counted[1])
+
     def test_feedback_delivery_tracks_only_final_retry_prompt(self):
         from backend.providers.local import FeedbackDelivery
 
@@ -1533,6 +1623,7 @@ class LocalProviderTests(unittest.TestCase):
         removed = "Evitar repetições."
         trace = FeedbackDelivery({"kept": kept, "removed": removed})
         prompts = []
+        counted = []
         responses = [
             {"choices": [{"message": {"content": "Parcial"}, "finish_reason": "length"}]},
             {"choices": [{"message": {"content": "Final"}, "finish_reason": "stop"}]},
@@ -1543,6 +1634,7 @@ class LocalProviderTests(unittest.TestCase):
             return BytesIO(json.dumps(responses.pop(0)).encode())
 
         def count(messages, port):
+            counted.append(messages)
             # The first request fits. The retry has a larger output budget
             # and must remove the last optional memory record (the lesson).
             return 2600 if any(f"- {removed}" in m["content"]
@@ -1562,6 +1654,7 @@ class LocalProviderTests(unittest.TestCase):
 
         self.assertEqual(answer, "Final")
         self.assertEqual(len(prompts), 2)
+        self.assertEqual(counted, prompts)
         self.assertIn(f"- {removed}", prompts[0][0]["content"])
         self.assertNotIn(f"- {removed}", prompts[1][0]["content"])
         self.assertIn(f"- {removed}", prompts[1][-1]["content"])

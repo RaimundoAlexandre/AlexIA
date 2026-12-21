@@ -120,6 +120,9 @@ def detect_feedback_topic(value: str) -> str:
 def _is_explicit_correction(value: str) -> bool:
     text = _normalize(value)
     patterns = (
+        # Repeated clarification signals a missed referent, not a new fact.
+        r"^\s*(?:de novo|novamente|mais uma vez)[,;:]?\s+(?:eu )?"
+        r"(?:estou|estava|to|tava) me referindo (?:a|ao|aos|as)\s+\w",
         r"\bna verdade\b",
         r"\bnao e (?:esse|essa|aquele|aquela|o|a)\b",
         r"\bnao era\b",
@@ -1130,7 +1133,7 @@ def build_feedback_context(
     db: sqlite3.Connection,
     current_question: str,
     applicable_lessons: list[dict[str, Any]] | None = None,
-    *, standalone_explanation: bool = False,
+    *, standalone_explanation: bool = False, include_metrics: bool = True,
 ) -> str:
     """Monta orientações e sinais subjetivos sem confundi-los com fatos verificados."""
     topic = detect_feedback_topic(current_question)
@@ -1156,6 +1159,9 @@ def build_feedback_context(
             "não fatos sobre o assunto nem substitutos para verificar fontes.",
         ]
         for row in rows:
+            if not include_metrics:
+                lines.append(f"- {row['instruction']}")
+                continue
             lines.append(
                 f"- {row['instruction']} "
                 f"(evidências: {row['evidence_count']}; conversas de origem: "

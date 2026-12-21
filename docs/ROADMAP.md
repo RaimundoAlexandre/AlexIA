@@ -1,5 +1,176 @@
 # Roteiro de desenvolvimento da AlexIA
 
+## Ordem oficial da P04 — revisão aprovada em 20/12/2026
+
+Esta ordem substitui as prioridades anteriores da P04; as seções históricas
+abaixo preservam o registro das intervenções. Segurança e privacidade são
+requisitos transversais, não etapas adiáveis.
+
+| Ordem | Prioridade | Situação |
+| --- | --- | --- |
+| 1 | Padronizar e controlar categorias e subcategorias da SINAPSE. | Catálogo inicial e controle de destinos implementados e validados (954 testes locais); encaminhamento automático será integrado ao aprendizado. |
+| 2 | Implementar aprendizado contínuo, autônomo e persistente, incluindo verificação, autocorreção, atualização e recuperação de conhecimentos. | Em andamento. Ciclo histórico auditado; expansão inicial para relações públicas nas 13 categorias, com recuperação offline e evidência entregue ao Qwen. Identificação inicial de afirmações espontâneas completas, consulta prévia, pesquisa neutra e validação por fontes implementadas. Interpretação semântica seletiva com Qwen para quatro relações verificáveis, orçamento compartilhado e proteção de candidatos implementada. Lotes de até três afirmações independentes, com deduplicação e no máximo duas chamadas de pesquisa por turno, implementados. Regressões de perfis públicos, URLs municipais e preferência entre chats tratadas com 8 testes dirigidos; novo relato manual demonstrou falhas persistentes, pendentes de diagnóstico e correção na retomada. Painel de auditoria SINAPSE aprovado como apoio à validação do aprendizado. Relações adicionais (incluindo origem/estúdio de obras), desambiguação ampla e validação real pendentes. Ver [auditoria da implementação e pendências](P04_LEARNING_AUDIT.md). |
+| 3 | Auditar a SINAPSE e a memória geral, identificando redundâncias. | Pendente: auditoria completa. |
+| 4 | Garantir integração e sincronia entre Qwen, SINAPSE e aprendizado. | Pendente: validação integrada real. |
+| 5 | Corrigir os demais erros identificados. | Pendente; preservar correções já realizadas. |
+| 6 | Otimizar desempenho e consumo de hardware. | Pendente: medição final. |
+| 7 | Realizar testes automatizados e os 100 testes manuais. | Testes direcionados a cada mudança; validação final pendente. |
+
+- **Revisão estrutural da prioridade 2:** abandonar a expansão por relações
+  específicas como estratégia principal. Implementar um protocolo generalista
+  de interpretação, identificação, verificação, correção e recuperação
+  fundamentado em fatos atômicos abertos, usando Qwen, Python e a SINAPSE
+  existente. A primeira integração está em andamento; os caminhos legados
+  continuam ativos até migração validada. Priorizar desambiguação, evidência
+  competente, correções reais, múltiplas afirmações e reutilização semântica.
+  Comprovar persistência e recuperação com assuntos inéditos em ambos os
+  modos, após exclusão do chat e reinício, antes de aprovar aprendizagem.
+  Ver auditoria P04; painel SINAPSE permanece como apoio prioritário.
+  Migração incremental: registros abertos têm precedência, pesquisa existente
+  reaproveitada, projeção anterior compatível substituída mediante prova,
+  contestação contextual vinculada ao plano auditado e validade sob demanda.
+  Adaptadores determinísticos de alta precisão mantidos para eficiência até
+  validação equivalente. Múltiplos assuntos abertos: integração inicial
+  de até três planos, duas buscas sob demanda, interpretação e verificação
+  em lote pelo mesmo Qwen, provas independentes por item, persistência
+  seletiva e recuperação Local; correções ambíguas exigem identificar o
+  item. Aliases de entidades e validação real com Qwen/Tavily permanecem
+  pendentes. Não considerar prioridade 2 concluída por testes simulados.
+- Coordenador central implementado para fatos públicos abertos, incluindo
+  perguntas, afirmações, lotes, correções e reaproveitamento de pesquisa.
+  A leitura de retorno e o evento aceito são exigidos antes de confirmar.
+  Próximo passo da prioridade 2 é aprovar o ciclo com Qwen e Tavily reais
+  e conferir a recuperação local em outro processo. Treinamento suspenso.
+- Novos diálogos orgânicos reprovaram continuidade, correções, páginas
+  fornecidas, homônimos e texto longo. Corrigidos encaminhamento para
+  verificação, qualificação de entidades, pesquisa limitada de páginas
+  exatas e reuso de recomendações verificadas. 1.115 regressões passaram;
+  falta validação real de títulos alternativos e diálogos inéditos.
+- Reteste real de 10h26: página oficial e recuperação de Python
+  aprovadas; lote inicial e contestação de Python reprovados antes
+  da pesquisa, Linux ausente. Corrigidas rejeições de planos por elipse
+  e rótulo conhecido, retomada nominal de plano não resolvido, tamanho
+  do prompt contextual e isolamento da regressão Windows. Repetir a
+  validação real e examinar os novos motivos de rejeição; treinamento
+  continua bloqueado. Painel SINAPSE permanece planejado.
+- Validação de 09h43 reprovada parcialmente. Python aprendido, revalidado
+  e recuperado sem histórico, modelo ou rede. Linux sem confirmação semântica
+  e página oficial sem trecho elegível. Seleção de frases e referências
+  revisada; repetir validação de campo. Treinamento permanece suspenso.
+- Validações de 09h21 e 09h37 reprovadas. Python aprendido e revalidado
+  às 09h37, depois suspenso por página sem resultados. Linux sem segunda
+  evidência elegível. Corrigidos tratamento de ausência, seleção e leitura
+  da página cadastrada. Pendente repetir com Qwen e Tavily reais e confirmar
+  recuperação dos dois fatos em outro processo. Treinamento bloqueado.
+- Validador de campo disponível em scripts/validate_learning_live.py.
+  Conferir o JSON da execução real no Windows antes de aprovar a P04.
+  Procedimento e limites em docs/P04_LEARNING_AUDIT.md.
+- Integridade do aprendizado aberto revisada em 20/12. Referências por frase,
+  recuperação de perguntas explícitas pela chave gravada, rechecagem por
+  página de um item do lote e correção de resposta unitária em lista. Pendente
+  validação orgânica da seleção de frases com o Qwen instalado.
+- Reteste prioritário do chat 130 após as correções de 20/12. Conferir
+  página oficial exata, correção seletiva e leitura em outro chat após
+  reinício. Exigir evento aceito, fato verificado e recuperação sem busca.
+  Conferir por item os motivos de recusa no log. Ver P04_LEARNING_AUDIT.md.
+- Aprendizado: consultar SINAPSE, pesquisar somente se necessário e permitido,
+  validar, consolidar e reutilizar offline. Não criar outro banco de conhecimento
+  nem alterar pesos do Qwen; aproveitar governança, índices e publicação existentes.
+  Python controla decisões determinísticas; Qwen interpreta quando necessário.
+- Corrigir a integração da autocorreção (primeiro trabalho da retomada,
+  dentro da prioridade 2, aprovado pelo proprietário): conectar a detecção
+  de contestação à resposta anterior e à identificação do fato, consultar
+  SINAPSE, investigar com fontes pertinentes quando permitido, validar,
+  corrigir, persistir e recuperar o resultado. Remover exclusões indevidas
+  de correções e URLs indicadas do fluxo de aprendizado, preservando
+  privacidade e evidência. Ampliar relações verificáveis e consultas
+  semânticas além dos quatro tipos atuais. Revisar a espera obrigatória de
+  outro dia para corrigir fatos contestados quando já houver evidência
+  suficiente e independente. Consultar conhecimento local pertinente
+  antes da pesquisa e comprovar sua aplicação pelo Qwen. Repetir os
+  casos manuais nos modos Local e Híbrido, incluindo reinício e comparação
+  de registros SQLite. Usar as melhorias de pesquisa e o painel SINAPSE
+  como apoio à verificação desse ciclo. Diagnóstico detalhado na auditoria.
+  Implementação inicial do ciclo de contestação concluída: revalidação
+  fresca de fato público reconhecido, correção no mesmo dia mediante
+  evidências, histórico e recuperação entre chats nos modos Local e
+  Híbrido; autoria de software, estúdio de animação e fatos municipais
+  delimitados foram acrescentados. Preferência explícita de cinco linhas,
+  URL municipal indicada e seleção de fontes ajustadas. Validação real
+  com Qwen/Tavily, cobertura semântica ampla, demais relações e painel
+  permanecem pendentes. Ver auditoria.
+- Paridade de aprendizado e recuperação nos modos Local e Híbrido
+  (requisito reafirmado pelo proprietário em 20/12/2026): ambos, com
+  SINAPSE ativada e modelo local, devem identificar, classificar, consultar,
+  recuperar e aplicar conhecimentos persistidos. O Híbrido deve consultar
+  a SINAPSE primeiro e pesquisar apenas quando necessário e permitido,
+  verificar, corrigir e atualizar com evidências e persistir resultados
+  válidos para uso em ambos os modos. O Local não acessa a Internet:
+  aproveita evidências locais, não confirma fatos novos sem suporte e
+  informa limitações. A mudança de modo não deve invalidar nem duplicar
+  conhecimento. Testar os dois modos e a transição após reinício; não
+  considerar aprovação offline suficiente para aprovar o Híbrido.
+- Validação seletiva: fonte oficial competente pode bastar para sua própria
+  informação; reproduções da mesma origem não são evidências independentes.
+  Deduplicar antes de pesquisar, não reaprender respostas geradas, impedir
+  contaminação por conteúdo externo, preservar versões e atomicidade, limitar
+  tentativas e usar revalidação sob demanda (sem varreduras periódicas).
+  Reutilizar Tavily e YouTube quando permitidos; avaliar alternativas gratuitas.
+- Pesquisa e seleção de fontes (melhorias aprovadas para avaliação em
+  20/12/2026): simplificar e testar a formulação das consultas e o
+  ranqueamento; preferir fontes pertinentes em português, principalmente
+  oficiais, quando disponíveis, sem excluir fontes estrangeiras
+  competentes. Evitar termos adicionais em inglês sem necessidade e
+  apresentar páginas legíveis, não endpoints que retornam JSON/código.
+  Preservar critérios de verificação, independência, deduplicação,
+  orçamento de consultas e privacidade. Investigar primeiro a resposta
+  do provedor e a seleção local; medir qualidade, latência e consumo
+  antes/depois. Integrar à prioridade 2, sem alterar a ordem aprovada.
+- Painel de auditoria da SINAPSE (aprovado em 20/12/2026; planejado):
+  visualizar conhecimentos registrados por categoria/subcategoria, assunto,
+  valor, fontes, data de verificação, validade e estado de confiança
+  conforme os metadados disponíveis; histórico de correções e contestações;
+  recuperar evidências de uso em novas conversas, distinguindo resposta
+  direta da SINAPSE, contexto entregue ao Qwen e pesquisa externa.
+  Não atribuir aprendizado a uma resposta correta sem persistência e
+  recuperação observáveis. Proposta inicial: leitura local, filtros,
+  paginação e atualização sob demanda, usando o SQLite existente e
+  telemetria mínima sem conteúdo privado, sem pesquisa automática nem
+  custos adicionais de inferência. Excluir dados pessoais e memória
+  privada do painel de conhecimento geral. Planejar cobertura e
+  instrumentação faltantes como apoio à prioridade 2 e à validação
+  integrada, sem alterar a ordem aprovada. Nenhuma implementação iniciada.
+- Abastecimento inicial da SINAPSE (aprovado em 20/12/2026): somente após
+  consolidar e validar o mecanismo de aprendizado, utilizar o próprio
+  pipeline para importar progressivamente conhecimentos públicos prévios,
+  reutilizáveis e validados de fontes confiáveis. Priorizar ciências,
+  matemática, tecnologia, história, geografia, língua portuguesa e
+  entretenimento, expandindo para as demais categorias aprovadas.
+  Deduplicar contra os pacotes existentes, preservar origem, validade e
+  histórico; recusar itens sem comprovação e dados pessoais. Limitar
+  tamanho, processamento e cotas, permitir uso offline e não introduzir
+  banco físico, treinamento do modelo, serviços pagos ou coleta em massa.
+  Nenhuma importação iniciada; esta etapa não altera a ordem P04.
+- Memória pessoal: separação provisória do conhecimento geral. Preferências
+  explícitas permitidas e projetos particulares ficam privados; personalização
+  inferida fica para o futuro. Documentos pessoais, endereços, telefones,
+  e-mails, credenciais e dados bancários sensíveis somente em contexto
+  temporário; impedir persistência em histórico, logs, caches e aprendizado,
+  e transmissão automática a serviços externos. Proteções parciais no chat e nas avaliações. Cobertura global e validação ainda pendentes.
+- Manter 4096 tokens, 16 GB RAM, 8 GB VRAM, 40 GB totais, portabilidade,
+  funcionamento offline e ausência de serviços pagos. CI permanece conforme
+  o estado existente; não executar bateria de 10 mil testes. Banco oficial
+  no GitHub, treinamento e personalização adaptativa ficam adiados.
+- Revisão futura das avaliações (solicitação de 20/12/2026, não prioritária):
+  simplificar a interface para somente **Útil / Não útil**, sem comentários
+  ou categorização exigidos do usuário. O sistema deverá diagnosticar e
+  verificar a resposta avaliada, sem tratar voto como prova factual nem
+  iniciar inferência/pesquisa indiscriminada. Revisar o fluxo de avaliações
+  após consolidar o aprendizado; preservar os dados existentes até a
+  auditoria/migração explícita. Nenhuma alteração de avaliação nesta etapa.
+- Não alterar a ordem sem aprovação do proprietário. Validar com Qwen real
+  antes de declarar qualidade integrada comprovada.
+
 ## 0.2 — concluída e testada
 - Interface web responsiva.
 - API FastAPI.
@@ -258,3 +429,94 @@ Manter a revisão de produção aprovada em 3b3438132fdd6ca89b572d8ebb9d1d91fcd1
 | Otimização | feature/runtime-efficiency | Cache de identidade estática do sistema e suspensão do timer de monitoramento em aba oculta; métricas dinâmicas não são congeladas. Medições integrais de Qwen, portabilidade e encerramento continuam necessárias no hardware real. |
 
 Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar a reformulação experimental de avaliações ou a reconfiguração da CI. Master não alterada. Não iniciar treinamento do Qwen. As etapas não equivalem a certificação de release; validar os novos contratos em cópia descartável antes de habilitar executor ou aplicar pacotes reais. Referências: https://www.sqlite.org/rowvalue.html ; https://docs.wasmtime.dev/security.html ; https://theupdateframework.io/docs/security/ ; https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/.
+
+#### Transição do laboratório semântico v7
+- [x] Preservar versão v7 aprovada no laboratório (20/20 critérios reais, commit 0b029f3c).
+- [x] Integrar caminho opt-in do coordenador v7 ao backend original em branch independente; conservar 4096 tokens, regras de privacidade, modo local/híbrido e taxonomia.
+- [ ] Validar integração no PC com Qwen3.5-4B e Tavily reais, corrigir regressões antes da ativação padrão.
+- [ ] Unificar as projeções SINAPSE sem perda do acervo anterior; medir custo de recuperação em escala e testar conversas orgânicas, demais ferramentas e painel SINAPSE.
+- [ ] Somente após aprovação, promover a integração à branch principal de desenvolvimento.
+- [x] Corrigir suspensão prematura na integração v7: revisão inconclusiva preserva evento válido; correção comprovada atualiza. Regressão de recuperação offline e contestação sem evidência.
+- [ ] Repetir a validação real na branch de integração com o GGUF 4B existente; distinguir revalidação comprovada de preservação inconclusiva.
+
+- [x] Validação real da integração anterior: 6/6 critérios (relatório 022406).
+- [x] Unificação gradual do acervo dinâmico: migração conservadora, transacional, deduplicação, diário original preservado e recuperação v7/FTS incremental; regressões de migração e rollback.
+- [ ] Validar sétimo critério de recuperação do acervo legado em banco descartável com Qwen real; depois testar conversas orgânicas e concluir a transição das rotas residuais.
+- [ ] Backup e validação do banco original antes de ativar o v7 por padrão. Não apagar tabelas legadas.
+
+#### Promoção P04 e ativação no PC
+- [x] Aprovação real da unificação no banco descartável: 7/7 critérios (relatório 024040).
+- [x] Preparar promoção da integração à branch de desenvolvimento P04, sem alterar master; script de backup, ensaio e ativação local.
+- [ ] Executar `scripts/activate_semantic_v7.py` na pasta original AlexIA, validar backup e migração do banco real. Manter as versões de referência até confirmação.
+- [ ] Testes orgânicos Local/Híbrido, rotas residuais, painel SINAPSE e avaliação de desempenho. Treinamento e conclusão global somente após validação.
+
+- [x] Backup real e integridade do SQLite confirmados pelo operador: 21 tabelas, 233 registros legados; nenhuma conversa ou fato aprendido no banco pré-ativação; Qwen3.5-4B ativado.
+- [x] Validação real pós-ativação controlada: 7/7 critérios.
+- [ ] Regressão orgânica de continuidade: contexto limitado, esclarecimentos repetidos e pesquisa não acionada. Correção generalista implementada; executar `validate_semantic_integration.py --contexto` e confirmar as novas métricas antes de declarar aprovação.
+
+- [x] Diagnóstico de campo contextual v7-context-2: 8/12, sete critérios anteriores preservados. Implementadas retomada exata da pesquisa, resolução de atributo, equivalência literal de escopo e validação individual de trechos.
+- [ ] Validar v7-context-3 no PC: 12 critérios reais; pesquisar com escopo correto, aprender atributo e recuperar o mesmo evento após reinício. Não declarar aprovação sem relatório.
+- [x] Diagnóstico real v7-context-3: 5/12, interpretação contextual aprovada mas perda de cinco critérios anteriormente aprovados; simplificada seleção de provas e categorias, recuperação de categoria por escopo e busca complementar limitada; 1.237 regressões automatizadas aprovadas.
+- [ ] Validar v7-context-4 com Qwen3.5-4B/Tavily reais: executar os mesmos 12 critérios juntos, sem reduzir os critérios nem alterar banco original. Tratar qualquer regressão antes de novos recursos ou treinamento.
+
+- [x] Validação real v7-context-4 (relatório 035522): 10/12; todos os sete critérios originais e três de interpretação contextual aprovados; contestação revalidada. Preservar essa versão (commit funcional `0036f33`).
+- [ ] Próxima sessão: corrigir exclusivamente a cobertura/relevância de provas em pesquisa contextual, que impediu aprendizado e recuperação do atributo. Diagnosticar busca restrita e alternativa sem elegíveis; preservar validação de fonte, rejeição de cópias, privacidade e todos os 10 critérios já aprovados. Revalidar os 12 juntos com Qwen/Tavily reais, antes de treinamento e outras funcionalidades.
+- [x] Implementar v7-context-5: descoberta de fontes primárias por atribuição independente, seleção por escopo e filtragem editorial, consulta complementar focada; 1.244 regressões aprovadas.
+- [ ] Validar v7-context-5 na mesma branch com Qwen3.5-4B e Tavily reais: manter os dez critérios aprovados e comprovar aprendizado e recuperação contextual. Caso a fonte não possa ser validada, não consolidar conhecimento incerto.
+
+- [x] Diagnóstico real v7-context-5 (relatório 093347): 11/12 nominais, 10/12 efetivos; falso positivo no aprendizado de atributo e perda de escopo na recuperação após reinício.
+- [x] Implementar v7-context-6: validação da relação propriedade/valor, bloqueio e reparo limitado de valores tautológicos, recuperação do escopo explícito verificado, teste de aprendizado mais rigoroso; 1.252 regressões automatizadas aprovadas.
+- [ ] Validar os 12 critérios em conjunto no PC com Qwen3.5-4B/Tavily reais usando `validate_semantic_integration.py --contexto`. Não declarar aprendizado contextual aprovado até comprovar atributo correto persistido e recuperação após reinício, mantendo os dez critérios anteriores. Sem treinamento ou novos recursos antes da aprovação.
+
+- [x] Relatório v7-context-6 (094429): 8/12; regressões no lote e contestação, aprendizado e recuperação contextual pendentes; demais oito preservados.
+- [x] Implementar v7-context-7: revisão semântica única por fonte, prompts enxutos, reparo explícito de valor inválido e nova prova após fallback sem pesquisar consulta repetida. Preservar critérios de confiabilidade e limite de 4096 tokens; 1.255 regressões automatizadas aprovadas.
+- [ ] Reexecutar os 12 critérios juntos com Qwen3.5-4B/Tavily reais na branch P04, verificar evidência e eventos persistidos; não aprovar resultados simulados como prova de campo.
+
+- [x] Auditar v7-context-7 (6/12 no relatório 095315) contra v7-context-4 (10/12, `0036f33`). Duas falhas de validação impediram gravações e afetaram seis critérios. Diagnóstico completo em `P04_LEARNING_AUDIT.md`.
+- [x] v7-context-8 recupera o contrato de lote da v4 e exige evidência literal por fonte em atributos com escopo. Confirmação de grafias alternativas, melhor seleção de trechos e isolamento de lotes mistos. 1.265 regressões aprovadas, incluindo os 12 critérios juntos com serviços simulados.
+- [x] Preservar v7-context-8 em `11fdc14`. O teste real 100631 aprovou 10/12. A extração de outra propriedade impediu o aprendizado e a recuperação contextual.
+- [x] v7-context-9 isola a extração por fonte após rejeição integral do atributo. Os dois cenários controlados passaram nos 12 critérios, com 1.272 regressões aprovadas no total.
+- [x] Relatório v7-context-9 (101835): 10/12 nominais. O cadastro da entidade regrediu e a extração focalizada não foi executada após a rejeição do valor tautológico. Preservar v9 em `70bf9a7`.
+- [x] v7-context-10: unificar o reparo dos atributos com escopo, exigir persistência da entidade e continuidade verificada no teste, registrar trechos públicos usados na extração contextual apenas no relatório de validação. 1.275 testes aprovados, 153 semânticos.
+- [x] Relatórios reais v7-context-10 (102720 e 102938): 9/12, com persistência da entidade exigida. Evidência corroborante foi encontrada na busca alternativa, mas a reprodução literal de citações falhou. Preservar v10 em `e4d293c`.
+- [x] v7-context-11: seleção de segmentos numerados por Python e revisão semântica com os originais; extração inicial, reparo e alternativa usam o mesmo contrato com escopo. Reprodução controlada dos trechos do relatório 102938 e 1.282 testes aprovados (160 semânticos).
+- [ ] Validar v7-context-11 com Qwen3.5-4B e Tavily reais via `validate_semantic_integration.py --contexto`. Confirmar 12/12, persistência da entidade, atributo comprovado e mesmo evento recuperado offline.
+- [x] Relatório real v7-context-11 (104211): 11/12 nominais; preservar `cfe74d2`. A entidade não foi persistida porque os IDs apoiados pelo revisor ficaram sem confirmação explícita da equivalência semântica.
+- [x] v7-context-12: confirmação semântica estritamente condicionada, com os mesmos trechos numerados e a prova original; 1.284 regressões aprovadas (162 semânticas), incluindo os 12 critérios juntos em ambiente controlado.
+- [ ] Validar v7-context-12 com Qwen3.5-4B/Tavily reais via `validate_semantic_integration.py --contexto`, mantendo os 11 critérios anteriormente aprovados e confirmando persistência e continuidade da entidade. Não avançar para treinamento sem validação de campo.
+- [x] Relatório real v7-context-12 (105256): 11/12 nominais, sem regressão dos critérios; referência `fad21c0`. A confirmação semântica validou somente um publicador apesar de haver outro trecho corroborante no segundo.
+- [x] v7-context-13: preservar a evidência confirmada e selecionar trecho novo no publicador ainda não corroborado, com prova integral e sem nova consulta nessa etapa. 1.286 regressões aprovadas (164 semânticas), 12/12 no cenário de confirmação parcial simulado.
+- [ ] Validar v7-context-13 com Qwen3.5-4B/Tavily reais via `validate_semantic_integration.py --contexto`; verificar persistência da entidade e recuperação contextual, preservando os 11 critérios e os controles de confiabilidade.
+- [x] Relatório real v7-context-13 (110134): 12/12 aprovados; preservar o checkpoint `f92b220`. Entidade e atributo persistidos, classificados e recuperados após reinício sem Tavily.
+- [x] v7-context-14: priorizar novos trechos com menção explícita na corroboração e impedir revalidação involuntária de fatos válidos em continuações neutras. 1.290 regressões aprovadas (168 semânticas); 12/12 no cenário controlado, sem suprimir pesquisas explícitas, novos atributos ou revalidações necessárias.
+- [ ] Validar v7-context-14 com Qwen3.5-4B/Tavily reais, preservando 12/12, verificando trechos escolhidos e zero pesquisas na continuação neutra quando o mesmo fato válido for selecionado. Manter v13 como referência de campo até aprovação.
+- [x] Relatório real v7-context-14 (130506): 12/12 aprovados; checkpoint `79b2e7d`; trechos S1.6/S2.2, continuidade sem pesquisa, 14→12 requisições Tavily. A descrição geral permaneceu inconclusiva.
+- [x] v7-context-15: reparo direcionado a fato básico compartilhado nas descrições gerais, pistas lexicais independentes sem uso como prova, verificação adicional no relatório. 1.293 regressões aprovadas (171 semânticas), 12/12 e descrição persistida em cenário controlado.
+- [ ] Validar v7-context-15 com Qwen3.5-4B/Tavily reais. Exigir 12/12 e `context_overview_checks.approved=true`, preservar a precisão e zero pesquisas na continuidade neutra. Manter v14 como referência de campo.
+- [x] Relatório real v7-context-15 (131621): 12/12, descrição geral significativa e persistida (evento 6); preservar checkpoint `fc4d343`. Nove requisições Tavily, nenhuma na continuidade.
+- [x] v7-context-16 (somente validador): teste da descrição após reinício do servidor local em nova conversa, com mesmos valor/identidade/evento, prova inalterada e zero pesquisas/gravações; 1.294 regressões aprovadas (172 semânticas).
+- [ ] Executar o validador no PC com os serviços reais e exigir os 12 critérios, `context_overview_checks.approved` e `context_overview_recall_checks.approved`. O código de produção da v15 permanece intacto.
+- [x] Relatório real v7-context-16 (132252): 12/12, descrição persistida e recuperada após reinício do servidor local; mesmo evento 6, uma inferência e zero novas pesquisas/gravações. Preservar checkpoint `eaf978d`.
+- [x] v7-context-17 (somente validador): bateria orgânica opcional `--contexto --ineditos` após aprovação integral da referência v16; 11 verificações independentes em quatro áreas inéditas no SQLite descartável, com contestação, lote, classificação, continuidade e recuperação offline. 1.296 regressões aprovadas (174 semânticas) com serviços simulados.
+- [ ] Validar v7-context-17 com Qwen3.5-4B/Tavily reais: manter 12/12, descrição persistida/recuperada e aprovar as verificações adicionais. Auditar buscas, inferências e respostas; não confundir a amostra com a meta de 98% nos testes manuais.
+- [x] Relatório real v7-context-17 (133406): 12/12, descrição persistida/recuperada, 9/11 adicionais; quatro fatos aprendidos e recuperados. Classificação cruzada incorreta de literatura em química afetou dois critérios. Preservar `c4fc892`.
+- [x] v7-context-18: classificação isolada por fato, com slot e evidências próprios; primeiro passe de todos os fatos antes de repetir exclusivamente os não classificados. Sem pesquisa extra, sem regras por assunto. Diagnóstico de recuperação distingue categoria errada de evento não reutilizado. 1.297 regressões aprovadas (175 semânticas).
+- [ ] Validar v7-context-18 com serviços reais (`--contexto --ineditos`): 12/12 anteriores, descrição persistida/recuperada e 11/11 inéditos, sem regressões de consulta e persistência; após aprovação, o usuário fará novos testes orgânicos.
+- [x] Relatório real v7-context-18 (134810): preservar `7db35f6`. 12/12, descrição persistida e recuperada, 9/11 inéditos; dois classificadores isolados, Frankenstein em Filmes e séries e Austrália em Cidades. Recuperação correta do evento de literatura; nenhuma nova pesquisa offline.
+- [x] v7-context-19: classificar por entidade/escopo/propriedade com trecho comprovado, tipo semântico antes do caminho, catálogo legível e rejeição de contradição explícita entre tipo e pasta. Validador exige também `baseline_classification_checks`, sem modificar os 12 critérios anteriores. 1.299 regressões aprovadas (177 semânticas).
+- [x] Validação real v7-context-19 no PC (relatório 135922): **APROVADO** em 12/12 critérios anteriores, 11/11 inéditos, 5/5 classificações originais, descrição persistida/recuperada, zero pesquisas e gravações na recuperação. Frankenstein em Educação/Literatura e Austrália em Geografia/Países. Preservar o checkpoint de código `b3b245a`.
+- [ ] Novos testes orgânicos diretamente na AlexIA pelo usuário, preservando a v19 e registrando eventuais falhas reais antes de qualquer correção. A aprovação da amostra não substitui os 100 testes manuais nem comprova a meta global de 98%.
+- [x] Teste orgânico posterior à v19: registrar falhas de elipses e continuidade, prefixo de contestação, busca em lote, entidade homônima e apresentação das fontes.
+- [x] v7-context-20: melhorar vínculo contextual, pistas de tipo, recuperação por atributo, consultas alternativas e apresentação concisa; preservar checkpoint v19, catálogo, validação das provas e orçamento de inferência/pesquisa. 1.303 testes Python (181 semânticos) e 63 JavaScript aprovados.
+- [ ] Validar v20 no PC com Qwen3.5-4B/Tavily reais (`--contexto --ineditos`), mantendo 12/12, 11/11 e 5/5; retestar perguntas orgânicas, verificar aprendizado e recuperação pelo evento SINAPSE e conferir apresentação sem URLs duplicadas. Não declarar P04 concluída pela bateria automatizada.
+- [x] Relatório real v20 (142608): 10/12, 3/5 verificações de classificação longitudinal, inéditos bloqueados; título separado indevidamente, atributo sem confirmação independente e recuperação ignorada após reinício. Preservar v19 como referência real.
+- [x] v7-context-21: identidade explícita de títulos alternativos, escopo contextual, bloqueio de conversa livre para introdução factual, confirmação de atributo comum após nova evidência; restaurar prompts v19 quando as pistas novas não se aplicam e preservar apresentação v20. 1.307 testes Python aprovados (185 semânticos).
+- [ ] Validar v21 com Qwen/Tavily reais (`--contexto --ineditos`) exigindo 12/12, descrição/recuperação após reinício, 11/11 adicionais e 5/5 classificações; repetir os testes orgânicos anteriores e verificar eventos. Não alterar os limites ou as regras de privacidade/validação.
+- [x] Relatório real v21 (144002): 12/12 e 5/5; descrição e personalidade aprendidas, descrição recuperada com zero inferências/pesquisas. 8/11 inéditos por agradecimento que criou evento indevido e afetou continuidade/recuperação; escopo de artigo "A" observado. Preservar `72c21f6`.
+- [x] v7-context-22: isolar agradecimentos inequívocos da memória factual, preservar evento/âncora, rejeitar artigos como escopo sem qualificador explícito, manter apresentação e critérios da v21. Regressão integral simulada 12/12 + 11/11 + 5/5; 1.310 testes Python (188 semânticos).
+- [ ] Validar v22 com Qwen/Tavily reais (`--contexto --ineditos`): exigir 12/12, 11/11, 5/5, descrição recuperada após reinício, agradecimento sem pesquisa/escrita e mesmo evento nas recuperações. A validação orgânica e a meta dos 100 testes manuais permanecem pendentes.
+
+- [ ] P04 v23: validar as regressões orgânicas de pesquisa, descrição, recuperação parcial e consistência local/híbrido (`--contexto --ineditos --regressoes`), sem mudar os critérios anteriores (12/11/5). Reutilizar somente evidências vigentes com nova validação; manter integridade do acervo v22 e corrigir registros antigos mediante evidência.
+- [ ] Melhoria visual solicitada: compactar os cartões de fontes (preferência do usuário: cerca de 70% menores nas duas dimensões), preservando legibilidade e links. Após validação cognitiva.
+- [x] Relatório real v23: 12/12, 5/5 e 9/11; confirmação de fonte insuficiente no lote, recuperação local parcial explícita; três regressões novas não executadas. Preservar `e82e78b`.
+- [ ] v24: restaurar ranking por evidência, confirmação complementar por editor distinto e executar 12/11/5 + 3 regressões com Qwen/Tavily reais. Não alterar conhecimentos existentes nem reduzir os requisitos de validação.

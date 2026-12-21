@@ -24,7 +24,7 @@ def _normalized(text: str) -> str:
 # The target and ALL remaining modifiers must still be understood.
 _COURTESY = r"(?:por favor|por gentileza|pfv?|se puder)"
 _LEADING = re.compile(
-    r"^(?:(?:agora|entao|enfim|hum+|hmm+|bom|bem|certo|vamos la|se possivel|" + _COURTESY + r")\s*[,;:]?\s+|"
+    r"^(?:(?:agora|entao|enfim|em fim|hum+|hmm+|bom|bem|certo|vamos la|se possivel|" + _COURTESY + r")\s*[,;:]?\s+|"
     r"(?:(?:tenho|farei|vou fazer|quero fazer|gostaria de fazer)\s+(?:uma\s+)?"
     r"pergunta(?:\s+(?:simples|rapida|facil))?|uma\s+pergunta(?:\s+(?:simples|rapida|facil))?)"
     r"\s*[,;:]\s*)"

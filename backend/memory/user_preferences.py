@@ -8,6 +8,7 @@ import unicodedata
 from typing import Any
 
 from backend.analysis.question_analyzer import QuestionAnalysis
+from backend.analysis.dialogue_style import response_line_preference
 
 
 MAX_PREFERENCE_LENGTH = 1200
@@ -70,18 +71,22 @@ def persist_explicit_user_preference(
     """Store only preferences introduced with an explicit declaration marker."""
     if not isinstance(content, str):
         return False
-    match = _PREFERENCE_DECLARATION.match(content.strip())
-    if match is None:
-        return False
-
-    instruction = " ".join(match.group("instruction").split()).strip()
-    if not instruction or len(instruction) > MAX_PREFERENCE_LENGTH:
-        return False
-
-    identity = _preference_identity(instruction)
-    if identity is None:
-        return False
-    preference_key, scope = identity
+    line_limit = response_line_preference(content)
+    if line_limit:
+        preference_key, scope = "global.response_length", "global"
+        instruction = (f"Responda por padrão em no máximo {line_limit} linhas, com concisão, "
+                       "salvo solicitação de mais detalhes ou necessidade de esclarecimento.")
+    else:
+        match = _PREFERENCE_DECLARATION.match(content.strip())
+        if match is None:
+            return False
+        instruction = " ".join(match.group("instruction").split()).strip()
+        if not instruction or len(instruction) > MAX_PREFERENCE_LENGTH:
+            return False
+        identity = _preference_identity(instruction)
+        if identity is None:
+            return False
+        preference_key, scope = identity
     db.execute(
         """
         INSERT INTO user_preferences(
@@ -157,3 +162,10 @@ def get_active_user_preferences(
         """
     ).fetchall()
     return [dict(row) for row in rows]
+
+def active_response_line_limit(db: sqlite3.Connection) -> int | None:
+    row = db.execute(
+        "SELECT instruction FROM user_preferences WHERE preference_key='global.response_length' AND status='active'"
+    ).fetchone()
+    match = re.search(r"no máximo (\d{1,2}) linhas", row[0]) if row else None
+    return int(match[1]) if match and 1 <= int(match[1]) <= 20 else None

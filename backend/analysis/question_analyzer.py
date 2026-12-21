@@ -11,7 +11,9 @@ from backend.analysis.conversation_requests import local_intent, python_builtin_
 from backend.analysis.music_requests import music_request
 from backend.memory.message_retrieval import history_request
 from backend.analysis.known_sites import SUMMARY, company_site, site_target
-from backend.analysis.research_intent import information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, contextual_place_query, place_summary_request
+from backend.analysis.dialogue_style import brief_request, recent_brief_request, method_followup, subject_history
+from backend.analysis.dialogue_style import response_line_preference
+from backend.analysis.research_intent import geographic_clarification, beach_correction, information_request, current_information_request, request_frame, historical_detail_request, public_place_fact_request, public_profile_request, contextual_place_query, place_summary_request
 from backend.analysis.display_artifact import display_reply
 from backend.analysis.text_formatting import color_followup_anchor, color_followup_candidate, chat_color_reply
 from backend.analysis.text_art import (
@@ -374,6 +376,19 @@ def analyze_question(
             external_search_prohibited=denied, requires_factual_evidence=True,
         )
 
+    if re.fullmatch(
+        r"(?:(?:vc|voce) )?(?:tem (?:mesmo )?certeza(?: disso| dessa resposta)?|"
+        r"(?:pode |poderia )(?:conferir|verificar|revisar)(?: isso| a resposta)?"
+        r"(?: de novo| novamente)?|(?:confira|verifique|revise) (?:de novo|novamente|a resposta))",
+        " ".join(text.split()).strip(" ?!."),
+    ) or beach_correction(raw_question, history, cited=True):
+        return QuestionAnalysis(
+            intent="answer_review", topic="research_provenance",
+            requires_conversation_context=True, requires_current_information=False,
+            requires_web_search=False, explicit_search_requested=False,
+            preference_scope=None, reasoning_mode="fast", guidance=(),
+        )
+
     if is_research_audit_question(raw_question):
         return QuestionAnalysis(
             intent="research_audit", topic="research_provenance",
@@ -401,6 +416,12 @@ def analyze_question(
     clock_text = re.sub(r"^(?:por favor,|me ajuda:|tenho uma duvida:)\s*", "", clock_text)
     clock_text = re.sub(r"(?:,\s*(?:por favor|obrigad[oa])|\s*\(se puder\))$", "", clock_text)
     direct = "history_recall" if history_request(raw_question) else local_intent(clock_text, raw_question)
+    if not direct and brief_request(clock_text):
+        direct = "brief_request"
+    if not direct and geographic_clarification(raw_question, history):
+        direct = "geographic_clarification"
+    if not direct and beach_correction(raw_question, history):
+        direct = "beach_correction"
     if not direct and chat_color_reply(raw_question, history) is not None:
         direct = "chat_color_capability"
     if not direct and python_builtin_case_reply(raw_question, history) is not None:
@@ -421,7 +442,7 @@ def analyze_question(
     if direct:
         return QuestionAnalysis(
             intent=direct, topic="local_reply",
-            requires_conversation_context=direct in ("history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact", "chat_color_capability"),
+            requires_conversation_context=direct in ("geographic_clarification", "beach_correction", "history_recall", "recall_framework", "recall_database", "recall_project_summary", "recall_speaker_project", "recall_speaker", "site_request", "video_followup", "text_art_revision", "text_art_edit", "display_artifact", "chat_color_capability"),
             requires_current_information=False, requires_web_search=False,
             explicit_search_requested=False, preference_scope=None, reasoning_mode="fast",
             guidance=("Use apenas informações locais confirmadas para este pedido.",),
@@ -453,6 +474,7 @@ def analyze_question(
 
     is_preference_setting = bool(
         re.match(r"\s*quero\s+estabelecer\s+(?:uma\s+)?preferencia\s*:", text)
+        or response_line_preference(raw_question)
     )
     has_channel_reference = bool(re.search(r"\b(?:canal|canais)\b", text))
     explicit_youtube_reference = "youtube" in text and has_channel_reference
@@ -826,7 +848,8 @@ def analyze_question(
     requires_factual_evidence = (
         topic == "general" and not is_identity and not is_preference_setting
         and not is_logic and not project_name and not own_project_name_query
-        and (historical_detail_request(text) or public_place_fact_request(text) or place_query is not None)
+        and (historical_detail_request(text) or public_place_fact_request(text)
+             or public_profile_request(text) or place_query is not None)
     )
     is_objective_fact_lookup = (
         topic == "general"
@@ -1071,6 +1094,8 @@ def analyze_question(
             "já declarados; não trate uma pergunta de acompanhamento como independente quando depender da "
             "mensagem anterior. Não repita automaticamente uma explicação anterior: confirme a coerência do mecanismo e das ressalvas."
         )
+    if recent_brief_request(history):
+        guidance.append("Seja breve, salvo pedido atual de detalhes. Não acrescente listas ou sugestões não pedidas.")
     if requires_factual_evidence:
         guidance.append(
             "Para este pedido factual específico, use apenas fatos sustentados pelas evidências "
@@ -1145,7 +1170,7 @@ def _implicit_previous_choice(text: str) -> bool:
 
 def _refers_to_latest_explanation(question: str) -> bool:
     text = " ".join(_normalize(question).split())
-    if SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
+    if method_followup(question) or SUMMARY.fullmatch(text.rstrip(" ?!.")) or _implicit_previous_choice(text):
         return True
     if re.fullmatch(
         r"(?:pode explicar melhor|explica melhor|como assim|qual deles|qual dessas|"
@@ -1177,6 +1202,8 @@ def select_relevant_history(
     if not history or analysis.intent in {"greeting", "local_date_request", "local_time_request"}:
         return []
 
+    if analysis.requires_conversation_context and _refers_to_latest_explanation(current_question):
+        history = subject_history(history)
     turns: list[list[dict[str, str]]] = []
     current_turn: list[dict[str, str]] = []
 

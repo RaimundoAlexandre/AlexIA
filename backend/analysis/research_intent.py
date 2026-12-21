@@ -10,14 +10,16 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-_DISCOURSE = re.compile(r"^(?:(?:agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
+from backend.analysis.dialogue_style import style_only
+
+_DISCOURSE = re.compile(r"^(?:(?:alem disso|agora|entao|enfim|bom|bem|e|por hoje|por favor|pf)\s*[,;:]?\s+)+")
 _QUERY = re.compile(
     r"^(?:(?:eu\s+)?(?:quero|preciso|gostaria)\s+(?:de\s+)?(?:saber|conhecer)\s+|"
     r"(?:(?:vc|voce)\s+)?(?:(?:pode|poderia|consegue)\s+)?"
     r"(?:qual|quais|quanto|quantos|quanta|quantas|quem|quando|onde|"
     r"em que ano|que horas|que dia|o que aconteceu|o que esta acontecendo|vai chover|vai fazer (?:frio|calor)|chovera|"
     r"como (?:esta|estao|anda|andam)|e verdade que|"
-    r"(?:me\s+)?(?:diga|dizer|informe|informar|conte|contar|fale|falar|mostre|mostrar)|"
+    r"(?:me\s+)?(?:diga|di[zs]er|informe|informar|conte|contar|fale|falar|mostre|mostrar)|"
     r"explique|explicar|liste|listar|compare|comparar|verifique|verificar|pesquise|pesquisar|procure|busque|encontre|localize|faca uma pesquisa|realize uma pesquisa))\b"
 )
 # Display requests can mention information-like words as literal content.
@@ -89,8 +91,8 @@ def historical_detail_request(text: str) -> bool:
 
 
 _PLACE_LOOKUP = re.compile(
-    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?(?:conhece|(?:me )?(?:fale|falar|conte|contar|diga|dizer) (?:um pouco )?sobre|"
-    r"o que (?:(?:voce|vc) )?sabe sobre) (?:a |o )?"
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia) )?(?:conhece |(?:me )?(?:fale|falar|conte|contar|diga|di[zs]er) (?:um pouco )?(?:sobre (?:a |o )?|da |do |de )|"
+    r"o que (?:(?:voce|vc) )?sabe sobre (?:a |o )?)"
     r"(?:cidade|municipio) (?:de |do |da )?(?P<place>[^?!;]{2,100})[?!.]*$"
 )
 
@@ -165,6 +167,13 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
     query = request_frame(text).strip(" ?!.")
     query = re.sub(r"^(?:(?:eu )?(?:quero|gostaria|preciso) que (?:(?:voce|vc) )?)", "", query)
     query = re.sub(r"^(?:(?:eu )?gostaria de )(?=(?:saber|conhecer|me falar))", "", query)
+    query = re.sub(r"^(?:eu )?(?:queria|quero|gostaria de) saber se (?=(?:(?:vc|voce) )?conhece )", "", query)
+    inverted = re.fullmatch(
+        r"(?:e )?((?:a cidade|o municipio) de [a-z '-]{2,85}?),? (?:(?:vc|voce) )?conhece", query)
+    if inverted:
+        query = "conhece " + inverted[1]
+    if query.startswith("praias da cidade de "):
+        query = "conhece a cidade de " + query[len("praias da cidade de "):]
     explicit = _PLACE_LOOKUP.fullmatch(query)
     named = _NAMED_LOOKUP.fullmatch(query)
     match = explicit or named
@@ -198,15 +207,45 @@ def public_place_subject(text: str) -> tuple[str, str] | None:
             return None
         if re.search(r"\b(?:eu|voce|vc|moro|resido|nasci|estou|trabalho|endereco|nome)\b", place):
             return None
-        if not state and place not in index:
+        if place not in index:
+            return None
+        if state and state not in index[place]:
             return None
     if not state and len(index.get(place, ())) == 1:
         state = index[place][0]
     return place, state
 
 
+
+_PUBLIC_PROFILE = re.compile(
+    r"^(?:(?:voce|vc) )?(?:(?:pode|poderia|consegue) )?"
+    r"(?:(?:me )?(?:diga|di[zs]er|informe|informar) )?"
+    r"quem foi (?P<name>[a-z][a-z '\-]{1,75})[?!.]*$"
+)
+_PUBLIC_WORK = re.compile(
+    r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|falar) (?:um pouco )?sobre) "
+    r"(?:o |a )?(?:anime|manga|filme|serie|jogo) (?P<name>[a-z0-9][a-z0-9 :'-]{1,90})[?!.]*$"
+)
+
+
+def public_profile_subject(text: str) -> str | None:
+    """Explicit named public biography or work query; not a personal referent."""
+    query = request_frame(normalize_place_text(text))
+    match = _PUBLIC_PROFILE.fullmatch(query) or _PUBLIC_WORK.fullmatch(query)
+    if not match or _NON_PUBLIC_HISTORY.search(query):
+        return None
+    if re.search(r"\b(?:meu|minha|meus|minhas|nosso|nossa|seu|sua|"
+                 r"ele|ela|esse|essa|aquele|aquela|isso|aqui|projeto|ficticio|"
+                 r"primeiro|primeira|ultimo|ultima|que|qual|quem)\b", match["name"]):
+        return None
+    return match["name"]
+
+def public_profile_request(text: str) -> bool:
+    return public_profile_subject(text) is not None
+
+
 def public_place_fact_request(text: str) -> bool:
-    return public_place_subject(text) is not None
+    return public_place_subject(text) is not None or _catalogued_followup(text, None) is not None
 
 
 # Bare names are ambiguous without an established topic. Infer a locality
@@ -214,6 +253,155 @@ def public_place_fact_request(text: str) -> bool:
 _BARE_PLACE = re.compile(
     r"^(?:(?:voce|vc) )?(?:conhece|(?:me )?(?:fale|conte|diga) (?:um pouco )?sobre)"
     r" (?P<place>[^\W\d_]+)(?:\s+(?:e )?(?:pf|por favor)[, ]*resuma)?[?!.]*$",
+    re.IGNORECASE,
+)
+
+
+_SHORT_CITY = re.compile(r"e (?:a cidade de )?([\w'-]+(?: [\w'-]+){0,7})[?!.]*")
+_BEACH_REQUEST = re.compile(
+    r"(?:(?:vc|voce) )?(?:(?:pode|poderia) )?(?:me )?"
+    r"(?:conhece|sabe|cite|listar?|liste|quais sao|tem|fale|falar|conte|diga|recomenda|recomende|recomendar|indica|indique|indicar) "
+    r"(?:(?:sobre |de )?(?:alguma|algumas|uma|as|das|duas) |sobre )?"
+    r"praias? (?:de |da cidade de |do municipio de |em |nessa |dessa )?"
+    r"(?P<where>[a-z'-]+(?: [a-z'-]+){0,7}?)(?: agora)?[?!.]*"
+)
+_RECALL_CITY = re.compile(
+    r"(?:a gente acabou de falar|acabamos de falar) (?:de|sobre) "
+    r"([a-z'-]+(?: [a-z'-]+){0,7}?),? (?:(?:vc|voce) )?lembra[?!.]*"
+)
+_CORRECT_CITY = re.compile(
+    r"(?:(?:entao|de novo|novamente),? )?"
+    r'(?:quando falei,? ["“](?P<quote>[^"”]{1,100})["”],? )?'
+    r"(?:eu )?(?:estou|estava|tava|to) me referindo (?:a|ao) "
+    r"(?P<name>[a-z'-]+(?: [a-z'-]+){0,7})[?!.]*"
+)
+
+
+def _correction_target(text):
+    match = _CORRECT_CITY.fullmatch(text)
+    if match and (not match["quote"] or _BEACH_REQUEST.fullmatch(match["quote"])):
+        return match["name"]
+    return None
+
+
+def _recent_user_texts(history):
+    for message in reversed((history or [])[-10:]):
+        if message.get("role") == "user":
+            value = message.get("content") or ""
+            if len(value) > 500:
+                break
+            yield normalize_place_text(value)
+
+
+def _catalogued_followup(question, history):
+    original = normalize_place_text(question)
+    text = request_frame(original)
+    text = re.sub(r"^(?:eu )?(?:queria|quero|gostaria de) saber se ", "", text)
+    # A user answering a location clarification supplies a public search
+    # target, not a new personal biographical fact.
+    declaration = re.match(r"^(?:eu )?(?:sou de|soud e|moro em|resido em) ([a-z '-]+?)(?:[,.;]| e |$)", text)
+    if declaration:
+        prior = next(_recent_user_texts(history), "")
+        if re.search(r"\b(?:praias?|passeio|visitar)\b", prior):
+            place = public_place_subject("conhece a cidade de " + declaration[1])
+            if place and place[1]:
+                return f"Praias da cidade de {place[0].title()}, {place[1].upper()}"
+    beach = _BEACH_REQUEST.fullmatch(text)
+    short = _SHORT_CITY.fullmatch(original)
+    correction = _correction_target(original)
+    if not (beach or short or correction):
+        return None
+    index = municipality_index()
+
+    def resolved(name, state=None):
+        states = index.get(name, ())
+        if not state and len(states) == 1:
+            state = states[0]
+        if state not in states:
+            return None
+        prefix = "Praias da cidade de" if beach or correction else "Me fale sobre a cidade de"
+        return f"{prefix} {name.title()}, {state.upper()}"
+
+    if beach and beach["where"] not in {"la", "cidade"}:
+        location = public_place_subject("conhece a cidade de " + beach["where"])
+        return resolved(*location) if location else None
+    target = short[1] if short else None
+    # Traverse only recognized, adjacent user turns. A formatting preference
+    # doesn't introduce a different subject. Never inherit generated details.
+    for prior in _recent_user_texts(history):
+        if style_only(prior):
+            continue
+        if correction:
+            if _RECALL_CITY.fullmatch(prior):
+                continue
+            if not _BEACH_REQUEST.fullmatch(prior):
+                return None
+            place = public_place_subject("conhece a cidade de " + correction)
+            return resolved(*place) if place else None
+        corrected = _correction_target(prior)
+        if corrected:
+            place = public_place_subject("conhece a cidade de " + corrected)
+            return resolved(target) if target else (resolved(*place) if place else None)
+        prior_beach = _BEACH_REQUEST.fullmatch(prior)
+        if prior_beach:
+            if prior_beach["where"] in {"la", "cidade"}:
+                continue
+            return resolved(target or prior_beach["where"])
+        anchor = public_place_subject(prior)
+        if anchor and anchor[1] in index.get(anchor[0], ()):
+            return resolved(target) if target else resolved(*anchor)
+        prior_short = _SHORT_CITY.fullmatch(prior)
+        if not prior_short or prior_short[1] not in index:
+            break
+        target = target or prior_short[1]
+    return None
+
+
+def geographic_clarification(question, history):
+    if len(question) > 160:
+        return None
+    text = normalize_place_text(question)
+    if _correction_target(text) and not _catalogued_followup(question, history):
+        for prior in _recent_user_texts(history):
+            if _RECALL_CITY.fullmatch(prior) or style_only(prior):
+                continue
+            if _BEACH_REQUEST.fullmatch(prior):
+                return "Qual é o município e a sigla do estado? Preciso confirmar o lugar antes de listar praias."
+            break
+    if _BEACH_REQUEST.fullmatch(text) and not _catalogued_followup(question, history):
+        return "De qual município e estado você quer conhecer as praias?"
+    recall = _RECALL_CITY.fullmatch(text)
+    if recall and recall[1] in municipality_index():
+        for prior in _recent_user_texts(history):
+            if style_only(prior) or _BEACH_REQUEST.fullmatch(prior):
+                continue
+            short = _SHORT_CITY.fullmatch(prior)
+            anchor = public_place_subject(prior)
+            if (short and short[1] == recall[1]) or (anchor and anchor[0] == recall[1]):
+                return f"Sim, você estava falando de {recall[1].title()}."
+            break
+    return None
+
+
+def beach_correction(question, history, *, cited=False):
+    """Withdraw unsupported details without treating a correction as a source."""
+    if not history or len(question) > 500:
+        return False
+    text = normalize_place_text(question)
+    if not re.match(r"(?:(?:vc|voce) )?tem certeza (?:de )?que (?:existem )?(?:essas|estas) praias\b|"
+                    r"quando falei de la (?:eu )?(?:estava|tava) me referindo a .+\bpraias?\b", text):
+        return False
+    if re.search(r"\b(?:pesquise|busque|confirme|verifique|fontes?)\b", text):
+        return False
+    last = history[-1]
+    previous = normalize_place_text(last.get("content") or "")
+    return (last.get("role") == "assistant" and bool(re.search(r"\bpraias?\b", previous))
+            and bool(re.search(r"\[\d+\]|https?://", previous)) == cited)
+
+
+_SAME_STATE = re.compile(
+    r"^e\s+(?:a cidade de\s+)?(?P<name>[\w'-]+(?:\s+[\w'-]+){0,7}?)"
+    r",?\s+(?:que fica\s+)?(?:também\s+|tambem\s+)?no mesmo estado[?!.]*$",
     re.IGNORECASE,
 )
 
@@ -229,6 +417,26 @@ def contextual_place_query(question: str, history: list[dict] | None) -> str | N
             return match.group("place")
         return None
 
+    # Use apenas o último pedido público do usuário. Nunca herde uma UF
+    # inventada pela resposta anterior nem envie o histórico para a busca.
+    same = _SAME_STATE.fullmatch(question.strip()) if len(question) <= 160 else None
+    if same:
+        previous = next((item.get("content") for item in reversed(history or [])
+                         if item.get("role") == "user"), None)
+        if not previous:
+            return None
+        anchor = public_place_subject(normalize_place_text(previous))
+        name = " ".join(same["name"].split())
+        index = municipality_index()
+        if (anchor and anchor[1] in index.get(anchor[0], ())
+                and anchor[1] in index.get(normalize_place_text(name), ())):
+            return f"Me fale sobre a cidade de {name}, {anchor[1].upper()}"
+        return None
+
+    if len(question) <= 160:
+        resolved = _catalogued_followup(question, history)
+        if resolved:
+            return resolved
     name = bare(question)
     if not name:
         return None

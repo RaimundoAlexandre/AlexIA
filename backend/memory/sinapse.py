@@ -19,12 +19,17 @@ from datetime import date
 from threading import RLock
 from pathlib import Path
 
+from backend.analysis.dialogue_style import method_followup, subject_history
+from backend.analysis.context_evidence import SHORT_LOCAL_HEADER
 from backend.analysis.cognitive_coordinator import is_research_complement_candidate
 from backend.analysis.question_analyzer import QuestionAnalysis, _refers_to_latest_explanation
 from backend.core.paths import DATA_DIR
 from backend.memory import concepts, specialists
 from backend.memory.knowledge_governance import approved_rows as _approved
 from backend.memory.knowledge_publication import read_active_snapshot
+from backend.memory.knowledge_taxonomy import (
+    LEGACY_AREAS, legacy_record_location, require_legacy_area,
+)
 
 logger = logging.getLogger(__name__)
 PACKS = Path(__file__).with_name("conhecimento")
@@ -40,6 +45,9 @@ ROUTES = {
     "matematica": {"media", "hipotenusa", "pitagoras", "mediana", "isqrt", "raiz"},
     "dados": {"sqlite", "sqlite3", "fts5"},
 }
+if ROUTES.keys() != LEGACY_AREAS:
+    raise RuntimeError("Rotas SINAPSE divergentes do catálogo de pacotes")
+
 MAX_CHARS = 750
 MAX_AREAS = 2
 MAX_RECORDS = 2
@@ -56,6 +64,10 @@ class Reference:
     reviewed: str
     claim: str
     value: str
+
+    @property
+    def category_path(self) -> tuple[str, str] | None:
+        return legacy_record_location(self.area, self.key)
 
 
 def _normalize(text: str) -> str:
@@ -115,6 +127,7 @@ def _prepare(area: str, packs: Path, indexes: Path, *, raw: bytes | None = None)
     # Read the approved pack on every relevant lookup. FAT timestamps and file
     # sizes cannot reliably distinguish revisions. Keep only the latest snapshot
     # per location, so A -> B -> A also rebuilds the correct index.
+    require_legacy_area(area)
     key = (area, packs, indexes)
     with _PREPARED_LOCK:
         try:
@@ -277,7 +290,8 @@ def _inherited_operation(question: str, history: list[dict] | None) -> tuple[str
     if not isinstance(previous, str) or len(previous) > 1500 or "```" in previous:
         return None
     prior = _terms(previous)
-    if _other_language(previous, prior):
+    if (_other_language(previous, prior)
+            or prior & {"postgresql", "postgres", "mysql", "mariadb", "oracle", "duckdb", "sqlserver"}):
         return None
     domains = {domain for domain, aliases in _CONTEXT_ALIASES.items() if prior & aliases}
     if len(domains) != 1:
@@ -293,7 +307,9 @@ def _inherited_operation(question: str, history: list[dict] | None) -> tuple[str
         rf"\b{re.escape(operation)}\s*\(\s*([a-z_][a-z0-9_]{{1,63}})\s*\)",
         _normalize(previous),
     )) - {"null", "true", "false", "none", "valor", "valores", "coluna", "dados"}
-    if not arguments & _terms(question):
+    # An explicit request for the method may reuse a unique operation as
+    # evidence only. The specialist still requires its own exact arguments.
+    if not method_followup(question) and not arguments & _terms(question):
         return None
     return domain, operation
 
@@ -418,7 +434,9 @@ def retrieve(question: str, *, today: date | None = None, domain_hint: str | Non
         raise ConflictingSources("contrato de verificação local")
     hits.sort(key=lambda item: (-item[0], item[1].area, item[1].key))
     if len(hits) > MAX_RECORDS and hits[MAX_RECORDS - 1][0] == hits[MAX_RECORDS][0]:
-        return []
+        cutoff = hits[MAX_RECORDS][0]
+        # Preserva apenas resultados estritamente acima do empate no corte.
+        return [ref for score, ref in hits[:MAX_RECORDS] if score > cutoff]
     return [ref for score, ref in hits[:MAX_RECORDS]]
 
 
@@ -426,6 +444,13 @@ def retrieve(question: str, *, today: date | None = None, domain_hint: str | Non
 class Consultation:
     context: str = ""
     verified_answer: str | None = None
+
+
+_SOURCE_SUFFIX = re.compile(
+    r"(?:[.,?]\s*|\s)(?:com|cite|inclua|mostre|indique)\s+(?:(?:a|as)\s+)?"
+    r"(?:fontes?|refer[eê]ncias?|documenta[cç][aã]o)(?:\s+oficia(?:l|is))?[.?]?\s*$",
+    re.IGNORECASE,
+)
 
 
 def consult(question: str, analysis: QuestionAnalysis, *,
@@ -438,6 +463,7 @@ def consult(question: str, analysis: QuestionAnalysis, *,
             and not (analysis.explicit_search_requested or analysis.requires_web_search
                      or analysis.requires_current_information)):
         return Consultation()
+    history = subject_history(history)
     domain = _contextual_domain(question, history)
     retrieval_question = question
     inherited = None
@@ -478,7 +504,9 @@ def consult(question: str, analysis: QuestionAnalysis, *,
         # A busca tolera caixa e acentos. A verificação preserva identificadores
         # sensíveis a maiúsculas, sinais e expoentes, inclusive na expressão original.
         # Não altere identificadores SQL por normalização Unicode antes da conferência.
-        verified = (specialists.verify(question, _normalize(question), areas, keys)
+        requested = _SOURCE_SUFFIX.search(question) if ordinary and domain is None else None
+        expression = question[:requested.start()] if requested else question
+        verified = (specialists.verify(expression, _normalize(expression), areas, keys)
                     if ordinary and domain is None else None)
         if inherited == ("sqlite", "count"):
             previous = next((m.get("content", "") for m in reversed(history or [])
@@ -493,15 +521,26 @@ def consult(question: str, analysis: QuestionAnalysis, *,
     if "ssd-interface" in keys:
         hints += " Distinga protocolo e formato; não invente velocidades nem confunda Gb/s e GB/s."
     header = f"{_HEADER} {hints}"
+    records = [f"[{ref.area}/{ref.key}, revisão {ref.reviewed}] {ref.note} {ref.source}"
+               for ref in refs]
     lines = [header]
-    for ref in refs:
-        line = f"[{ref.area}/{ref.key}, revisão {ref.reviewed}] {ref.note} {ref.source}"
+    for line in records:
         if len("\n".join(lines + [line])) <= MAX_CHARS:
             lines.append(line)
+    if not verified and len(lines) - 1 < len(records):
+        # Antes de perder uma nota, reduza apenas as orientações auxiliares.
+        for candidate_header in (f"{SHORT_LOCAL_HEADER} {hints}", SHORT_LOCAL_HEADER):
+            candidate = [candidate_header, *records]
+            if len("\n".join(candidate)) <= MAX_CHARS:
+                lines = candidate
+                break
     if verified:
-        names = {"programacao": "programação", "matematica": "matemática", "dados": "SQLite", "hardware": "hardware", "windows": "Windows", "fisica": "física"}
-        sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
-        answer = f"{verified}\n\nSINAPSE · Referências locais · {sources}"
+        answer = verified
+        if requested or areas - {"matematica", "programacao"}:
+            names = {"programacao": "programação", "matematica": "matemática",
+                     "dados": "SQLite", "hardware": "hardware", "windows": "Windows", "fisica": "física"}
+            sources = " · ".join(dict.fromkeys(f"[{names[ref.area]}]({ref.source})" for ref in refs))
+            answer += f"\n\nFontes · {sources}"
         # Manter a procedência no diagnóstico da consulta, fora da geração.
         provenance = "\n".join(f"[{r.area}/{r.key}, revisão {r.reviewed}] {r.source}" for r in refs)
         extra = f"{header} Verificação local: {verified.replace(chr(10), ' ')}\n{provenance}"

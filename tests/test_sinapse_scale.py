@@ -6,10 +6,10 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
 from collections import Counter
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.core import database
 from backend.memory import sinapse
@@ -52,7 +52,7 @@ def cases(i):
     )
 
 
-class SinapseScaleTests(TestCase):
+class SinapseScaleTests(OfflineRouteTestCase):
     def test_1000_messages_with_real_backend_and_independent_oracles(self):
         family_counts = Counter()
         failures = []

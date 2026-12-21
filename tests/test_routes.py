@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.api.routes import ConfigInput, FeedbackInput, MessageInput
 from backend.providers.local import LocalModelError
@@ -21,7 +22,7 @@ from backend.core.feedback import ensure_feedback_schema
 from backend.core.feedback_learning import ensure_feedback_learning_schema
 
 
-class MessagePersistenceTests(unittest.TestCase):
+class MessagePersistenceTests(OfflineRouteTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp_dir.name) / "test.sqlite3"
@@ -279,7 +280,7 @@ class MessagePersistenceTests(unittest.TestCase):
               patch.object(routes, "generate_local_reply", return_value=(
                   "Fortaleza é a capital do Ceará. [[SRC:S01]]\n\nFonte: [Site oficial](" + official + ")"))):
             result = routes.send_message(1, MessageInput(content="o primeiro link não faz sentido algum o link oficial: " + official))
-            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official)
+            search.assert_called_once_with("Me fale sobre a cidade de fortaleza, CE", topic="general", requested_page=official, fresh=True)
             self.assertIn("Fortaleza é a capital do Ceará. [1]", result["assistant_message"])
             self.assertNotIn("Fonte: ", result["assistant_message"])
             self.assertEqual(result["research_metadata"]["place_target"], ["fortaleza", "ce"])
@@ -600,9 +601,8 @@ class MessagePersistenceTests(unittest.TestCase):
             answer = direct["assistant_message"]
             self.assertIn("A hipotenusa mede **13**", answer)
             self.assertIn("math.hypot(5, 12)", answer)
-            self.assertIn("SINAPSE", answer)
-            self.assertIn("[matemática]", answer)
-            self.assertIn("[programação]", answer)
+            self.assertNotIn("SINAPSE", answer)
+            self.assertNotIn("https://", answer)
             self.assertTrue(routes.validate_python_answer(answer, question).passed)
             model.assert_called_once()
             search.assert_not_called()

@@ -138,8 +138,13 @@ def check_answer(case, answer):
         return answer is None
     if not isinstance(answer, str) or len(answer) > 16000:
         return False
-    body, separator, source = answer.partition("\n\nSINAPSE · Referências locais · ")
-    if not separator or "https://" not in source:
+    body, separator, source = answer.partition("\n\nFontes · ")
+    if "https://" in body or "SINAPSE" in body:
+        return False
+    if oracle in {"unit", "count"}:
+        if not separator or "https://" not in source:
+            return False
+    elif separator:
         return False
     try:
         if oracle == "number":

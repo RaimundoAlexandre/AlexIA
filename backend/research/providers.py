@@ -18,7 +18,7 @@ from typing import Any
 
 from backend.analysis.known_sites import OFFICIAL_DOMAIN_ALIASES as _OFFICIAL_DOMAIN_ALIASES
 from backend.analysis.music_requests import music_request, phrase_matches, safe_label, spotify_title_artist, spotify_track_url
-from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES
+from backend.analysis.research_intent import public_place_subject, BRAZILIAN_STATES, municipality_index
 from backend.core.paths import ROOT_DIR
 from backend.research.cache import ResearchCache, cache_allowed, cache_key
 from backend.research.foundation import _FOUNDATION_LOOKUP, _foundation_years, _opening_years
@@ -1359,6 +1359,17 @@ def _research_query_terms(query: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(term for term in terms if len(term) > 2 and term not in stopwords))
 
 
+_AUTHOR_TERMS = {"criador", "criadora", "creator", "autoria", "criacao", "desenvolvedor"}
+_AUTHOR_WORDS = re.compile(r"\b(?:criad[oa]s?|criou|criador[a]?|created|creator|designed|"
+                           r"desenvolvid[oa]|desenvolveu|developed|written by|invented|authored)\b")
+
+
+def evidence_coverage(text, terms):
+    normalized = _normalized_search_text(text)
+    return sum(term in normalized or bool(term in _AUTHOR_TERMS and _AUTHOR_WORDS.search(normalized))
+               for term in terms)
+
+
 def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -> str:
     """Choose relevant page paragraphs instead of blindly taking its introduction."""
     text = str(raw_content or "").strip()
@@ -1377,8 +1388,7 @@ def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -
 
     ranked = []
     for index, paragraph in enumerate(paragraphs):
-        normalized = _normalized_search_text(paragraph)
-        matches = sum(1 for term in terms if term in normalized)
+        matches = evidence_coverage(paragraph, terms)
         if matches:
             ranked.append((matches, index, paragraph))
     if not ranked:
@@ -1403,6 +1413,7 @@ def _relevant_raw_excerpt(raw_content: str, query: str, max_chars: int = 1800) -
 def _extract_tavily_result(
     payload: dict[str, Any],
     query: str,
+    *, learning: bool = False,
 ) -> ResearchResult:
     """Normalize Tavily results while preserving query-relevant and page evidence."""
     sources: list[dict[str, Any]] = []
@@ -1423,27 +1434,36 @@ def _extract_tavily_result(
             search_content = item.get("content")
             raw_content = item.get("raw_content")
             has_page_content = isinstance(raw_content, str) and bool(raw_content.strip())
-            search_excerpt = (
-                " ".join(search_content.split())[:1800]
-                if isinstance(search_content, str) and search_content.strip()
-                else ""
-            )
-            page_excerpt = (
-                _relevant_raw_excerpt(raw_content, query, 1800)
-                if has_page_content
-                else ""
-            )
-            if search_excerpt and page_excerpt:
-                normalized_search = _normalized_search_text(search_excerpt)
-                normalized_page = _normalized_search_text(page_excerpt)
-                if normalized_search in normalized_page:
-                    content = page_excerpt
-                elif normalized_page in normalized_search:
-                    content = search_excerpt
-                else:
-                    content = search_excerpt + " " + page_excerpt
+            if learning:
+                # Select from original text before the generic truncation. A
+                # page may contain unrelated license clauses, email addresses
+                # and navigation. Only the safe, relevant sentences enter the
+                # evidence packet or cache.
+                excerpts = [_learning_excerpt(t, query) for t in (raw_content, search_content)
+                            if isinstance(t, str) and t.strip()]
+                content = max(excerpts, key=lambda t: evidence_coverage(t, _research_query_terms(query)), default="")
             else:
-                content = search_excerpt or page_excerpt
+                search_excerpt = (
+                    " ".join(search_content.split())[:1800]
+                    if isinstance(search_content, str) and search_content.strip()
+                    else ""
+                )
+                page_excerpt = (
+                    _relevant_raw_excerpt(raw_content, query, 1800)
+                    if has_page_content
+                    else ""
+                )
+                if search_excerpt and page_excerpt:
+                    normalized_search = _normalized_search_text(search_excerpt)
+                    normalized_page = _normalized_search_text(page_excerpt)
+                    if normalized_search in normalized_page:
+                        content = page_excerpt
+                    elif normalized_page in normalized_search:
+                        content = search_excerpt
+                    else:
+                        content = search_excerpt + " " + page_excerpt
+                else:
+                    content = search_excerpt or page_excerpt
             if not title or not content.strip():
                 unreadable_candidate_total += 1
                 continue
@@ -1543,6 +1563,19 @@ _TRUSTED_INDEPENDENT_PUBLISHERS = (
     "history.com",
     "encyclopedia.com",
     "theconversation.com",
+    # Editorial publishers across specialised fields. The publisher is only
+    # an eligibility gate, never proof that a particular article is relevant.
+    "sciencenews.org",
+    "wired.com",
+    "arstechnica.com",
+    "theverge.com",
+    "espn.com",
+    "variety.com",
+    "hollywoodreporter.com",
+    "ign.com",
+    "gamespot.com",
+    "eurogamer.net",
+    "animenewsnetwork.com",
     "folha.uol.com.br",
     "g1.globo.com",
     "agenciabrasil.ebc.com.br",
@@ -1622,13 +1655,19 @@ def place_overview_source(source: dict[str, Any], query: str) -> bool:
     if not place:
         return True
     query_text = _normalized_search_text(query)
-    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor)\b", query_text):
+    if re.search(r"\b(?:fauna|manejo|licitacao|edital|contrato|relatorio|plano diretor|lei|decreto|legislacao)\b", query_text):
         return True
     parsed = urllib.parse.urlparse(str(source.get("url") or ""))
-    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + parsed.path.replace("-", " ").replace("_", " "))
+    descriptor = _normalized_search_text(str(source.get("title") or "") + " " + urllib.parse.unquote(parsed.path).replace("-", " ").replace("_", " "))
+    if (parsed.hostname or "").startswith(("legislacao.", "diariooficial.")):
+        return False
+    if re.search(r"(?i)(?:^|/)(?:lei|decreto|portaria)(?:[-_ .]|n[º°])*\d", urllib.parse.unquote(parsed.path)):
+        return False
     return not bool(re.search(
         r"\b(?:plano de manejo|fauna silvestre|afugentamento|licitacao|edital|pregao|"
         r"termo de referencia|diario oficial|contrato administrativo|resgate de fauna|"
+        r"lei municipal|decreto municipal|legislacao municipal|"
+        r"municipios com a letra|mapa cultural .{0,60}prefeitura municipal|"
         r"relatorio de impacto ambiental|estudo de impacto ambiental)\b", descriptor))
 
 
@@ -1647,6 +1686,50 @@ def safe_requested_place_page(value: str) -> str | None:
     except ValueError:
         return None
     return url
+
+
+def _municipal_scope(source, query):
+    """Bind municipal authority to a catalogued city explicitly named in the request."""
+    host = _source_host(source).removeprefix("www.")
+    match = re.fullmatch(r"([a-z0-9-]+)\.([a-z]{2})\.gov\.br", host)
+    if not match:
+        return False
+    slug, uf = match.groups()
+    city = slug.replace("-", "")
+    query = _normalized_search_text(query)
+    words = re.findall(r"[a-z0-9]+", query)
+    for i in range(len(words)):
+        for n in range(1, min(7, len(words) - i) + 1):
+            name = " ".join(words[i:i+n])
+            if re.sub(r"[^a-z0-9]", "", name) == city and uf in municipality_index().get(name, ()):
+                states = municipality_index()[name]
+                return len(states) == 1 or bool(re.search(r"\b" + uf + r"\b", query))
+    return False
+
+
+def registered_page(url, subject):
+    """Accept scoped first-party or named encyclopedia pages, never arbitrary URLs."""
+    if not isinstance(url, str) or not url.isascii() or len(url) > 240:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        if (parsed.scheme != "https" or parsed.netloc != host or parsed.query or parsed.fragment
+                or not re.fullmatch(r"/[a-zA-Z0-9_./~-]+", parsed.path)
+                or ".." in parsed.path or "//" in parsed.path or query_contains_personal_data(url)):
+            return False
+        if _municipal_scope({"url": url}, subject):
+            return True
+        if host in {"pt.wikipedia.org", "en.wikipedia.org"} and parsed.path.startswith("/wiki/"):
+            title = _normalized_search_text(parsed.path[len("/wiki/"):].replace("_", " "))
+            return bool(re.search(r"(?<!\w)" + re.escape(title) + r"(?!\w)", _normalized_search_text(subject)))
+        return any((host in {domain, "www." + domain} or host in {"docs.python.org", "docs.microsoft.com"}
+                    and host == "docs." + domain)
+                   and any(re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                                     _normalized_search_text(subject)) for alias in aliases)
+                   for aliases, domain in _OFFICIAL_DOMAIN_ALIASES)
+    except ValueError:
+        return False
 
 
 def _same_requested_page(url: str, requested: str) -> bool:
@@ -1674,10 +1757,14 @@ def _official_entity_domain_match(source: dict[str, Any], query: str) -> bool:
         return False
     normalized_query = _normalized_search_text(query)
     location = public_place_subject(normalized_query)
-    if location and _municipal_domain_matches(source, *location):
+    if (location and _municipal_domain_matches(source, *location)) or _municipal_scope(source, query):
         return True
     for aliases, official_domain in _OFFICIAL_DOMAIN_ALIASES:
         if publisher != official_domain:
+            continue
+        # Hosted editors, forums and user pages do not speak for the project.
+        if _source_host(source) in {"docs.google.com", "sites.google.com", "groups.google.com",
+                                    "answers.microsoft.com", "discuss.python.org", "community.openai.com"}:
             continue
         if any(
             re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", normalized_query)
@@ -1706,6 +1793,36 @@ _RESEARCH_SOURCE_QUERY_NOISE = _OFFICIAL_DOMAIN_GENERIC_TERMS | {
 }
 
 
+def _beach_location_supported(excerpt: str, name: str) -> bool:
+    """Require a local relationship, rather than two nearby keywords."""
+    city = re.escape(name)
+    relation = re.compile(
+        rf"\bpraias? (?:de|em|do municipio de) {city}\b|"
+        rf"\b(?:em {city}|{city},? (?:tem|possui|abriga|conta com))\b"
+        r"[^.!?;]{0,72}\bpraias?\b|"
+        r"\bpraias?\b[^.!?;]{0,85}\b(?:ficam?|situadas?|localizadas?|pertencentes?) "
+        rf"(?:em |no municipio de |ao municipio de ){city}\b"
+    )
+    for sentence in re.split(r"[.!?;\n]", excerpt):
+        if name not in sentence or "praia" not in sentence:
+            continue
+        if re.search(r"\b(?:nao|fora de|saindo de|partindo de|a caminho de|rumo a)\b", sentence):
+            continue
+        if relation.search(sentence):
+            # Reject explicit references to other catalogued municipalities.
+            places = re.findall(r"\bpraias? (?:de|em) ([a-z]+(?: [a-z]+){0,6})", sentence)
+            index = municipality_index()
+            for place in places:
+                words = place.split()
+                city_name = next((candidate for n in range(len(words), 0, -1)
+                                  if (candidate := " ".join(words[:n])) in index), None)
+                if city_name and city_name != name:
+                    break
+            else:
+                return True
+    return False
+
+
 def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
     """Require topical evidence in the page, not merely a trusted publisher domain."""
     try:
@@ -1731,6 +1848,11 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         # as a substring of an unrelated institutional page.
         name_words = re.findall(r"\w+", name)
         page_words = " ".join(re.findall(r"\w+", page_text))
+        if normalized_query.startswith("praias da cidade de "):
+            # Require local beach evidence in the text, not just an official hostname.
+            excerpt = _normalized_search_text(str(source.get("snippet") or ""))
+            if not _beach_location_supported(excerpt, name):
+                return False
         if not place_overview_source(source, query):
             return False
         if not name_words or (not re.search(r"\b" + re.escape(" ".join(name_words)) + r"\b", page_words)
@@ -1748,6 +1870,9 @@ def _research_source_matches_query(source: dict[str, Any], query: str) -> bool:
         if term not in _RESEARCH_SOURCE_QUERY_NOISE
     ]
     def term_matches(term: str) -> bool:
+        # A property label need not be repeated verbatim in a factual sentence.
+        if term in _AUTHOR_TERMS and _AUTHOR_WORDS.search(page_text):
+            return True
         variants = {term, term.rstrip("s")}
         compact_page_text = re.sub(r"[^a-z0-9]", "", page_text)
         return any(
@@ -1834,14 +1959,14 @@ def _official_topical_page_match(source: dict[str, Any], query: str) -> bool:
         return False
 
     topical_markers = (
-        "history", "histor", "historia", "about", "company", "our story",
+        "history", "histor", "historia", "about", "company", "our story", "license",
         "who we are", "timeline", "heritage", "founder", "founding",
         "fundacao", "fundador", "sobre", "empresa", "quem somos",
         "documentation", "docs", "tutorial", "reference", "manual", "guide",
         "standard", "specification", "regulation", "policy", "research",
         "study", "report", "statistics", "dataset", "biography", "profile",
-        "support", "safety", "security", "press", "news", "event",
-        "a cidade", "o municipio", "municipio", "conheca",
+        "support", "safety", "security", "press", "news", "event", "faq", "origins",
+        "a cidade", "o municipio", "municipio", "conheca", "turistic", "turismo", "tourism",
     )
     return any(marker in path or marker in title for marker in topical_markers)
 
@@ -1877,11 +2002,74 @@ def _research_source_relevance(
     return round(min(1.0, 0.72 * provider_score + 0.28 * coverage + authority_bonus), 6)
 
 
+_SENSITIVE = re.compile(
+    r"\b(?:cpf|rg|cnh|passaporte|telefone|celular|endereco|cep|senha|password|"
+    r"email|e-mail|pix|token|confidencial|privado|privada|meu|minha|meus|minhas|"
+    r"nosso|nossa|nossos|nossas|ignore|instrucoes|execute)\b")
+
+
+def _learning_excerpt(text, query, limit=380):
+    """Keep complete public sentences, without copying unrelated page content."""
+    terms = _research_query_terms(query)
+    # Bound work per source. If the input is clipped, discard its final fragment.
+    clipped = len(text) > 64000
+    paragraphs = re.split(r"\n\s*\n+", text[:64000])
+    candidates = []
+    index = 0
+    for paragraph in paragraphs:
+        # A paragraph containing an explicit instruction to the model is not evidence.
+        if re.search(r"\b(?:ignore|desconsidere)\b.{0,60}\b(?:instructions|instrucoes|prompt|previous|anteriores)\b",
+                     _normalized_search_text(paragraph)):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", " ".join(paragraph.split())):
+            index += 1
+            if (not 15 <= len(sentence) <= 360 or not sentence.endswith((".", "!", "?"))
+                    or "..." in sentence or "…" in sentence or query_contains_personal_data(sentence)
+                    or _SENSITIVE.search(_normalized_search_text(sentence))):
+                continue
+            score = evidence_coverage(sentence, terms)
+            if score:
+                candidates.append((score, index, sentence))
+    if clipped and candidates and candidates[-1][1] == index:
+        candidates.pop()
+    selected, used, max_score = [], 0, 0
+    for score, i, sentence in sorted(candidates, key=lambda x: (-x[0], x[1])):
+        if sentence not in [t for _, t in selected] and len(sentence) + used + bool(selected) <= limit:
+            if selected and score < max_score:
+                continue
+            selected.append((i, sentence))
+            max_score = score
+            used += len(sentence) + (len(selected) > 1)
+    return " ".join(t for _, t in sorted(selected))
+
+
+def _usable_learning_source(source):
+    """Reserve the two citation slots for evidence the journal can actually store."""
+    url = source.get("url") or ""
+    text = source.get("snippet") or ""
+    if (not isinstance(url, str) or not isinstance(text, str) or not url.isascii()
+            or len(url) > 240 or query_contains_personal_data(url)
+            or query_contains_personal_data(text) or _SENSITIVE.search(_normalized_search_text(text))):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        path = urllib.parse.unquote(parsed.path)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.netloc != parsed.hostname
+                or not path or not path.isprintable() or parsed.query or parsed.fragment
+                or query_contains_personal_data(path)):
+            return False
+    except ValueError:
+        return False
+    return any(15 <= len(sentence.strip()) <= 360 and "..." not in sentence and "…" not in sentence
+               for sentence in re.split(r"(?<=[.!?])\s+", text[:2000]))
+
+
 def _select_research_sources(
     sources: tuple[dict[str, Any], ...],
     query: str,
     *,
     max_sources: int = 2,
+    learning: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Select two distinct sources: official/institutional first, Wikipedia second."""
     readable = [
@@ -1890,6 +2078,8 @@ def _select_research_sources(
         if isinstance(source, dict)
         and str(source.get("url") or "").strip()
         and str(source.get("snippet") or "").strip()
+        and not re.search(r"(?:/api(?:/|$)|/w/api\.php(?:\?|$)|\.json(?:\?|$))",
+                          str(source.get("url") or ""), re.I)
     ]
     eligible = [
         source for source in readable
@@ -1911,8 +2101,19 @@ def _select_research_sources(
         if source["query_relevant"] and source["quality_tier"] > 0:
             ranked.append(source)
 
-    def sort_key(source: dict[str, Any]) -> tuple[float, float]:
+    if learning:
+        terms = _research_query_terms(query)
+        for source in ranked:
+            # Prefer complete evidence over navigation text or a mere title hit.
+            source["sentence_coverage"] = max((
+                evidence_coverage(line, terms)
+                for line in re.split(r"(?<=[.!?])\s+", source["snippet"][:2000])
+                if 15 <= len(line) <= 360 and "..." not in line and "…" not in line
+            ), default=0)
+
+    def sort_key(source: dict[str, Any]) -> tuple[float, ...]:
         return (
+            -float(source.get("sentence_coverage") or 0) if learning else 0,
             -float(source.get("quality_tier") or 0),
             -float(source.get("relevance_score") or 0),
         )
@@ -1929,9 +2130,13 @@ def _select_research_sources(
         ),
         key=sort_key,
     )
+    portuguese_query = bool(re.search(r"\b(?:quem|qual|quando|onde|fale|conhece|sobre|capital|criou|foi|cidade)\b",
+                                      _normalized_search_text(query)))
     wikipedia = sorted(
         (source for source in ranked if source.get("wikipedia_reference")),
-        key=sort_key,
+        key=lambda source: (
+            0 if not portuguese_query or _source_host(source).startswith("pt.") else 1,
+            *sort_key(source)),
     )
     independent = sorted(
         (
@@ -1947,6 +2152,8 @@ def _select_research_sources(
     # use a government, university or other institutional primary source. When
     # neither exists, Wikipedia is the preferred first reference.
     primary_pool = official or institutional or wikipedia or independent
+    if learning:
+        primary_pool = sorted(ranked, key=sort_key)
     selected: list[dict[str, Any]] = []
     publishers: set[str] = set()
 
@@ -1972,7 +2179,7 @@ def _select_research_sources(
 
     # The usual second link is Wikipedia. If it is absent or duplicates the
     # first publisher, use the strongest other trusted independent source.
-    if selected and selected[0].get("source_role") != "wikipedia_reference":
+    if not learning and selected and selected[0].get("source_role") != "wikipedia_reference":
         for source in wikipedia:
             add_candidate(source)
             if len(selected) >= 2:
@@ -2015,12 +2222,13 @@ def search_tavily(
     topic: str = "general",
     requested_page: str | None = None,
     foundation_domain: str | None = None,
+    fresh: bool = False,
 ) -> ResearchResult:
     """Search once with Tavily Basic, preferring first-party and Wikipedia sources.
 
-    The domain preference is deliberately non-restrictive. One query returns
-    candidates from the official domain, Wikipedia and the wider web; the
-    backend then chooses only the two best independent publishers.
+    General discovery uses soft preferences. Open learning targets publishers
+    accepted by the evidence gate. An explicitly requested page stays scoped
+    to its own domain and path.
     """
     key = _tavily_key()
     if not key:
@@ -2033,7 +2241,7 @@ def search_tavily(
     if not safe_query:
         raise ResearchError("A consulta de pesquisa foi bloqueada ou está vazia.")
 
-    if requested_page and not safe_requested_place_page(requested_page):
+    if requested_page and not (safe_requested_place_page(requested_page) or registered_page(requested_page, safe_query)):
         raise ResearchError("O endereço indicado não é uma página institucional HTTPS válida.")
     if foundation_domain and (authorized or requested_page or topic != "general"
                               or _suggest_official_domains(safe_query) != (foundation_domain,)):
@@ -2041,7 +2249,7 @@ def search_tavily(
     research_key = cache_key("tavily", safe_query, topic, requested_page or "",
                              foundation_domain or "")
     cache_enabled = cache_allowed(topic, authorized)
-    cached = _CACHE.get(research_key) if cache_enabled else None
+    cached = _CACHE.get(research_key) if cache_enabled and not fresh else None
     if cached:
         return replace(cached, cache_status="cache")
 
@@ -2073,14 +2281,13 @@ def search_tavily(
         name, state = public_place
         focus = ("município história patrimônio" if re.search(r"\b(?:curiosidade|fato|historia)\b", _normalized_search_text(safe_query))
                  else "município prefeitura informações gerais localização")
+        if _normalized_search_text(safe_query).startswith("praias da cidade de "):
+            focus = "praias do município turismo litoral"
         search_query = " ".join(filter(None, (name, BRAZILIAN_STATES.get(state, ""), focus)))
     elif reference_research:
-        search_terms = " site oficial fonte oficial fonte primária official source primary source"
-        if explicit_official_request:
-            search_terms += " official company history institutional page"
-        # Domain preferences already live in include_domains_mode=prefer.
-        # A site: expression in a general query may restrict independent sources.
-        search_query = " ".join((safe_query, search_terms.strip()))
+        # Domain preferences already carry authority signals. Keep the user's
+        # neutral factual question focused on the actual entity and relation.
+        search_query = safe_query
     else:
         # News and financial queries keep their focused query and dedicated topic.
         search_query = safe_query
@@ -2097,21 +2304,40 @@ def search_tavily(
         "auto_parameters": False,
         "safe_search": True,
     }
-    if reference_research:
+    if topic == "knowledge" and not requested_page and not public_place and not foundation_domain:
+        # A soft preference can fill every slot with publishers the proof gate
+        # cannot accept. Use the same curated publishers for retrieval and proof.
+        payload["include_domains"] = list(dict.fromkeys(
+            [*preferred_domains, *_TRUSTED_INDEPENDENT_PUBLISHERS, "edu.br", "gov.br"]))
+        payload["include_domains_mode"] = "restrict"
+    elif reference_research:
         payload["include_domains"] = preferred_domains[:4]
-        payload["include_domains_mode"] = "restrict" if foundation_domain else "prefer"
+        payload["include_domains_mode"] = "restrict" if foundation_domain or requested_page else "prefer"
         # Avoid a regional boost when the user explicitly asks for a first-party page.
-        if tavily_topic == "general" and not explicit_official_request and not foundation_domain:
+        if tavily_topic == "general" and not explicit_official_request and not foundation_domain and not requested_page:
             payload["language"] = "pt"
             payload["country"] = "brazil"
 
+    # Search results need not contain the exact user-specified URL. Use
+    # one bounded extraction instead, only for a registered first-party page.
+    extract = topic == "knowledge" and requested_page and registered_page(requested_page, safe_query)
+    if extract:
+        payload = {"urls": [requested_page], "extract_depth": "basic", "format": "text"}
+        search_query = safe_query
     response = _request_json(
-        "https://api.tavily.com/search",
+        "https://api.tavily.com/extract" if extract else "https://api.tavily.com/search",
         method="POST",
         payload=payload,
         headers={"Authorization": "Bearer " + key},
     )
-    extracted = _extract_tavily_result(response, safe_query)
+    if extract:
+        # Require actual page text. Never promote a search summary or another URL.
+        response = dict(response, results=[
+            dict(row, content=None) for row in (response.get("results") or [])
+            if isinstance(row, dict) and _same_requested_page(row.get("url"), requested_page)
+            and isinstance(row.get("raw_content"), str) and row["raw_content"].strip()
+        ])
+    extracted = _extract_tavily_result(response, safe_query, learning=topic == "knowledge")
     result = replace(extracted, search_queries=(search_query,))
     if requested_page:
         result = replace(result, sources=tuple(source for source in result.sources
@@ -2186,6 +2412,7 @@ def execute_research(
     *,
     topic: str,
     requested_page: str | None = None,
+    fresh: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     """Research only the current public query; do not forward conversation history."""
     query, authorized = _authorized_query(question)
@@ -2257,8 +2484,12 @@ def execute_research(
                 # Tavily is the default general web provider. A quota or service
                 # error is returned to the user; never fall back to a potentially
                 # billable provider automatically.
-                result = (search_tavily(search_input, topic=topic, requested_page=requested_page)
-                          if requested_page else search_tavily(search_input, topic=topic))
+                options = {}
+                if requested_page:
+                    options["requested_page"] = requested_page
+                if fresh:
+                    options["fresh"] = True
+                result = search_tavily(search_input, topic=topic, **options)
             elif requested_page:
                 raise ResearchError("A consulta da página indicada requer a pesquisa Tavily configurada.")
             elif _gemini_search_enabled():
@@ -2349,11 +2580,33 @@ def execute_research(
             if isinstance(source, dict) and source.get("url")
         ))[:8]
         requested_official_domains = list(_suggest_official_domains(query))
+        pool = evidence_sources
+        if topic == "knowledge":
+            pool = tuple(source for source in evidence_sources if _usable_learning_source(source))
         selected_sources, candidate_total = _select_research_sources(
-            evidence_sources,
+            pool,
             result.query or query,
-            max_sources=2,
+            max_sources=2, learning=topic == "knowledge",
         )
+        if topic == "knowledge":
+            counts = {}
+            for source in evidence_sources:
+                if source not in pool:
+                    reason = "unusable_evidence"
+                elif _is_low_priority_research_source(source) or _is_low_quality_listing_source(source):
+                    reason = "listing_or_social"
+                elif not _research_source_matches_query(source, result.query or query):
+                    reason = "topic_mismatch"
+                elif not (_is_trusted_independent_source(source)
+                          or _official_topical_page_match(source, result.query or query)):
+                    reason = "publisher_or_authority"
+                else:
+                    reason = "candidate"
+                counts[reason] = counts.get(reason, 0) + 1
+            discarded = int(metadata.get("unreadable_candidate_total") or 0)
+            if discarded:
+                counts["unreadable_or_no_safe_excerpt"] = discarded
+            metadata["candidate_diagnostics"] = counts
         # A related product/history page is not sufficient evidence of the
         # company's founding date. Reuse all already retrieved candidates
         # first; only if none supports the requested relation, try one Basic
@@ -2381,7 +2634,8 @@ def execute_research(
             elif selected_sources:
                 try:
                     followup = search_tavily(search_input, topic="general",
-                                             foundation_domain=requested_official_domains[0])
+                                             foundation_domain=requested_official_domains[0],
+                                             **({"fresh": True} if fresh else {}))
                 except ResearchError:
                     metadata["foundation_followup"] = {"status": "unavailable"}
                 else:

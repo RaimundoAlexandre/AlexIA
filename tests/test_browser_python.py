@@ -2,17 +2,17 @@ import hashlib
 from pathlib import Path
 import shutil
 import tempfile
-import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
 
+from offline_routes import OfflineRouteTestCase
 from backend.api import routes
 from backend.tools import browser_python as bp, python_requests as req
 
 
-class BrowserPythonTests(unittest.TestCase):
+class BrowserPythonTests(OfflineRouteTestCase):
     def test_pasted_python_stays_one_program_in_browser_only(self):
         program = ("def sum(a, b):\n    return (a + b)\n\n"
                    "a = int(input('Enter 1st number: '))\n"

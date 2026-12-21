@@ -162,7 +162,16 @@ class FieldValidatorRegression(unittest.TestCase):
                 content=json.dumps(dict(mode="other",ids=[])) if stage=="select_memory" else semantic_plan(item("Rebecca"))
                 return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
             return completion(port,endpoint,payload)
-        report=self.validate(miss_recall,expected_failure=True)
+        # A rejected model selection alone no longer defeats an exact literal
+        # title read. Simulate an actual unavailable shortlist as well.
+        from backend.memory.semantic_v7.engine import Store
+        original_retrieve=Store.retrieve
+        def missing_shortlist(store,text,previous):
+            if "fale sobre o anime" in norm(text):
+                return [],"fts5",False
+            return original_retrieve(store,text,previous)
+        with patch.object(Store,"retrieve",missing_shortlist):
+            report=self.validate(miss_recall,expected_failure=True)
         self.assertTrue(all(report["criteria"].values()))
         self.assertTrue(report["context_overview_checks"]["approved"])
         self.assertFalse(report["context_overview_recall_checks"]["approved"])
@@ -459,7 +468,7 @@ class FieldValidatorRegression(unittest.TestCase):
             checks=report["context_overview_recall_checks"]
             self.assertTrue(all(checks[k] for k in ("local_read","same_event","same_value","no_search","unchanged","approved")))
             self.assertEqual(checks["original_event_id"],checks["recalled_event_id"])
-            self.assertEqual(checks["model_calls"],1)
+            self.assertLessEqual(checks["model_calls"],1)
             self.assertEqual(report["context_entity_checks"],{"persisted":True,"continuity_verified":True})
             captured=next(x for x in report["turns"] if x["label"]=="contexto_atributo")
             self.assertTrue(captured["public_evidence"])

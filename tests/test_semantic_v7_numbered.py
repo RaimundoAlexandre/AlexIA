@@ -157,6 +157,57 @@ class NumberedEvidence(unittest.TestCase):
         self.assertIsNone(self.store.find(target))
         search.assert_called_once()
 
+    def test_new_evidence_narrows_unsupported_compound_attribute(self):
+        class Search:
+            last_diagnostics={"attempts":["restricted"]}
+            def __init__(self,initial,new):
+                self.initial,self.new,self.retries=initial,new,0
+            def __call__(self,t):
+                return self.initial
+            def retry(self,t):
+                self.retries+=1
+                self.last_diagnostics={"attempts":["evidence_alternative"]}
+                return self.new
+        initial={"S1":self.docs["S1"],"S2":self.docs["S3"]}
+        new={"S1":self.docs["S2"]}
+        for confirmed in (True,False):
+            with self.subTest(confirmed=confirmed):
+                db=sqlite3.connect(":memory:");self.addCleanup(db.close)
+                store=Store(db)
+                search=Search(initial,new)
+                def model(stage,prompt,data):
+                    if stage=="interpret_facts":
+                        return model_plan(self.target)
+                    if stage=="attribute":
+                        return envelope(dict(slot=1,picks=["S1.2"],value="desbocada e protetora"))
+                    if stage=="attribute_focus":
+                        if "rejected_value" not in data:
+                            return json.dumps(dict(value="",**{k:"" for k in data["sources"]}))
+                        self.assertEqual(data["rejected_value"],"desbocada e protetora")
+                        ids={k:next((pid for pid,span in v["passages"].items()
+                                    if "loudmouthed" in span or "foul-mouthed" in span),"")
+                             for k,v in data["sources"].items()}
+                        return json.dumps(dict(value="desbocada",**ids))
+                    if stage=="review":
+                        narrow=data[0]["proposal"]["value"]=="desbocada"
+                        ids=["S1","S2"] if narrow and confirmed else ["S1"]
+                        return envelope(dict(review(ids=ids),grounded=ids))
+                    raise AssertionError(stage)
+                q=Mock(side_effect=model)
+                r=Coordinator(store,q,search).turn("Qual o temperamento de Lira em Projeto Aurora?")
+                a=r["items"][0]
+                self.assertEqual(search.retries,1)
+                self.assertEqual(r["search_calls"],2)
+                self.assertLessEqual(q.call_count,12)
+                self.assertIn("alternative_focus",a)
+                if confirmed:
+                    self.assertEqual(a["status"],"learned",r)
+                    self.assertEqual(a["value"],"desbocada")
+                    self.assertEqual(a["accepted_source_ids"],["S1","S2"])
+                else:
+                    self.assertEqual(a["status"],"unverified",r)
+                    self.assertIsNone(store.find(self.t))
+
     def test_reviewer_and_script_checks_still_apply(self):
         result=extract_values(Mock(return_value=envelope(dict(slot=1,picks=["S1.2","S2.1"],value="desbocada"))),[self.entry])[1]
         self.assertFalse(extraction_value_supported_script("desbocada 人物",result["anchors"]))

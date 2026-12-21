@@ -355,6 +355,47 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(definite_followup("qual a população da cidade?",prior,history))
         self.assertFalse(definite_followup("E quando foi lançado novo jogo?",prior,history))
 
+    def test_literal_alternate_title_restores_single_identity_and_recovers_after_restart(self):
+        title="Vento Azul (Vento Blue)"
+        search=Mock(return_value={k:dict(v,text=text) for (k,v),text in zip(SOURCES.items(),[
+            "Vento Azul is an adventure game set in a mountain village.",
+            "O jogo Vento Blue é um jogo de aventura em uma vila."])})
+        q=Mock(side_effect=[model_plan(dict(item("Vento Azul"),scope="Vento Blue",property="descrição")),
+            envelope(proposal(value="jogo de aventura")),envelope(dict(review(),grounded=["S1","S2"]))])
+        c=Coordinator(self.store,q,search)
+        r=c.turn("Você conhece o jogo "+title+"?")
+        self.assertEqual(r["items"][0]["status"],"learned")
+        self.assertEqual(r["items"][0]["subject"],title)
+        self.assertEqual(r["items"][0]["scope"],"")
+        self.assertEqual(q.call_args_list[1].args[0],"extract")
+        self.assertNotIn("entity_type_hint",q.call_args_list[1].args[2][0])
+        event=r["items"][0]["event_id"]
+        newer=Store(self.path);self.addCleanup(newer.close)
+        offline=Coordinator(newer,Mock(side_effect=AssertionError("no inference")),
+                            Mock(side_effect=AssertionError("no search")),False)
+        r=offline.turn("Fale sobre o jogo "+title+".")
+        self.assertEqual(r["items"][0]["event_id"],event)
+        self.assertEqual(r["items"][0]["status"],"local")
+        self.assertIn("literal_title_read",r["events"])
+        self.assertEqual(r["model_calls"],0)
+        self.assertEqual(newer.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
+
+    def test_intro_does_not_merge_numbered_versions_or_distinct_scopes(self):
+        from backend.memory.semantic_v7.engine import normalize_intro_alias
+        t=Target(**dict(item("Vento Azul 2"),scope="Vento Azul 3",property="descrição"))
+        self.assertEqual(normalize_intro_alias(t,"Fale sobre o jogo Vento Azul 2 (Vento Azul 3)."),t)
+        t=Target(**dict(item("Vento Azul"),scope="Estúdio Norte",property="descrição"))
+        self.assertEqual(normalize_intro_alias(t,"Fale sobre o jogo Vento Azul (Vento Blue)."),t)
+
+    def test_typed_fale_sobre_cannot_escape_to_unverified_chat(self):
+        q=Mock(return_value=json.dumps(dict(action="chat",reply="Autor inventado.")))
+        search=Mock()
+        r=Coordinator(self.store,q,search,False).turn("Fale sobre o romance Vento Azul.")
+        self.assertEqual(r["status"],"interpretation_failed")
+        self.assertNotIn("Autor inventado",r["answer"])
+        self.assertTrue(all(c.args[0]=="interpret_facts" for c in q.call_args_list))
+        search.assert_not_called()
+
     def test_assertion_value_cannot_be_interpreted_as_entity(self):
         wrong=model_plan(item("Uma Empresa"),dict(item("Vento"),category="geografia",
                          subcategory="paises",property="sede"))

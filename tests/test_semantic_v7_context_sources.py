@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from backend.memory.semantic_v7.engine import Coordinator, Store, Target, proof
 from backend.memory.semantic_v7.recall import compatible_scope
 from backend.memory.semantic_v7.transport import Tavily
-from test_semantic_v7_engine import item, model_plan, envelope, proposal, review, SOURCES
+from test_semantic_v7_engine import attribute, item, model_plan, envelope, proposal, review, SOURCES
 
 
 class ContextSourceTest(unittest.TestCase):
@@ -170,7 +170,7 @@ class ContextSourceTest(unittest.TestCase):
         self.assertIsNone(self.store.scoped_location(replace(new,scope="Horizonte Verde")))
         self.assertIsNone(self.store.scoped_location(replace(new,scope="")))
         q=Mock(side_effect=['{"mode":"other","ids":[]}',semantic_plan(dict(item("Nimbo"),scope=subject.scope,property="material")),
-                            envelope(dict(slot=1,id=None)),envelope(proposal(value="Madeira")),envelope(review())])
+                            envelope(dict(slot=1,id=None)),envelope(attribute("Madeira","Madeira","Madeira")),envelope(review())])
         sources=self.source(scope=subject.scope,value="Madeira")
         r=Coordinator(self.store,q,Mock(return_value=sources)).turn("Qual o material de Nimbo de Horizonte Azul?")
         self.assertEqual(r["items"][0]["status"],"learned")

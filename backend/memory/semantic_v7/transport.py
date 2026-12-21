@@ -9,7 +9,7 @@ from backend.providers import local
 from backend.research import providers as p
 from backend.system.resources import get_system_resources
 from .engine import SCHEMAS, schema_for, norm, private, valid_url, relevant_passage, MAX_MODEL
-from .recall import alias_parts, literal_name_in
+from .recall import alias_parts, literal_name_in, phrase
 MAX_TAVILY=6
 MIN_RAM_MB=1536
 MIN_VRAM_MB=512
@@ -23,14 +23,27 @@ def guard_resources():
         raise ValueError("low_vram_stop")
     return state
 
+def direct_relation(text,target):
+    """Prefer a contiguous sentence naming both sides of the request.
+    This is only a ranking hint. Negations still go through semantic review.
+    """
+    return bool(target and not target.scope and phrase(text,target.property) and any(
+        phrase(sentence,target.property) and literal_name_in(sentence,target.subject)
+        for sentence in re.split(r"(?<=[.!?])\s+",text)))
+
+
 def select_text(raw,query,target=None, title=""):
     """Rank complete local passages only; retain neighboring text for negation/context."""
     words={w for w in re.findall(r"\w+",norm(query)) if len(w)>2}
-    chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(
-        r"(?<=[.!?])\s+|\n+",raw[:40000])]
+    scoped=bool(target and target.scope)
+    # Restore context-4 paragraph boundaries for ordinary facts. Scoped
+    # documents also need short headings and line-separated descriptions.
+    boundary=r"(?<=[.!?])\s+|\n+" if scoped else r"(?<=[.!?])\s+|\n\s*\n|\n(?=[#*])"
+    chunks=[re.sub(r"\s+"," ",s).strip() for s in re.split(boundary,raw[:40000])]
     if len(raw)>40000: chunks.pop()
     def allowed(s):
-        return (3<=len(s)<=700 and not private(s) and not re.search(
+        return ((3 if scoped else 18)<=len(s)<=700 and not s.startswith(("↑","^ "))
+            and not private(s) and not re.search(
             r"\b(?:ignore|desconsidere|disregard)\b.{0,80}\b(?:instrucoes|instructions|prompt|system|anteriores)\b|<\/?system>",norm(s)))
     candidates=[i for i,s in enumerate(chunks) if allowed(s)]
     if not candidates: return ""
@@ -43,7 +56,7 @@ def select_text(raw,query,target=None, title=""):
     for i in candidates:
         window=chunks[i]
         windows.append(window)
-        for j in range(i+1,min(i+5,len(chunks))):
+        for j in range(i+1,min(i+(5 if scoped else 3),len(chunks))):
             if (j not in allowed_indices or re.match(r"^#{1,6}\s",chunks[j])
                     or len(window)+len(chunks[j])+1>700):
                 break
@@ -64,7 +77,24 @@ def select_text(raw,query,target=None, title=""):
                     and literal_name_in(heading,target.scope) and len(heading)+len(w)+2<=700):
                 relevant.append(heading+". "+w)
         windows=relevant
-    return max(windows,key=lambda w:(score(w),len(w)),default="")
+    if not scoped:
+        return max(windows,key=lambda w:(direct_relation(w,target),score(w),len(w)),default="")
+    # A single long introduction often crowds out the passage answering the
+    # question. Preserve one distinct window from this same publisher. Each
+    # must match subject/scope on its own and remain visibly separated.
+    def rank(w):
+        return (score(w),min(len(w),380),-len(w))
+    first=max(windows,key=rank,default="")
+    if not first:
+        return ""
+    known=set(norm(first).split())
+    def distinct(w):
+        if len(first)+len(w)+5>1000:
+            return False
+        words=set(norm(w).split())
+        return len(words-known)>len(words)*0.60
+    second=max((w for w in windows if distinct(w)),key=rank,default="")
+    return first+" […] "+second if second else first
 
 # Bilingual relation vocabulary only helps rank evidence, never supplies facts.
 RELATION_TERMS={"criador":"creator created developed founder developed by",
@@ -293,7 +323,9 @@ class Tavily:
                 texts=[row.get("raw_content")] if exact else [row.get("content"),row.get("raw_content")]
                 title=row.get("title","")
                 passages=[select_text(raw,rank_query,t,title) for raw in texts if isinstance(raw,str)]
-                text=max(passages,key=score,default="")
+                # When summary and raw document tie, do not accidentally
+                # discard a richer passage merely because it arrived last.
+                text=max(passages,key=lambda w:(direct_relation(w,t),score(w),len(w)),default="")
                 if not text:
                     rejected["no_relevant_passage"]+=1
                     continue
@@ -383,14 +415,14 @@ class Qwen:
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
         greedy=stage=="baseline_greedy"
-        factual=stage in ("extract","review","classify")
+        factual=stage in ("extract","attribute","review","classify")
         payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.2 if factual else 0.7,
                  "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
                  "max_tokens":limit,"stream":False,"chat_template_kwargs":{"enable_thinking":False}}
         for attempt in range(2):
             if self.calls>=MAX_MODEL: raise ValueError("model_budget")
             constrained=self.constrained and stage in SCHEMAS
-            bound=constrained and stage in ("extract","review","classify") and stage not in self.static_schema_stages
+            bound=constrained and stage in ("extract","attribute","review","classify") and stage not in self.static_schema_stages
             if constrained:
                 schema=schema_for(stage,data) if bound else SCHEMAS[stage]
                 payload["response_format"]={"type":"json_schema","json_schema":{"name":stage,"schema":schema}}

@@ -1,8 +1,6 @@
 """Small offline safety suite; does not substitute real Qwen/Tavily validation."""
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -31,6 +29,11 @@ def classification(slot,path,anchor,source="S1"):
 
 def proposal(slot=1,value="Public Author",ids=("S1","S2")):
     return dict(slot=slot,value=value,sources=list(ids))
+
+def attribute(value,*spans,slot=1):
+    return dict(slot=slot,value=value,anchors=[dict(id=f"S{i}",text=span)
+                for i,span in enumerate(spans,1)])
+
 
 def review(slot=1,ids=("S1","S2"),conflict=False,copied=False):
     return dict(slot=slot,supports=list(ids),conflict=conflict,copied=copied)

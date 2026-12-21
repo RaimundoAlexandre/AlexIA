@@ -10,7 +10,7 @@ from backend.memory.semantic_v7.engine import (
 )
 from backend.memory.semantic_v7.transport import Tavily
 from scripts.validate_semantic_integration import attribute_fixture_passes
-from test_semantic_v7_engine import item, model_plan, semantic_plan, proposal, review, envelope
+from test_semantic_v7_engine import attribute, item, semantic_plan, proposal, review, envelope
 
 
 class FactIntegrityTests(unittest.TestCase):
@@ -44,8 +44,8 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertTrue(informative_value("Example","nota","A"))
 
     def test_invalid_extraction_repaired_once_then_verified_and_saved(self):
-        q=Mock(side_effect=[self.plan(),envelope(proposal(value="Nimbo")),envelope(review()),
-                            envelope(proposal(value="corajoso")),
+        q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
+                            envelope(attribute("corajoso","courageous","courageous")),
                             envelope(dict(review(),grounded=["S1","S2"])),
                             envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
         search=Mock(return_value=self.sources)
@@ -59,8 +59,8 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
 
     def test_same_rejected_value_never_persisted_or_reviewed_again(self):
-        q=Mock(side_effect=[self.plan(),envelope(proposal(value="Nimbo")),envelope(review()),
-                            envelope(proposal(value="Nimbo"))])
+        q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
+                            envelope(attribute("Nimbo","Nimbo","Nimbo"))])
         r=Coordinator(self.store,q,Mock(return_value=self.sources)).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"unverified")
         self.assertEqual(q.call_count,4)
@@ -135,8 +135,8 @@ class FactIntegrityTests(unittest.TestCase):
             def retry(self,t):
                 self.last_diagnostics={"attempts":["evidence_alternative"]}
                 return novel
-        q=Mock(side_effect=[self.plan(),envelope(proposal(value="corajoso")),envelope(review(ids=())),
-                            envelope(proposal(value="corajoso")),
+        q=Mock(side_effect=[self.plan(),envelope(attribute("corajoso","a novel","a novel")),envelope(review(ids=())),
+                            envelope(attribute("corajoso","courageously","courageous")),
                             envelope(dict(review(),grounded=["S1","S2"])),
                             envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
         r=Coordinator(self.store,q,Search()).turn(self.full_question)

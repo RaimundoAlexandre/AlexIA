@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from offline_routes import OfflineRouteTestCase
 from test_knowledge_intake import IntakeRouteTests
-from test_semantic_v7_engine import item, model_plan, envelope, proposal, review, SOURCES
+from test_semantic_v7_engine import attribute, item, model_plan, envelope, proposal, review, SOURCES
 from backend.api import routes
 from backend.core.database import connect
 from backend.memory.semantic_v7 import integration
@@ -101,9 +101,12 @@ class RouteTests(OfflineRouteTestCase):
                 return json.dumps(dict(mode="read",ids=selected)) if selected else '{"mode":"other","ids":[]}'
             if stage=="match":
                 return envelope(*[dict(slot=r["slot"],id=None) for r in data])
-            if stage=="extract":
-                return envelope(*[proposal(r["slot"],value="madeira" if r["property"].casefold()=="material"
-                                          else "Public Author") for r in data])
+            if stage=="attribute":
+                rows=[]
+                for r in data:
+                    value="madeira" if r["property"].casefold()=="material" else "Public Author"
+                    rows.append(attribute(value,value,value,slot=r["slot"]))
+                return envelope(*rows)
             if stage=="review":
                 return envelope(*[review(r["slot"]) for r in data])
             raise AssertionError(stage)

@@ -471,3 +471,7 @@ Branches cumulativas a partir de feature/sinapse-everyday-physics, sem integrar 
 - [x] Relatório v7-context-6 (094429): 8/12; regressões no lote e contestação, aprendizado e recuperação contextual pendentes; demais oito preservados.
 - [x] Implementar v7-context-7: revisão semântica única por fonte, prompts enxutos, reparo explícito de valor inválido e nova prova após fallback sem pesquisar consulta repetida. Preservar critérios de confiabilidade e limite de 4096 tokens; 1.255 regressões automatizadas aprovadas.
 - [ ] Reexecutar os 12 critérios juntos com Qwen3.5-4B/Tavily reais na branch P04, verificar evidência e eventos persistidos; não aprovar resultados simulados como prova de campo.
+
+- [x] Auditar v7-context-7 (6/12 no relatório 095315) contra v7-context-4 (10/12, `0036f33`). Duas falhas de validação impediram gravações e afetaram seis critérios. Diagnóstico completo em `P04_LEARNING_AUDIT.md`.
+- [x] v7-context-8 recupera o contrato de lote da v4 e exige evidência literal por fonte em atributos com escopo. Confirmação de grafias alternativas, melhor seleção de trechos e isolamento de lotes mistos. 1.265 regressões aprovadas, incluindo os 12 critérios juntos com serviços simulados.
+- [ ] Validar v7-context-8 com Qwen3.5-4B e Tavily reais no PC. Confirmar o mesmo evento recuperado offline, a contestação e o conteúdo efetivamente salvo. O teste offline não substitui essa aprovação.

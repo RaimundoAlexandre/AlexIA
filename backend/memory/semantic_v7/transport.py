@@ -415,7 +415,7 @@ class Qwen:
         limit=min(720,available)
         if limit<192: raise ValueError("context_budget")
         greedy=stage=="baseline_greedy"
-        factual=stage in ("extract","attribute","attribute_focus","attribute_equivalence","review","classify")
+        factual=stage in ("extract","attribute","attribute_focus","attribute_equivalence","attribute_corroboration","review","classify")
         payload={"model":self.model["name"] if self.model else "Qwen3-8B-GGUF","messages":messages,"temperature":0.0 if greedy else 0.2 if factual else 0.7,
                  "top_p":1.0 if greedy else 0.8,"top_k":20,"min_p":0.0,"seed":42,
                  "max_tokens":limit,"stream":False,"chat_template_kwargs":{"enable_thinking":False}}

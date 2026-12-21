@@ -8,6 +8,7 @@ from backend.memory.semantic_v7.engine import (
     Coordinator, Store, Target, numbered_sources, extract_values, schema_for,
     focus_attribute, proof, extraction_value_supported_script,
     confirm_attribute_equivalence, equivalence_candidates, evidence_diagnostics,
+    corroboration_packet, corroborate_attribute,
 )
 from test_semantic_v7_engine import item, model_plan, envelope, review, proposal
 
@@ -85,6 +86,38 @@ class NumberedEvidence(unittest.TestCase):
             self.assertFalse(equivalence_candidates(self.t,proposal,rejected,self.docs,evidence_diagnostics(self.t,proposal,rejected,self.docs)))
         copied=dict(self.docs,S2=dict(self.docs["S2"],publisher=self.docs["S1"]["publisher"]))
         self.assertFalse(equivalence_candidates(self.t,proposal,initial,copied,evidence_diagnostics(self.t,proposal,initial,copied)))
+
+    def test_corroboration_replaces_only_rejected_span_and_preserves_value(self):
+        docs=dict(self.docs,S2=dict(self.docs["S2"],text=self.docs["S2"]["text"]+" Lira has a foul mouth."))
+        selected=extract_values(Mock(return_value=envelope(dict(slot=1,picks=["S1.2","S2.1"],value="desbocada"))),
+                                [dict(self.entry,sources=docs)])[1]
+        partial=dict(review(ids=("S1",)),grounded=["S1"])
+        packet=corroboration_packet(self.t,selected,{"S1":docs["S1"],"S2":docs["S2"]},docs,partial)
+        self.assertEqual(set(packet["sources"]),{"S2"})
+        self.assertNotIn("S2.1",packet["sources"]["S2"]["passages"])
+        self.assertEqual(packet["comparison"],{"S1":selected["anchors"][0]["text"]})
+        pick=next(k for k,v in packet["sources"]["S2"]["passages"].items() if "foul mouth" in v)
+        for invalid in ("S1.2","S2.1","S3.1","S2.999",1):
+            with self.assertRaisesRegex(ValueError,"corroboration_shape"):
+                corroborate_attribute(Mock(return_value=json.dumps(dict(pick=invalid,conflict=False,copied=False))),
+                                      self.t,selected,partial,docs,packet)
+        for verdict in (dict(pick="",conflict=False,copied=False),
+                        dict(pick=pick,conflict=True,copied=False),
+                        dict(pick=pick,conflict=False,copied=True)):
+            before=json.dumps(selected)
+            verified,_,_=corroborate_attribute(Mock(return_value=json.dumps(verdict)),self.t,selected,partial,docs,packet)
+            self.assertIsNone(verified)
+            self.assertEqual(json.dumps(selected),before)
+        for rejected in (dict(partial,supports=[],grounded=[]),dict(partial,conflict=True),dict(partial,copied=True)):
+            self.assertIsNone(corroboration_packet(self.t,selected,docs,docs,rejected))
+        duplicate=dict(docs,S2=dict(docs["S2"],publisher=docs["S1"]["publisher"]))
+        self.assertIsNone(corroboration_packet(self.t,selected,{"S1":duplicate["S1"],"S2":duplicate["S2"]},duplicate,partial))
+        verified,reason,updated=corroborate_attribute(Mock(return_value=json.dumps(dict(pick=pick,conflict=False,copied=False))),
+                                                       self.t,selected,partial,docs,packet)
+        self.assertEqual(reason,"verified")
+        self.assertEqual(selected["value"],"desbocada")
+        self.assertEqual(updated["grounded"],["S1","S2"])
+        self.assertEqual([x["anchor"] for x in verified],[selected["anchors"][0]["text"],"Lira has a foul mouth."])
 
     def test_unscoped_tautology_uses_numbered_repair_without_changing_normal_extraction(self):
         t=dict(item("Projeto Aurora"),property="descrição")

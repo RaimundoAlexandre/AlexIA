@@ -51,7 +51,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-12",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-13",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -83,7 +83,7 @@ def main():
             evidence=[]
             invoke=Qwen.__call__
             def audited(model,stage,prompt,payload):
-                if label.startswith("contexto_") and stage in {"attribute","attribute_focus"}:
+                if label.startswith("contexto_") and stage in {"attribute","attribute_focus","attribute_corroboration"}:
                     packet=payload if isinstance(payload,list) else [payload]
                     for entry in packet:
                         sources={}

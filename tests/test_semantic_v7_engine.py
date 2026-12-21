@@ -35,6 +35,37 @@ def attribute(value,*spans,slot=1):
                 for i,span in enumerate(spans,1)])
 
 
+def numbered_id(source,span):
+    """Translate fixture quote hints to a real numbered passage in that packet."""
+    from backend.memory.semantic_v7.recall import phrase
+    return next((pid for pid,text in source.get("passages",{}).items() if phrase(text,span)), "UNKNOWN")
+
+
+def numbered_fixture(stage,data,output):
+    # Test fixtures express the intended evidence; the mock emits only IDs,
+    # as the production contract requires. Unknown hints exercise rejection.
+    if stage not in ("attribute","attribute_focus"):
+        return output
+    payload=json.loads(output)
+    if stage=="attribute":
+        entries={row["slot"]:row for row in data}
+        for row in payload["items"]:
+            if "anchors" not in row:
+                continue
+            row["picks"]=[numbered_id(entries[row["slot"]]["sources"].get(a["id"],{}),a["text"])
+                          for a in row.pop("anchors")]
+    elif isinstance(payload,dict):
+        for key in set(payload)&set(data["sources"]):
+            if payload[key]:
+                payload[key]=numbered_id(data["sources"][key],payload[key])
+    return json.dumps(payload)
+
+
+def numbered_mock(*,side_effect):
+    outputs=iter(side_effect)
+    return Mock(side_effect=lambda stage,prompt,data:numbered_fixture(stage,data,next(outputs)))
+
+
 def review(slot=1,ids=("S1","S2"),conflict=False,copied=False):
     return dict(slot=slot,supports=list(ids),conflict=conflict,copied=copied)
 

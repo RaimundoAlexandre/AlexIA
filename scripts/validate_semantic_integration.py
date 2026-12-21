@@ -51,7 +51,7 @@ def main():
         parser.error("Modelo v7 ausente ou SHA-256 diferente do validado.")
     folder = ROOT / "Logs" / ("integracao-v7-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    report = {"criteria": {}, "turns": [], "revision": "v7-context-10",
+    report = {"criteria": {}, "turns": [], "revision": "v7-context-11",
               "context_test": args.contexto}
     with ExitStack() as stack:
         for obj, attr, value in (
@@ -88,9 +88,12 @@ def main():
                     for entry in packet:
                         sources={}
                         for key,source in entry.get("sources",{}).items():
-                            text=source.get("text") or " […] ".join(source.get("passages",[]))
-                            if isinstance(text,str) and len(text)<=1000 and not private(text):
-                                sources[key]={"text":text,"official":source.get("official")}
+                            passages=source.get("passages",{})
+                            if isinstance(passages,dict):
+                                safe_passages={pid:text for pid,text in passages.items()
+                                               if isinstance(text,str) and len(text)<=160 and not private(text)}
+                                if safe_passages:
+                                    sources[key]={"passages":safe_passages,"official":source.get("official")}
                         if sources and len(evidence)<24:
                             evidence.append(dict(stage=stage,sources=sources))
                 return invoke(model,stage,prompt,payload)

@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from backend.memory.semantic_v7.engine import Coordinator, Store, Target
 from backend.memory.semantic_v7.transport import Tavily, select_text, explicit_primary_links, public_reference_url
+from test_semantic_v7_engine import numbered_mock
 from test_semantic_v7_engine import attribute, item, review, envelope, semantic_plan
 
 
@@ -28,7 +29,7 @@ class SourceDiscoveryTests(unittest.TestCase):
         search=Tavily("fake")
         db=sqlite3.connect(":memory:");self.addCleanup(db.close)
         store=Store(db)
-        q=Mock(side_effect=[semantic_plan(dict(item("Nimbo"),scope=self.t.scope,property=self.t.property)),
+        q=numbered_mock(side_effect=[semantic_plan(dict(item("Nimbo"),scope=self.t.scope,property=self.t.property)),
             envelope(attribute("aventureiro","adventurous")),envelope(dict(review(ids=("S1",)),grounded=["S1"])),
             # Newly attributed primary S1, initial reference retained as S2.
             envelope(attribute("Aventuroso e leal","Aventuroso e leal")),envelope(review(ids=("S1",))),

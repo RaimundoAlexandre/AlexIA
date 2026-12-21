@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 from offline_routes import OfflineRouteTestCase
 from test_knowledge_intake import IntakeRouteTests
+from test_semantic_v7_engine import numbered_fixture
 from test_semantic_v7_engine import attribute, item, model_plan, envelope, proposal, review, SOURCES
 from backend.api import routes
 from backend.core.database import connect
@@ -106,7 +107,7 @@ class RouteTests(OfflineRouteTestCase):
                 for r in data:
                     value="madeira" if r["property"].casefold()=="material" else "Public Author"
                     rows.append(attribute(value,value,value,slot=r["slot"]))
-                return envelope(*rows)
+                return numbered_fixture(stage,data,envelope(*rows))
             if stage=="review":
                 return envelope(*[review(r["slot"]) for r in data])
             raise AssertionError(stage)

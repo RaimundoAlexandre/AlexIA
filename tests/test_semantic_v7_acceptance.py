@@ -18,6 +18,7 @@ from backend.memory.semantic_v7.engine import CHECK_SPELLING, norm
 from backend.providers import local
 from backend.research import providers
 from scripts import validate_semantic_integration as validator
+from test_semantic_v7_engine import numbered_fixture
 from test_semantic_v7_engine import item, semantic_plan, envelope, proposal, review, attribute
 
 
@@ -94,8 +95,9 @@ def model_output(stage,data,prompt):
 def completion(port,endpoint,payload):
     messages=payload["messages"]
     stage=payload["response_format"]["json_schema"]["name"]
-    content=model_output(stage,json.loads(messages[1]["content"]),messages[0]["content"])
-    return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+    data=json.loads(messages[1]["content"])
+    content=model_output(stage,data,messages[0]["content"])
+    return {"choices":[{"finish_reason":"stop","message":{"content":numbered_fixture(stage,data,content)}}]}
 
 
 class FieldValidatorRegression(unittest.TestCase):
@@ -111,7 +113,7 @@ class FieldValidatorRegression(unittest.TestCase):
             stage=payload["response_format"]["json_schema"]["name"]
             data=json.loads(payload["messages"][1]["content"])
             if stage=="attribute" and norm(data[0]["property"])=="personalidade":
-                content=envelope(attribute("aparece na série","not in source","In the series"))
+                content=envelope(attribute("aparece na série","character in Cyberpunk: Edgerunners","In the series"))
             elif stage=="review" and data[0]["proposal"]["value"]=="aparece na série":
                 content=envelope(dict(review(ids=()),grounded=[]))
             elif stage=="attribute_focus":
@@ -122,14 +124,14 @@ class FieldValidatorRegression(unittest.TestCase):
                 content=json.dumps(dict(S1="loyal",S2="faithful",value="leal"))
             else:
                 return completion(port,endpoint,payload)
-            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+            return {"choices":[{"finish_reason":"stop","message":{"content":numbered_fixture(stage,data,content)}}]}
         turns=self.validate(reject_first)
         attr=turns["contexto_atributo"]
         self.assertEqual(attr["events"].count("attribute_focus"),1)
         self.assertEqual(attr["events"].count("review"),2)
         self.assertEqual(attr["search_calls"],1)
         self.assertEqual(attr["items"][0]["value"],"leal")
-        self.assertEqual(attr["items"][0]["attribute_focus"]["initial"]["anchor_ids"],["S2"])
+        self.assertEqual(attr["items"][0]["attribute_focus"]["initial"]["anchor_ids"],["S1","S2"])
         self.assertEqual(attr["items"][0]["accepted_source_ids"],["S1","S2"])
 
     def test_tautological_attribute_and_invalid_entity_quote_recover_together(self):
@@ -139,7 +141,7 @@ class FieldValidatorRegression(unittest.TestCase):
             if stage=="attribute":
                 row=data[0]
                 if norm(row["property"])=="personalidade":
-                    content=envelope(attribute("Rebecca","not in source","Rebecca"))
+                    content=envelope(attribute("Rebecca","loyal","faithful"))
                 else:
                     # An informative value with invented evidence, as in v9.
                     content=envelope(attribute("Personagem de Cyberpunk: Edgerunners",
@@ -155,9 +157,9 @@ class FieldValidatorRegression(unittest.TestCase):
                                             value="Personagem de Cyberpunk: Edgerunners"))
             else:
                 return completion(port,endpoint,payload)
-            return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
+            return {"choices":[{"finish_reason":"stop","message":{"content":numbered_fixture(stage,data,content)}}]}
         turns=self.validate(reject_first)
-        for label,reason in (("contexto_personagem","invalid_anchor"),
+        for label,reason in (("contexto_personagem","no_claim"),
                              ("contexto_atributo","non_informative_value")):
             trace=turns[label]
             item=trace["items"][0]
@@ -175,6 +177,9 @@ class FieldValidatorRegression(unittest.TestCase):
             data=json.loads(payload["messages"][1]["content"])
             if stage=="attribute" and norm(data[0]["property"])!="personalidade":
                 return {"choices":[{"finish_reason":"stop","message":{"content":envelope()}}]}
+            if stage=="attribute_focus" and "personalidade" not in norm(data["pergunta"]):
+                content=json.dumps({**{k:"" for k in data["sources"]},"value":""})
+                return {"choices":[{"finish_reason":"stop","message":{"content":content}}]}
             return completion(port,endpoint,payload)
         report=self.validate(no_entity,expected_failure=True)
         self.assertFalse(report["criteria"]["contexto_entidade"])

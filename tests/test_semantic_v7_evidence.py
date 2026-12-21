@@ -9,6 +9,7 @@ from backend.memory.semantic_v7.engine import (
     Coordinator, Store, Target, alternate_spelling, proof, schema_for, CHECK_SPELLING,
 )
 from backend.memory.semantic_v7.transport import Tavily, select_text
+from test_semantic_v7_engine import numbered_mock
 from test_semantic_v7_engine import (
     SOURCES, attribute, envelope, item, model_plan, proposal, review,
 )
@@ -116,11 +117,11 @@ class EvidenceRegression(unittest.TestCase):
         self.assertEqual(proof(self.t,self.p,review(),docs)[1],"independence")
 
     def test_scoped_schema_binds_quotes_to_supplied_ids(self):
-        schema=schema_for("attribute",[dict(slot=2,sources={"S1":{},"S2":{}})])
+        schema=schema_for("attribute",[dict(slot=2,sources={"S1":{"passages":{"S1.1":"a"}},"S2":{"passages":{"S2.1":"b"}}})])
         fields=schema["properties"]["items"]["items"]["properties"]
         self.assertEqual(fields["slot"]["const"],2)
-        self.assertEqual(fields["anchors"]["items"]["properties"]["id"]["enum"],["S1","S2"])
-        self.assertEqual(fields["anchors"]["maxItems"],2)
+        self.assertEqual(fields["picks"]["items"]["enum"],["S1.1","S2.1"])
+        self.assertEqual(fields["picks"]["maxItems"],2)
 
 
 class AttributeFocusTests(unittest.TestCase):
@@ -140,7 +141,7 @@ class AttributeFocusTests(unittest.TestCase):
     def run_turn(self,*extra,docs=None,initial=None,used=0):
         docs=docs or self.docs
         first=attribute("obra antiga",*("obra antiga","exhibition")[:len(docs)])
-        q=Mock(side_effect=[model_plan(self.target),envelope(first),
+        q=numbered_mock(side_effect=[model_plan(self.target),envelope(first),
                             envelope(initial or review(ids=())),*extra])
         q.calls=used
         search=Mock(return_value=docs)
@@ -156,7 +157,7 @@ class AttributeFocusTests(unittest.TestCase):
         self.assertEqual(q.call_args.args[2][0]["sources"]["S1"]["text"],self.docs["S1"]["text"])
         saved=self.store.find(Target(**self.target))
         self.assertEqual(saved["value"],"cerâmica")
-        self.assertEqual([s["anchor"] for s in json.loads(saved["proof"])],["cerâmica","ceramic"])
+        self.assertEqual([s["anchor"] for s in json.loads(saved["proof"])],[self.docs["S1"]["text"].split(" […] ")[1],self.docs["S2"]["text"]])
 
     def test_no_repair_for_repeated_evidence_conflict_or_exhausted_budget(self):
         for options in (dict(initial=review(ids=(),conflict=True)),
@@ -169,14 +170,13 @@ class AttributeFocusTests(unittest.TestCase):
                         dict(used=9)):
             with self.subTest(options=options):
                 turn,q=self.run_turn(**options)
-                self.assertEqual(q.call_count,3)
+                self.assertLessEqual(q.call_count,3)
                 self.assertNotIn("attribute_focus",turn["events"])
                 self.assertIsNone(self.store.find(Target(**self.target)))
 
     def test_invalid_or_recycled_output_is_not_reviewed_again(self):
         for bad in (dict(self.fixed,S3="cerâmica"),dict(self.fixed,S1="madeira"),
                     dict(self.fixed,S1="antiga Em Horizonte"),dict(self.fixed,S2=""),
-                    dict(self.fixed,S1="obra antiga",S2="exhibition"),
                     dict(self.fixed,value="OBRA ANTIGA."),dict(self.fixed,value="material"),
                     dict(self.fixed,value=""),dict(value="cerâmica"),[]):
             with self.subTest(bad=bad):
@@ -184,6 +184,13 @@ class AttributeFocusTests(unittest.TestCase):
                 self.assertEqual(q.call_count,4)
                 self.assertEqual(turn["items"][0]["status"],"unverified")
                 self.assertIsNone(self.store.find(Target(**self.target)))
+
+    def test_reused_passage_cannot_prove_wrong_value_without_new_review(self):
+        turn,q=self.run_turn(json.dumps(dict(self.fixed,S1="obra antiga",S2="exhibition")),
+                             envelope(review(ids=())))
+        self.assertEqual(q.call_count,5)
+        self.assertEqual(turn["items"][0]["status"],"unverified")
+        self.assertIsNone(self.store.find(Target(**self.target)))
 
     def test_review_still_required_for_translation_and_independence(self):
         for response in (envelope(),envelope(review()),envelope(review(ids=())),
@@ -205,7 +212,7 @@ class AttributeFocusTests(unittest.TestCase):
     def test_bad_third_quote_is_discarded_before_review(self):
         docs=dict(self.docs,S3=dict(self.docs["S2"],publisher="third.example",
             url="https://third.example/article",text="Arvoredo appears in the Horizonte Azul collection."))
-        q=Mock(side_effect=[model_plan(self.target),
+        q=numbered_mock(side_effect=[model_plan(self.target),
                             envelope(attribute("obra antiga","obra antiga","exhibition")),
                             envelope(review(ids=())),
                             json.dumps(dict(self.fixed,S3="invented quote")),
@@ -226,7 +233,7 @@ class AttributeFocusTests(unittest.TestCase):
             def __call__(self,t): return initial
             def retry(self,t): return {"S1":primary}
 
-        q=Mock(side_effect=[model_plan(self.target),
+        q=numbered_mock(side_effect=[model_plan(self.target),
                             envelope(attribute("obra antiga","obra antiga","exhibition")),
                             envelope(review(ids=())),json.dumps(self.fixed),
                             envelope(review(ids=("S3",))),

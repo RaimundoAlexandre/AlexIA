@@ -11,6 +11,7 @@ from backend.memory.semantic_v7.engine import (
 )
 from backend.memory.semantic_v7.transport import Tavily
 from scripts.validate_semantic_integration import attribute_fixture_passes
+from test_semantic_v7_engine import numbered_mock
 from test_semantic_v7_engine import attribute, item, semantic_plan, proposal, review, envelope
 
 
@@ -45,7 +46,7 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertTrue(informative_value("Example","nota","A"))
 
     def test_invalid_extraction_repaired_once_then_verified_and_saved(self):
-        q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
+        q=numbered_mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
                             json.dumps(dict(S1="courageous",S2="courageous",value="corajoso")),
                             envelope(dict(review(),grounded=["S1","S2"])),
                             envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
@@ -61,7 +62,7 @@ class FactIntegrityTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM sinapse_v7_events").fetchone()[0],1)
 
     def test_same_rejected_value_never_persisted_or_reviewed_again(self):
-        q=Mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
+        q=numbered_mock(side_effect=[self.plan(),envelope(attribute("Nimbo","Nimbo","Nimbo")),envelope(review()),
                             json.dumps(dict(S1="Nimbo",S2="Nimbo",value="Nimbo"))])
         r=Coordinator(self.store,q,Mock(return_value=self.sources)).turn(self.full_question)
         self.assertEqual(r["items"][0]["status"],"unverified")
@@ -137,7 +138,7 @@ class FactIntegrityTests(unittest.TestCase):
             def retry(self,t):
                 self.last_diagnostics={"attempts":["evidence_alternative"]}
                 return novel
-        q=Mock(side_effect=[self.plan(),envelope(attribute("corajoso","a novel","a novel")),envelope(review(ids=())),
+        q=numbered_mock(side_effect=[self.plan(),envelope(attribute("corajoso","a novel","a novel")),envelope(review(ids=())),
                             envelope(attribute("corajoso","courageously","courageous")),
                             envelope(dict(review(),grounded=["S1","S2"])),
                             envelope(dict(slot=1,path="entretenimento/filmes_series",source="S1"))])
